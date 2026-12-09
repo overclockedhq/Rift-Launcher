@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.overclocked.launcher.clustertune.ClusterTune
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -131,7 +132,7 @@ class LauncherRepository(private val context: Context) {
     private val playtimeKey = stringPreferencesKey("playtime_json")
     private val activeSessionKey = stringPreferencesKey("active_play_session_json")
     private val homeBackgroundKey = stringPreferencesKey("home_background_json")
-    /** B70: lock screen background override. Absent = the lock screen follows home. */
+    /** B70: the lock-screen background override (null = lock follows home). */
     private val lockBackgroundKey = stringPreferencesKey("lock_background_override_json")
     private val gameDriveModesKey = stringPreferencesKey("game_drive_modes_json")
     /** v0.4.5 (wave 1): per-game fan mode (GameFanMode name), absent = follow global. */
@@ -164,12 +165,12 @@ class LauncherRepository(private val context: Context) {
     private val reduceEffectsKey = booleanPreferencesKey("reduce_effects")
     private val showControllerHintsKey = booleanPreferencesKey("show_controller_hints")
     private val steamGridDbApiKey = stringPreferencesKey("steamgriddb_api_key")
-    // v0.4.3: Steam friends (Web API key + the user's own SteamID64) and
-    // the Discord app's client ID (OAuth2 linking for the Social SDK).
+    // v0.4.3: Steam friends (the user's own SteamID64) and the
+    // Discord app's client ID (OAuth2 linking for the Social SDK).
+    // v0.4.5/B48: the Web API key is gone — the token login
+    // (SteamAuth) holds the session encrypted instead.
+    private val steamId64Key = stringPreferencesKey("steam_id64")
     private val steamDisplayNameKey = stringPreferencesKey("steam_display_name")
-    // B47+: the old Web API key / SteamID64 prefs, wiped on Steam sign-out.
-    private val legacySteamApiKey = stringPreferencesKey("steam_api_key")
-    private val legacySteamId64Key = stringPreferencesKey("steam_id64")
     private val discordClientIdKey = stringPreferencesKey("discord_client_id")
     private val gameArtworkKey = stringPreferencesKey("game_artwork_json")
     private val appArtworkKey = stringPreferencesKey("app_artwork_json")
@@ -198,8 +199,6 @@ class LauncherRepository(private val context: Context) {
     private val scrapeRegionKey = stringPreferencesKey("scrape_region")
     private val scrapePlatformsKey = stringPreferencesKey("scrape_platforms_json")
     private val gameMetadataKey = stringPreferencesKey("game_metadata_json")
-    // B72: optional metadata-source logins/keys (one JSON blob).
-    private val metadataCredentialsKey = stringPreferencesKey("metadata_credentials_json")
     private val parentUnlinkedSystemsKey = stringPreferencesKey("parent_unlinked_systems_json")
     private val parentMatchedFoldersKey = stringPreferencesKey("parent_matched_folders_json")
     // v0.1.8 keys.
@@ -225,6 +224,10 @@ class LauncherRepository(private val context: Context) {
     private val homeStyleWidgetsMigratedKey = booleanPreferencesKey("home_style_widgets_migrated")
     private val consoleTileSpansKey = stringPreferencesKey("console_tile_spans_json")
     private val consoleGamesLayoutKey = stringPreferencesKey("console_games_layout")
+    // B72 (Wave 2): the six metadata sources' optional logins/keys,
+    // one JSON blob (see MetadataCredentials). All optional — the
+    // aggregator skips any source whose fields are blank.
+    private val metadataCredentialsKey = stringPreferencesKey("metadata_credentials_json")
     // v0.1.13: custom lock screen — off by default (a bad build must
     // never lock the user out of their own device). The widgets are
     // the same [HomeWidget] model as the home screen, ordered by
@@ -596,21 +599,29 @@ class LauncherRepository(private val context: Context) {
         } ?: HomeBackground()
     }
 
-    /** B70: the lock screen's own background, or null when it follows home. */
-    val lockBackgroundOverride: Flow<HomeBackground?> = context.launcherDataStore.data.map { prefs ->
-        prefs[lockBackgroundKey]?.let {
-            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
+    /**
+     * Lock-screen background override (B70): the background the
+     * lock screen shows when it differs from home. Null means the
+     * lock screen follows the home background (the pre-B70 behavior
+     * — the lock screen always rendered [homeBackground]).
+     */
+    val lockBackgroundOverride: Flow<HomeBackground?> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[lockBackgroundKey]?.let {
+                runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
+            }
         }
-    }
 
-    /** What Rift's lock screen actually shows: the override, else the home background. */
-    val lockBackground: Flow<HomeBackground> = context.launcherDataStore.data.map { prefs ->
-        val home = prefs[homeBackgroundKey]?.let {
-            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
-        } ?: HomeBackground()
-        prefs[lockBackgroundKey]?.let {
-            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
-        } ?: home
+    /** Resolved lock-screen background: the override, or home. */
+    val lockBackground: Flow<HomeBackground> =
+        combine(homeBackground, lockBackgroundOverride) { home, override -> override ?: home }
+
+    /** Save (or clear, when null) the lock-screen background override. */
+    suspend fun setLockBackgroundOverride(background: HomeBackground?) {
+        context.launcherDataStore.edit {
+            if (background == null) it.remove(lockBackgroundKey)
+            else it[lockBackgroundKey] = json.encodeToString(background)
+        }
     }
 
     /** Per-game drive mode: game id → DriveMode name. Absent = follow the global mode. */
@@ -804,21 +815,30 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
-     * The signed-in Steam persona name (B47+), cached so Settings can
-     * show who is signed in without a network call. Never the raw
-     * SteamID64. Empty = unknown or signed out. Tokens themselves live
-     * encrypted in [SteamAuth], not here.
+     * The user's own SteamID64 (v0.4.3, social panel): a 17-digit id
+     * from the QR sign-in (the token's JWT). Stored trimmed; empty =
+     * not signed in.
+     */
+    val steamId64Flow: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[steamId64Key] ?: ""
+    }
+
+    suspend fun setSteamId64(id: String) {
+        context.launcherDataStore.edit { it[steamId64Key] = id.trim() }
+    }
+
+    /**
+     * The user's Steam persona name (v0.4.5): cached from
+     * GetUserSummaries whenever the friends list loads (or right
+     * after QR sign-in). Shown in Settings instead of the raw
+     * SteamID64 — the id itself is never displayed. Empty = unknown yet.
      */
     val steamDisplayNameFlow: Flow<String> = context.launcherDataStore.data.map { prefs ->
         prefs[steamDisplayNameKey] ?: ""
     }
 
     suspend fun setSteamDisplayName(name: String) {
-        context.launcherDataStore.edit {
-            if (name.isBlank()) it.remove(steamDisplayNameKey) else it[steamDisplayNameKey] = name.trim()
-            it.remove(legacySteamApiKey)
-            it.remove(legacySteamId64Key)
-        }
+        context.launcherDataStore.edit { it[steamDisplayNameKey] = name.trim() }
     }
 
     /**
@@ -1952,16 +1972,51 @@ class LauncherRepository(private val context: Context) {
      * games inside a tapped console tile — the same choice as the app
      * drawer, switched inside the menu and remembered. COMPACT is
      * treated as List by the menu. Default Grid.
+     *
+     * B72: a third mode, Cover Flow, joins Grid/List. The stored
+     * value still lives under `console_games_layout`, so pre-B72
+     * "GRID" / "LIST" / "COMPACT" values read back as before.
+     *
+     * B73: Cover Flow is SESSION-ONLY on the console page — it is
+     * never the layout a console opens in. A B72-stored
+     * "COVER_FLOW" reads back as GRID, and [setConsoleGamesLayout]
+     * coerces it the same way, so tapping a console always lands
+     * in Grid/List; the Cover Flow pill switches the open page
+     * into Cover Flow for that viewing session only.
      */
-    val consoleGamesLayout: Flow<DrawerLayout> =
+    val consoleGamesLayout: Flow<GamesViewMode> =
         context.launcherDataStore.data.map { prefs ->
-            prefs[consoleGamesLayoutKey]?.let {
-                runCatching { DrawerLayout.valueOf(it) }.getOrNull()
-            } ?: DrawerLayout.GRID
+            when (prefs[consoleGamesLayoutKey]) {
+                // B73: session-only now — a stale stored value
+                // opens as Grid, never as Cover Flow.
+                "COVER_FLOW" -> GamesViewMode.GRID
+                "LIST", "COMPACT" -> GamesViewMode.LIST
+                else -> GamesViewMode.GRID
+            }
         }
 
-    suspend fun setConsoleGamesLayout(layout: DrawerLayout) {
-        context.launcherDataStore.edit { it[consoleGamesLayoutKey] = layout.name }
+    suspend fun setConsoleGamesLayout(layout: GamesViewMode) {
+        // B73: Cover Flow is never persisted — only Grid/List are
+        // stored; Cover Flow lives as session state in the menu.
+        val stored = if (layout == GamesViewMode.COVER_FLOW) GamesViewMode.GRID else layout
+        context.launcherDataStore.edit { it[consoleGamesLayoutKey] = stored.name }
+    }
+
+    /**
+     * Metadata source credentials (B72, Wave 2): the optional
+     * logins/keys for ScreenScraper, TheGamesDB, EmuMovies,
+     * MobyGames and IGDB (see [MetadataCredentials]). Stored as
+     * one JSON blob, on-device only, never logged.
+     */
+    val metadataCredentials: Flow<MetadataCredentials> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[metadataCredentialsKey]?.let {
+                runCatching { json.decodeFromString<MetadataCredentials>(it) }.getOrNull()
+            } ?: MetadataCredentials()
+        }
+
+    suspend fun setMetadataCredentials(creds: MetadataCredentials) {
+        context.launcherDataStore.edit { it[metadataCredentialsKey] = json.encodeToString(creds) }
     }
 
     /**
@@ -2346,18 +2401,6 @@ class LauncherRepository(private val context: Context) {
                 runCatching { json.decodeFromString<Map<String, GameMetadata>>(it) }.getOrNull()
             } ?: emptyMap()
         }
-
-    /** B72: optional logins/keys for the metadata sources. */
-    val metadataCredentials: Flow<MetadataCredentials> =
-        context.launcherDataStore.data.map { prefs ->
-            prefs[metadataCredentialsKey]?.let {
-                runCatching { json.decodeFromString<MetadataCredentials>(it) }.getOrNull()
-            } ?: MetadataCredentials()
-        }
-
-    suspend fun setMetadataCredentials(creds: MetadataCredentials) {
-        context.launcherDataStore.edit { it[metadataCredentialsKey] = json.encodeToString(creds) }
-    }
 
     suspend fun setGameMetadata(gameId: String, metadata: GameMetadata) {
         val current = gameMetadata.first().toMutableMap()
@@ -2778,48 +2821,22 @@ class LauncherRepository(private val context: Context) {
         context.launcherDataStore.edit { it[homeBackgroundKey] = json.encodeToString(background) }
     }
 
-    /** B70: set or clear (null) the lock screen override. */
-    suspend fun setLockBackgroundOverride(background: HomeBackground?) {
-        context.launcherDataStore.edit {
-            if (background == null) it.remove(lockBackgroundKey)
-            else it[lockBackgroundKey] = json.encodeToString(background)
-        }
-    }
-
-    /**
-     * Apply a stock live wallpaper (B69/B70) to [target].
-     * BOTH: home gets it and the lock override is cleared so lock follows home.
-     * HOME_ONLY: the lock screen is frozen on what it shows right now.
-     * LOCK_ONLY: only the lock screen changes.
-     */
-    suspend fun setStockBackground(assetUri: String, target: BackgroundTarget) {
-        val home = homeBackground.first()
-        val stock = home.copy(customImageUri = null, gifUri = assetUri)
-        when (target) {
-            BackgroundTarget.BOTH -> {
-                setHomeBackground(stock)
-                setLockBackgroundOverride(null)
-            }
-            BackgroundTarget.HOME_ONLY -> {
-                val lockNow = lockBackground.first()
-                setLockBackgroundOverride(lockNow)
-                setHomeBackground(stock)
-            }
-            BackgroundTarget.LOCK_ONLY -> setLockBackgroundOverride(stock)
-        }
-    }
-
     /** Use a custom image as the home background (persisted SAF document URI). */
     suspend fun setCustomBackgroundImage(imageUriString: String) {
         val current = homeBackground.first()
-        // B69: a custom image clears any GIF (the GIF used to keep priority
-        // and the pick silently did nothing). B70: lock follows home again.
+        // B69: switching to a custom image clears any GIF (stock or
+        // picked) — the old code kept gifUri, so the image pick was
+        // silently ignored while a GIF was active.
+        // B70: it also clears the lock override, so the lock screen
+        // follows home again instead of keeping a stale wallpaper.
         setHomeBackground(current.copy(customImageUri = imageUriString, gifUri = null))
         setLockBackgroundOverride(null)
     }
 
-    /** Pick a built-in background (clears any custom image, any GIF and the lock override). */
+    /** Pick a built-in background (clears any custom image and any GIF). */
     suspend fun setBuiltInBackground(builtIn: BuiltInBackground) {
+        // B70: clears the lock override too — picking a color puts
+        // both screens on it.
         setHomeBackground(HomeBackground(builtIn = builtIn, customImageUri = null, gifUri = null))
         setLockBackgroundOverride(null)
     }
@@ -2828,19 +2845,61 @@ class LauncherRepository(private val context: Context) {
     suspend fun clearCustomBackgroundImage() {
         val current = homeBackground.first()
         setHomeBackground(current.copy(customImageUri = null))
+        // B70: the lock override goes with it — lock follows home.
+        setLockBackgroundOverride(null)
     }
 
     /** Use an animated GIF as the home background (v0.1.5, persisted SAF document URI). */
     suspend fun setBackgroundGif(gifUriString: String) {
         val current = homeBackground.first()
+        // B69: switching to a GIF clears any custom image, mirroring
+        // setCustomBackgroundImage — only one background layer is ever active.
+        // B70: clears the lock override too, like the other picks.
         setHomeBackground(current.copy(gifUri = gifUriString, customImageUri = null))
         setLockBackgroundOverride(null)
+    }
+
+    /**
+     * Use a bundled stock live wallpaper (B69, Bao Vu's art) as a
+     * background. [assetUri] is a `asset://` URI from
+     * [StockWallpaper.assetUri]; it clears any custom image, like a
+     * picked GIF does. B70: [target] picks where it goes — both
+     * screens, home only, or lock only. Home-only freezes the lock
+     * screen on whatever it currently shows (when the lock was
+     * following home, that is the previous home background); an
+     * existing explicit lock choice is left alone.
+     */
+    suspend fun setStockBackgroundGif(assetUri: String, target: BackgroundTarget) {
+        val currentHome = homeBackground.first()
+        val stock = HomeBackground(builtIn = currentHome.builtIn, customImageUri = null, gifUri = assetUri)
+        when (target) {
+            BackgroundTarget.BOTH -> {
+                setHomeBackground(stock)
+                setLockBackgroundOverride(stock)
+            }
+            BackgroundTarget.HOME_ONLY -> {
+                if (lockBackgroundOverride.first() == null) {
+                    // Lock was following home: pin it to the old home
+                    // background so it does not pick up the new GIF.
+                    setLockBackgroundOverride(currentHome)
+                }
+                setHomeBackground(stock)
+            }
+            BackgroundTarget.LOCK_ONLY -> {
+                val currentLock = lockBackground.first()
+                setLockBackgroundOverride(
+                    HomeBackground(builtIn = currentLock.builtIn, customImageUri = null, gifUri = assetUri)
+                )
+            }
+        }
     }
 
     /** Remove the animated GIF background (falls back to the static image / built-in color). */
     suspend fun clearBackgroundGif() {
         val current = homeBackground.first()
         setHomeBackground(current.copy(gifUri = null))
+        // B70: the lock override goes with it — lock follows home.
+        setLockBackgroundOverride(null)
     }
 
     /**
