@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "credit": "Live wallpapers by Bao Vu",
+  "wallpapers": [
+    {
+      "id": "night-camp",
+      "label": "Night Camp",
+      "file": "night-camp.gif",
+      "bytes": 10067032,
+      "sha256": "a95bfca65debc53c8c70600d70102fcec1ba96acd811706b9f0cb32c50ec88e7"
+    },
+    {
+      "id": "hong-kong-recipe",
+      "label": "Hong Kong Recipe",
+      "file": "hong-kong-recipe.gif",
+      "bytes": 11144169,
+      "sha256": "ad73c13189a43d912e7c8f53e6aa73b1a2dbf137bab9427bb73c1085818bb780"
+    },
+    {
+      "id": "live-your-life",
+      "label": "Live Your Life",
+      "file": "live-your-life.gif",
+      "bytes": 10080580,
+      "sha256": "196e15be34cd0fd2b393fc6885287c30f407f705f4fa8baf44c4e10ea2cdd365"
+    },
+    {
+      "id": "night-rider",
+      "label": "Night Rider",
+      "file": "night-rider.gif",
+      "bytes": 4134249,
+      "sha256": "5a68188968d1b71389911dc923508aaeefe789df3acbe9d12ce6454a6ae8bb9f"
+    },
+    {
+      "id": "exchange",
+      "label": "Exchange",
+      "file": "exchange.gif",
+      "bytes": 2143641,
+      "sha256": "b7ecba8470539921cebb0f2e424a0417612dbdbdf1d4345a64b0b2c6c5e45278"
+    },
+    {
+      "id": "tobac",
+      "label": "TOBAC",
+      "file": "tobac.gif",
+      "bytes": 4605933,
+      "sha256": "04e58832ecf78c7310d5dd3f1bc7b55472141478ded4e7388293aeb6e42e0208"
+    },
+    {
+      "id": "evo-car",
+      "label": "EVO Car",
+      "file": "evo-car.gif",
+      "bytes": 294159,
+      "sha256": "75eb3558c63cc7f3cf3d93ee09b425cc3aeb401e399513c4f0a42bd9badef937"
+    },
+    {
+      "id": "highrise",
+      "label": "HighRise",
+      "file": "highrise.gif",
+      "bytes": 561685,
+      "sha256": "f57ddd762b9eab72c9bfc6a1b5d791f5ec045f80a81040aa1d98604e06c7c56b"
+    },
+    {
+      "id": "donkey-kong",
+      "label": "Donkey Kong",
+      "file": "donkey-kong.gif",
+      "bytes": 383508,
+      "sha256": "3c33bb6caf2515cd260fa8364e7a3482c8e20b7dd543a8a32b2e6adb64151689"
+    },
+    {
+      "id": "sky-zone",
+      "label": "Sky Zone",
+      "file": "sky-zone.gif",
+      "bytes": 1806282,
+      "sha256": "679d3f16d6873d78dace655849b83cbb1316ea8de55c91d6d1d7cb6f1d419710"
+    },
+    {
+      "id": "night-city",
+      "label": "Night City",
+      "file": "night-city.gif",
+      "bytes": 1394787,
+      "sha256": "0c9916fba7a8ff3972f8fe4164932c26608e795edf66cace23fdb28df420ddef"
+    },
+    {
+      "id": "space-city",
+      "label": "Space City",
+      "file": "space-city.gif",
+      "bytes": 754736,
+      "sha256": "0f56e78b352a3e2aa4251896b021e88cfff4abdc82edd3f9fec4327919ea5889"
+    },
+    {
+      "id": "cherry-blossom",
+      "label": "Cherry Blossom",
+      "file": "cherry-blossom.gif",
+      "bytes": 723162,
+      "sha256": "d60645f306ac356688e536ce86fe6690c4dfc1a88435290783a0ac6af0b26f01"
+    },
+    {
+      "id": "mission-zero",
+      "label": "Mission Zero",
+      "file": "mission-zero.gif",
+      "bytes": 211645,
+      "sha256": "3704449f676035862c462e342befe56129ff7f03e02ee1a1f08808667fef86fa"
+    },
+    {
+      "id": "lonely-knight",
+      "label": "Lonely Knight",
+      "file": "lonely-knight.gif",
+      "bytes": 112167,
+      "sha256": "836ec4900eaeb5ade81a10d0b60aa32e323dbbd4eba864b0aa04be78989f0a19"
+    },
+    {
+      "id": "travel-mars",
+      "label": "Travel Mars",
+      "file": "travel-mars.gif",
+      "bytes": 172797,
+      "sha256": "c917d8d80a5703da9dbba42f812f511300a094d937bd29036f4c74ac85bb0483"
+    }
+  ]
+}

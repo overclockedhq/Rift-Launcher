@@ -507,7 +507,7 @@ private fun WizardStepDataFolder(
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-        "Where scraped artwork and other launcher files are stored. Pick any folder. Internal storage or an SD card. And the launcher creates the subfolders it needs inside it (scraped images, and whatever else it stores). Leave it unset to keep the built-in internal location.",
+        "Where Rift keeps everything it downloads. Create or pick a folder named Rift Launcher (internal storage or an SD card) and Rift sets up its subfolders inside it: Emulators, Drivers, Live Wallpapers, SteamGridDB, ScreenScraperDB and more. Leave it unset to keep downloads in Rift's private storage; you can pick a folder later in Settings.",
         style = OverclockedTypography.bodyMedium,
         color = OverclockedColors.TextMuted
     )

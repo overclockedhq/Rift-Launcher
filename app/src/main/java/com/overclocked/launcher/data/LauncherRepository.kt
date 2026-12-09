@@ -248,6 +248,7 @@ class LauncherRepository(private val context: Context) {
     private val updateLastSeenAssetUpdatedAtKey = stringPreferencesKey("update_last_seen_asset_updated_at")
     private val updateLastSeenVersionCodeKey = intPreferencesKey("update_last_seen_version_code")
     private val notificationPermissionAskedKey = booleanPreferencesKey("notification_permission_asked")
+    private val riftFolderPromptShownKey = booleanPreferencesKey("rift_folder_prompt_shown")
 
     /**
      * v0.1.4 size migration: tile sizes used to be stepped S / M / L
@@ -597,8 +598,12 @@ class LauncherRepository(private val context: Context) {
     val homeBackground: Flow<HomeBackground> = context.launcherDataStore.data.map { prefs ->
         prefs[homeBackgroundKey]?.let {
             runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
-        } ?: HomeBackground()
+        }?.migrateStock() ?: HomeBackground()
     }
+
+    /** 0.5.0: asset://bao_backgrounds/<id>.gif (and Late Train) read back as stock://<id>. */
+    private fun HomeBackground.migrateStock(): HomeBackground =
+        gifUri?.let { uri -> StockWallpapers.normalize(uri).takeIf { it != uri }?.let { copy(gifUri = it) } } ?: this
 
     /**
      * Lock-screen background override (B70): the background the
@@ -610,7 +615,7 @@ class LauncherRepository(private val context: Context) {
         context.launcherDataStore.data.map { prefs ->
             prefs[lockBackgroundKey]?.let {
                 runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
-            }
+            }?.migrateStock()
         }
 
     /** Resolved lock-screen background: the override, or home. */
@@ -748,6 +753,15 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setAutoUpdateCheck(enabled: Boolean) {
         context.launcherDataStore.edit { it[autoUpdateCheckKey] = enabled }
+    }
+
+    /** 0.5.0: true once the one-time "Rift Launcher folder" prompt was shown (setup or post-update). */
+    val riftFolderPromptShown: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[riftFolderPromptShownKey] ?: false
+    }
+
+    suspend fun setRiftFolderPromptShown() {
+        context.launcherDataStore.edit { it[riftFolderPromptShownKey] = true }
     }
 
     suspend fun setNotificationPermissionAsked() {
@@ -2880,8 +2894,8 @@ class LauncherRepository(private val context: Context) {
 
     /**
      * Use a bundled stock live wallpaper (B69, Bao Vu's art) as a
-     * background. [assetUri] is a `asset://` URI from
-     * [StockWallpaper.assetUri]; it clears any custom image, like a
+     * background. [assetUri] is a `stock://<id>` URI from
+     * [StockWallpaper.stockUri] (0.5.0); it clears any custom image, like a
      * picked GIF does. B70: [target] picks where it goes — both
      * screens, home only, or lock only. Home-only freezes the lock
      * screen on whatever it currently shows (when the lock was

@@ -55,6 +55,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import com.overclocked.launcher.ui.components.AlertDialog
+import com.overclocked.launcher.ui.components.StockWallpaperTile
+import com.overclocked.launcher.data.StockWallpapers
 import com.overclocked.launcher.ui.components.AnimatedGifView
 import com.overclocked.launcher.ui.components.Dialog as HouseDialog
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
@@ -124,7 +126,6 @@ import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.SteamGridDb
-import com.overclocked.launcher.data.STOCK_WALLPAPERS
 import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.StockWallpaper
 import com.overclocked.launcher.data.stockWallpaperLabelFor
@@ -1823,18 +1824,51 @@ fun SettingsScreen(
     //     choice and the Accept button, pinned at the bottom so it
     //     can never scroll or clip off-screen.
     // Selecting a wallpaper only updates the previews; Accept applies.
+    // 0.5.0: stock wallpapers download on demand. The list comes from
+    // the manifest (bundled copy first, then the hosted one); the
+    // downloaded set re-resolves after every download / delete.
+    val stockWallpapers by StockWallpapers.catalog.collectAsState()
+    val stockRevision by StockWallpapers.revision.collectAsState()
+    val wallpaperScope = rememberCoroutineScope()
+    val wallpaperProgress = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+    var wallpaperDeleteTarget by remember { mutableStateOf<StockWallpaper?>(null) }
+    var wallpaperDownloadFailed by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(backgroundDialogOpen) {
+        if (backgroundDialogOpen || stockWallpapers.isEmpty()) StockWallpapers.refresh(context.applicationContext)
+    }
+    val downloadedWallpapers by androidx.compose.runtime.produceState(emptyMap<String, String>(), stockWallpapers, stockRevision) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            stockWallpapers.mapNotNull { w -> StockWallpapers.localLocation(context, w.id)?.let { w.id to it } }.toMap()
+        }
+    }
+    wallpaperDeleteTarget?.let { target ->
+        com.overclocked.launcher.ui.components.DeleteWallpaperDialog(
+            label = target.label,
+            onConfirm = {
+                wallpaperDeleteTarget = null
+                wallpaperScope.launch { StockWallpapers.delete(context.applicationContext, target.id) }
+            },
+            onDismiss = { wallpaperDeleteTarget = null }
+        )
+    }
+    wallpaperDownloadFailed?.let { label ->
+        LaunchedEffect(label) {
+            android.widget.Toast.makeText(context, "Could not download $label. Check your connection and try again.", android.widget.Toast.LENGTH_LONG).show()
+            wallpaperDownloadFailed = null
+        }
+    }
     if (backgroundDialogOpen) {
         // The background the previews show: the wallpaper being
         // browsed, or the current home background once a color or
         // custom pick clears the preview selection.
         val previewBackground = previewWallpaper?.let {
-            HomeBackground(gifUri = it.assetUri)
+            HomeBackground(gifUri = it.stockUri)
         } ?: homeBackground
         LaunchedEffect(backgroundDialogOpen) {
             if (backgroundDialogOpen) {
-                previewWallpaper = STOCK_WALLPAPERS.firstOrNull {
-                    it.assetUri == homeBackground.gifUri
-                } ?: STOCK_WALLPAPERS.first()
+                previewWallpaper = stockWallpapers.firstOrNull {
+                    it.stockUri == StockWallpapers.normalize(homeBackground.gifUri)
+                } ?: stockWallpapers.firstOrNull()
                 applyTarget = BackgroundTarget.BOTH
                 firstWallpaperFocus.requestFocus()
             }
@@ -1878,81 +1912,60 @@ fun SettingsScreen(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                "Provided by Bao Vu",
+                                StockWallpapers.CREDIT + ". Download the ones you want; they stay on this device.",
                                 style = OverclockedTypography.bodyMedium,
                                 color = OverclockedColors.TextMuted
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                         }
-                        items(STOCK_WALLPAPERS.chunked(2)) { pair ->
+                        items(stockWallpapers.chunked(2)) { pair ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 pair.forEach { wallpaper ->
-                                    val isApplied = homeBackground.gifUri == wallpaper.assetUri
+                                    val isApplied = StockWallpapers.normalize(homeBackground.gifUri) == wallpaper.stockUri
                                     val isPreviewing = previewWallpaper == wallpaper
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(16f / 9f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(Color(0xFF1C1B21))
-                                                .then(
-                                                    if (isApplied) Modifier.border(
-                                                        2.dp, Color.White, RoundedCornerShape(12.dp)
-                                                    ) else if (isPreviewing) Modifier.border(
-                                                        2.dp, accent, RoundedCornerShape(12.dp)
-                                                    ) else Modifier
-                                                )
-                                                .clickable {
+                                    val location = downloadedWallpapers[wallpaper.id]
+                                    StockWallpaperTile(
+                                        wallpaper = wallpaper,
+                                        downloaded = location != null,
+                                        progress = wallpaperProgress[wallpaper.id],
+                                        isApplied = isApplied,
+                                        isPreviewing = isPreviewing,
+                                        onPreview = { previewWallpaper = wallpaper },
+                                        onDownload = {
+                                            if (wallpaper.id !in wallpaperProgress) {
+                                                wallpaperProgress[wallpaper.id] = 0f
+                                                wallpaperScope.launch {
+                                                    val ok = StockWallpapers.download(context.applicationContext, wallpaper) { p ->
+                                                        wallpaperProgress[wallpaper.id] = p
+                                                    }
+                                                    wallpaperProgress.remove(wallpaper.id)
+                                                    if (!ok) wallpaperDownloadFailed = wallpaper.label
                                                     previewWallpaper = wallpaper
-                                                    acceptFocus.requestFocus()
-                                                }
-                                                .focusOutline()
-                                                .then(
-                                                    if (wallpaper == STOCK_WALLPAPERS.first()) Modifier.focusRequester(firstWallpaperFocus)
-                                                    else Modifier
-                                                )
-                                                .then(
-                                                    if (isPreviewing) Modifier.focusRequester(previewWallpaperFocus)
-                                                    else Modifier
-                                                )
-                                        ) {
-                                            AnimatedGifView(
-                                                uriString = wallpaper.assetUri,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                            if (isApplied) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .padding(6.dp)
-                                                        .size(22.dp)
-                                                        .clip(CircleShape)
-                                                        .background(accent),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        "✓",
-                                                        color = Color.White,
-                                                        style = OverclockedTypography.labelSmall
-                                                    )
                                                 }
                                             }
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            wallpaper.label,
-                                            style = OverclockedTypography.labelSmall,
-                                            color = OverclockedColors.TextMuted,
-                                            maxLines = 1
-                                        )
-                                    }
+                                        },
+                                        onSet = {
+                                            previewWallpaper = wallpaper
+                                            acceptFocus.requestFocus()
+                                        },
+                                        onDelete = { wallpaperDeleteTarget = wallpaper },
+                                        liveContent = location?.let { loc ->
+                                            { AnimatedGifView(uriString = loc, modifier = Modifier.fillMaxSize()) }
+                                        },
+                                        tileModifier = Modifier
+                                            .then(
+                                                if (wallpaper == stockWallpapers.first()) Modifier.focusRequester(firstWallpaperFocus)
+                                                else Modifier
+                                            )
+                                            .then(
+                                                if (isPreviewing) Modifier.focusRequester(previewWallpaperFocus)
+                                                else Modifier
+                                            ),
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                                 if (pair.size == 1) {
                                     Spacer(modifier = Modifier.weight(1f))
@@ -2146,7 +2159,7 @@ fun SettingsScreen(
                             Button(
                                 onClick = {
                                     previewWallpaper?.let {
-                                        onStockBackgroundSelected(it.assetUri, applyTarget)
+                                        onStockBackgroundSelected(it.stockUri, applyTarget)
                                     }
                                     backgroundDialogOpen = false
                                 },

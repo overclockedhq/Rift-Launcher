@@ -94,7 +94,7 @@ import com.overclocked.launcher.R
 import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.BatterySample
 import com.overclocked.launcher.data.HomeBackground
-import com.overclocked.launcher.data.STOCK_WALLPAPER_URI_PREFIX
+import androidx.compose.runtime.collectAsState
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.spanCols
@@ -1424,13 +1424,20 @@ suspend fun decodeGifDrawable(
     maxDim: Int,
 ): android.graphics.drawable.Drawable? = withContext(Dispatchers.IO) {
     runCatching {
-        val source = if (uriString.startsWith(STOCK_WALLPAPER_URI_PREFIX)) {
-            ImageDecoder.createSource(
-                context.assets,
-                uriString.removePrefix(STOCK_WALLPAPER_URI_PREFIX)
-            )
+        // 0.5.0: stock wallpapers are downloaded on demand. A stock
+        // value (or a pre-0.5.0 asset:// one) resolves to the local GIF
+        // in Rift Launcher/Live Wallpapers; not downloaded = null, and
+        // the caller shows the still preview instead.
+        val stockId = com.overclocked.launcher.data.StockWallpapers.idOf(uriString)
+        val location = if (stockId != null) {
+            com.overclocked.launcher.data.StockWallpapers.localLocation(context, stockId) ?: return@withContext null
+        } else uriString
+        val source = if (location.startsWith("content://")) {
+            ImageDecoder.createSource(context.contentResolver, Uri.parse(location))
+        } else if (location.startsWith("/")) {
+            ImageDecoder.createSource(java.io.File(location))
         } else {
-            ImageDecoder.createSource(context.contentResolver, Uri.parse(uriString))
+            ImageDecoder.createSource(context.contentResolver, Uri.parse(location))
         }
         ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
             decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
@@ -1444,6 +1451,24 @@ suspend fun decodeGifDrawable(
             }
         }
     }.getOrNull()
+}
+
+/** 0.5.0: the bundled still preview (first frame) of a stock wallpaper, cropped to fill. */
+@Composable
+fun StockWallpaperStill(id: String, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, id) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.assets.open("wallpaper_previews/$id.webp").use {
+                    android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+    }
+    val b = bitmap
+    if (b != null) Image(b, null, contentScale = ContentScale.Crop, modifier = modifier)
+    else Box(modifier.background(Color(0xFF1C1B21)))
 }
 
 /**
@@ -1517,11 +1542,17 @@ fun HomeBackgroundLayer(
     var gifDrawable by remember(background.gifUri) {
         mutableStateOf<android.graphics.drawable.Drawable?>(null)
     }
-    LaunchedEffect(background.gifUri) {
-        gifDrawable = background.gifUri?.let { uriString ->
-            // B69: shared helper — also decodes `asset://` stock wallpapers.
+    // 0.5.0: re-resolve when a stock wallpaper is downloaded or deleted.
+    val stockRevision by com.overclocked.launcher.data.StockWallpapers.revision.collectAsState()
+    val stockId = remember(background.gifUri) { com.overclocked.launcher.data.StockWallpapers.idOf(background.gifUri) }
+    var stockMissing by remember(background.gifUri) { mutableStateOf(false) }
+    LaunchedEffect(background.gifUri, stockRevision) {
+        val decoded = background.gifUri?.let { uriString ->
+            // B69: shared helper; 0.5.0: resolves stock:// to the downloaded GIF.
             decodeGifDrawable(context, uriString, 720)
         }
+        gifDrawable = decoded
+        stockMissing = stockId != null && decoded == null
     }
     // v0.1.6: start the animation in the AndroidView update, right
     // after setImageDrawable — that runs once the view is attached, so
@@ -1529,7 +1560,21 @@ fun HomeBackgroundLayer(
     // frame frozen (the old DisposableEffect ordering could do exactly
     // that, which is why a picked GIF sometimes never animated).
     Box(modifier = modifier.background(Color(background.builtIn.argb))) {
-        if (gifDrawable != null) {
+        if (gifDrawable == null && stockMissing && stockId != null) {
+            // 0.5.0: a stock wallpaper that is not downloaded (never, or
+            // deleted): its bundled still preview, with a small prompt.
+            StockWallpaperStill(stockId, Modifier.fillMaxSize())
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+            Text(
+                "Live wallpaper not downloaded. Download it in Settings, Home background.",
+                style = com.overclocked.launcher.controlcenter.mono(10f, 500, Color.White.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 96.dp)
+                    .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            )
+        } else if (gifDrawable != null) {
             val drawable = gifDrawable
             AndroidView(
                 factory = { ctx ->

@@ -66,6 +66,10 @@ fun AboutCard(modifier: Modifier = Modifier, preview: DeviceSnapshot? = null) {
                     "Rift by Overclocked. Gaming launcher for Android handhelds.",
                     style = sans(13.5f, 600, OverclockedColors.TextMuted)
                 )
+                Spacer(Modifier.height(10.dp))
+                Text("CREDITS", style = sans(11f, 800, accent))
+                Spacer(Modifier.height(4.dp))
+                InfoRow("Live wallpapers", "Bao Vu")
             }
         }
         Card(

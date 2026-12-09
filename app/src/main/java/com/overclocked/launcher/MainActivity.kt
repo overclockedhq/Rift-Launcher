@@ -116,6 +116,8 @@ import com.overclocked.launcher.data.AppLanguages
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.FocusOutlineStyle
 import com.overclocked.launcher.data.LauncherDataFolder
+import com.overclocked.launcher.data.RiftStorage
+import com.overclocked.launcher.data.StockWallpapers
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.ConsoleGridArtSize
 import com.overclocked.launcher.data.ConsoleLabelPosition
@@ -651,6 +653,21 @@ fun LauncherApp(
         initial = FocusOutlineStyle.FULL
     )
     val dataFolderUri by repository.dataFolderUri.collectAsState(initial = null as String?)
+    // 0.5.0: the Rift Launcher folder. Point the shared storage at the
+    // granted data folder (only while the grant is still held; a
+    // revoked grant falls back to private storage), and create every
+    // subfolder once per launch (idempotent, reuses existing ones).
+    LaunchedEffect(dataFolderUri) {
+        withContext(Dispatchers.IO) {
+            val granted = dataFolderUri?.takeIf { uri ->
+                context.contentResolver.persistedUriPermissions.any { it.uri.toString() == uri && it.isWritePermission }
+            }
+            RiftStorage.treeUri = granted
+            runCatching { RiftStorage.ensureAll(context) }
+            runCatching { StockWallpapers.refresh(context.applicationContext) }
+        }
+    }
+    val riftFolderPromptShown by repository.riftFolderPromptShown.collectAsState(initial = true)
     val languageCode by repository.languageCode.collectAsState(initial = AppLanguages.ENGLISH)
     val gameArtworkFit by repository.gameArtworkFit.collectAsState(initial = emptyMap())
     val consoleArtworkFit by repository.consoleArtworkFit.collectAsState(initial = emptyMap())
@@ -2509,14 +2526,60 @@ fun LauncherApp(
                 )
             }
             val uriString = uri.toString()
-            LauncherDataFolder.ensureSubfolders(context, uriString)
+            // 0.5.0: create Rift Launcher + every download subfolder (reused when present), off the main thread.
+            withContext(Dispatchers.IO) {
+                LauncherDataFolder.ensureSubfolders(context, uriString)
+                RiftStorage.treeUri = uriString
+                RiftStorage.ensureAll(context)
+            }
             repository.setDataFolderUri(uriString)
+            repository.setRiftFolderPromptShown()
             Toast.makeText(
                 context,
-                "Launcher files will go in ${LauncherDataFolder.displayName(uriString)}",
+                "Rift Launcher folder ready in ${LauncherDataFolder.displayName(uriString)}",
                 Toast.LENGTH_SHORT
             ).show()
         }
+    }
+
+    // 0.5.0: one-time "Rift Launcher folder" prompt after updating
+    // (fresh installs get the same choice in the setup wizard's data
+    // folder step). Uses the B73 data-folder mechanism: a Storage
+    // Access Framework folder grant, no new permission. Not now keeps
+    // downloads in private storage; Settings, Data folder changes it.
+    val riftFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) onDataFolderPicked(uri)
+        else scope.launch { repository.setRiftFolderPromptShown() }
+    }
+    if (setupCompleted && !riftFolderPromptShown && dataFolderUri == null) {
+        val chooseFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+        LaunchedEffect(Unit) { kotlinx.coroutines.delay(100); runCatching { chooseFocus.requestFocus() } }
+        com.overclocked.launcher.ui.components.AlertDialog(
+            onDismissRequest = { scope.launch { repository.setRiftFolderPromptShown() } },
+            containerColor = androidx.compose.ui.graphics.Color(0xFF1C1B21),
+            title = { Text("Set up your Rift Launcher folder", style = com.overclocked.launcher.controlcenter.sans(17f, 800, OverclockedColors.TextPrimary)) },
+            text = {
+                Text(
+                    "Rift 0.5.0 keeps everything it downloads in one folder you can see: emulators, drivers, live wallpapers, SteamGridDB and ScreenScraper artwork, and more, each in its own subfolder. " +
+                        "In the next screen, create a folder named Rift Launcher (or pick one) and tap Use this folder. " +
+                        "Not now keeps downloads in Rift's private storage; you can pick a folder any time in Settings, Data folder.",
+                    style = com.overclocked.launcher.controlcenter.sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.45f)
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { scope.launch { repository.setRiftFolderPromptShown() } }) {
+                    Text("Not now", color = OverclockedColors.TextMuted)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { scope.launch { repository.setRiftFolderPromptShown() }; riftFolderPicker.launch(null) },
+                    modifier = Modifier.focusRequester(chooseFocus)
+                ) { Text("Choose folder", color = LocalAccentColor.current) }
+            }
+        )
     }
 
     // Shared home-item edit callbacks (v0.1.3, items 2, 3, 6): the same
