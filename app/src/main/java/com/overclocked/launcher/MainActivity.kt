@@ -2914,9 +2914,11 @@ fun LauncherApp(
                             onAddGameToPlaylist = { playlistId, game ->
                                 scope.launch { repository.addGameToPlaylist(playlistId, game.id) }
                             },
-                            onRemoveGameFromPlaylist = { playlistId, game ->
-                                scope.launch { repository.removeGameFromPlaylist(playlistId, game.id) }
-                            },
+                            // B63: favorited apps ride as synthetic "app:<package>" entries
+                            // (system ARCADE as carrier only; never PC, see launchGame).
+                            favoriteAppEntries = installedApps
+                                .filter { it.packageName in favoriteAppPackages }
+                                .map { GameEntry("app:${it.packageName}", it.label, GameSystem.ARCADE, emptyList()) },
                             onFetchGameMetadata = { game -> fetchMetadataFor(game, force = true) },
                             onSaveGameMetadata = { game, md -> scope.launch { repository.setGameMetadata(game.id, md) } },
                             bottomClearance = dockClearance
