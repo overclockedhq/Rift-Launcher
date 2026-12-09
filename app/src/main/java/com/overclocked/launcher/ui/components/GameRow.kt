@@ -1,25 +1,33 @@
 package com.overclocked.launcher.ui.components
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.overclocked.launcher.ui.theme.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.GameEntry
@@ -53,6 +61,9 @@ fun GameRowCard(
     artworkFit: com.overclocked.launcher.data.ArtworkFit =
         com.overclocked.launcher.data.ArtworkFit.DEFAULT,
     onYPress: (() -> Unit)? = null,
+    // B63: favorited games wear a small star badge on the bottom
+    // right of their artwork thumbnail.
+    isFavorite: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -79,21 +90,54 @@ fun GameRowCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (art != null) {
-                ArtworkImage(
-                    bitmap = art,
-                    fit = artworkFit,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                )
+                // B63: the star badge sits on the bottom right of the
+                // artwork thumbnail.
+                Box(modifier = Modifier.size(48.dp)) {
+                    ArtworkImage(
+                        bitmap = art,
+                        fit = artworkFit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    if (isFavorite) {
+                        Box(
+                            Modifier.align(Alignment.BottomEnd)
+                                .size(18.dp)
+                                .background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Star,
+                                contentDescription = "Favorite",
+                                tint = OverclockedColors.Warn,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.width(12.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    game.title,
-                    style = OverclockedTypography.bodyLarge,
-                    color = OverclockedColors.TextPrimary
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        game.title,
+                        style = OverclockedTypography.bodyLarge,
+                        color = OverclockedColors.TextPrimary,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    // B63: no artwork to badge — the star rides next
+                    // to the title instead, so a favorite still shows.
+                    if (isFavorite && art == null) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = "Favorite",
+                            tint = OverclockedColors.Warn,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
                 if (playedMinutes > 0) {
                     Text(
                         "${formatPlaytime(playedMinutes)} played",
