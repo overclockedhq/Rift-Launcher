@@ -94,6 +94,7 @@ import com.overclocked.launcher.R
 import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.BatterySample
 import com.overclocked.launcher.data.HomeBackground
+import com.overclocked.launcher.data.STOCK_WALLPAPER_URI_PREFIX
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.spanCols
@@ -1408,67 +1409,84 @@ fun rememberPhotoBitmap(context: Context, uriString: String): androidx.compose.u
     rememberArtworkLoad(context, uriString, ARTWORK_MAX_DIM).bitmap
 
 /**
- * Decodes a GIF (or still image) into a Drawable, scaled so its longest
- * side is at most [maxDim]. Accepts SAF/content URIs and B69 stock
- * `asset://bao_backgrounds/...` URIs. Call off the main thread.
+ * Decode an animated GIF off the main thread (B69, shared by the home
+ * background layer and the stock-wallpaper thumbnails/preview).
+ * [uriString] is either an SAF document URI (user-picked GIF) or an
+ * `asset://` URI for a bundled stock wallpaper, decoded from the APK's
+ * assets via [ImageDecoder.createSource] with the AssetManager. The
+ * decode is capped at [maxDim] on the long edge with LOW_RAM policy,
+ * matching the background layer's old 720px cap. Returns null when the
+ * file cannot be decoded.
  */
-fun decodeGifDrawable(context: Context, uriString: String, maxDim: Int): android.graphics.drawable.Drawable {
-    val source = if (uriString.startsWith(com.overclocked.launcher.data.STOCK_WALLPAPER_URI_PREFIX)) {
-        ImageDecoder.createSource(
-            context.assets,
-            uriString.removePrefix(com.overclocked.launcher.data.STOCK_WALLPAPER_URI_PREFIX)
-        )
-    } else {
-        ImageDecoder.createSource(context.contentResolver, Uri.parse(uriString))
-    }
-    return ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-        decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
-        val longest = maxOf(info.size.width, info.size.height)
-        if (longest > maxDim) {
-            val scale = maxDim.toFloat() / longest
-            decoder.setTargetSize(
-                (info.size.width * scale).toInt().coerceAtLeast(1),
-                (info.size.height * scale).toInt().coerceAtLeast(1),
+suspend fun decodeGifDrawable(
+    context: Context,
+    uriString: String,
+    maxDim: Int,
+): android.graphics.drawable.Drawable? = withContext(Dispatchers.IO) {
+    runCatching {
+        val source = if (uriString.startsWith(STOCK_WALLPAPER_URI_PREFIX)) {
+            ImageDecoder.createSource(
+                context.assets,
+                uriString.removePrefix(STOCK_WALLPAPER_URI_PREFIX)
             )
+        } else {
+            ImageDecoder.createSource(context.contentResolver, Uri.parse(uriString))
         }
-    }
+        ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+            decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+            val max = maxOf(info.size.width, info.size.height)
+            if (max > maxDim) {
+                val scale = maxDim.toFloat() / max
+                decoder.setTargetSize(
+                    (info.size.width * scale).toInt().coerceAtLeast(1),
+                    (info.size.height * scale).toInt().coerceAtLeast(1),
+                )
+            }
+        }
+    }.getOrNull()
 }
 
 /**
- * An animated GIF in an ImageView (B69). Used for stock wallpaper
- * thumbnails (320px cap) and previews; starts the animation once the
- * view is attached and stops it on release.
+ * A small animated GIF view (B69): decodes [uriString] (SAF or
+ * `asset://`) and plays it in an AndroidView ImageView, CENTER_CROP.
+ * Used for the stock-wallpaper thumbnails in Settings — the grid only
+ * composes visible items, so only a handful of drawables are alive at
+ * once. The animation starts once the view is attached and stops on
+ * release, mirroring the background layer's v0.1.6 attach ordering.
  */
 @Composable
 fun AnimatedGifView(
     uriString: String,
     modifier: Modifier = Modifier,
+    /** Long-edge decode cap; thumbnails use 320, the background uses 720. */
     maxDim: Int = 320,
 ) {
     val context = LocalContext.current
-    var drawable by remember(uriString) { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
-    LaunchedEffect(uriString, maxDim) {
-        drawable = withContext(Dispatchers.IO) {
-            runCatching { decodeGifDrawable(context, uriString, maxDim) }.getOrNull()
-        }
+    var drawable by remember(uriString) {
+        mutableStateOf<android.graphics.drawable.Drawable?>(null)
     }
-    Box(modifier = modifier.background(OverclockedColors.CardElevated)) {
-        val d = drawable
-        if (d != null) {
-            AndroidView(
-                factory = { ctx ->
-                    ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                },
-                update = { view ->
-                    view.setImageDrawable(d)
-                    (d as? android.graphics.drawable.AnimatedImageDrawable)?.start()
-                },
-                onRelease = { view ->
-                    (view.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+    LaunchedEffect(uriString) {
+        drawable = decodeGifDrawable(context, uriString, maxDim)
+    }
+    val current = drawable
+    if (current != null) {
+        AndroidView(
+            factory = { ctx ->
+                ImageView(ctx).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                }
+            },
+            update = { view ->
+                view.setImageDrawable(current)
+                (current as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+            },
+            onRelease = { view ->
+                (view.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+            },
+            modifier = modifier
+        )
+    } else {
+        Box(modifier = modifier.background(Color(0xFF1C1B21)))
     }
 }
 
@@ -1501,11 +1519,8 @@ fun HomeBackgroundLayer(
     }
     LaunchedEffect(background.gifUri) {
         gifDrawable = background.gifUri?.let { uriString ->
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    decodeGifDrawable(context, uriString, maxDim = 720)
-                }.getOrNull()
-            }
+            // B69: shared helper — also decodes `asset://` stock wallpapers.
+            decodeGifDrawable(context, uriString, 720)
         }
     }
     // v0.1.6: start the animation in the AndroidView update, right
