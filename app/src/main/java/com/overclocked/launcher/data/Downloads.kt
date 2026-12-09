@@ -22,31 +22,54 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
-/*
- * Downloads hub (B64-B68): emulators and GPU drivers, side by side.
+/**
+ * B65: the Downloads hub — direct emulator APK downloads, live version
+ * fetching, GPU filtering, and the driver versions view.
  *
- * Emulators: 28 rows, official sources only. Rows with a GitHub repo
- * download their APK straight from the latest GitHub release (the system
- * installer opens when it finishes); the rest open the Play Store or the
- * official site.
+ * Sources (all verified Dec 8, 2026):
+ * - The 28-emulator catalogue mirrors the B64 table in
+ *   [com.overclocked.launcher.ui.components.EmulatorDownloads] — same
+ *   names, same alphabetical order, same fallback URLs verbatim.
+ * - The 9 GitHub-APK repos and their asset-pick rules were verified
+ *   Dec 8, 2026 via the GitHub API (latest release). The other 19
+ *   have no official GitHub APK and stay approved link-outs.
+ * - Drivers mirror https://overclockedhq.com/drivers.json exactly
+ *   (fetched live Dec 8, 2026 into ~/workspace/drivers.json): one
+ *   request returns all 20 drivers with their back-catalogues, so
+ *   Rift never needs ~20 GitHub API calls and never re-hosts a
+ *   proprietary Qualcomm zip. The URL always comes from drivers.json
+ *   — the maintainer's own release asset.
  *
- * Drivers: the curated list comes from overclockedhq.com/drivers.json
- * (about ten versions back per driver, with each version's zips). If the
- * site can't be reached and nothing is cached yet, Rift falls back to the
- * GitHub Releases API for the recommended drivers' repos. Driver zips
- * download to Downloads/Rift; the user imports them in the emulator.
+ * Rules that must not drift (Chris, Dec 8):
+ * - Official links only. Never link a third-party mirror or patched
+ *   build. Eden has no GitHub (its releases page was blocked after a
+ *   Nintendo takedown, Feb 2026) — official-site link-out only.
+ *   GameHub has no official GitHub repo — Play Store only; GitHub
+ *   results for it are third-party patched builds and must NOT be
+ *   linked.
+ * - Never invent a driver recommendation: [DownloadsHub.recommendedDrivers]
+ *   only returns picks where a real recommendation was found, and
+ *   every pick records its source string.
+ * - Stale versions are never presented as fresh: a failed refresh
+ *   keeps the cached state, sets the error flag, and does NOT advance
+ *   the fetch clock, so the next refresh retries.
+ * - Unauthenticated GitHub API calls are capped at 60/hour/IP, so
+ *   live fetching is cached aggressively (24h) and [refreshAll] with
+ *   force=false is a no-op while the cache is fresh.
  */
-
 private const val TAG = "DownloadsHub"
 
-private val Context.downloadsDataStore: DataStore<Preferences> by preferencesDataStore(name = "downloads")
+/** Dedicated DataStore file for everything in this hub. */
+val Context.downloadsDataStore: DataStore<Preferences> by preferencesDataStore(name = "downloads")
+
 private val EMULATOR_STATES_KEY = stringPreferencesKey("emulator_states_json")
 private val EMULATOR_FETCHED_AT_KEY = longPreferencesKey("emulator_fetched_at")
 private val DRIVERS_JSON_KEY = stringPreferencesKey("drivers_json")
@@ -54,20 +77,48 @@ private val DRIVERS_FETCHED_AT_KEY = longPreferencesKey("drivers_fetched_at")
 private val DRIVERS_ERROR_KEY = booleanPreferencesKey("drivers_error")
 private val GPU_FILTER_KEY = stringPreferencesKey("gpu_filter")
 
-private val downloadsJson = Json { ignoreUnknownKeys = true; isLenient = true; explicitNulls = false }
-
-/** How the right APK is picked from a GitHub release's assets. */
-enum class ApkPick {
-    /** The first APK. */
-    SINGLE,
-    /** The APK built for the highest SDK level this device supports. */
-    SDK_PICK,
-    /** Prefer the "vanilla" build, else the first. */
-    VANILLA,
-    /** The first APK that is not a benchmark/vendor flavour. */
-    PLAIN,
+private val json = Json {
+    ignoreUnknownKeys = true
+    // drivers.json omits some keys (gpus, socs) and the size key on
+    // some zip assets; a future fetch may also send explicit nulls.
+    // Treat a null exactly like an absent key so defaults apply.
+    explicitNulls = false
 }
 
+/**
+ * How to pick the APK out of a release's asset list. The pick runs
+ * against the LIVE release at fetch time, so a later release that
+ * adds (or renames) an APK becomes direct-download automatically.
+ */
+enum class ApkPick {
+    /** Exactly one APK per release; take it. */
+    SINGLE,
+
+    /**
+     * ARMSX2/ARMSX3 ship 4 APKs per release (sdk30/sdk33/sdk35 plus a
+     * legacy-armv8.1-sdk30 build). Pick by SDK number, see
+     * [DownloadsHub.pickSdkAsset].
+     */
+    SDK_PICK,
+
+    /** Azahar ships googleplay + vanilla APKs; prefer vanilla. */
+    VANILLA,
+
+    /**
+     * Plain build only. DroidDeck also ships antutu/ludashi/pubg
+     * benchmark-spoof variants and GameNative a legacy-xr variant —
+     * never pick those.
+     */
+    PLAIN
+}
+
+/**
+ * One row of the Downloads catalogue. [fallbackUrl] is the B64 URL
+ * verbatim (Play Store / official site / GitHub releases page) and is
+ * what the UI opens when there is no direct download — either because
+ * [githubRepo] is null or because the latest release has no usable
+ * APK. [apkPick] is only consulted when [githubRepo] is non-null.
+ */
 data class EmulatorEntry(
     val id: String,
     val name: String,
@@ -77,100 +128,374 @@ data class EmulatorEntry(
     val fallbackUrl: String,
     val pcOnly: Boolean,
     val note: String? = null,
-    val logoRes: Int?,
+    /** B67: bundled official logo drawable (res/drawable/emu_<id>.png), or null when none was found. */
+    val logoRes: Int? = null,
+    /** B67: Android package name for the installed check, or null when the emulator has no Android app. */
     val packageName: String? = null,
-    val altPackageName: String? = null,
-) {
-    /** True when the row's own link is a Play Store page. */
-    val isPlayStore: Boolean get() = fallbackUrl.contains("play.google.com")
-}
-
-/** Latest GitHub release state of an emulator (cached in DataStore). */
-@Serializable
-data class EmulatorLiveState(
-    val tag: String = "",
-    val apkUrl: String = "",
-    val apkName: String = "",
-    val apkSize: Long = 0,
-    val fetchedAt: Long = 0,
-    val error: Boolean = false,
+    /** B67: second known package for the same emulator (e.g. Play
+     * Store flavour vs the GitHub APK's applicationId) — also counts
+     * as installed. */
+    val altPackageName: String? = null
 )
 
-@Serializable
-data class DriverAsset(val name: String = "", val url: String = "", val size: Long? = null)
+/**
+ * The 28 emulators from the B64 Downloads table, same names in the
+ * same alphabetical order. 9 have a GitHub APK (verified Dec 8, 2026
+ * via the GitHub API); the other 19 have [EmulatorEntry.githubRepo]
+ * null and stay approved link-outs — see the per-entry notes.
+ */
+object EmulatorCatalog {
+    val entries: List<EmulatorEntry> = listOf(
+        EmulatorEntry(
+            id = "armsx2", name = "ARMSX2", systems = "PS2",
+            githubRepo = "ARMSX2/ARMSX2", apkPick = ApkPick.SDK_PICK,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=come.nanodata.armsx2",
+            pcOnly = false,
+            logoRes = R.drawable.emu_armsx2,
+            packageName = "com.armsx2",
+            altPackageName = "come.nanodata.armsx2"
+        ),
+        EmulatorEntry(
+            id = "armsx3", name = "ARMSX3", systems = "PS3",
+            githubRepo = "ARMSX2/ARMSX3", apkPick = ApkPick.SDK_PICK,
+            fallbackUrl = "https://github.com/ARMSX2/ARMSX3/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_armsx3,
+            packageName = "com.armsx3",
+            altPackageName = "com.armsx3.play"
+        ),
+        EmulatorEntry(
+            id = "azahar", name = "Azahar", systems = "Nintendo 3DS",
+            githubRepo = "azahar-emu/azahar", apkPick = ApkPick.VANILLA,
+            fallbackUrl = "https://github.com/azahar-emu/azahar/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_azahar,
+            packageName = "org.azahar_emu.azahar"
+        ),
+        EmulatorEntry(
+            id = "cemu", name = "Cemu", systems = "Wii U · PC only",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://cemu.info/",
+            pcOnly = true,
+            logoRes = R.drawable.emu_cemu
+        ),
+        EmulatorEntry(
+            id = "dolphin", name = "Dolphin", systems = "GameCube & Wii",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=org.dolphinemu.dolphinemu",
+            pcOnly = false,
+            logoRes = R.drawable.emu_dolphin,
+            packageName = "org.dolphinemu.dolphinemu"
+        ),
+        EmulatorEntry(
+            id = "droiddeck", name = "DroidDeck", systems = "Steam / PC",
+            githubRepo = "Droid-Deck/DroidDeck", apkPick = ApkPick.PLAIN,
+            fallbackUrl = "https://github.com/Droid-Deck/DroidDeck/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_droiddeck,
+            packageName = "com.droiddeck.launcher"
+        ),
+        EmulatorEntry(
+            id = "duckstation", name = "DuckStation", systems = "PS1",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.github.stenzek.duckstation",
+            pcOnly = false,
+            logoRes = R.drawable.emu_duckstation,
+            packageName = "com.github.stenzek.duckstation"
+        ),
+        // No GitHub: Eden's GitHub releases page was blocked after a
+        // Nintendo takedown (Feb 2026); it distributes from its own
+        // Forgejo (git.eden-emu.dev). Official-site link-out only,
+        // never a mirror.
+        EmulatorEntry(
+            id = "eden", name = "Eden", systems = "Switch",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://eden-emu.dev/",
+            pcOnly = false,
+            logoRes = R.drawable.emu_eden,
+            packageName = "dev.eden.eden_emulator"
+        ),
+        EmulatorEntry(
+            id = "flycast", name = "Flycast", systems = "Dreamcast",
+            githubRepo = "flyinghead/flycast", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/flyinghead/flycast/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_flycast,
+            packageName = "com.flycast.emulator"
+        ),
+        // No official GitHub repo — Play Store only. GitHub results
+        // for GameHub are third-party patched builds; never link those.
+        EmulatorEntry(
+            id = "gamehub", name = "GameHub", systems = "Steam / PC",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.xiaoji.egggame",
+            pcOnly = false,
+            logoRes = R.drawable.emu_gamehub,
+            packageName = "com.xiaoji.egggame"
+        ),
+        EmulatorEntry(
+            id = "gamenative", name = "GameNative", systems = "Steam / PC",
+            githubRepo = "utkarshdalal/GameNative", apkPick = ApkPick.PLAIN,
+            fallbackUrl = "https://github.com/utkarshdalal/GameNative/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_gamenative,
+            packageName = "app.gamenative"
+        ),
+        EmulatorEntry(
+            id = "mame", name = "MAME", systems = "Arcade & Neo Geo · PC only",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://www.mamedev.org/",
+            pcOnly = true,
+            logoRes = R.drawable.emu_mame
+        ),
+        EmulatorEntry(
+            id = "mame4droid", name = "MAME4droid", systems = "Arcade",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.seleuco.mame4droid",
+            pcOnly = false,
+            logoRes = R.drawable.emu_mame4droid,
+            packageName = "com.seleuco.mame4droid"
+        ),
+        EmulatorEntry(
+            id = "md-emu", name = "MD.emu", systems = "Genesis, Master System, Sega CD",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.explusalpha.MdEmu",
+            pcOnly = false,
+            logoRes = R.drawable.emu_md_emu,
+            packageName = "com.explusalpha.MdEmu"
+        ),
+        EmulatorEntry(
+            id = "melonds", name = "MelonDS", systems = "Nintendo DS",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://melonds.kuribo64.net/",
+            pcOnly = false,
+            logoRes = R.drawable.emu_melonds,
+            packageName = "me.magnum.melonds",
+            altPackageName = "me.magnum.melonds.nightly"
+        ),
+        EmulatorEntry(
+            id = "mgba", name = "mGBA", systems = "GBA, GB & GBC",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://mgba.io/downloads.html",
+            pcOnly = false,
+            logoRes = R.drawable.emu_mgba
+        ),
+        // Its GitHub repo is the source repo, not a releases page with
+        // an APK — no direct download (verified Dec 8, 2026).
+        EmulatorEntry(
+            id = "mupen64plus-ae", name = "Mupen64Plus AE", systems = "N64",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/mupen64plus-ae/mupen64plus-ae",
+            pcOnly = false,
+            logoRes = R.drawable.emu_mupen64plus_ae,
+            packageName = "org.mupen64plusae.v3.alpha"
+        ),
+        EmulatorEntry(
+            id = "mupen64plus-fz", name = "Mupen64Plus FZ", systems = "N64",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=org.mupen64plusae.v3.fzurita",
+            pcOnly = false,
+            logoRes = R.drawable.emu_mupen64plus_fz,
+            packageName = "org.mupen64plusae.v3.fzurita"
+        ),
+        EmulatorEntry(
+            id = "nethersx2", name = "NetherSX2", systems = "PS2",
+            githubRepo = "Trixarian/NetherSX2-patch", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/Trixarian/NetherSX2-patch/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_nethersx2,
+            packageName = "xyz.aethersx2.android"
+        ),
+        EmulatorEntry(
+            id = "ppsspp", name = "PPSSPP", systems = "PSP",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp",
+            pcOnly = false,
+            logoRes = R.drawable.emu_ppsspp,
+            packageName = "org.ppsspp.ppsspp"
+        ),
+        EmulatorEntry(
+            id = "retroarch", name = "RetroArch", systems = "Multi-system · most retro consoles",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.retroarch.aarch64",
+            pcOnly = false,
+            logoRes = R.drawable.emu_retroarch,
+            packageName = "com.retroarch.aarch64"
+        ),
+        EmulatorEntry(
+            id = "rpcs3", name = "RPCS3", systems = "PS3 · PC only",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://rpcs3.net/",
+            pcOnly = true,
+            logoRes = R.drawable.emu_rpcs3
+        ),
+        EmulatorEntry(
+            id = "snes9x-ex-plus", name = "Snes9x EX+", systems = "SNES",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.explusalpha.Snes9xPlus",
+            pcOnly = false,
+            logoRes = R.drawable.emu_snes9x_ex_plus,
+            packageName = "com.explusalpha.Snes9xPlus"
+        ),
+        EmulatorEntry(
+            id = "vita3k", name = "Vita3K", systems = "PS Vita",
+            githubRepo = "Vita3K/Vita3K-Android", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://vita3k.org/",
+            pcOnly = false,
+            logoRes = R.drawable.emu_vita3k,
+            packageName = "org.vita3k.emulator"
+        ),
+        EmulatorEntry(
+            id = "x360-mobile", name = "X360 Mobile", systems = "Xbox 360",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://x360mobile.com/",
+            pcOnly = false,
+            note = "Closed-source — security questions raised (Android Authority, Jun 2026)",
+            logoRes = R.drawable.emu_x360_mobile,
+            packageName = "emu.x360mobile.com"
+        ),
+        EmulatorEntry(
+            id = "xemu", name = "Xemu", systems = "Xbox · PC only",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://xemu.app/",
+            pcOnly = true,
+            logoRes = R.drawable.emu_xemu
+        ),
+        EmulatorEntry(
+            id = "xendroid-plus", name = "Xendroid+", systems = "Xbox 360",
+            githubRepo = "phforner0/Xendroid-Plus", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/phforner0/Xendroid-Plus/releases",
+            pcOnly = false,
+            logoRes = R.drawable.emu_xendroid_plus,
+            packageName = "xendroid.compose.fork"
+        ),
+        EmulatorEntry(
+            id = "yaba-sanshiro", name = "Yaba Sanshiro", systems = "Saturn",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=org.devmiyax.yabasanshioro2",
+            pcOnly = false,
+            logoRes = R.drawable.emu_yaba_sanshiro,
+            packageName = "org.devmiyax.yabasanshioro2"
+        ),
+    )
 
+    fun byId(id: String): EmulatorEntry? = entries.firstOrNull { it.id == id }
+}
+
+/**
+ * The live state of one GitHub-backed emulator: the latest release's
+ * tag and its picked APK asset. Stored as one JSON map in DataStore.
+ * [error] means the last refresh failed for this entry — the tag/URL
+ * are the last-known-good values (or blank if it was never fetched),
+ * and [fetchedAt] is deliberately NOT advanced on failure, so the UI
+ * can tell stale from fresh and the next refresh retries.
+ */
+@Serializable
+data class EmulatorLiveState(
+    val tag: String,
+    val apkUrl: String,
+    val apkName: String,
+    val apkSize: Long,
+    val fetchedAt: Long,
+    val error: Boolean = false
+)
+
+/**
+ * One driver zip asset from drivers.json. [size] is nullable: the
+ * site omits it on some assets (e.g. several stevenmxz v886.6 zips,
+ * Dec 8, 2026 dump).
+ */
+@Serializable
+data class DriverAsset(
+    val name: String = "",
+    val url: String = "",
+    val size: Long? = null
+)
+
+/** One driver release (a tag + its zip assets) from drivers.json. */
 @Serializable
 data class DriverRelease(
     val tag: String = "",
     val name: String = "",
     val date: String = "",
     val url: String = "",
-    val zips: List<DriverAsset> = emptyList(),
+    val zips: List<DriverAsset> = emptyList()
 )
 
+/**
+ * One driver from drivers.json. Fields the site also carries but
+ * Rift does not need (socs, stars, pushed) are dropped by
+ * ignoreUnknownKeys. [latest] is the site's recommended-build list
+ * ([latest][0] is the recommended build); [releases] is the
+ * back-catalogue, up to 10, newest first.
+ */
 @Serializable
 data class DriverEntry(
     val id: String = "",
     val name: String = "",
-    val repo: String? = null,
-    val maintainer: String? = null,
-    val type: String? = null,
+    val repo: String = "",
+    val maintainer: String = "",
+    val type: String = "",
     val gens: List<String> = emptyList(),
     val gpus: List<String> = emptyList(),
     val apps: List<String> = emptyList(),
-    val notes: String? = null,
-    val url: String? = null,
+    val notes: String = "",
+    val url: String = "",
     val latest: List<DriverRelease> = emptyList(),
-    val releases: List<DriverRelease> = emptyList(),
-) {
-    /** Version history, newest first (falls back to the latest list). */
-    val versions: List<DriverRelease> get() = releases.ifEmpty { latest }
-}
+    val releases: List<DriverRelease> = emptyList()
+)
 
+/** The whole drivers.json file: the site's check date + its drivers. */
 @Serializable
-data class DriversFile(val checked: String? = null, val drivers: List<DriverEntry> = emptyList())
+data class DriversFile(
+    val checked: String = "",
+    val drivers: List<DriverEntry> = emptyList()
+)
 
-/** The cached driver list plus where it came from. */
+/**
+ * What the drivers UI reads. [drivers] is null when nothing has ever
+ * been fetched (or the cached copy is unparsable); [error] means the
+ * last refresh failed and the list, if any, is stale — never present
+ * it as fresh.
+ */
 data class DriversCache(
-    /** Null until a list has been fetched once (Settings shows "loading" / the error). */
     val drivers: List<DriverEntry>?,
     val checked: String?,
     val fetchedAt: Long,
-    val error: Boolean,
-) {
-    /** True when the list came from the GitHub fallback, not the site. */
-    val fromGitHub: Boolean get() = checked == "github"
-}
-
-/** A per-console driver pick (one or two per console; never invented). */
-data class RecommendedDriver(
-    val driverId: String,
-    val shortName: String,
-    /** Where the pick comes from (research note, not shown in the UI). */
-    val source: String,
-    val preferredTag: String? = null,
+    val error: Boolean
 )
 
-/** GPU filter chips for the driver list. */
+/**
+ * The GPU filter chips. [gen] is the drivers.json generation key
+ * this chip matches against ([DriverEntry.gens]); null means the chip
+ * does not filter by generation (All / This device — the latter is
+ * resolved to a real gen by [GpuDetect] at use time).
+ */
 enum class GpuChip(val key: String, val label: String, val gen: String?) {
     ALL("all", "All", null),
     THIS_DEVICE("this", "This device", null),
     ADRENO_830("830", "Adreno 830 · 8 Elite", "8xx"),
     ADRENO_750("750", "Adreno 750 · 8 Gen 3", "8xx"),
     ADRENO_740("740", "Adreno 740 · 8 Gen 2", "7xx"),
-    MALI("mali", "Mali · G-series", "mali");
-
-    companion object {
-        fun fromKey(key: String?): GpuChip = entries.firstOrNull { it.key == key } ?: THIS_DEVICE
-    }
+    MALI("mali", "Mali · G-series", "mali"),
 }
 
-/** What GPU this device has: a display label and its driver family ("8xx", "7xx", "6xx", "mali", "xclipse"). */
+/** The result of [GpuDetect.detect]: a display label + a gen key, or null gen when unknown (behaves as "All"). */
 data class DetectedGpu(val label: String, val gen: String?)
 
+/**
+ * Best-effort GPU detection. Runs off the main thread; every step is
+ * wrapped in runCatching with a safe fallback, so detection never
+ * throws — worst case it returns DetectedGpu("Unknown", null), which
+ * behaves as "All".
+ *
+ * Order: EGL renderer string first (via [DeviceInfo.gpuRenderer],
+ * the same throwaway-pbuffer probe the About page already uses —
+ * e.g. "Adreno (TM) 830" on the Odin 3), then [Build.SOC_MODEL]
+ * fallbacks. 6xx and Xclipse have no chip in [GpuChip] and stay
+ * under "All".
+ */
 object GpuDetect {
-    private val ADRENO_NUMBER = Regex("adreno[^0-9]*?(\\d{3})", RegexOption.IGNORE_CASE)
-
     suspend fun detect(): DetectedGpu = withContext(Dispatchers.IO) {
         runCatching { detectUncaught() }.getOrElse {
             Log.w(TAG, "GPU detection failed: ${it.message}")
@@ -181,33 +506,42 @@ object GpuDetect {
     private fun detectUncaught(): DetectedGpu {
         val renderer = DeviceInfo.gpuRenderer()?.trim().orEmpty()
         parseRenderer(renderer)?.let { return it }
-        val soc = runCatching { Build.SOC_MODEL }.getOrNull()
+        val soc = runCatching {
+            if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else null
+        }.getOrNull()
         parseSoc(soc)?.let { return it }
+        // Recognised neither way: keep whatever string we have as the
+        // label and filter nothing (gen null = "All").
         val label = renderer.ifBlank { soc?.trim().orEmpty() }.ifBlank { "Unknown" }
         return DetectedGpu(label, null)
     }
 
-    internal fun parseRenderer(renderer: String): DetectedGpu? {
+    private val ADRENO_NUMBER = Regex("adreno[^0-9]*?(\\d{3})", RegexOption.IGNORE_CASE)
+
+    private fun parseRenderer(renderer: String): DetectedGpu? {
         if (renderer.isBlank()) return null
-        val lower = renderer.lowercase(Locale.ROOT)
-        if (!lower.contains("adreno")) {
-            if (lower.contains("mali")) return DetectedGpu(renderer, "mali")
-            if (lower.contains("xclipse")) return DetectedGpu(renderer, "xclipse")
-            return null
+        val lower = renderer.lowercase()
+        return when {
+            "adreno" in lower -> {
+                val num = ADRENO_NUMBER.find(renderer)
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
+                val gen = when (num) {
+                    in 810..850 -> "8xx"
+                    in 710..750 -> "7xx"
+                    in 600..699 -> "6xx"
+                    else -> return null
+                }
+                DetectedGpu("Adreno $num", gen)
+            }
+            "mali" in lower -> DetectedGpu(renderer, "mali")
+            "xclipse" in lower -> DetectedGpu(renderer, "xclipse")
+            else -> null
         }
-        val num = ADRENO_NUMBER.find(renderer)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return null
-        val gen = when (num) {
-            in 810..850 -> "8xx"
-            in 710..750 -> "7xx"
-            in 600..699 -> "6xx"
-            else -> return null
-        }
-        return DetectedGpu("Adreno $num", gen)
     }
 
-    internal fun parseSoc(soc: String?): DetectedGpu? {
+    private fun parseSoc(soc: String?): DetectedGpu? {
         if (soc.isNullOrBlank()) return null
-        val lower = soc.lowercase(Locale.ROOT)
+        val lower = soc.lowercase()
         return when {
             "snapdragon 8 elite" in lower -> DetectedGpu("Adreno 830", "8xx")
             "8 gen 3" in lower -> DetectedGpu("Adreno 750", "8xx")
@@ -219,299 +553,360 @@ object GpuDetect {
     }
 }
 
-/** The 28 emulator rows, alphabetical, official sources only. */
-object EmulatorCatalog {
-    val entries: List<EmulatorEntry> = listOf(
-        EmulatorEntry("armsx2", "ARMSX2", "PS2", "ARMSX2/ARMSX2", ApkPick.SDK_PICK, "https://play.google.com/store/apps/details?id=come.nanodata.armsx2", false, logoRes = R.drawable.emu_armsx2, packageName = "com.armsx2", altPackageName = "come.nanodata.armsx2"),
-        EmulatorEntry("armsx3", "ARMSX3", "PS3", "ARMSX2/ARMSX3", ApkPick.SDK_PICK, "https://github.com/ARMSX2/ARMSX3/releases", false, logoRes = R.drawable.emu_armsx3, packageName = "com.armsx3", altPackageName = "com.armsx3.play"),
-        EmulatorEntry("azahar", "Azahar", "Nintendo 3DS", "azahar-emu/azahar", ApkPick.VANILLA, "https://github.com/azahar-emu/azahar/releases", false, logoRes = R.drawable.emu_azahar, packageName = "org.azahar_emu.azahar"),
-        EmulatorEntry("cemu", "Cemu", "Wii U · PC only", null, ApkPick.SINGLE, "https://cemu.info/", true, logoRes = R.drawable.emu_cemu),
-        EmulatorEntry("dolphin", "Dolphin", "GameCube & Wii", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=org.dolphinemu.dolphinemu", false, logoRes = R.drawable.emu_dolphin, packageName = "org.dolphinemu.dolphinemu"),
-        EmulatorEntry("droiddeck", "DroidDeck", "Steam / PC", "Droid-Deck/DroidDeck", ApkPick.PLAIN, "https://github.com/Droid-Deck/DroidDeck/releases", false, logoRes = R.drawable.emu_droiddeck, packageName = "com.droiddeck.launcher"),
-        EmulatorEntry("duckstation", "DuckStation", "PS1", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=com.github.stenzek.duckstation", false, logoRes = R.drawable.emu_duckstation, packageName = "com.github.stenzek.duckstation"),
-        EmulatorEntry("eden", "Eden", "Switch", null, ApkPick.SINGLE, "https://eden-emu.dev/", false, logoRes = R.drawable.emu_eden, packageName = "dev.eden.eden_emulator"),
-        EmulatorEntry("flycast", "Flycast", "Dreamcast", "flyinghead/flycast", ApkPick.SINGLE, "https://github.com/flyinghead/flycast/releases", false, logoRes = R.drawable.emu_flycast, packageName = "com.flycast.emulator"),
-        EmulatorEntry("gamehub", "GameHub", "Steam / PC", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=com.xiaoji.egggame", false, logoRes = R.drawable.emu_gamehub, packageName = "com.xiaoji.egggame"),
-        EmulatorEntry("gamenative", "GameNative", "Steam / PC", "utkarshdalal/GameNative", ApkPick.PLAIN, "https://github.com/utkarshdalal/GameNative/releases", false, logoRes = R.drawable.emu_gamenative, packageName = PcFrontEnds.GAMENATIVE),
-        EmulatorEntry("mame", "MAME", "Arcade & Neo Geo · PC only", null, ApkPick.SINGLE, "https://www.mamedev.org/", true, logoRes = R.drawable.emu_mame),
-        EmulatorEntry("mame4droid", "MAME4droid", "Arcade", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=com.seleuco.mame4droid", false, logoRes = R.drawable.emu_mame4droid, packageName = "com.seleuco.mame4droid"),
-        EmulatorEntry("md-emu", "MD.emu", "Genesis, Master System, Sega CD", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=com.explusalpha.MdEmu", false, logoRes = R.drawable.emu_md_emu, packageName = "com.explusalpha.MdEmu"),
-        EmulatorEntry("melonds", "MelonDS", "Nintendo DS", null, ApkPick.SINGLE, "https://melonds.kuribo64.net/", false, logoRes = R.drawable.emu_melonds, packageName = "me.magnum.melonds", altPackageName = "me.magnum.melonds.nightly"),
-        EmulatorEntry("mgba", "mGBA", "GBA, GB & GBC", null, ApkPick.SINGLE, "https://mgba.io/downloads.html", false, logoRes = R.drawable.emu_mgba),
-        EmulatorEntry("mupen64plus-ae", "Mupen64Plus AE", "N64", null, ApkPick.SINGLE, "https://github.com/mupen64plus-ae/mupen64plus-ae", false, logoRes = R.drawable.emu_mupen64plus_ae, packageName = "org.mupen64plusae.v3.alpha"),
-        EmulatorEntry("mupen64plus-fz", "Mupen64Plus FZ", "N64", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=org.mupen64plusae.v3.fzurita", false, logoRes = R.drawable.emu_mupen64plus_fz, packageName = "org.mupen64plusae.v3.fzurita"),
-        EmulatorEntry("nethersx2", "NetherSX2", "PS2", "Trixarian/NetherSX2-patch", ApkPick.SINGLE, "https://github.com/Trixarian/NetherSX2-patch/releases", false, logoRes = R.drawable.emu_nethersx2, packageName = "xyz.aethersx2.android"),
-        EmulatorEntry("ppsspp", "PPSSPP", "PSP", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp", false, logoRes = R.drawable.emu_ppsspp, packageName = "org.ppsspp.ppsspp"),
-        EmulatorEntry("retroarch", "RetroArch", "Multi-system · most retro consoles", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=com.retroarch.aarch64", false, logoRes = R.drawable.emu_retroarch, packageName = "com.retroarch.aarch64"),
-        EmulatorEntry("rpcs3", "RPCS3", "PS3 · PC only", null, ApkPick.SINGLE, "https://rpcs3.net/", true, logoRes = R.drawable.emu_rpcs3),
-        EmulatorEntry("snes9x-ex-plus", "Snes9x EX+", "SNES", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=com.explusalpha.Snes9xPlus", false, logoRes = R.drawable.emu_snes9x_ex_plus, packageName = "com.explusalpha.Snes9xPlus"),
-        EmulatorEntry("vita3k", "Vita3K", "PS Vita", "Vita3K/Vita3K-Android", ApkPick.SINGLE, "https://vita3k.org/", false, logoRes = R.drawable.emu_vita3k, packageName = "org.vita3k.emulator"),
-        EmulatorEntry("x360-mobile", "X360 Mobile", "Xbox 360", null, ApkPick.SINGLE, "https://x360mobile.com/", false, note = "Closed-source. Security questions raised (Android Authority, Jun 2026)", logoRes = R.drawable.emu_x360_mobile, packageName = "emu.x360mobile.com"),
-        EmulatorEntry("xemu", "Xemu", "Xbox · PC only", null, ApkPick.SINGLE, "https://xemu.app/", true, logoRes = R.drawable.emu_xemu),
-        EmulatorEntry("xendroid-plus", "Xendroid+", "Xbox 360", "phforner0/Xendroid-Plus", ApkPick.SINGLE, "https://github.com/phforner0/Xendroid-Plus/releases", false, logoRes = R.drawable.emu_xendroid_plus),
-        EmulatorEntry("yaba-sanshiro", "Yaba Sanshiro", "Saturn", null, ApkPick.SINGLE, "https://play.google.com/store/apps/details?id=org.devmiyax.yabasanshioro2", false, logoRes = R.drawable.emu_yaba_sanshiro, packageName = "org.devmiyax.yabasanshioro2"),
-    )
+/** One per-console driver recommendation: which driver, its short display name, and the exact source it came from. */
+data class RecommendedDriver(
+    val driverId: String,
+    val shortName: String,
+    val source: String,
+    val preferredTag: String? = null
+)
 
-    fun byId(id: String): EmulatorEntry? = entries.firstOrNull { it.id == id }
-}
-
-/** Link to the curated driver page on the site. */
-const val DRIVERS_PAGE_URL = "https://overclockedhq.com/drivers"
-
+/**
+ * The Downloads hub: live emulator versions, the drivers mirror,
+ * GPU filtering, APK/driver downloads, and per-console recommended
+ * drivers. Network code copies the proven pattern from [AppUpdate]:
+ * HttpURLConnection, `User-Agent: Rift-Launcher`, 15s connect /
+ * 30s read (60s read for downloads), no API key, unauthenticated.
+ */
 object DownloadsHub {
-    private const val DRIVERS_URL = "https://overclockedhq.com/drivers.json"
-    private const val GITHUB_API = "https://api.github.com/repos"
-    private const val EMULATOR_DIR = "emulators"
-    private const val STALE_MS = 24L * 60 * 60 * 1000
-    private val SDK_IN_NAME = Regex("sdk(\\d+)", RegexOption.IGNORE_CASE)
+    /** A cached fetch younger than this is fresh; older is stale. */
+    val STALE_MS: Long = 24L * 60L * 60L * 1000L
 
-    /** Repos used for the GitHub fallback when drivers.json is unreachable and nothing is cached. */
-    private val FALLBACK_DRIVER_REPOS = listOf(
-        Triple("balemuni", "Balemuni's Aurora (Apex Universal)", "Balemuni/Balemunis-Aurora"),
-        Triple("purple", "purple-turnip", "MrPurple666/purple-turnip"),
-        Triple("whitebelyash", "AdrenoToolsDrivers (Gen8 / mainline Turnip)", "whitebelyash/AdrenoToolsDrivers"),
-        Triple("stevenmxz", "Adreno-Tools-Drivers", "StevenMXZ/Adreno-Tools-Drivers"),
-        Triple("k11mch1", "AdrenoToolsDrivers", "K11MCH1/AdrenoToolsDrivers"),
-        Triple("dd-turnip", "DD-Turnip (DroidDeck)", "Droid-Deck/Drivers"),
-    )
+    private const val GITHUB_API = "https://api.github.com/repos"
+    private const val DRIVERS_URL = "https://overclockedhq.com/drivers.json"
+    private const val EMULATOR_DIR = "emulators"
+
+    // ---- GitHub API models (private; same shape as AppUpdate's) ----
 
     @Serializable
-    private data class GhAsset(val name: String = "", val browser_download_url: String = "", val size: Long = 0)
+    private data class GhAsset(
+        val name: String = "",
+        val browser_download_url: String = "",
+        val size: Long = 0
+    )
 
     @Serializable
     private data class GhRelease(
         val tag_name: String = "",
-        val name: String? = null,
-        val published_at: String? = null,
-        val html_url: String? = null,
-        val assets: List<GhAsset> = emptyList(),
+        val assets: List<GhAsset> = emptyList()
     )
 
-    // ---- Cached state ----
+    // ---- Cached state (DataStore) ----
 
-    fun emulatorStates(context: Context): Flow<Map<String, EmulatorLiveState>> =
-        context.downloadsDataStore.data.map { prefs ->
-            prefs[EMULATOR_STATES_KEY]?.let {
-                runCatching { downloadsJson.decodeFromString<Map<String, EmulatorLiveState>>(it) }
-                    .onFailure { e -> Log.w(TAG, "Could not decode cached emulator states: ${e.message}") }
-                    .getOrNull()
-            } ?: emptyMap()
+    private suspend fun readEmulatorStates(context: Context): Map<String, EmulatorLiveState> {
+        val raw = context.downloadsDataStore.data.first()[EMULATOR_STATES_KEY] ?: return emptyMap()
+        return runCatching { json.decodeFromString<Map<String, EmulatorLiveState>>(raw) }.getOrElse {
+            Log.w(TAG, "Could not decode cached emulator states: ${it.message}")
+            emptyMap()
         }
-
-    fun drivers(context: Context): Flow<DriversCache> = context.downloadsDataStore.data.map { prefs ->
-        val raw = prefs[DRIVERS_JSON_KEY]
-        val parsed = raw?.let {
-            runCatching { downloadsJson.decodeFromString<DriversFile>(it) }
-                .onFailure { e -> Log.w(TAG, "Could not decode cached drivers.json: ${e.message}") }
-                .getOrNull()
-        }
-        DriversCache(
-            drivers = parsed?.drivers,
-            checked = parsed?.checked,
-            fetchedAt = prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L,
-            error = prefs[DRIVERS_ERROR_KEY] ?: false,
-        )
     }
 
-    fun gpuFilter(context: Context): Flow<String> =
-        context.downloadsDataStore.data.map { it[GPU_FILTER_KEY] ?: GpuChip.THIS_DEVICE.key }
+    private suspend fun writeEmulatorStates(context: Context, states: Map<String, EmulatorLiveState>) {
+        context.downloadsDataStore.edit { prefs ->
+            prefs[EMULATOR_STATES_KEY] = json.encodeToString(states)
+        }
+    }
 
+    /**
+     * Live emulator states from the cache. Empty until the first
+     * successful [refreshAll]/[refreshIfStale] — the UI should call
+     * [refreshIfStale] when the Downloads page opens. Entries whose
+     * last refresh failed carry error=true (see [EmulatorLiveState]).
+     */
+    fun emulatorStates(context: Context): Flow<Map<String, EmulatorLiveState>> =
+        context.downloadsDataStore.data.map { prefs ->
+            val raw = prefs[EMULATOR_STATES_KEY] ?: return@map emptyMap()
+            runCatching { json.decodeFromString<Map<String, EmulatorLiveState>>(raw) }.getOrElse {
+                Log.w(TAG, "Could not decode cached emulator states: ${it.message}")
+                emptyMap()
+            }
+        }
+
+    /**
+     * The cached drivers list. Null drivers means nothing has ever
+     * been fetched successfully; [DriversCache.error] means the last
+     * refresh failed and any list shown is stale.
+     */
+    fun drivers(context: Context): Flow<DriversCache> =
+        context.downloadsDataStore.data.map { prefs ->
+            val fetchedAt = prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L
+            val error = prefs[DRIVERS_ERROR_KEY] ?: false
+            val raw = prefs[DRIVERS_JSON_KEY]
+            if (raw.isNullOrBlank()) {
+                DriversCache(drivers = null, checked = null, fetchedAt = fetchedAt, error = error)
+            } else {
+                runCatching { json.decodeFromString<DriversFile>(raw) }.fold(
+                    onSuccess = { file ->
+                        DriversCache(
+                            drivers = file.drivers,
+                            checked = file.checked.ifBlank { null },
+                            fetchedAt = fetchedAt,
+                            error = error
+                        )
+                    },
+                    onFailure = {
+                        Log.w(TAG, "Could not decode cached drivers.json: ${it.message}")
+                        DriversCache(drivers = null, checked = null, fetchedAt = fetchedAt, error = true)
+                    }
+                )
+            }
+        }
+
+    /** The selected GPU filter chip key; default "this" (This device). Unknown stored keys fall back to "this". */
+    fun gpuFilter(context: Context): Flow<String> =
+        context.downloadsDataStore.data.map { prefs ->
+            val key = prefs[GPU_FILTER_KEY] ?: GpuChip.THIS_DEVICE.key
+            if (GpuChip.entries.any { it.key == key }) key else GpuChip.THIS_DEVICE.key
+        }
+
+    /** Persists the GPU filter chip key. Unknown keys are ignored, never stored. */
     suspend fun setGpuFilter(context: Context, key: String) {
         if (GpuChip.entries.none { it.key == key }) {
             Log.w(TAG, "Ignoring unknown GPU filter key: $key")
             return
         }
-        context.downloadsDataStore.edit { it[GPU_FILTER_KEY] = key }
+        context.downloadsDataStore.edit { prefs -> prefs[GPU_FILTER_KEY] = key }
     }
 
     // ---- Refresh ----
 
-    /** Refreshes emulators and drivers when the 24-hour cache is stale (or [force]). */
-    suspend fun refreshAll(context: Context, force: Boolean) = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
+    /**
+     * Refreshes emulator versions (one GitHub API call per
+     * GitHub-backed repo) and drivers.json (one request), unless the
+     * stored fetch is younger than [STALE_MS] — pass force=true for
+     * the refresh button. Each source is gated on its own fetch clock,
+     * so a fresh emulator cache does not block a stale drivers fetch
+     * or vice versa. On any failure the cached state is kept, the
+     * error flag is set, and the fetch clock is NOT advanced, so the
+     * next refresh retries instead of sleeping 24h on a bad fetch.
+     */
+    suspend fun refreshAll(context: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
         val prefs = context.downloadsDataStore.data.first()
-        val emuDue = force || now - (prefs[EMULATOR_FETCHED_AT_KEY] ?: 0L) > STALE_MS
-        val driversDue = force || prefs[DRIVERS_JSON_KEY] == null ||
-            now - (prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L) > STALE_MS
-        coroutineScope {
-            val a = async { if (emuDue) refreshEmulators(context, now) }
-            val b = async { if (driversDue) refreshDrivers(context, now) }
-            awaitAll(a, b)
+        val now = System.currentTimeMillis()
+        val emulatorsDue = force || now - (prefs[EMULATOR_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
+        val driversDue = force || now - (prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
+        if (emulatorsDue) {
+            runCatching { refreshEmulators(context, now) }
+                .onFailure { Log.w(TAG, "Emulator refresh failed: ${it.message}") }
+        }
+        if (driversDue) {
+            runCatching { refreshDrivers(context, now) }
+                .onFailure { Log.w(TAG, "Driver refresh failed: ${it.message}") }
         }
     }
 
+    /** [refreshAll] with force=false: a no-op while the cache is fresh. Call this when the Downloads page opens. */
     suspend fun refreshIfStale(context: Context) = refreshAll(context, force = false)
 
     private suspend fun refreshEmulators(context: Context, now: Long) {
-        val previous = emulatorStates(context).first()
-        val results = coroutineScope {
-            EmulatorCatalog.entries.filter { it.githubRepo != null }.map { entry ->
-                async { entry.id to fetchEmulatorLive(entry, now) }
-            }.awaitAll()
+        val githubEntries = EmulatorCatalog.entries.filter { it.githubRepo != null }
+        val previous = readEmulatorStates(context)
+        // One call per repo; run them concurrently so a slow repo does
+        // not serialize nine 15s timeouts. Still only 9 calls per
+        // refresh, far under the 60/hour unauthenticated limit.
+        val results: Map<String, EmulatorLiveState?> = coroutineScope {
+            githubEntries.map { entry ->
+                async(Dispatchers.IO) { entry.id to fetchEmulatorLive(entry, now) }
+            }.awaitAll().toMap()
         }
-        val merged = previous.toMutableMap()
         var allOk = true
-        for ((id, state) in results) {
-            if (state != null) merged[id] = state
-            else {
+        val next = previous.toMutableMap()
+        for (entry in githubEntries) {
+            val fresh = results[entry.id]
+            if (fresh != null) {
+                next[entry.id] = fresh
+            } else {
                 allOk = false
-                merged[id] = (previous[id] ?: EmulatorLiveState()).copy(error = true)
+                val old = previous[entry.id]
+                next[entry.id] = if (old != null) {
+                    old.copy(error = true)
+                } else {
+                    // Never fetched and the fetch failed: record the
+                    // failure visibly (blank URL = no usable state)
+                    // instead of silently leaving the entry absent.
+                    EmulatorLiveState(
+                        tag = "", apkUrl = "", apkName = "",
+                        apkSize = 0L, fetchedAt = 0L, error = true
+                    )
+                }
             }
         }
-        context.downloadsDataStore.edit { prefs ->
-            prefs[EMULATOR_STATES_KEY] = downloadsJson.encodeToString(merged)
-            // A partial failure leaves fetchedAt stale so the next visit retries.
-            if (allOk) prefs[EMULATOR_FETCHED_AT_KEY] = now
+        writeEmulatorStates(context, next)
+        if (allOk) {
+            context.downloadsDataStore.edit { prefs -> prefs[EMULATOR_FETCHED_AT_KEY] = now }
+        } else {
+            Log.w(TAG, "Emulator refresh partial failure; fetchedAt left stale so it retries")
         }
-        if (!allOk) Log.w(TAG, "Emulator refresh partial failure; fetchedAt left stale so it retries")
     }
 
     private suspend fun refreshDrivers(context: Context, now: Long) {
-        val body = fetchDriversJson()
-        val parsed = body?.let { runCatching { downloadsJson.decodeFromString<DriversFile>(it) }.getOrNull() }
-        if (parsed != null && parsed.drivers.isNotEmpty()) {
-            context.downloadsDataStore.edit {
-                it[DRIVERS_JSON_KEY] = body
-                it[DRIVERS_FETCHED_AT_KEY] = now
-                it[DRIVERS_ERROR_KEY] = false
-            }
+        val body = fetchDriversJson() ?: run {
+            context.downloadsDataStore.edit { prefs -> prefs[DRIVERS_ERROR_KEY] = true }
+            Log.w(TAG, "drivers.json fetch failed; keeping cached drivers")
             return
         }
-        Log.w(TAG, "drivers.json fetch failed or returned unparsable/empty data")
-        val hasCache = context.downloadsDataStore.data.first()[DRIVERS_JSON_KEY] != null
-        if (!hasCache) {
-            // GitHub fallback: build a minimal list from the recommended drivers' repos.
-            val fallback = fetchDriversFromGitHub()
-            if (fallback.isNotEmpty()) {
-                context.downloadsDataStore.edit {
-                    it[DRIVERS_JSON_KEY] = downloadsJson.encodeToString(DriversFile(checked = "github", drivers = fallback))
-                    // Left stale so the site is tried again on the next visit.
-                    it[DRIVERS_FETCHED_AT_KEY] = 0L
-                    it[DRIVERS_ERROR_KEY] = false
-                }
-                return
-            }
+        // Validate before overwriting the good cache: a truncated or
+        // empty body must never replace a working drivers list.
+        val parsed = runCatching { json.decodeFromString<DriversFile>(body) }.getOrNull()
+        if (parsed == null || parsed.drivers.isEmpty()) {
+            context.downloadsDataStore.edit { prefs -> prefs[DRIVERS_ERROR_KEY] = true }
+            Log.w(TAG, "drivers.json fetch returned unparsable/empty data; keeping cached drivers")
+            return
         }
-        context.downloadsDataStore.edit { it[DRIVERS_ERROR_KEY] = true }
-        Log.w(TAG, "drivers.json fetch failed; keeping cached drivers")
+        context.downloadsDataStore.edit { prefs ->
+            prefs[DRIVERS_JSON_KEY] = body
+            prefs[DRIVERS_FETCHED_AT_KEY] = now
+            prefs[DRIVERS_ERROR_KEY] = false
+        }
     }
 
-    private fun httpGet(url: String, accept: String? = null): String? {
+    // ---- Live fetching ----
+
+    /**
+     * Fetches one repo's latest release and picks its APK per the
+     * entry's [ApkPick]. Returns null on any failure (non-200, 403
+     * rate-limit, network error, or a release with no usable APK) —
+     * callers keep the cached state and flag the error.
+     */
+    private fun fetchEmulatorLive(entry: EmulatorEntry, now: Long): EmulatorLiveState? {
+        val repo = entry.githubRepo ?: return null
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", "Rift-Launcher")
-                if (accept != null) setRequestProperty("Accept", accept)
-                connectTimeout = 15_000
-                readTimeout = 30_000
+            connection = URL("$GITHUB_API/$repo/releases/latest").openConnection() as HttpURLConnection
+            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection.setRequestProperty("User-Agent", "Rift-Launcher")
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "GitHub releases API ${connection.responseCode} for $repo")
+                return null
             }
-            if (connection.responseCode != 200) {
-                Log.w(TAG, "HTTP ${connection.responseCode} for $url")
-                null
-            } else connection.inputStream.bufferedReader().use { it.readText() }.ifBlank { null }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val release = json.decodeFromString<GhRelease>(body)
+            val apk = pickApkAsset(entry.apkPick, release.assets) ?: run {
+                Log.w(TAG, "Latest ${entry.name} release ${release.tag_name} has no usable APK asset")
+                return null
+            }
+            EmulatorLiveState(
+                tag = release.tag_name,
+                apkUrl = apk.browser_download_url,
+                apkName = apk.name,
+                apkSize = apk.size,
+                fetchedAt = now,
+                error = false
+            )
         } catch (e: Exception) {
-            Log.w(TAG, "GET failed for $url: ${e.message}")
+            Log.w(TAG, "GitHub releases check failed for $repo: ${e.message}")
             null
         } finally {
             connection?.disconnect()
         }
     }
 
-    private fun fetchDriversJson(): String? = httpGet(DRIVERS_URL)
-
-    private fun fetchDriversFromGitHub(): List<DriverEntry> = FALLBACK_DRIVER_REPOS.mapNotNull { (id, name, repo) ->
-        val body = httpGet("$GITHUB_API/$repo/releases?per_page=10", "application/vnd.github+json") ?: return@mapNotNull null
-        val releases = runCatching { downloadsJson.decodeFromString<List<GhRelease>>(body) }.getOrNull() ?: return@mapNotNull null
-        val mapped = releases.map { r ->
-            DriverRelease(
-                tag = r.tag_name,
-                name = r.name?.ifBlank { null } ?: r.tag_name,
-                date = r.published_at?.take(10).orEmpty(),
-                url = r.html_url.orEmpty(),
-                zips = r.assets.filter { it.name.endsWith(".zip", true) || it.name.endsWith(".adpkg", true) }
-                    .map { DriverAsset(it.name, it.browser_download_url, it.size) },
-            )
-        }.filter { it.zips.isNotEmpty() }
-        if (mapped.isEmpty()) null
-        else DriverEntry(
-            id = id, name = name, repo = repo, maintainer = repo.substringBefore('/'),
-            gens = listOf("6xx", "7xx", "8xx"), url = "https://github.com/$repo/releases",
-            latest = mapped.take(1), releases = mapped,
-        )
+    /** One request for the whole drivers file. Returns the raw text, or null on any failure. */
+    private fun fetchDriversJson(): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(DRIVERS_URL).openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "Rift-Launcher")
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "drivers.json HTTP ${connection.responseCode}")
+                return null
+            }
+            connection.inputStream.bufferedReader().use { it.readText() }.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            Log.w(TAG, "drivers.json fetch failed: ${e.message}")
+            null
+        } finally {
+            connection?.disconnect()
+        }
     }
 
-    private fun fetchEmulatorLive(entry: EmulatorEntry, now: Long): EmulatorLiveState? {
-        val repo = entry.githubRepo ?: return null
-        val body = httpGet("$GITHUB_API/$repo/releases/latest", "application/vnd.github+json") ?: return null
-        return runCatching {
-            val release = downloadsJson.decodeFromString<GhRelease>(body)
-            val apk = pickApkAsset(entry.apkPick, release.assets)
-            if (apk == null) {
-                Log.w(TAG, "Latest ${entry.name} release ${release.tag_name} has no usable APK asset")
-                null
-            } else EmulatorLiveState(release.tag_name, apk.browser_download_url, apk.name, apk.size, now, false)
-        }.getOrNull()
-    }
+    // ---- APK asset picking ----
 
     private fun pickApkAsset(pick: ApkPick, assets: List<GhAsset>): GhAsset? {
         val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
         if (apks.isEmpty()) return null
         return when (pick) {
             ApkPick.SINGLE -> apks.first()
-            ApkPick.VANILLA -> apks.firstOrNull { "vanilla" in it.name.lowercase(Locale.ROOT) } ?: apks.first()
-            ApkPick.PLAIN -> apks.firstOrNull { a ->
-                val n = a.name.lowercase(Locale.ROOT)
-                listOf("antutu", "ludashi", "-oneui", "-emu-").none { it in n }
+            ApkPick.VANILLA -> apks.firstOrNull { "vanilla" in it.name.lowercase() } ?: apks.first()
+            ApkPick.PLAIN -> {
+                // Never a benchmark-spoof or legacy-xr variant: if
+                // only those exist, there is no direct download.
+                apks.firstOrNull { asset ->
+                    val name = asset.name.lowercase()
+                    "antutu" !in name && "ludashi" !in name &&
+                        "pubg" !in name && "legacy-xr" !in name
+                }
             }
             ApkPick.SDK_PICK -> pickSdkAsset(apks)
         }
     }
 
-    /** Picks the APK built for the highest SDK this device supports (non-legacy first). */
-    private fun pickSdkAsset(apks: List<GhAsset>): GhAsset {
+    /**
+     * ARMSX2/ARMSX3 ship one APK per SDK (sdk30/sdk33/sdk35 plus a
+     * legacy-armv8.1-sdk30 build). Pick the highest SDK that still
+     * runs on this device; if none qualifies, the lowest-SDK one;
+     * on an SDK tie prefer the non-legacy build. Assets with no
+     * parseable SDK number fall back to the first APK.
+     */
+    private val SDK_IN_NAME = Regex("sdk(\\d+)", RegexOption.IGNORE_CASE)
+
+    private fun pickSdkAsset(apks: List<GhAsset>): GhAsset? {
         val deviceSdk = Build.VERSION.SDK_INT
-        val parsed = apks.mapNotNull { a ->
-            SDK_IN_NAME.find(a.name)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { a to it }
+        val parsed = apks.mapNotNull { asset ->
+            val sdk = SDK_IN_NAME.find(asset.name)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?: return@mapNotNull null
+            asset to sdk
         }
         if (parsed.isEmpty()) return apks.first()
-        val isLegacy = { name: String -> "legacy" in name.lowercase(Locale.ROOT) }
-        val fits = parsed.filter { it.second <= deviceSdk }
+        val isLegacy = { name: String -> "legacy" in name.lowercase() }
+        val fits = parsed.filter { (_, sdk) -> sdk <= deviceSdk }
         return if (fits.isNotEmpty()) {
-            fits.sortedWith(compareByDescending<Pair<GhAsset, Int>> { it.second }.thenBy { isLegacy(it.first.name) }).first().first
+            fits.sortedWith(
+                compareByDescending<Pair<GhAsset, Int>> { it.second }
+                    .thenBy { isLegacy(it.first.name) }
+            ).first().first
         } else {
-            parsed.sortedWith(compareBy<Pair<GhAsset, Int>> { it.second }.thenBy { isLegacy(it.first.name) }).first().first
+            parsed.sortedWith(
+                compareBy<Pair<GhAsset, Int>> { it.second }
+                    .thenBy { isLegacy(it.first.name) }
+            ).first().first
         }
     }
 
-    // ---- Downloads ----
+    // ---- Download + install ----
 
-    private fun downloadToFile(url: String, file: File, onProgress: ((Long, Long) -> Unit)?): Boolean {
-        file.parentFile?.mkdirs()
+    private fun downloadToFile(
+        url: String,
+        file: File,
+        onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
+    ): Boolean {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", "Rift-Launcher")
-                connectTimeout = 15_000
-                readTimeout = 60_000
-                instanceFollowRedirects = true
-            }
-            if (connection.responseCode != 200) return false
-            val total = connection.contentLengthLong
-            val tmp = File(file.parentFile, file.name + ".part")
+            file.parentFile?.mkdirs()
+            connection = URL(url).openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "Rift-Launcher")
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 60_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return false
+            val total = connection.contentLengthLong.takeIf { it > 0 } ?: -1L
+            var downloaded = 0L
+            val buffer = ByteArray(8192)
             connection.inputStream.use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
+                FileOutputStream(file).use { output ->
                     while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        done += n
-                        onProgress?.invoke(done, total)
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress?.invoke(downloaded, total)
                     }
                 }
             }
-            tmp.renameTo(file)
+            file.length() > 0
         } catch (e: Exception) {
             Log.w(TAG, "Emulator APK download failed: ${e.message}")
             false
@@ -521,154 +916,278 @@ object DownloadsHub {
     }
 
     /**
-     * Downloads an emulator's latest GitHub APK into cacheDir/emulators and
-     * returns the file, or null on failure. The caller then opens the
-     * system installer (AppUpdate.installUpdate).
+     * Downloads the entry's APK to cacheDir/emulators/<id>-<tag>.apk.
+     * Uses the cached live state when one exists; fetches the latest
+     * release live only when there is no cached state (or it has no
+     * usable URL). An already-downloaded file is reused when its size
+     * matches the known APK size. Returns the file, or null when the
+     * entry has no GitHub repo, the release cannot be resolved, or
+     * the download fails (a partial file is deleted).
      */
     suspend fun downloadEmulatorApk(
         context: Context,
         entry: EmulatorEntry,
-        onProgress: ((Long, Long) -> Unit)? = null,
+        onProgress: ((Long, Long) -> Unit)? = null
     ): File? = withContext(Dispatchers.IO) {
-        val state = emulatorStates(context).first()[entry.id]
-            ?: fetchEmulatorLive(entry, System.currentTimeMillis())
-        val url = state?.apkUrl?.takeIf { it.isNotBlank() } ?: return@withContext null
-        val name = state.apkName.ifBlank { "${entry.id}.apk" }
-        val dir = File(context.cacheDir, EMULATOR_DIR).apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val file = File(dir, name)
-        if (downloadToFile(url, file, onProgress)) file else null
+        if (entry.githubRepo == null) return@withContext null
+        var state = readEmulatorStates(context)[entry.id]?.takeIf { it.apkUrl.isNotBlank() }
+        if (state == null) {
+            val now = System.currentTimeMillis()
+            val fresh = fetchEmulatorLive(entry, now) ?: return@withContext null
+            runCatching {
+                writeEmulatorStates(context, readEmulatorStates(context).toMutableMap().also { it[entry.id] = fresh })
+            }
+            state = fresh
+        }
+        val safeTag = state.tag.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
+        val target = File(File(context.cacheDir, EMULATOR_DIR), "${entry.id}-$safeTag.apk")
+        if (state.apkSize > 0 && target.exists() && target.length() == state.apkSize) {
+            return@withContext target
+        }
+        val ok = downloadToFile(state.apkUrl, target, onProgress)
+        if (!ok) {
+            runCatching { target.delete() }
+            return@withContext null
+        }
+        target
     }
 
-    /** Hands a downloaded emulator APK to the system installer. */
-    fun installApk(context: Context, apk: File): AppUpdate.InstallResult =
-        AppUpdate.installUpdate(context, apk)
+    /**
+     * Opens the system installer for a downloaded APK. Delegates to
+     * [AppUpdate.installUpdate] — Android still makes the user
+     * confirm the install; there is no silent install.
+     */
+    fun installApk(context: Context, apkFile: File): AppUpdate.InstallResult =
+        AppUpdate.installUpdate(context, apkFile)
 
-    /** Downloads a driver zip to Downloads/Rift through MediaStore. */
+    /**
+     * Downloads a driver asset to shared Downloads via MediaStore
+     * (Download/Rift, MIME application/zip). No new permissions on
+     * minSdk 33. The URL always comes from drivers.json — the
+     * maintainer's own release asset; drivers are NEVER rehosted.
+     * Returns true only when bytes were actually written; a failed
+     * or empty download deletes its MediaStore row.
+     */
     suspend fun downloadDriverAsset(
         context: Context,
         asset: DriverAsset,
-        onProgress: ((Long, Long) -> Unit)? = null,
+        onProgress: ((Long, Long) -> Unit)? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        val name = asset.name.let { if (it.endsWith(".zip", true)) it else "$it.zip" }
+        if (asset.url.isBlank()) return@withContext false
+        val fileName = asset.name.ifBlank { "driver.zip" }
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Rift")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Rift")
+            put(MediaStore.Downloads.IS_PENDING, 1)
         }
-        val resolver = context.contentResolver
-        val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }.getOrNull()
-            ?: return@withContext false
+        val uri = runCatching {
+            context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: return@withContext false
         var connection: HttpURLConnection? = null
         try {
-            connection = (URL(asset.url).openConnection() as HttpURLConnection).apply {
-                setRequestProperty("User-Agent", "Rift-Launcher")
-                connectTimeout = 15_000
-                readTimeout = 60_000
-            }
-            if (connection.responseCode != 200) {
-                Log.w(TAG, "Driver asset download HTTP ${connection.responseCode} for $name")
-                resolver.delete(uri, null, null)
+            connection = URL(asset.url).openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "Rift-Launcher")
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 60_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "Driver asset download HTTP ${connection.responseCode} for $fileName")
+                context.contentResolver.delete(uri, null, null)
                 return@withContext false
             }
-            val total = connection.contentLengthLong.takeIf { it > 0 } ?: (asset.size ?: -1L)
-            val out = resolver.openOutputStream(uri) ?: run {
-                resolver.delete(uri, null, null); return@withContext false
-            }
-            out.use { o ->
+            val total = connection.contentLengthLong.takeIf { it > 0 }
+                ?: asset.size?.takeIf { it > 0 } ?: -1L
+            var downloaded = 0L
+            val buffer = ByteArray(8192)
+            val opened = context.contentResolver.openOutputStream(uri)?.use { output ->
                 connection.inputStream.use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    var done = 0L
                     while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        o.write(buf, 0, n)
-                        done += n
-                        onProgress?.invoke(done, total)
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        onProgress?.invoke(downloaded, total)
                     }
                 }
+                true
+            } ?: false
+            if (!opened || downloaded <= 0) {
+                context.contentResolver.delete(uri, null, null)
+                return@withContext false
             }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }.let { done ->
+                context.contentResolver.update(uri, done, null, null)
+            }
             true
         } catch (e: Exception) {
-            Log.w(TAG, "Driver asset download failed for $name: ${e.message}")
-            runCatching { resolver.delete(uri, null, null) }
+            Log.w(TAG, "Driver asset download failed for $fileName: ${e.message}")
+            runCatching { context.contentResolver.delete(uri, null, null) }
             false
         } finally {
             connection?.disconnect()
         }
     }
 
-    /** True when a zip with this name is already in Downloads/Rift. */
-    fun isDriverAssetDownloaded(context: Context, assetName: String): Boolean = runCatching {
-        val name = if (assetName.endsWith(".zip", true)) assetName else "$assetName.zip"
-        context.contentResolver.query(
-            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.MediaColumns._ID),
-            "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-            arrayOf(name, "%Rift%"),
-            null
-        )?.use { it.count > 0 } ?: false
-    }.getOrDefault(false)
+    /**
+     * B68: true when a driver zip with this file name already sits
+     * in Downloads/Rift — i.e. this exact asset was downloaded by
+     * [downloadDriverAsset] before. Scoped to the Rift folder so a
+     * same-named file the user grabbed elsewhere doesn't count.
+     * The recommended-driver chips use it for the green checkmark
+     * (same pattern as the B67 emulator installed checkmarks).
+     */
+    fun isDriverAssetDownloaded(context: Context, assetName: String): Boolean {
+        if (assetName.isBlank()) return false
+        return runCatching {
+            context.contentResolver.query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Downloads._ID),
+                "${MediaStore.Downloads.DISPLAY_NAME} = ? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                arrayOf(assetName, "%Rift%"),
+                null
+            )?.use { it.count > 0 } ?: false
+        }.getOrNull() ?: false
+    }
 
-    // ---- Recommendations and filtering ----
+    // ---- Per-console recommended drivers ----
 
     /**
-     * Per-console recommended drivers (researched Dec 8; one or two picks).
-     * Consoles without a stated recommendation get none rather than an
-     * invented one.
+     * The 1–2 recommended drivers for a console, each with the exact
+     * source the pick came from. Researched Dec 8, 2026 — only
+     * systems with a real recommendation are listed; every other
+     * [GameSystem] returns emptyList(). Never invent a pick where
+     * none was found (PS2, PS1, N64, GBA/GB/DS, Saturn, Dreamcast,
+     * PS3, Wii U, Xbox, and the rest have none).
      */
     fun recommendedDrivers(system: GameSystem): List<RecommendedDriver> = when (system) {
         GameSystem.SWITCH -> listOf(
-            RecommendedDriver("balemuni", "Apex", "Chris's Dec 8 seed + drivers.json: Apex and Mister Purple T30 both listed under Eden"),
-            RecommendedDriver("purple", "Mister Purple T30", "Chris's Dec 8 seed"),
+            RecommendedDriver(
+                driverId = "balemuni",
+                shortName = "Apex",
+                source = "Chris's Dec 8 seed + drivers.json: Apex + Mister Purple T30 both listed under Eden in apps"
+            ),
+            RecommendedDriver(
+                driverId = "purple",
+                shortName = "Mister Purple T30",
+                source = "Chris's Dec 8 seed + drivers.json: Apex + Mister Purple T30 both listed under Eden in apps"
+            ),
         )
         GameSystem.XBOX360 -> listOf(
-            RecommendedDriver("whitebelyash", "Mainline Turnip v32", "Turnip guide: whitebelyash Mainline Turnip v32/v31 as 8xx options", "tu_v32"),
+            RecommendedDriver(
+                driverId = "whitebelyash",
+                shortName = "Mainline Turnip v32",
+                source = "Turnip guide overclockedhq.com/guides/gpu-drivers-turnip — whitebelyash Mainline Turnip v32/v31 as 8xx options; Chris's Dec 8 seed",
+                preferredTag = "tu_v32"
+            ),
         )
         GameSystem.N3DS -> listOf(
-            RecommendedDriver("purple", "Mister Purple T30", "purple-turnip site note: 3DS reports"),
-            RecommendedDriver("stevenmxz", "Turnip Gen8 (latest)", "drivers.json Azahar apps"),
+            RecommendedDriver(
+                driverId = "purple",
+                shortName = "Mister Purple T30",
+                source = "purple-turnip site note — 3DS reports on Thor Max (8 Gen 2), Retroid Pocket 6 and Odin 3; drivers.json Azahar apps: stevenmxz, k11mch1, purple"
+            ),
+            RecommendedDriver(
+                driverId = "stevenmxz",
+                shortName = "Turnip Gen8 (latest)",
+                source = "purple-turnip site note — 3DS reports on Thor Max (8 Gen 2), Retroid Pocket 6 and Odin 3; drivers.json Azahar apps: stevenmxz, k11mch1, purple"
+            ),
         )
         GameSystem.PSVITA -> listOf(
-            RecommendedDriver("purple", "Mister Purple T30", "purple-turnip site note: Vita"),
-            RecommendedDriver("stevenmxz", "Turnip Gen8 (latest)", "drivers.json Vita3K apps"),
+            RecommendedDriver(
+                driverId = "purple",
+                shortName = "Mister Purple T30",
+                source = "purple-turnip site note — Vita; drivers.json Vita3K apps: stevenmxz, k11mch1, purple"
+            ),
+            RecommendedDriver(
+                driverId = "stevenmxz",
+                shortName = "Turnip Gen8 (latest)",
+                source = "purple-turnip site note — Vita; drivers.json Vita3K apps: stevenmxz, k11mch1, purple"
+            ),
         )
         GameSystem.PSP -> listOf(
-            RecommendedDriver("k11mch1", "AdrenoToolsDrivers (latest)", "drivers.json PPSSPP apps: only k11mch1"),
+            RecommendedDriver(
+                driverId = "k11mch1",
+                shortName = "AdrenoToolsDrivers (latest)",
+                source = "drivers.json PPSSPP apps: only k11mch1"
+            ),
         )
-        GameSystem.GAMECUBE, GameSystem.WII -> listOf(
-            RecommendedDriver("stevenmxz", "Turnip Gen8 (latest)", "drivers.json Dolphin apps: stevenmxz, k11mch1"),
-            RecommendedDriver("k11mch1", "AdrenoToolsDrivers (latest)", "drivers.json Dolphin apps: stevenmxz, k11mch1"),
+        GameSystem.GAMECUBE -> listOf(
+            RecommendedDriver(
+                driverId = "stevenmxz",
+                shortName = "Turnip Gen8 (latest)",
+                source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
+            ),
+            RecommendedDriver(
+                driverId = "k11mch1",
+                shortName = "AdrenoToolsDrivers (latest)",
+                source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
+            ),
+        )
+        GameSystem.WII -> listOf(
+            RecommendedDriver(
+                driverId = "stevenmxz",
+                shortName = "Turnip Gen8 (latest)",
+                source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
+            ),
+            RecommendedDriver(
+                driverId = "k11mch1",
+                shortName = "AdrenoToolsDrivers (latest)",
+                source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
+            ),
         )
         GameSystem.PC -> listOf(
-            RecommendedDriver("dd-turnip", "DD-Turnip (latest)", "drivers.json DroidDeck apps: only dd-turnip"),
+            RecommendedDriver(
+                driverId = "dd-turnip",
+                shortName = "DD-Turnip (latest)",
+                source = "drivers.json DroidDeck apps: only dd-turnip; site DroidDeck driver-install guide"
+            ),
         )
         else -> emptyList()
     }
 
-    fun driverById(drivers: List<DriverEntry>, id: String): DriverEntry? = drivers.firstOrNull { it.id == id }
-
     /**
-     * Resolves a recommended driver to one release + one zip for this GPU.
-     * Release rules per driver: stevenmxz prefers a "Turnip..." release,
-     * whitebelyash prefers tag tu_v32 then tu_v31 then a "Mainline..." one,
-     * k11mch1 prefers a Qualcomm (non-Turnip) release; others use the newest.
+     * Resolves a recommended driver to the concrete (release, asset)
+     * to download. The release is picked first, then the variant
+     * asset within it. Per-driver rules, all grounded in the Dec 8,
+     * 2026 drivers.json dump:
+     * - balemuni (Apex): latest release (tag V2); 7xx prefers the
+     *   SD8Gen2 asset, otherwise prefer UNIVERSAL, else first.
+     * - purple: latest release; its single asset.
+     * - whitebelyash: release tu_v32 (the [RecommendedDriver]
+     *   preferredTag), fallback tu_v31, else the newest release
+     *   named "Mainline…"; asset prefers the baseline (no "-sync").
+     * - stevenmxz (Turnip Gen8): first release whose name starts
+     *   with "Turnip" — this skips the Qualcomm-driver releases and
+     *   lands on v40 "Turnip v27.0.0-R3" (Nov 23, 2026); asset
+     *   prefers a Gen8 build, skipping -Oneui/-Patched variants
+     *   unless nothing else exists.
+     * - k11mch1: first release whose name contains "Turnip" — the
+     *   Dec 8 dump names that release "v26.0.0 - Revision 8 + super
+     *   beta 8xx support" (tag v26.0.0-rc08) with no "Turnip" in the
+     *   name, so the match also accepts a Turnip zip asset name,
+     *   which is what lands on it; asset prefers a8xx on 8xx GPUs,
+     *   else the plain baseline (no _Gmem/_Sysmem suffix).
+     * - dd-turnip: latest release; asset prefers the "-Emu-"
+     *   (emulator-import) package, else first.
+     * - Any other driver: latest release, first asset.
+     * Returns null when the driver has no releases or no assets.
      */
-    fun resolveRecommendedAsset(driver: DriverEntry, gpuGen: String?, preferredTag: String? = null): Pair<DriverRelease, DriverAsset>? {
-        val releases = driver.versions
+    fun resolveRecommendedAsset(driver: DriverEntry, gpuGen: String?): Pair<DriverRelease, DriverAsset>? {
+        val releases = driver.releases.ifEmpty { driver.latest }
         if (releases.isEmpty()) return null
-        val release = preferredTag?.let { t -> releases.firstOrNull { it.tag == t } } ?: when (driver.id) {
-            "stevenmxz" -> releases.firstOrNull { it.name.startsWith("Turnip", true) }
+        val release: DriverRelease = when (driver.id) {
             "whitebelyash" -> releases.firstOrNull { it.tag == "tu_v32" }
                 ?: releases.firstOrNull { it.tag == "tu_v31" }
-                ?: releases.firstOrNull { it.name.startsWith("Mainline", true) }
-            "k11mch1" -> releases.firstOrNull { r ->
-                !r.name.contains("Turnip", true) && r.zips.none { it.name.contains("turnip", true) }
-            }
-            else -> null
-        } ?: releases.first()
+                ?: releases.firstOrNull { it.name.startsWith("Mainline", ignoreCase = true) }
+                ?: releases.first()
+            "stevenmxz" -> releases.firstOrNull { it.name.startsWith("Turnip", ignoreCase = true) }
+                ?: releases.first()
+            "k11mch1" -> releases.firstOrNull { release ->
+                release.name.contains("Turnip", ignoreCase = true) ||
+                    release.zips.any { it.name.contains("turnip", ignoreCase = true) }
+            } ?: releases.first()
+            else -> releases.first()
+        }
         val asset = pickDriverAsset(driver.id, release, gpuGen) ?: return null
         return release to asset
     }
@@ -676,40 +1195,79 @@ object DownloadsHub {
     private fun pickDriverAsset(driverId: String, release: DriverRelease, gpuGen: String?): DriverAsset? {
         val zips = release.zips
         if (zips.isEmpty()) return null
-        fun has(name: String, needle: String) = name.contains(needle, ignoreCase = true)
-        val genHints = when (gpuGen) {
-            "8xx" -> listOf("gen8", "8elite", "a8", "8xx")
-            "7xx" -> listOf("8g2", "gen2", "a7", "7xx")
-            "6xx" -> listOf("a6", "6xx")
-            else -> emptyList()
-        }
+        fun contains(name: String, needle: String): Boolean = needle in name.lowercase()
         return when (driverId) {
-            "balemuni" -> zips.firstOrNull { has(it.name, "universal") }
-                ?: zips.firstOrNull { z -> genHints.any { has(z.name, it) } }
+            "balemuni" -> if (gpuGen == "7xx") {
+                zips.firstOrNull { contains(it.name, "sd8gen2") }
+                    ?: zips.firstOrNull { contains(it.name, "universal") }
+                    ?: zips.first()
+            } else {
+                zips.firstOrNull { contains(it.name, "universal") } ?: zips.first()
+            }
+            "whitebelyash" -> zips.firstOrNull { !contains(it.name, "-sync") } ?: zips.first()
+            "stevenmxz" -> zips.firstOrNull {
+                contains(it.name, "gen8") &&
+                    !contains(it.name, "-oneui") && !contains(it.name, "-patched")
+            }
+                ?: zips.firstOrNull { contains(it.name, "gen8") }
+                ?: zips.firstOrNull {
+                    !contains(it.name, "-oneui") && !contains(it.name, "-patched")
+                }
                 ?: zips.first()
-            "whitebelyash" -> zips.filterNot { has(it.name, "_gmem") || has(it.name, "_sysmem") }
-                .let { list -> list.firstOrNull { z -> genHints.any { has(z.name, it) } } ?: list.firstOrNull() }
-                ?: zips.first()
-            else -> zips.firstOrNull { z -> genHints.any { has(z.name, it) } } ?: zips.first()
+            "k11mch1" -> {
+                val baseline = zips.firstOrNull {
+                    !contains(it.name, "_gmem") && !contains(it.name, "_sysmem")
+                }
+                if (gpuGen == "8xx") {
+                    zips.firstOrNull { contains(it.name, "a8xx") } ?: baseline ?: zips.first()
+                } else {
+                    baseline ?: zips.first()
+                }
+            }
+            "dd-turnip" -> zips.firstOrNull { contains(it.name, "-emu-") } ?: zips.first()
+            else -> zips.first()
         }
     }
 
+    // ---- Filtering ----
+
+    /** Finds a driver by id in a fetched list, or null. */
+    fun driverById(drivers: List<DriverEntry>, id: String): DriverEntry? =
+        drivers.firstOrNull { it.id == id }
+
+    /**
+     * Whether a driver applies to a GPU generation. Null gen matches
+     * everything (unknown GPU = "All"). Otherwise the driver's
+     * [DriverEntry.gens] list decides first; as a secondary check,
+     * the driver's [DriverEntry.gpus] list is matched on the family
+     * prefix (e.g. gen 7xx matches "Adreno 740" and "Adreno 730" —
+     * the same 7xx driver set).
+     */
+    fun driverMatchesGpu(driver: DriverEntry, gen: String?): Boolean {
+        if (gen == null) return true
+        if (gen in driver.gens) return true
+        val prefix = familyPrefix(gen) ?: return false
+        return driver.gpus.any { prefix in it.lowercase() }
+    }
+
     private fun familyPrefix(gen: String): String? = when (gen) {
-        "6xx" -> "adreno 6"
-        "7xx" -> "adreno 7"
         "8xx" -> "adreno 8"
+        "7xx" -> "adreno 7"
+        "6xx" -> "adreno 6"
         "mali" -> "mali"
         "xclipse" -> "xclipse"
         else -> null
     }
 
-    /** True when [driver] targets GPU family [gen] (null = no filter). */
-    fun driverMatchesGpu(driver: DriverEntry, gen: String?): Boolean {
-        if (gen == null || gen in driver.gens) return true
-        val prefix = familyPrefix(gen) ?: return false
-        return driver.gpus.any { prefix in it.lowercase(Locale.ROOT) }
+    /**
+     * Whether an emulator stays visible under a GPU filter. Null gen
+     * shows everything. Otherwise only [EmulatorEntry.pcOnly] rows
+     * are hidden — no Android build exists for them, so they fit no
+     * mobile GPU. No honest GPU-based emulator distinction exists
+     * beyond that, so everything else stays visible.
+     */
+    fun emulatorVisibleForGpu(entry: EmulatorEntry, gen: String?): Boolean {
+        if (gen == null) return true
+        return !entry.pcOnly
     }
-
-    /** PC-only emulators are hidden whenever a GPU filter is active. */
-    fun emulatorVisibleForGpu(entry: EmulatorEntry, gen: String?): Boolean = gen == null || !entry.pcOnly
 }
