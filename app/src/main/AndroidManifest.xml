@@ -54,6 +54,15 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- B73: Discord Social SDK (voice-capable client + its foreground
+         service). Declared here as well as in the SDK's own manifest so
+         the prebuilt-JAR build path (no AAR manifest merge) matches. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Package visibility: ClusterTune API provider (see research/clustertune.md).
          Required to call content://com.aure.clustertune.api once the API v1
@@ -71,6 +80,14 @@
         <package android:name="emu.x360.mobile" />
         <package android:name="app.gamenative" />
         <package android:name="com.xiaoji.egggame" />
+        <!-- B73: Discord sign-in (Custom Tabs) and the Discord app handoff. -->
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+        <intent>
+            <action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" />
+        </intent>
+        <package android:name="com.discord" />
     </queries>
 
     <application
@@ -94,7 +111,34 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- B73: Discord OAuth (PKCE) redirect, rift://discord-callback -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rift" android:host="discord-callback" />
+            </intent-filter>
         </activity>
+
+        <!-- B73: Discord Social SDK sign-in return (discord-<app id>). -->
+        <activity
+            android:name="com.discord.socialsdk.AuthenticationActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="discord-1579909283917734060" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name="com.discord.socialsdk.ForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback|microphone" />
 
         <!-- Notification listener (v0.1.5, item 22): feeds the
              quick-settings panel's notification list. The user must grant

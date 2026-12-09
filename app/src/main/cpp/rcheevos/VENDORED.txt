@@ -1,0 +1,1 @@
+rcheevos develop @ 5a109c7 (2026-12-01) from https://github.com/RetroAchievements/rcheevos. Hash + util subset only; built with RC_HASH_NO_ZIP and RC_HASH_NO_ENCRYPTED. The exact commit B73 used is unknown; this is the newest before the B73 build date.

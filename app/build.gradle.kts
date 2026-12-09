@@ -22,6 +22,19 @@ val keystoreProperties = Properties().apply {
 val hasStableKey = keystorePropertiesFile.exists() &&
     keystoreProperties.containsKey("storeFile")
 
+// Native code (B73 layout). With app/libs/discord_partner_sdk.aar present
+// (Discord Social SDK 1.11.24259, prefab) the CMake build runs: it builds
+// libra_hash.so from vendored rcheevos, and libdiscord_social.so from
+// discord_jni.cpp once that is the B73 glue. Set
+// -Prift.discordNativeBuild=false to force the prebuilt path, which uses the
+// .so files and SDK Java classes taken unchanged from the B73 APK.
+val discordAar = file("libs/discord_partner_sdk.aar")
+val discordNativeBuild = discordAar.exists() &&
+    project.findProperty("rift.discordNativeBuild")?.toString() != "false"
+val hasB73DiscordGlue = file("src/main/cpp/discord_jni.cpp").let {
+    it.exists() && it.readText().contains("nativePollAuthState")
+}
+
 android {
     namespace = "com.overclocked.launcher"
     compileSdk = 34
@@ -32,6 +45,8 @@ android {
         targetSdk = 34
         versionCode = 74
         versionName = "0.4.5"
+        // v0.4.5/B54: NDK for the Discord Social SDK native glue (r27c).
+        ndkVersion = "27.2.12479018"
     }
 
     signingConfigs {
@@ -70,6 +85,28 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // v0.4.5/B54: prefab exposes the Discord AAR's discord_partner_sdk
+        // package to CMake (find_package). Only on for the native build.
+        prefab = discordNativeBuild
+    }
+
+    if (discordNativeBuild) {
+        externalNativeBuild {
+            cmake {
+                path = file("src/main/cpp/CMakeLists.txt")
+                version = "3.22.1"
+            }
+        }
+        // Until the B73 discord_jni.cpp is in place, ship B73's prebuilt glue.
+        if (!hasB73DiscordGlue) {
+            sourceSets.getByName("main").jniLibs.srcDir("src/main/jniLibs-discord-prebuilt")
+        }
+    } else {
+        sourceSets.getByName("main").jniLibs.srcDirs(
+            "src/main/jniLibs-discord-prebuilt",
+            "src/main/jniLibs-discord-partner-prebuilt",
+            "src/main/jniLibs-ra-hash-prebuilt",
+        )
     }
 }
 
@@ -100,6 +137,17 @@ dependencies {
     // B47+: Steam QR token login (QR rendering + encrypted token store).
     implementation("com.google.zxing:core:3.5.3")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    // androidx.browser for the Discord OAuth link (Custom Tabs).
+    implementation("androidx.browser:browser:1.8.0")
+    // Discord Social SDK 1.11.24259. No client secret anywhere: the app ID
+    // is baked in as DiscordSocial.DEFAULT_CLIENT_ID.
+    if (discordNativeBuild) {
+        implementation(files("libs/discord_partner_sdk.aar"))
+    } else {
+        // The SDK's Java side (com.discord.socialsdk.*, com.discord.org.webrtc.*)
+        // converted unchanged from the B73 APK's dex.
+        implementation(files("libs/discord-social-sdk-java.jar"))
+    }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("androidx.test:core:1.6.1")
