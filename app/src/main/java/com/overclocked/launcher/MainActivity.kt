@@ -3489,41 +3489,8 @@ fun LauncherApp(
                             batteryDisplay = batteryDisplay,
                         )
                     }
-                    // v0.3.5: keep the status pill full size and on top of the
-                    // panel so it never disappears on close (the 0.3.4 hide
-                    // stuck until a tab switch). Same position as the top bar.
-                    // v0.4.0: drawn at the top bar pill's exact bounds and
-                    // chromeless: the panel's morphing shape starts as this pill
-                    // and stretches down from it, so the pill content stays put
-                    // as the panel's header (one continuous shape).
-                    val pillBounds = statusPillAnchor.bounds
-                    if (pillBounds != null) {
-                        val d = LocalDensity.current
-                        Box(
-                            Modifier
-                                .offset { androidx.compose.ui.unit.IntOffset(pillBounds.left.toInt(), pillBounds.top.toInt()) }
-                                .requiredSize(with(d) { pillBounds.width.toDp() }, with(d) { pillBounds.height.toDp() })
-                        ) {
-                            com.overclocked.launcher.ui.components.StatusPill(
-                                use24Hour = clock24Hour,
-                                batteryDisplay = batteryDisplay,
-                                chromeless = true,
-                                registerAnchor = false,
-                            )
-                        }
-                    } else {
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(end = 18.dp, top = 8.dp)
-                        ) {
-                            com.overclocked.launcher.ui.components.StatusPill(
-                                use24Hour = clock24Hour,
-                                batteryDisplay = batteryDisplay,
-                                registerAnchor = false,
-                            )
-                        }
-                    }
+                    // B62: the overlay status pill is gone; it could never draw above
+                    // the panel's dialog window.
                 }
 
                 // Social panel (v0.4.3): Steam + Discord friends, opened

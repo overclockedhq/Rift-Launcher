@@ -44,7 +44,9 @@ val LocalAccentColor = staticCompositionLocalOf { OverclockedColors.Pink }
  * keep their own solid colors, so the setting can never leak into a
  * full screen: the Permissions & Setup screen stays opaque (item 2).
  */
-val LocalTileAlpha = staticCompositionLocalOf { 1f }
+// B63: compositionLocalOf (not static) so a change reaches readers inside
+// dialogs (the social panel) without a full recomposition.
+val LocalTileAlpha = androidx.compose.runtime.compositionLocalOf { 1f }
 
 /** Build 37: the "Reduce effects" setting. Tiles draw fully solid (no blending over the wallpaper). */
 val LocalReduceEffects = staticCompositionLocalOf { false }

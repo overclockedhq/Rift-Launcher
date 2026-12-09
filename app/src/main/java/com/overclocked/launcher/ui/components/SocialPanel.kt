@@ -100,6 +100,8 @@ fun SocialPanel(
     val slide = remember { Animatable(1f) }
     LaunchedEffect(visible) {
         if (visible) {
+            // B61: the dialog window needs a beat to attach before focus lands.
+            kotlinx.coroutines.delay(50)
             runCatching { firstFocus.requestFocus() }
             slide.animateTo(0f, tween(220))
         } else {
@@ -125,6 +127,19 @@ fun SocialPanel(
     var discordLoading by remember { mutableStateOf(false) }
     LaunchedEffect(discordFriends) { discordLoading = false }
 
+    // B61: the panel IS a Dialog (house wrapper) so focus cannot escape to
+    // the home screen behind it. Back/B/L2 stay on the panel's own key
+    // handler; L1/R1 tab cycling is re-implemented here because Activity
+    // onKeyDown never fires while a dialog window has focus.
+    Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
     // Scrim: tap anywhere outside the panel to close.
     Box(
         Modifier.fillMaxSize()
@@ -140,7 +155,8 @@ fun SocialPanel(
                 .width(720.dp)
                 .fillMaxHeight()
                 .graphicsLayer { translationX = -slide.value * size.width }
-                .background(Cc.Bg, shape)
+                // B63: the panel background follows the tile transparency setting.
+                .background(Cc.Bg.copy(alpha = Cc.Bg.alpha * com.overclocked.launcher.ui.theme.LocalTileAlpha.current), shape)
                 .border(1.dp, accent.copy(alpha = 0.38f), shape)
                 .clickable(remember { MutableInteractionSource() }, null) { }
                 .focusRequester(firstFocus)
@@ -149,6 +165,8 @@ fun SocialPanel(
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
                         Key.ButtonB, Key.Back, Key.Escape, Key.ButtonL2 -> { onClose(); true }
+                        Key.ButtonL1 -> { onTabSelected(SocialTab.entries[(tab.ordinal - 1 + SocialTab.entries.size) % SocialTab.entries.size]); true }
+                        Key.ButtonR1 -> { onTabSelected(SocialTab.entries[(tab.ordinal + 1) % SocialTab.entries.size]); true }
                         else -> false
                     }
                 }
@@ -216,6 +234,7 @@ fun SocialPanel(
             }
         }
     }
+    } // Dialog
 }
 
 /** One platform logo tab: the logo mark in a rounded chip. */

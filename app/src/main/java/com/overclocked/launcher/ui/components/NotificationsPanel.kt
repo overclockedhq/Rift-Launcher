@@ -124,6 +124,8 @@ fun NotificationsPanel(
     LaunchedEffect(visible, previewProgress) {
         if (previewProgress != null) { anim.snapTo(previewProgress); return@LaunchedEffect }
         if (visible) {
+            // The dialog window needs a beat to attach before focus lands.
+            kotlinx.coroutines.delay(50)
             runCatching { firstFocus.requestFocus() }
             anim.animateTo(1f, androidx.compose.animation.core.tween(360, easing = EmphasizedDecelerate))
         } else {
@@ -149,6 +151,20 @@ fun NotificationsPanel(
     }
     fun stage(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 
+    // B62: the panel IS a Dialog (house wrapper, so sticks work in the
+    // dialog window): its own window/focus owner, focus cannot escape.
+    // B/Back/Escape/R2 close and Y clears all are handled in the panel's
+    // own key handler (Activity onKeyDown never fires while a dialog has
+    // focus); L1/R1 are swallowed so tabs behind don't cycle.
+    Dialog(
+        onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
     androidx.compose.runtime.CompositionLocalProvider(
         com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled
     ) {
@@ -208,6 +224,7 @@ fun NotificationsPanel(
                     when (e.key) {
                         Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
                         Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
+                        Key.ButtonL1, Key.ButtonR1 -> true
                         else -> false
                     }
                 }
@@ -224,12 +241,7 @@ fun NotificationsPanel(
                     Spacer(Modifier.height(4.dp))
                     Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(12.5f, 600, Cc.Muted))
                 }
-                // v0.3.5: the real status pill stays full size on top of the
-                // panel (drawn by MainActivity). A same-width spacer keeps the
-                // title from running into it; we no longer scale a copy of the
-                // pill, which made the status bar look like it shrank.
-                // v0.4.0: room for the pill, which sits in this corner as the header.
-                Spacer(Modifier.width(pillNow?.let { with(density) { it.width.toDp() } }?.minus(24.dp)?.coerceAtLeast(8.dp) ?: 8.dp))
+                // B63: the status bar no longer sits in the panel header.
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).graphicsLayer {
@@ -299,6 +311,7 @@ fun NotificationsPanel(
         }
     }
     }
+    } // Dialog
     LaunchedEffect(granted, notes.isEmpty()) { runCatching { firstFocus.requestFocus() } }
 }
 
