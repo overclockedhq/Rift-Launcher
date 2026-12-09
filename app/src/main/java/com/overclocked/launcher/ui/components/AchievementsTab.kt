@@ -3,208 +3,239 @@ package com.overclocked.launcher.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.ccClick
+import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.RetroAchievements
-import com.overclocked.launcher.data.RetroAchievements.ResolveResult
-import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.TileBorder
+import com.overclocked.launcher.ui.theme.tileCardColor
 
 /**
- * Library > Achievements (B62+). A plain Column, not a LazyColumn: it
- * renders as one item inside the library's LazyVerticalGrid, and a
- * nested lazy list would crash (the Milestones bug class).
+ * v0.4.5/B62: the Achievements tab — the third tab inside the All
+ * Games tab (Games | Milestones on the row above, Achievements on
+ * the row below, lined up with the playlist filters). This is where
+ * the RetroAchievements sets live: one row per library game on a
+ * supported cartridge system, resolving to its real RA set with
+ * locked/unlocked state for the signed-in user.
  *
- * Resolves the library's supported games one at a time, filling rows
- * in as each finishes. Tap a matched row to expand its set.
+ * Plain Column, NOT a LazyColumn — this tab renders as one item
+ * inside the Games tab's LazyVerticalGrid, and a lazy list measured
+ * with the grid's infinite height constraints crashes on open (the
+ * same bug class as the old Milestones / playlist crash). The grid
+ * itself scrolls, so the rows just flow with it.
+ *
+ * Resolution runs sequentially, one game at a time, so opening the
+ * tab never hammers the ROM folder or the RA servers with a burst
+ * of parallel hashes + downloads; rows fill in progressively and
+ * resolved sets are cached in memory for the session, so re-entering
+ * the tab is instant. Nothing here is ever invented: a ROM whose
+ * hash matches no RA game says so, and a game that fails to resolve
+ * says why — no guessed sets, no fake unlocks.
  */
 @Composable
-fun AchievementsTab(games: List<GameEntry>, modifier: Modifier = Modifier) {
+fun AchievementsTab(
+    games: List<GameEntry>,
+    modifier: Modifier = Modifier
+) {
     val context = LocalContext.current
     val username by RetroAchievements.username.collectAsState()
-    val supported = remember(games) { games.filter { it.system in RetroAchievements.RA_CONSOLE_IDS && it.fileUri != null } }
-    val results = remember(username, supported) { mutableStateMapOf<String, ResolveResult>() }
+    var states by remember { mutableStateOf<Map<String, RetroAchievements.ResolveResult>>(emptyMap()) }
     var expandedId by remember { mutableStateOf<String?>(null) }
-    var done by remember(username, supported) { mutableStateOf(false) }
 
-    LaunchedEffect(username, supported) {
-        if (username == null) return@LaunchedEffect
-        for (game in supported) {
-            if (results[game.id] == null) {
-                results[game.id] = ResolveResult.Loading
-                results[game.id] = RetroAchievements.resolveGame(context, game)
-            }
-        }
-        done = true
+    // Only games that can resolve in this slice: a supported
+    // cartridge system AND a ROM file to hash. Disc-based systems,
+    // Switch / PS4 / PS5 / Xbox / PC and manual entries simply do
+    // not appear here — there is nothing real to show for them yet.
+    val raGames = remember(games) {
+        games.filter { RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null }
+            .sortedWith(compareBy({ it.system.label }, { it.title }))
     }
 
-    Column(modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Resolve sequentially while this tab is showing. The effect
+    // restarts if the sign-in or the library changes; resolved sets
+    // are cached in RetroAchievements, so a restart is cheap.
+    LaunchedEffect(username, games) {
         if (username == null) {
-            Text(
-                "Sign in to RetroAchievements in Settings → Accounts to see achievement sets for your games.",
-                style = sans(14f, 700, OverclockedColors.TextPrimary),
-            )
-            Text(
-                "You will need your RetroAchievements username and the web API key from your control panel (Settings → Keys).",
-                style = sans(12.5f, 600, OverclockedColors.TextMuted),
-            )
-            return@Column
+            states = emptyMap()
+            return@LaunchedEffect
         }
-        val matched = supported.count { results[it.id] is ResolveResult.Ok }
-        val tail = when {
-            !done -> ". Checking the rest…"
-            matched == 0 && supported.isNotEmpty() -> ". No games here have RetroAchievements sets yet."
-            else -> ""
+        val next = mutableMapOf<String, RetroAchievements.ResolveResult>()
+        for (game in raGames) {
+            next[game.id] = RetroAchievements.ResolveResult.Loading
+            states = next.toMap()
+            next[game.id] = RetroAchievements.resolveGame(context, game)
+            states = next.toMap()
         }
-        Text(
-            "Signed in as $username · $matched of ${supported.size} games matched$tail",
-            style = sans(12.5f, 700, OverclockedColors.TextMuted),
-        )
-        // Matched games first, then the rest in library order.
-        val ordered = supported.sortedBy { if (results[it.id] is ResolveResult.Ok) 0 else 1 }
-        ordered.forEach { game ->
-            RaGameRow(
-                game = game,
-                state = results[game.id] ?: ResolveResult.Loading,
-                expanded = expandedId == game.id,
-                onToggle = { expandedId = if (expandedId == game.id) null else game.id },
-            )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = TileBorder,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Kicker("ACHIEVEMENTS")
+            if (username == null) {
+                Text(
+                    "Sign in to RetroAchievements in Settings → Accounts to see achievement sets for your games.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                Text(
+                    "You will need your RetroAchievements username and the web API key from your control panel (Settings → Keys).",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+            } else if (raGames.isEmpty()) {
+                Text(
+                    "Signed in as $username — but no games here have RetroAchievements sets in this build.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                Text(
+                    "Cartridge systems (NES, SNES, Game Boy, Genesis…) are supported; disc-based systems (PS1, PS2, PSP, GameCube…) are coming next.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+            } else {
+                val matched = states.values.count { it is RetroAchievements.ResolveResult.Ok }
+                val done = states.size
+                Text(
+                    "Signed in as $username · $matched of ${raGames.size} games matched" +
+                        if (done < raGames.size) " — checking the rest…" else "",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                raGames.forEach { game ->
+                    val state = states[game.id]
+                    RaGameRow(
+                        game = game,
+                        state = state,
+                        expanded = expandedId == game.id,
+                        onToggle = {
+                            expandedId = if (expandedId == game.id) null else game.id
+                        }
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "Sets come from RetroAchievements, matched by your ROM's hash — a game with no set here either has no RA set or its ROM does not match the set's hash. Disc-based systems are coming next; Switch, PlayStation 4/5, Xbox and PC have no RetroAchievements sets.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+            }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Sets come from RetroAchievements and are matched by your ROM's hash. A game with no set here either has no RA set or its ROM doesn't match the set's hash. Switch, PlayStation 4/5, Xbox and PC have no RetroAchievements sets.",
-            style = sans(11.5f, 600, OverclockedColors.TextMuted),
-        )
     }
 }
 
-/** One game: title, status on the right; expands to the set when matched. */
+/** One game row: title + system, and its RA state on the right. Tap to expand its set. */
 @Composable
-fun RaGameRow(game: GameEntry, state: ResolveResult, expanded: Boolean, onToggle: () -> Unit) {
-    val accent = LocalAccentColor.current
-    val shape = RoundedCornerShape(14.dp)
+private fun RaGameRow(
+    game: GameEntry,
+    state: RetroAchievements.ResolveResult?,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier.fillMaxWidth()
-            .background(OverclockedColors.Card.copy(alpha = 0.55f), shape)
-            .border(1.dp, OverclockedColors.CardElevated, shape)
-            .ccClick(14.dp) { if (state is ResolveResult.Ok) onToggle() }
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .background(tileCardColor(), shape)
+            .border(1.dp, Cc.Line, shape)
+            .ccClick(12.dp, onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(game.title, style = sans(14.5f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(game.system.label, style = sans(12f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(8.dp))
             Text(
-                game.title, style = sans(14f, 800, OverclockedColors.TextPrimary),
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                rowStatus(state),
-                style = sans(12f, 700, if (state is ResolveResult.Ok) accent else OverclockedColors.TextMuted),
+                when (state) {
+                    null -> ""
+                    is RetroAchievements.ResolveResult.Loading -> "Checking…"
+                    is RetroAchievements.ResolveResult.Ok ->
+                        "${state.progress.unlockedCount}/${state.progress.achievements.size} · ${state.progress.earnedPoints}/${state.progress.totalPoints} pts"
+                    is RetroAchievements.ResolveResult.NoSet -> "No set for this ROM"
+                    is RetroAchievements.ResolveResult.HashFailed -> "Couldn't read ROM"
+                    is RetroAchievements.ResolveResult.NetworkError -> "Couldn't reach RA"
+                    is RetroAchievements.ResolveResult.NotSupportedSystem -> "Not supported yet"
+                    is RetroAchievements.ResolveResult.NoFile -> "No ROM file"
+                    is RetroAchievements.ResolveResult.NotSignedIn -> "Not signed in"
+                },
+                style = sans(12f, 700, if (state is RetroAchievements.ResolveResult.Ok) Cc.Ok else Cc.Muted),
+                maxLines = 1,
             )
         }
-        if (expanded && state is ResolveResult.Ok) {
-            Spacer(Modifier.height(8.dp))
-            RaAchievementList(state.progress)
-        }
-    }
-}
-
-private fun rowStatus(state: ResolveResult): String = when (state) {
-    ResolveResult.Loading -> "Checking…"
-    is ResolveResult.Ok -> "${state.progress.earnedCount}/${state.progress.achievements.size} · " +
-        "${state.progress.earnedPoints}/${state.progress.totalPoints} pts"
-    ResolveResult.NoSet -> "No set for this ROM"
-    ResolveResult.HashFailed -> "Couldn't read ROM"
-    ResolveResult.NetworkError -> "Couldn't reach RA"
-    ResolveResult.NoFile -> "No ROM file"
-    ResolveResult.NotSupportedSystem -> "Not supported yet"
-    ResolveResult.NotSignedIn -> "Not signed in"
-}
-
-/** The set: checkmark or circle, title, description, points, earned date. */
-@Composable
-fun RaAchievementList(progress: RetroAchievements.RaGameProgress) {
-    val accent = LocalAccentColor.current
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        progress.achievements.forEach { a ->
-            Row(verticalAlignment = Alignment.Top) {
-                Box(
-                    Modifier.size(18.dp).background(if (a.unlocked) accent else Color.Transparent, CircleShape)
-                        .border(1.5.dp, if (a.unlocked) accent else OverclockedColors.TextMuted, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (a.unlocked) Text("✓", style = sans(11f, 900, Color.White))
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
+        if (expanded && state is RetroAchievements.ResolveResult.Ok) {
+            Spacer(Modifier.height(10.dp))
+            state.progress.achievements.forEach { achievement ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        a.title,
-                        style = sans(13f, 800, if (a.unlocked) OverclockedColors.TextPrimary else OverclockedColors.TextMuted),
+                        if (achievement.unlocked) "✓" else "○",
+                        style = sans(13f, 800, if (achievement.unlocked) Cc.Ok else Cc.Muted),
                     )
-                    if (a.description.isNotBlank()) {
-                        Text(a.description, style = sans(11.5f, 600, OverclockedColors.TextMuted))
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            achievement.title,
+                            style = sans(13.5f, 800, if (achievement.unlocked) Cc.Ink else Cc.Muted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (achievement.description.isNotBlank()) {
+                            Text(
+                                achievement.description,
+                                style = sans(12f, 600, Cc.Muted),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    a.earnedDate?.let { Text("Earned $it", style = sans(11f, 600, OverclockedColors.TextMuted)) }
+                    Spacer(Modifier.width(8.dp))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("${achievement.points} pts", style = mono(11f, 600, Cc.Muted))
+                        if (achievement.unlocked && achievement.earnedDate != null) {
+                            Text(
+                                achievement.earnedDate.take(10),
+                                style = mono(10f, 600, Cc.Muted)
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(8.dp))
-                Text("${a.points} pts", style = sans(11.5f, 700, OverclockedColors.TextMuted))
+                Spacer(Modifier.height(6.dp))
             }
         }
-    }
-}
-
-/** The RetroAchievements block on a game's full detail page. */
-@Composable
-fun GameRetroAchievementsSection(game: GameEntry) {
-    val context = LocalContext.current
-    val username by RetroAchievements.username.collectAsState()
-    var state by remember(game.id, username) { mutableStateOf<ResolveResult>(ResolveResult.Loading) }
-    LaunchedEffect(game.id, username) {
-        state = if (username == null) ResolveResult.NotSignedIn else RetroAchievements.resolveGame(context, game)
-    }
-    val muted = sans(12.5f, 600, OverclockedColors.TextMuted)
-    when (val s = state) {
-        ResolveResult.Loading -> Text("Checking RetroAchievements…", style = muted)
-        is ResolveResult.Ok -> Column {
-            Text(
-                "${s.progress.title} · ${s.progress.earnedCount} of ${s.progress.achievements.size} · " +
-                    "${s.progress.earnedPoints}/${s.progress.totalPoints} pts",
-                style = sans(13f, 800, OverclockedColors.TextPrimary),
-            )
-            Spacer(Modifier.height(8.dp))
-            RaAchievementList(s.progress)
-        }
-        ResolveResult.NotSignedIn -> Text("Sign in to RetroAchievements in Settings → Accounts to see this game's set.", style = muted)
-        ResolveResult.NoSet -> Text("No RetroAchievements set for this ROM.", style = muted)
-        ResolveResult.HashFailed -> Text("Couldn't read the ROM to match it (e.g. CHD).", style = muted)
-        ResolveResult.NetworkError -> Text("Couldn't reach retroachievements.org.", style = muted)
-        ResolveResult.NoFile -> Text("No ROM file to match against RetroAchievements.", style = muted)
-        ResolveResult.NotSupportedSystem -> Text("RetroAchievements has no sets for this system.", style = muted)
     }
 }
