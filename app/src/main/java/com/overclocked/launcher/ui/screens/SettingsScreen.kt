@@ -1,10 +1,13 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.compose.foundation.background
+import android.widget.Toast
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +21,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,10 +36,9 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
@@ -43,6 +47,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
@@ -50,6 +55,10 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import com.overclocked.launcher.ui.components.AlertDialog
+import com.overclocked.launcher.ui.components.AnimatedGifView
+import com.overclocked.launcher.ui.components.Dialog as HouseDialog
+import com.overclocked.launcher.ui.components.HomeBackgroundLayer
+import com.overclocked.launcher.ui.components.SteamQrSignIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -66,14 +75,20 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -81,14 +96,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.data.BackgroundTarget
 import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.BuiltInBackground
 import com.overclocked.launcher.data.ConsoleLabelPosition
 import com.overclocked.launcher.data.FocusOutlineStyle
 import com.overclocked.launcher.data.isGame
 import com.overclocked.launcher.data.LauncherDataFolder
+import com.overclocked.launcher.data.MetadataAggregator
+import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.ControllerType
+import com.overclocked.launcher.data.DiscordLinkState
+import com.overclocked.launcher.data.DiscordSocial
+import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.data.DockAutoHide
 import com.overclocked.launcher.data.DockPosition
 import com.overclocked.launcher.data.DockSize
@@ -102,7 +124,18 @@ import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.SteamGridDb
+import com.overclocked.launcher.data.STOCK_WALLPAPERS
 import com.overclocked.launcher.data.ShowroomDevice
+import com.overclocked.launcher.data.StockWallpaper
+import com.overclocked.launcher.data.stockWallpaperLabelFor
+import com.overclocked.launcher.data.AppUpdate
+import com.overclocked.launcher.data.DetectedGpu
+import com.overclocked.launcher.data.DownloadsHub
+import com.overclocked.launcher.data.DriverEntry
+import com.overclocked.launcher.data.DriversCache
+import com.overclocked.launcher.data.EmulatorCatalog
+import com.overclocked.launcher.data.GpuChip
+import com.overclocked.launcher.data.GpuDetect
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -113,8 +146,12 @@ import com.overclocked.launcher.ui.theme.readableOn
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.content.pm.PackageManager
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
@@ -159,10 +196,15 @@ private enum class SettingsPage(
 ) {
     CUSTOMIZATION("Customization", "Device, colors, dock & layout", Icons.Filled.Settings),
     GAMES("Games & ROM folders", "ROM folders, platforms & per-console", Icons.Filled.PlayArrow),
-    // B64-B68: Downloads hub (emulators + GPU drivers).
+    // B64: Downloads — every emulator Rift can launch into, from its
+    // official source, plus the GPU drivers link-out. Its own
+    // category so it is discoverable, right after Games.
     DOWNLOADS("Downloads", "Emulators & GPU drivers", Icons.Filled.ExitToApp),
     ARTWORK("Artwork & SteamGridDB", "API key & game artwork", Icons.Filled.Star),
-    // v0.4.3: Steam friends + Discord (L2 social panel).
+    // B65: was "Steam & Discord" — Chris went looking for his
+    // RetroAchievements sign-in and could not find it, so the
+    // section is "Accounts" now with all three services named in
+    // the subtitle (and the RA row leads the page below).
     SOCIAL("Accounts", "Steam · Discord · RetroAchievements", Icons.Filled.Person),
     CONTROLS("Controls & panels", "Controller, quick settings & lock screen", Icons.Filled.Build),
     // v0.4.0 (31): every control center option, in one place.
@@ -222,15 +264,18 @@ fun SettingsScreen(
     showGameCounts: Boolean = true,
     onShowGameCountsChanged: (Boolean) -> Unit = {},
     homeBackground: HomeBackground,
-    /** B70: what Rift's lock screen shows (null = follows home). */
-    lockBackground: HomeBackground? = null,
+    // B70: the lock screen's resolved background (override, or home
+    // when unset) — shown in the active-wallpaper note.
+    lockBackground: HomeBackground = HomeBackground(),
     onBuiltInBackgroundSelected: (BuiltInBackground) -> Unit,
     onPickBackgroundImage: () -> Unit,
     onRemoveCustomBackground: () -> Unit,
     onPickBackgroundGif: () -> Unit = {},
     onRemoveBackgroundGif: () -> Unit = {},
-    /** B69/B70: apply a stock live wallpaper (asset:// URI) to home, lock or both. */
-    onStockBackgroundSelected: (String, com.overclocked.launcher.data.BackgroundTarget) -> Unit = { _, _ -> },
+    // B69: a bundled stock live wallpaper (Bao Vu's art) was chosen
+    // in the preview — the asset:// URI to save as the background.
+    // B70: plus where it goes — both screens, home only, lock only.
+    onStockBackgroundSelected: (String, BackgroundTarget) -> Unit = { _, _ -> },
     // Ordered toggle list (v0.1.8, item 16): the panel order is saved.
     quickSettingsToggles: List<String> = QuickSettingsToggleDefaults.ALL.toList(),
     onQuickSettingsTogglesChanged: (List<String>) -> Unit = {},
@@ -252,12 +297,29 @@ fun SettingsScreen(
     onSteamGridDbKeyChanged: (String) -> Unit = {},
     keyValid: Boolean? = null,
     onTestApiKey: (String, (SteamGridDb.KeyCheck) -> Unit) -> Unit = { _, _ -> },
-    // v0.4.3: social panel credentials (L2 Steam + Discord tabs).
-    /** Cached Steam persona name ("" when unknown or signed out). */
+    // B72 (Wave 2): the six metadata sources' optional logins/keys
+    // (ScreenScraper, TheGamesDB, EmuMovies, MobyGames, IGDB) and
+    // the metadata-only scrape-all.
+    metadataCreds: MetadataCredentials = MetadataCredentials(),
+    onMetadataCredsChanged: (MetadataCredentials) -> Unit = {},
+    metadataScrapeStatus: String? = null,
+    metadataScraping: Boolean = false,
+    onScrapeAllMetadata: () -> Unit = {},
+    // v0.4.5/B48: token login — no API key. The Steam row opens a
+    // dialog with the same QR sign-in as the L2 tab; the dialog
+    // reports the id + name, and sign-out clears the session.
+    steamId64: String = "",
+    // v0.4.5: cached Steam persona name — shown instead of the raw id.
     steamDisplayName: String = "",
-    onSteamSignedIn: (accountName: String?) -> Unit = {},
+    onSteamSignedIn: (String) -> Unit = {},
+    onSteamSelfName: (String) -> Unit = {},
     onSteamSignOut: () -> Unit = {},
     discordClientId: String = "",
+    // B62: the client ID field is hidden from Settings — the built-in
+    // app ID is the default and the override plumbing above stays for
+    // DiscordSocial (a stored override still points Rift at another
+    // Discord app). These params are kept so the MainActivity call
+    // site does not change; nothing in this file reads them any more.
     onDiscordClientIdChanged: (String) -> Unit = {},
     onOpenSetup: () -> Unit = {},
     onOpenArtwork: () -> Unit = {},
@@ -302,10 +364,6 @@ fun SettingsScreen(
     // v0.4.2: Updates section (About page). Null in render tests — the
     // card is hidden there; MainActivity always passes the repository.
     repository: LauncherRepository? = null,
-    // B72: metadata scrape-all (runs in MainActivity, status shown here).
-    onScrapeAllMetadata: () -> Unit = {},
-    metadataScraping: Boolean = false,
-    metadataScrapeStatus: String? = null,
     /** Deep link target (v0.4.2): a page the launcher should jump to. */
     requestedPage: String? = null,
     /** Bumps on every deep link so the jump re-fires (v0.4.2). */
@@ -320,11 +378,23 @@ fun SettingsScreen(
     var romFoldersExpanded by remember { mutableStateOf(false) }
     var perConsoleExpanded by remember { mutableStateOf(false) }
     var profileDialogOpen by remember { mutableStateOf(false) }
-    var metadataDialogOpen by remember { mutableStateOf(false) }
-    val settingsScope = rememberCoroutineScope()
     var uiSizeDialogOpen by remember { mutableStateOf(false) }
     var accentCustomDialogOpen by remember { mutableStateOf(false) }
     var backgroundDialogOpen by remember { mutableStateOf(false) }
+    // B69: the stock wallpaper being previewed (null = no preview open).
+    // B70: the preview now lives inside the picker itself (right pane),
+    // so this is the wallpaper the preview shows — never applied until
+    // the Accept button is tapped.
+    var previewWallpaper by remember { mutableStateOf<StockWallpaper?>(null) }
+    // B70: where the previewed wallpaper goes when accepted.
+    var applyTarget by remember { mutableStateOf(BackgroundTarget.BOTH) }
+    // B70: focus requesters for the split picker — the Accept button
+    // is the action, so selecting a wallpaper moves focus straight
+    // to it (the B69 button was unreachable: the old preview's mock
+    // home overflowed the landscape screen and pushed it off-screen).
+    val acceptFocus = remember { FocusRequester() }
+    val firstWallpaperFocus = remember { FocusRequester() }
+    val previewWallpaperFocus = remember { FocusRequester() }
     var quickTogglesDialogOpen by remember { mutableStateOf(false) }
     var lockWidgetsDialogOpen by remember { mutableStateOf(false) }
     var outlineDialogOpen by remember { mutableStateOf(false) }
@@ -344,12 +414,26 @@ fun SettingsScreen(
         }
     }
     var apiKeyDialogOpen by remember { mutableStateOf(false) }
-    // v0.4.3: social panel credential dialogs.
+    // B72 (Wave 2): metadata sources dialog (the six sources'
+    // optional logins/keys — all optional, never forced).
+    var metadataDialogOpen by remember { mutableStateOf(false) }
+    // v0.4.5/B48: Steam sign-in dialog (QR code, or account + sign-out).
     var steamSignInDialogOpen by remember { mutableStateOf(false) }
+    // v0.4.5/B57: "Reset Discord" two-tap confirm — first tap
+    // arms the row, second tap wipes Rift's saved Discord state.
+    var discordResetArmed by remember { mutableStateOf(false) }
+    // B62: RetroAchievements sign-in dialog (username + web API key).
     var raSignInDialogOpen by remember { mutableStateOf(false) }
-    var discordClientIdDialogOpen by remember { mutableStateOf(false) }
+    val raUsername by RetroAchievements.username.collectAsState()
+    val raScope = rememberCoroutineScope()
     // Launcher data folder picker (v0.1.8, item 8): any folder, internal
     // or SD — the launcher creates its subfolders inside it.
+    // v0.4.5/B62: Discord connection status for the SOCIAL page —
+    // Linked (SDK or lite) counts as connected; anything else shows
+    // the X. Driven by DiscordSocial's live link state, so it flips
+    // the moment a link completes (or a reset clears it).
+    val discordLinkState by DiscordSocial.linkState.collectAsState()
+    val discordConnected = discordLinkState is DiscordLinkState.Linked
     val context = LocalContext.current
     val dataFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -358,10 +442,8 @@ fun SettingsScreen(
     var tileOpacityDialogOpen by remember { mutableStateOf(false) }
 
     val backgroundValue = when {
-        homeBackground.gifUri != null ->
-            com.overclocked.launcher.data.stockWallpaperLabelFor(homeBackground.gifUri)
-                ?.let { "Live wallpaper · $it" } ?: "Animated GIF"
-        lockBackground != null && lockBackground != homeBackground -> "Lock screen has its own background"
+        homeBackground.gifUri != null -> stockWallpaperLabelFor(homeBackground.gifUri)
+            ?.let { "Live wallpaper · $it" } ?: "Animated GIF"
         homeBackground.customImageUri != null -> "Custom image"
         else -> homeBackground.builtIn.label
     }
@@ -696,6 +778,26 @@ fun SettingsScreen(
                             },
                             onClick = { apiKeyDialogOpen = true }
                         )
+                        // B72 (Wave 2): the six metadata sources.
+                        // Every login is optional — keyless scraping
+                        // (HowLongToBeat + Wikipedia) keeps working
+                        // with nothing set at all.
+                        SettingValueRow(
+                            icon = Icons.Filled.Create,
+                            title = "Metadata sources",
+                            description = "Descriptions, facts & video — ScreenScraper, TheGamesDB, MobyGames, IGDB, EmuMovies. All optional",
+                            value = if (metadataCreds.configuredCount == 0) "None set — keyless sources only"
+                            else "${metadataCreds.configuredCount} of 5 set",
+                            onClick = { metadataDialogOpen = true }
+                        )
+                        SettingValueRow(
+                            icon = Icons.Filled.Star,
+                            title = "Scrape all metadata",
+                            description = "Fetch descriptions, facts & videos for every game — no SteamGridDB key needed",
+                            value = metadataScrapeStatus
+                                ?: if (metadataScraping) "Scraping…" else "Start",
+                            onClick = { if (!metadataScraping) onScrapeAllMetadata() }
+                        )
                         SettingValueRow(
                             icon = Icons.Filled.Star,
                             title = "Artwork",
@@ -703,61 +805,67 @@ fun SettingsScreen(
                             value = "Open",
                             onClick = onOpenArtwork
                         )
-                        // B72: metadata aggregator sources + scrape-all.
-                        if (repository != null) {
-                            val metadataCreds by repository.metadataCredentials
-                                .collectAsState(initial = com.overclocked.launcher.data.MetadataCredentials())
-                            SettingValueRow(
-                                icon = Icons.Filled.Info,
-                                title = "Metadata sources",
-                                description = "Descriptions, facts & video. ScreenScraper, TheGamesDB, MobyGames, IGDB, EmuMovies. All optional",
-                                value = com.overclocked.launcher.ui.components.metadataSourcesSummary(metadataCreds),
-                                onClick = { metadataDialogOpen = true }
-                            )
-                            SettingValueRow(
-                                icon = Icons.Filled.Refresh,
-                                title = "Scrape all metadata",
-                                description = metadataScrapeStatus
-                                    ?: "Fetch descriptions, facts & videos for every game. No SteamGridDB key needed",
-                                value = if (metadataScraping) "Working…" else "Start",
-                                onClick = { if (!metadataScraping) onScrapeAllMetadata() }
-                            )
-                            if (metadataDialogOpen) {
-                                com.overclocked.launcher.ui.components.MetadataSourcesDialog(
-                                    initial = metadataCreds,
-                                    onSave = { c -> settingsScope.launch { repository.setMetadataCredentials(c) } },
-                                    onDismiss = { metadataDialogOpen = false }
-                                )
-                            }
-                        }
                     }
                     SettingsPage.SOCIAL -> {
-                        val raUser by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+                        // B62: RetroAchievements sign-in — username +
+                        // web API key, validated against the RA Web API
+                        // and stored encrypted on-device. The Achievements
+                        // tab in the library shows the sets once signed in.
+                        // B65: this row LEADS the Accounts page (it was
+                        // third, after Steam and Discord, which is why
+                        // Chris could not find it) — Star icon, first
+                        // thing on the page.
                         SettingValueRow(
                             icon = Icons.Filled.Star,
                             title = "RetroAchievements",
-                            description = "Sign in with your RetroAchievements username and API key to see achievement sets",
-                            value = raUser?.let { "Signed in as $it" } ?: "Not signed in",
+                            description = "Achievements — sign in with your RetroAchievements username + API key to see achievement sets",
+                            value = raUsername?.let { "Signed in as $it" } ?: "Not signed in",
                             onClick = { raSignInDialogOpen = true }
                         )
-                        val steamTokens by com.overclocked.launcher.data.SteamAuth.tokens.collectAsState()
                         SettingValueRow(
                             icon = Icons.Filled.Person,
                             title = "Steam sign-in",
-                            description = "Sign in with the Steam app. Scan the QR code",
+                            description = "Sign in with the Steam app — scan the QR code",
                             value = when {
-                                steamTokens == null -> "Not signed in"
                                 steamDisplayName.isNotBlank() -> steamDisplayName
-                                else -> "Signed in"
+                                steamId64.isNotBlank() -> "Signed in"
+                                else -> "Not signed in"
                             },
                             onClick = { steamSignInDialogOpen = true }
                         )
+                        // B62: Discord connection status — the client
+                        // ID field is gone (the built-in app ID is the
+                        // default; the override stays in DataStore for
+                        // DiscordSocial). A checkmark = linked (SDK or
+                        // lite); an X = not linked, and tapping it
+                        // starts the same link flow as the L2 tab —
+                        // it opens the Discord app, which must be
+                        // installed. Tapping a checkmark does nothing.
                         SettingValueRow(
                             icon = Icons.Filled.Person,
-                            title = "Discord client ID",
-                            description = "From your Discord app — needed before Discord can link",
-                            value = if (discordClientId.isBlank()) "Not set" else "Set",
-                            onClick = { discordClientIdDialogOpen = true }
+                            title = "Discord",
+                            description = if (discordConnected) "Connected — friends show in the L2 panel" else "Tap to link — the Discord app must be installed",
+                            value = if (discordConnected) "✓ Connected" else "✕ Not connected",
+                            onClick = {
+                                if (!discordConnected) {
+                                    DiscordSocial.beginLink(context)
+                                }
+                                // Connected: tapping does nothing.
+                            }
+                        )
+                        SettingValueRow(
+                            icon = Icons.Filled.Person,
+                            title = "Reset Discord",
+                            description = "Clear Rift's saved Discord login, tokens and friends — link over from scratch",
+                            value = if (discordResetArmed) "Tap again to confirm" else "Reset",
+                            onClick = {
+                                if (discordResetArmed) {
+                                    DiscordSocial.resetDiscord(context)
+                                    discordResetArmed = false
+                                } else {
+                                    discordResetArmed = true
+                                }
+                            }
                         )
                     }
                     SettingsPage.GAMES -> {
@@ -1073,6 +1181,256 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    SettingsPage.DOWNLOADS -> {
+                        // B65: Downloads — split-screen (emulators |
+                        // drivers), direct GitHub APK downloads with
+                        // Play Store / official-site link-out fallback,
+                        // live versions (GitHub API + drivers.json,
+                        // cached 24h, Refresh button), GPU filter
+                        // chips, and a driver versions view. Rift
+                        // never hosts emulator APKs or driver files.
+                        val emuStates by DownloadsHub.emulatorStates(context)
+                            .collectAsState(initial = emptyMap())
+                        val driversCache by DownloadsHub.drivers(context)
+                            .collectAsState(initial = DriversCache(null, null, 0L, false))
+                        val gpuFilterKey by DownloadsHub.gpuFilter(context)
+                            .collectAsState(initial = GpuChip.THIS_DEVICE.key)
+                        var detectedGpu by remember { mutableStateOf<DetectedGpu?>(null) }
+                        var refreshing by remember { mutableStateOf(false) }
+                        var downloadingEmuId by remember { mutableStateOf<String?>(null) }
+                        var emuProgress by remember { mutableStateOf(0f) }
+                        var driverDetail by remember { mutableStateOf<DriverEntry?>(null) }
+                        // B67: which catalogued emulators are already
+                        // installed (by package name) — drives the
+                        // green checkmark on their rows. Re-checked
+                        // on open and every time the app resumes, so
+                        // an emulator installed just now via the
+                        // auto-install flow shows up without a restart.
+                        var installedPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
+                        fun refreshInstalled() {
+                            installedPkgs = EmulatorCatalog.entries.flatMap {
+                                listOfNotNull(it.packageName, it.altPackageName)
+                            }.filter { pkg ->
+                                runCatching {
+                                    context.packageManager.getPackageInfo(
+                                        pkg, PackageManager.PackageInfoFlags.of(0)
+                                    )
+                                }.isSuccess
+                            }.toSet()
+                        }
+                        // Auto-fetch on open when stale + detect this
+                        // device's GPU once (drives the default chip).
+                        LaunchedEffect(Unit) {
+                            detectedGpu = GpuDetect.detect()
+                            refreshInstalled()
+                            DownloadsHub.refreshIfStale(context)
+                        }
+                        val lifecycleOwner = LocalLifecycleOwner.current
+                        DisposableEffect(lifecycleOwner) {
+                            val observer = LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_RESUME) refreshInstalled()
+                            }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                        }
+                        val activeGen: String? = when (gpuFilterKey) {
+                            GpuChip.ALL.key -> null
+                            GpuChip.THIS_DEVICE.key -> detectedGpu?.gen
+                            else -> GpuChip.entries
+                                .firstOrNull { it.key == gpuFilterKey }?.gen
+                        }
+                        val visibleEmus = EmulatorCatalog.entries
+                            .filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }
+                        val hiddenPcCount = EmulatorCatalog.entries.size - visibleEmus.size
+                        val allDrivers = driversCache.drivers.orEmpty()
+                        val visibleDrivers = allDrivers
+                            .filter { DownloadsHub.driverMatchesGpu(it, activeGen) }
+                        val lastFetchAt = maxOf(
+                            emuStates.values.maxOfOrNull { it.fetchedAt } ?: 0L,
+                            driversCache.fetchedAt
+                        )
+                        val statusText = when {
+                            refreshing -> "Checking GitHub…"
+                            emuStates.isEmpty() && driversCache.drivers == null ->
+                                if (driversCache.error) "Couldn't reach GitHub or overclockedhq.com — check the connection, then tap Refresh."
+                                else "No versions fetched yet."
+                            else -> "Versions updated ${formatDownloadAgo(lastFetchAt)}" +
+                                (if (emuStates.values.any { it.error } || driversCache.error) " · some cached" else "") +
+                                (driversCache.checked?.let { " · site data checked $it" } ?: "")
+                        }
+                        val thisDeviceLabel = when {
+                            detectedGpu == null -> "This device"
+                            else -> "This device · ${detectedGpu?.label?.replace(" (TM)", "")}"
+                        }
+                        Text(
+                            "Tap an emulator to download its APK straight from GitHub — the system installer opens when it's done. Play Store and official-site rows open in your browser instead. Drivers open a versions list; zips save to Downloads/Rift for your emulator to import.",
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextMuted,
+                            modifier = Modifier.padding(bottom = 12.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = {
+                                if (!refreshing) raScope.launch {
+                                    refreshing = true
+                                    DownloadsHub.refreshAll(context, force = true)
+                                    refreshing = false
+                                }
+                            }) {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = null,
+                                    tint = LocalAccentColor.current,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Refresh", style = OverclockedTypography.labelLarge, color = LocalAccentColor.current)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(statusText, style = OverclockedTypography.bodySmall, color = OverclockedColors.TextMuted)
+                        }
+                        // GPU filter — chips, same pill style as the
+                        // library tabs. "This device" auto-detects the
+                        // GPU and pre-selects it; "All" clears it.
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            com.overclocked.launcher.ui.components.SegTrack {
+                                GpuChip.entries.forEach { chip ->
+                                    val label = if (chip == GpuChip.THIS_DEVICE) thisDeviceLabel else chip.label
+                                    com.overclocked.launcher.ui.components.SegPill(
+                                        label, gpuFilterKey == chip.key,
+                                        onClick = { raScope.launch { DownloadsHub.setGpuFilter(context, chip.key) } }
+                                    )
+                                }
+                            }
+                        }
+                        // Split-screen: emulators on one side, drivers
+                        // beside them. Plain Columns (not lazy) — the
+                        // page itself scrolls.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Emulators",
+                                    style = OverclockedTypography.labelMedium,
+                                    color = OverclockedColors.TextMuted,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                visibleEmus.forEach { entry ->
+                                    val state = emuStates[entry.id]
+                                    val fallbackLabel = when {
+                                        entry.fallbackUrl.contains("play.google.com") -> "Play Store"
+                                        entry.fallbackUrl.contains("github.com") -> "GitHub"
+                                        else -> "Official site"
+                                    }
+                                    val trailing = when {
+                                        downloadingEmuId == entry.id ->
+                                            if (emuProgress >= 0f) "${(emuProgress * 100).toInt()}%" else "…"
+                                        state != null -> state.tag
+                                        entry.githubRepo != null -> "GitHub"
+                                        else -> fallbackLabel
+                                    }
+                                    DownloadRow(
+                                        title = entry.name,
+                                        description = entry.systems +
+                                            (if (entry.pcOnly) " · PC only" else "") +
+                                            (entry.note?.let { " · $it" } ?: ""),
+                                        trailing = trailing,
+                                        icon = if (entry.githubRepo != null) Icons.Filled.KeyboardArrowDown else Icons.Filled.ExitToApp,
+                                        logoRes = entry.logoRes,
+                                        installed = (entry.packageName != null && installedPkgs.contains(entry.packageName)) ||
+                                            (entry.altPackageName != null && installedPkgs.contains(entry.altPackageName)),
+                                        onClick = {
+                                            if (entry.githubRepo == null) {
+                                                com.overclocked.launcher.ui.components.openExternalUrl(context, entry.fallbackUrl)
+                                            } else if (downloadingEmuId == null) {
+                                                raScope.launch {
+                                                    downloadingEmuId = entry.id
+                                                    emuProgress = 0f
+                                                    val file = DownloadsHub.downloadEmulatorApk(context, entry) { done, total ->
+                                                        emuProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
+                                                    }
+                                                    downloadingEmuId = null
+                                                    if (file == null) {
+                                                        Toast.makeText(context, "Couldn't download ${entry.name} — check the connection and try again", Toast.LENGTH_LONG).show()
+                                                    } else {
+                                                        when (DownloadsHub.installApk(context, file)) {
+                                                            AppUpdate.InstallResult.Started -> Unit
+                                                            AppUpdate.InstallResult.NeedsUnknownSources ->
+                                                                Toast.makeText(context, "Allow Rift to install apps (system Settings), then tap ${entry.name} again", Toast.LENGTH_LONG).show()
+                                                            AppUpdate.InstallResult.Failed ->
+                                                                Toast.makeText(context, "Couldn't open the installer for ${entry.name}", Toast.LENGTH_LONG).show()
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                if (hiddenPcCount > 0) {
+                                    Text(
+                                        "$hiddenPcCount PC-only emulators hidden by this GPU filter",
+                                        style = OverclockedTypography.bodySmall,
+                                        color = OverclockedColors.TextMuted,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Drivers",
+                                    style = OverclockedTypography.labelMedium,
+                                    color = OverclockedColors.TextMuted,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                                if (driversCache.drivers == null) {
+                                    Text(
+                                        if (driversCache.error) "Couldn't load the driver list — check the connection, then tap Refresh."
+                                        else "Loading driver list…",
+                                        style = OverclockedTypography.bodyMedium,
+                                        color = OverclockedColors.TextMuted
+                                    )
+                                } else {
+                                    visibleDrivers.forEach { driver ->
+                                        DownloadRow(
+                                            title = driver.name,
+                                            description = "${driver.type} · ${driver.maintainer}",
+                                            trailing = driver.gens.joinToString(" · "),
+                                            icon = Icons.Filled.ExitToApp,
+                                            onClick = { driverDetail = driver }
+                                        )
+                                    }
+                                    if (allDrivers.size > visibleDrivers.size) {
+                                        Text(
+                                            "${allDrivers.size - visibleDrivers.size} drivers don't list this GPU",
+                                            style = OverclockedTypography.bodySmall,
+                                            color = OverclockedColors.TextMuted,
+                                            modifier = Modifier.padding(top = 4.dp)
+                                        )
+                                    }
+                                    Text(
+                                        "Tapping a driver shows its versions — pick the build for your GPU. Rift can't set another app's driver; import the zip in your emulator's driver manager.",
+                                        style = OverclockedTypography.bodySmall,
+                                        color = OverclockedColors.TextMuted,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (driverDetail != null) {
+                            DriverVersionsDialog(
+                                driver = driverDetail!!,
+                                siteChecked = driversCache.checked,
+                                onClose = { driverDetail = null }
+                            )
+                        }
+                    }
                     SettingsPage.DATA -> {
                         SettingValueRow(
                             icon = Icons.Filled.AccountCircle,
@@ -1097,9 +1455,6 @@ fun SettingsScreen(
                             value = LauncherDataFolder.displayName(dataFolderUri) ?: "Internal storage",
                             onClick = { dataFolderPicker.launch(null) }
                         )
-                    }
-                    SettingsPage.DOWNLOADS -> {
-                        com.overclocked.launcher.ui.components.DownloadsSection()
                     }
                     SettingsPage.ABOUT -> {
                         com.overclocked.launcher.ui.components.AboutCard()
@@ -1453,21 +1808,366 @@ fun SettingsScreen(
         )
     }
 
+    // B70: backgrounds picker, reworked. The B69 picker was a narrow
+    // AlertDialog whose stock grid scrolled inside a scrolling column,
+    // and its separate full-screen preview pushed the "Use this
+    // wallpaper" button below the landscape screen edge, so there was
+    // no way to accept a wallpaper on-device. This is one wide split
+    // dialog instead — almost double the old width:
+    //   LEFT: the whole list as ONE LazyColumn from top to bottom
+    //     (stock wallpapers, colors, custom image/GIF, notes) — no
+    //     nested scroll anywhere (nested scrolling lists are what
+    //     crashed Wave 1 in B43/B44).
+    //   RIGHT: live previews of the selected wallpaper — home AND
+    //     lock screen — plus the Both / Home only / Lock only
+    //     choice and the Accept button, pinned at the bottom so it
+    //     can never scroll or clip off-screen.
+    // Selecting a wallpaper only updates the previews; Accept applies.
     if (backgroundDialogOpen) {
-        com.overclocked.launcher.ui.components.BackgroundPickerDialog(
-            homeBackground = homeBackground,
-            lockBackground = lockBackground ?: homeBackground,
-            onDismiss = { backgroundDialogOpen = false },
-            onApplyStock = { uri, target ->
-                onStockBackgroundSelected(uri, target)
-                backgroundDialogOpen = false
-            },
-            onBuiltInSelected = onBuiltInBackgroundSelected,
-            onPickImage = { onPickBackgroundImage(); backgroundDialogOpen = false },
-            onPickGif = { onPickBackgroundGif(); backgroundDialogOpen = false },
-            onRemoveImage = onRemoveCustomBackground,
-            onRemoveGif = onRemoveBackgroundGif,
-        )
+        // The background the previews show: the wallpaper being
+        // browsed, or the current home background once a color or
+        // custom pick clears the preview selection.
+        val previewBackground = previewWallpaper?.let {
+            HomeBackground(gifUri = it.assetUri)
+        } ?: homeBackground
+        LaunchedEffect(backgroundDialogOpen) {
+            if (backgroundDialogOpen) {
+                previewWallpaper = STOCK_WALLPAPERS.firstOrNull {
+                    it.assetUri == homeBackground.gifUri
+                } ?: STOCK_WALLPAPERS.first()
+                applyTarget = BackgroundTarget.BOTH
+                firstWallpaperFocus.requestFocus()
+            }
+        }
+        HouseDialog(
+            onDismissRequest = { backgroundDialogOpen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .fillMaxHeight(0.95f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(com.overclocked.launcher.ui.components.SheetGlass)
+                    .padding(20.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    // ---- LEFT: the list, one continuous scroll ----
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .fillMaxHeight()
+                    ) {
+                        item {
+                            Text(
+                                "Home background",
+                                color = OverclockedColors.TextPrimary,
+                                style = OverclockedTypography.headlineSmall
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                "Applies to the home screen and the Games tab. Other screens keep the default dark background.",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "Stock live wallpapers",
+                                style = OverclockedTypography.titleMedium,
+                                color = OverclockedColors.TextPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                "Provided by Bao Vu",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                        items(STOCK_WALLPAPERS.chunked(2)) { pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                pair.forEach { wallpaper ->
+                                    val isApplied = homeBackground.gifUri == wallpaper.assetUri
+                                    val isPreviewing = previewWallpaper == wallpaper
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(16f / 9f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF1C1B21))
+                                                .then(
+                                                    if (isApplied) Modifier.border(
+                                                        2.dp, Color.White, RoundedCornerShape(12.dp)
+                                                    ) else if (isPreviewing) Modifier.border(
+                                                        2.dp, accent, RoundedCornerShape(12.dp)
+                                                    ) else Modifier
+                                                )
+                                                .clickable {
+                                                    previewWallpaper = wallpaper
+                                                    acceptFocus.requestFocus()
+                                                }
+                                                .focusOutline()
+                                                .then(
+                                                    if (wallpaper == STOCK_WALLPAPERS.first()) Modifier.focusRequester(firstWallpaperFocus)
+                                                    else Modifier
+                                                )
+                                                .then(
+                                                    if (isPreviewing) Modifier.focusRequester(previewWallpaperFocus)
+                                                    else Modifier
+                                                )
+                                        ) {
+                                            AnimatedGifView(
+                                                uriString = wallpaper.assetUri,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                            if (isApplied) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(6.dp)
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(accent),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        "✓",
+                                                        color = Color.White,
+                                                        style = OverclockedTypography.labelSmall
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            wallpaper.label,
+                                            style = OverclockedTypography.labelSmall,
+                                            color = OverclockedColors.TextMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                        item {
+                            // Built-in colors — tap applies immediately
+                            // to both screens (and clears any lock
+                            // override), like before.
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                BuiltInBackground.entries.forEach { bg ->
+                                    val color = Color(bg.argb)
+                                    val selected = homeBackground.customImageUri == null &&
+                                        homeBackground.gifUri == null && homeBackground.builtIn == bg
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(color)
+                                                .then(
+                                                    if (selected) Modifier.border(2.dp, Color.White, CircleShape)
+                                                    else Modifier
+                                                )
+                                                .clickable {
+                                                    onBuiltInBackgroundSelected(bg)
+                                                    previewWallpaper = null
+                                                }.focusOutline(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (selected) {
+                                                Text("✓", color = Color.White, style = OverclockedTypography.labelMedium)
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(bg.label, style = OverclockedTypography.labelSmall, color = OverclockedColors.TextMuted)
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onPickBackgroundImage(); backgroundDialogOpen = false },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                                ) {
+                                    Text(
+                                        if (homeBackground.customImageUri != null) "Change custom image" else "Use a custom image",
+                                        color = OverclockedColors.TextPrimary,
+                                        style = OverclockedTypography.labelLarge
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onPickBackgroundGif(); backgroundDialogOpen = false },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                                ) {
+                                    Text(
+                                        if (homeBackground.gifUri != null) "Change live wallpaper (GIF)" else "Live wallpaper (animated GIF)",
+                                        color = OverclockedColors.TextPrimary,
+                                        style = OverclockedTypography.labelLarge
+                                    )
+                                }
+                                if (homeBackground.gifUri != null) {
+                                    Button(
+                                        onClick = { onRemoveBackgroundGif() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                                    ) { Text("Remove GIF", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
+                                }
+                                if (homeBackground.customImageUri != null) {
+                                    Button(
+                                        onClick = { onRemoveCustomBackground() },
+                                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                                    ) { Text("Remove image", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
+                                }
+                            }
+                            // Active-wallpaper note, scope-aware (B70).
+                            val homeLabel = stockWallpaperLabelFor(homeBackground.gifUri)
+                            val lockLabel = stockWallpaperLabelFor(lockBackground.gifUri)
+                            if (homeLabel != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "\"$homeLabel\" by Bao Vu is active ${
+                                        if (lockLabel == homeLabel) "on your home and lock screen"
+                                        else "on your home screen"
+                                    }.",
+                                    style = OverclockedTypography.bodyMedium,
+                                    color = OverclockedColors.TextMuted
+                                )
+                            }
+                            if (lockLabel != null && lockLabel != homeLabel) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "\"$lockLabel\" by Bao Vu is active on your lock screen.",
+                                    style = OverclockedTypography.bodyMedium,
+                                    color = OverclockedColors.TextMuted
+                                )
+                            }
+                            if (homeLabel == null && lockLabel == null && homeBackground.gifUri != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "Live wallpaper active. The GIF plays behind the home screen and the Games tab.",
+                                    style = OverclockedTypography.bodyMedium,
+                                    color = OverclockedColors.TextMuted
+                                )
+                            }
+                            if (homeBackground.customImageUri != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    "A custom image is set. It shows behind the home screen and the Games tab.",
+                                    style = OverclockedTypography.bodyMedium,
+                                    color = OverclockedColors.TextMuted
+                                )
+                            }
+                            // Bottom padding so the last row can scroll
+                            // clear of the dialog edge.
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(16.dp))
+                    // ---- RIGHT: previews + destination + accept ----
+                    Column(
+                        modifier = Modifier
+                            .weight(0.45f)
+                            .fillMaxHeight()
+                    ) {
+                        Text(
+                            "Preview",
+                            style = OverclockedTypography.titleMedium,
+                            color = OverclockedColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                "Home",
+                                style = OverclockedTypography.labelMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            HomePreviewCard(background = previewBackground)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                "Lock screen",
+                                style = OverclockedTypography.labelMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LockPreviewCard(background = previewBackground)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        // Where it goes — Both is the default, matching
+                        // the pre-B70 behavior (lock mirrored home).
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            SegmentedPill(
+                                options = BackgroundTarget.entries.map { it.label },
+                                selected = applyTarget.label,
+                                onSelect = { label ->
+                                    BackgroundTarget.entries.firstOrNull { it.label == label }
+                                        ?.let { applyTarget = it }
+                                }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+                        ) {
+                            TextButton(
+                                onClick = { backgroundDialogOpen = false },
+                                modifier = Modifier.focusOutline()
+                            ) {
+                                Text(
+                                    "Cancel",
+                                    color = OverclockedColors.TextPrimary,
+                                    style = OverclockedTypography.labelLarge
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    previewWallpaper?.let {
+                                        onStockBackgroundSelected(it.assetUri, applyTarget)
+                                    }
+                                    backgroundDialogOpen = false
+                                },
+                                enabled = previewWallpaper != null,
+                                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                                modifier = Modifier
+                                    .focusRequester(acceptFocus)
+                                    .focusProperties { left = previewWallpaperFocus }
+                                    .focusOutline()
+                            ) {
+                                Text(
+                                    "Use this wallpaper",
+                                    color = Color.White,
+                                    style = OverclockedTypography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (quickTogglesDialogOpen) {
@@ -1677,129 +2377,47 @@ fun SettingsScreen(
         )
     }
 
-    // B62+: RetroAchievements sign-in. Validated with RA before it is stored (encrypted).
-    if (raSignInDialogOpen) {
-        val raContext = androidx.compose.ui.platform.LocalContext.current
-        val raUser by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
-        var userDraft by remember { mutableStateOf(raUser.orEmpty()) }
-        var keyDraft by remember { mutableStateOf("") }
-        var raSigningIn by remember { mutableStateOf(false) }
-        var raError by remember { mutableStateOf<String?>(null) }
-        val fieldColors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = OverclockedColors.TextPrimary,
-            unfocusedTextColor = OverclockedColors.TextPrimary,
-            focusedBorderColor = accent,
-            unfocusedBorderColor = OverclockedColors.CardElevated,
-            cursorColor = accent
-        )
-        AlertDialog(
-            onDismissRequest = { raSignInDialogOpen = false },
-            title = { Text("RetroAchievements", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    if (raUser != null) {
-                        Text(
-                            "Signed in as $raUser.",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextPrimary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                    Text(
-                        "Sign in with your RetroAchievements username and the web API key from your control panel (retroachievements.org → Settings → Keys). The key is stored encrypted on this device only, and never logged or shared.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = userDraft,
-                        onValueChange = { userDraft = it; raError = null },
-                        label = { Text("Username", color = OverclockedColors.TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = keyDraft,
-                        onValueChange = { keyDraft = it; raError = null },
-                        label = { Text("Web API key", color = OverclockedColors.TextMuted) },
-                        singleLine = true,
-                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = fieldColors
-                    )
-                    raError?.let {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.Bad)
-                    }
-                    if (raUser != null) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        TextButton(onClick = {
-                            com.overclocked.launcher.data.RetroAchievements.signOut(raContext)
-                            raSignInDialogOpen = false
-                        }) { Text("Sign out", color = accent, style = OverclockedTypography.labelLarge) }
-                    }
-                }
+    // B72 (Wave 2): metadata sources dialog — the six sources'
+    // optional logins/keys. Nothing here is required: with nothing
+    // set, the keyless sources (HowLongToBeat + Wikipedia) still
+    // run, and SteamGridDB keeps handling the art.
+    if (metadataDialogOpen) {
+        MetadataSourcesDialog(
+            initial = metadataCreds,
+            onSave = { creds ->
+                onMetadataCredsChanged(creds)
+                metadataDialogOpen = false
             },
-            confirmButton = {
-                TextButton(
-                    enabled = !raSigningIn && userDraft.isNotBlank() && keyDraft.isNotBlank(),
-                    onClick = {
-                        raSigningIn = true
-                        settingsScope.launch {
-                            when (com.overclocked.launcher.data.RetroAchievements.signIn(raContext, userDraft, keyDraft)) {
-                                com.overclocked.launcher.data.RetroAchievements.SignInResult.Ok -> raSignInDialogOpen = false
-                                com.overclocked.launcher.data.RetroAchievements.SignInResult.Invalid ->
-                                    raError = "Couldn't sign in. Check the username and API key."
-                                com.overclocked.launcher.data.RetroAchievements.SignInResult.NetworkError ->
-                                    raError = "Couldn't reach RetroAchievements. Check the connection and try again"
-                            }
-                            raSigningIn = false
-                        }
-                    }
-                ) { Text(if (raSigningIn) "Signing in…" else "Sign in", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            dismissButton = {
-                TextButton(onClick = { raSignInDialogOpen = false }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
-                }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-            tonalElevation = 0.dp
+            onDismiss = { metadataDialogOpen = false }
         )
     }
 
-    // B47+: Steam sign-in. Signed out: the QR. Signed in: who, plus Sign out.
+    // v0.4.5/B48: Steam sign-in dialog — the same QR sign-in as the
+    // L2 tab when signed out; account info + sign-out when signed in.
     if (steamSignInDialogOpen) {
-        val steamTokens by com.overclocked.launcher.data.SteamAuth.tokens.collectAsState()
-        val signedIn = steamTokens != null
         AlertDialog(
             onDismissRequest = { steamSignInDialogOpen = false },
-            title = { Text("Steam", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            title = { Text("Steam sign-in", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
             text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    if (signedIn) {
-                        val name = steamDisplayName.ifBlank { steamTokens?.accountName ?: "Steam" }
-                        Text(
-                            "Signed in as $name. Your friends list in the L2 panel uses this sign-in. No API key needed.",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    } else {
-                        com.overclocked.launcher.ui.components.SteamQrSignIn(
-                            onSignedIn = { t ->
-                                onSteamSignedIn(t.accountName)
-                                steamSignInDialogOpen = false
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                if (steamId64.isNotBlank()) {
+                    Text(
+                        "Signed in as ${steamDisplayName.ifBlank { "Steam" }}. Your friends list in the L2 panel uses this sign-in — no API key needed.",
+                        style = OverclockedTypography.bodyMedium,
+                        color = OverclockedColors.TextMuted
+                    )
+                } else {
+                    SteamQrSignIn(
+                        onSignedIn = { steamId, displayName ->
+                            onSteamSignedIn(steamId)
+                            displayName?.let(onSteamSelfName)
+                            steamSignInDialogOpen = false
+                        },
+                        qrSizeDp = 240.dp,
+                    )
                 }
             },
             confirmButton = {
-                if (signedIn) {
+                if (steamId64.isNotBlank()) {
                     TextButton(onClick = {
                         onSteamSignOut()
                         steamSignInDialogOpen = false
@@ -1812,31 +2430,45 @@ fun SettingsScreen(
                 }
             },
             containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-            tonalElevation = 0.dp
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp
         )
     }
 
-    // v0.4.3: Discord client ID dialog. The client ID is public by
-    // design (it is not a secret); the client secret must never be
-    // entered here or stored in the app.
-    if (discordClientIdDialogOpen) {
-        var draft by remember { mutableStateOf(discordClientId) }
+
+    // B62: RetroAchievements sign-in dialog — username + web API key
+    // (from the user's control panel: retroachievements.org →
+    // Settings → Keys). Saving validates against the RA Web API
+    // first; a bad key never gets stored. The key is masked, stored
+    // encrypted on-device, and never logged.
+    if (raSignInDialogOpen) {
+        var draftUser by remember { mutableStateOf(raUsername ?: "") }
+        var draftKey by remember { mutableStateOf("") }
+        var raError by remember { mutableStateOf<String?>(null) }
+        var raSigningIn by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { discordClientIdDialogOpen = false },
-            title = { Text("Discord client ID", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            onDismissRequest = { raSignInDialogOpen = false },
+            title = { Text("RetroAchievements", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (raUsername != null) {
+                        Text(
+                            "Signed in as $raUsername.",
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                     Text(
-                        "From the Discord app you create in the Discord Developer Portal (see DISCORD_SETUP_0.4.3.md in the project for the full checklist). Paste the Application / Client ID here — it is public, not a secret. Until the app exists and Discord approves it, the Discord tab shows the setup steps instead of a link button.",
+                        "Sign in with your RetroAchievements username and the web API key from your control panel (retroachievements.org → Settings → Keys). The key is stored encrypted on this device only, and never logged or shared.",
                         style = OverclockedTypography.bodyMedium,
                         color = OverclockedColors.TextMuted
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        label = { Text("Client ID", color = OverclockedColors.TextMuted) },
+                        value = draftUser,
+                        onValueChange = { draftUser = it; raError = null },
+                        label = { Text("RetroAchievements username", color = OverclockedColors.TextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -1847,17 +2479,58 @@ fun SettingsScreen(
                             cursorColor = accent
                         )
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = draftKey,
+                        onValueChange = { draftKey = it; raError = null },
+                        label = { Text("Web API key", color = OverclockedColors.TextMuted) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = OverclockedColors.TextPrimary,
+                            unfocusedTextColor = OverclockedColors.TextPrimary,
+                            focusedBorderColor = accent,
+                            unfocusedBorderColor = OverclockedColors.CardElevated,
+                            cursorColor = accent
+                        )
+                    )
+                    raError?.let { error ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            error,
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.Bad
+                        )
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onDiscordClientIdChanged(draft)
-                    discordClientIdDialogOpen = false
-                }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
+                    if (draftUser.isBlank() || draftKey.isBlank() || raSigningIn) return@TextButton
+                    raSigningIn = true
+                    raError = null
+                    raScope.launch {
+                        when (RetroAchievements.signIn(context, draftUser, draftKey)) {
+                            RetroAchievements.SignInResult.Ok -> raSignInDialogOpen = false
+                            RetroAchievements.SignInResult.Invalid -> raError = "Couldn't sign in — check the username and API key."
+                            RetroAchievements.SignInResult.NetworkError -> raError = "Couldn't reach retroachievements.org — check the connection and try again."
+                        }
+                        raSigningIn = false
+                    }
+                }) { Text(if (raSigningIn) "Signing in…" else "Sign in", color = accent, style = OverclockedTypography.labelLarge) }
             },
             dismissButton = {
-                TextButton(onClick = { discordClientIdDialogOpen = false }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+                Row {
+                    if (raUsername != null) {
+                        TextButton(onClick = {
+                            RetroAchievements.signOut(context)
+                            raSignInDialogOpen = false
+                        }) { Text("Sign out", color = OverclockedColors.Bad, style = OverclockedTypography.labelLarge) }
+                    }
+                    TextButton(onClick = { raSignInDialogOpen = false }) {
+                        Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+                    }
                 }
             },
             containerColor = com.overclocked.launcher.ui.components.SheetGlass,
@@ -1865,6 +2538,12 @@ fun SettingsScreen(
         tonalElevation = 0.dp
         )
     }
+
+    // B62: the Discord client ID dialog is gone with the field — the
+    // SOCIAL page shows the connection status instead (see above).
+    // The override plumbing (discordClientId param, DataStore key)
+    // stays for DiscordSocial; the client secret must never be
+    // entered here or stored in the app.
 }
 
 /**
@@ -2033,6 +2712,247 @@ private fun SettingValueRow(
     }
 }
 
+/** "Updated … ago" for the Downloads refresh status. */
+private fun formatDownloadAgo(fetchedAtMs: Long): String {
+    if (fetchedAtMs <= 0L) return "never"
+    val mins = (System.currentTimeMillis() - fetchedAtMs) / 60_000L
+    return when {
+        mins < 1 -> "just now"
+        mins < 60 -> "$mins min ago"
+        mins < 60 * 24 -> "${mins / 60} h ago"
+        else -> "${mins / (60 * 24)} d ago"
+    }
+}
+
+private fun formatDriverSize(bytes: Long): String = when {
+    bytes <= 0 -> ""
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+}
+
+/**
+ * One Downloads row (emulator or driver): same glass-card shape as
+ * [SettingCard], but the name is bigger (16sp/800 — B64's were very
+ * small) and the trailing text is the live version / GPU gens /
+ * download progress instead of a setting value.
+ * B67: [logoRes] shows the emulator's official logo in the icon
+ * box instead of the generic vector icon; [installed] adds a green
+ * checkmark when the emulator is already on the device.
+ */
+@Composable
+private fun DownloadRow(
+    title: String,
+    description: String,
+    trailing: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    logoRes: Int? = null,
+    installed: Boolean = false
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.components.GlassFill),
+        border = com.overclocked.launcher.ui.theme.TileBorder,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick).focusOutline()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val accent = LocalAccentColor.current
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .background(accent.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                    .border(1.dp, accent.copy(alpha = 0.32f), RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (logoRes != null) {
+                    Image(
+                        painter = painterResource(logoRes),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        // B67: Fit, not Crop — the wide MAME wordmark
+                        // (760x233) must stay whole; square icons still
+                        // fill the box exactly.
+                        contentScale = ContentScale.Fit
+                    )
+                } else {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    title,
+                    style = com.overclocked.launcher.controlcenter.sans(16f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+                Text(
+                    description,
+                    style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+            if (trailing.isNotBlank()) {
+                Text(
+                    trailing,
+                    style = com.overclocked.launcher.controlcenter.sans(12.5f, 800, accent),
+                    modifier = Modifier.padding(start = 12.dp),
+                    maxLines = 1
+                )
+            }
+            if (installed) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = "Installed",
+                    tint = com.overclocked.launcher.controlcenter.Cc.Ok,
+                    modifier = Modifier.size(18.dp).padding(start = 8.dp)
+                )
+            }
+            Text(
+                "›",
+                style = OverclockedTypography.titleMedium,
+                color = OverclockedColors.TextMuted,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+/**
+ * B65: driver versions view — mirrors overclockedhq.com/drivers.
+ * Every version (up to ~10 back) with all of its variants grouped
+ * underneath it, each labelled by device/GPU, each its own direct
+ * download (same GitHub mechanism as emulators where the asset is
+ * GitHub-hosted). The site's recommended build is marked. Zips land
+ * in Downloads/Rift — Rift never rehosts driver files, and it can't
+ * set another app's driver.
+ */
+@Composable
+private fun DriverVersionsDialog(
+    driver: DriverEntry,
+    siteChecked: String?,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val accent = LocalAccentColor.current
+    var downloadingAsset by remember(driver.id) { mutableStateOf<String?>(null) }
+    var assetProgress by remember(driver.id) { mutableStateOf(0f) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(driver.name, color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+        text = {
+            Column {
+                Text(
+                    "${driver.type} · ${driver.maintainer}",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                if (siteChecked != null) {
+                    Text(
+                        "Site data checked $siteChecked",
+                        style = OverclockedTypography.bodySmall,
+                        color = OverclockedColors.TextMuted
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                val versions = driver.releases.ifEmpty { driver.latest }
+                val recommendedTag = driver.latest.firstOrNull()?.tag
+                LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                    items(versions, key = { it.tag }) { release ->
+                        Text(
+                            release.tag +
+                                (if (release.tag == recommendedTag) " · Site recommended" else "") +
+                                (if (release.date.isNotBlank()) " · ${release.date}" else ""),
+                            style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                        )
+                        release.zips.forEach { asset ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = downloadingAsset == null) {
+                                        scope.launch {
+                                            downloadingAsset = asset.url
+                                            assetProgress = 0f
+                                            val ok = DownloadsHub.downloadDriverAsset(context, asset) { done, total ->
+                                                assetProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
+                                            }
+                                            downloadingAsset = null
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "Saved ${asset.name} to Downloads/Rift — import it in your emulator's driver manager"
+                                                else "Download failed — check the connection and try again",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    asset.name,
+                                    style = com.overclocked.launcher.controlcenter.sans(13f, 700, OverclockedColors.TextPrimary),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                val sizeText = asset.size?.let { formatDriverSize(it) }.orEmpty()
+                                if (sizeText.isNotBlank()) {
+                                    Text(
+                                        sizeText,
+                                        style = OverclockedTypography.bodySmall,
+                                        color = OverclockedColors.TextMuted,
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    )
+                                }
+                                Text(
+                                    if (downloadingAsset == asset.url) {
+                                        if (assetProgress >= 0f) "${(assetProgress * 100).toInt()}%" else "…"
+                                    } else "Download",
+                                    style = com.overclocked.launcher.controlcenter.sans(12f, 800, accent),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    "Driver zips download to Downloads/Rift — import the zip in your emulator (Settings → GPU driver manager). Rift never rehosts driver files.",
+                    style = OverclockedTypography.bodySmall,
+                    color = OverclockedColors.TextMuted
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) {
+                Text("Close", color = accent, style = OverclockedTypography.labelLarge)
+            }
+        },
+        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp
+    )
+}
+
 /** A [SettingCard] whose trailing is a segmented pill for an
  * either/or choice (one pill, active choice filled, inactive muted). */
 @Composable
@@ -2167,6 +3087,129 @@ private fun SegmentedPill(
                     color = if (isSelected) accent.readableOn() else OverclockedColors.TextMuted
                 )
             }
+        }
+    }
+}
+
+/** Compact mock-home preview (B70): the candidate background with a
+ * miniature home layout over it, so the user sees the wallpaper in
+ * context. Kept short on purpose — the Accept row below it must
+ * never be pushed off-screen (the B69 bug). */
+@Composable
+private fun HomePreviewCard(background: HomeBackground) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .clip(RoundedCornerShape(16.dp))
+    ) {
+        HomeBackgroundLayer(background = background, modifier = Modifier.fillMaxSize())
+        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Hello", style = OverclockedTypography.titleMedium, color = OverclockedColors.TextPrimary)
+                Text("21:47", style = OverclockedTypography.labelMedium, color = OverclockedColors.TextPrimary)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color.White.copy(alpha = 0.10f))
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text("Continue playing", style = OverclockedTypography.labelMedium, color = OverclockedColors.TextPrimary)
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(3) { index ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.10f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "Game ${index + 1}",
+                            style = OverclockedTypography.labelSmall,
+                            color = OverclockedColors.TextPrimary
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(20.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.Black.copy(alpha = 0.35f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Home   •   Games   •   Apps   •   Settings",
+                    style = OverclockedTypography.labelSmall,
+                    color = OverclockedColors.TextPrimary
+                )
+            }
+        }
+    }
+}
+
+/** Compact mock lock-screen preview (B70): the candidate background
+ * with the lock layout over it — big clock, date, battery chip,
+ * swipe-up hint — mirroring LockScreenBody's lower-half content. */
+@Composable
+private fun LockPreviewCard(background: HomeBackground) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(150.dp)
+            .clip(RoundedCornerShape(16.dp))
+    ) {
+        HomeBackgroundLayer(background = background, modifier = Modifier.fillMaxSize())
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                    )
+                )
+        )
+        Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+            Text(
+                "Tuesday, December 9",
+                style = OverclockedTypography.labelMedium,
+                color = OverclockedColors.TextPrimary.copy(alpha = 0.88f)
+            )
+            Text(
+                "21:47",
+                style = OverclockedTypography.headlineSmall.copy(fontSize = 40.sp),
+                color = OverclockedColors.TextPrimary
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            ) {
+                Text("82%", style = OverclockedTypography.labelSmall, color = OverclockedColors.TextPrimary)
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Text(
+                "Swipe up to unlock",
+                style = OverclockedTypography.labelSmall,
+                color = OverclockedColors.TextPrimary
+            )
         }
     }
 }
@@ -2436,4 +3479,197 @@ private fun GamesAppsDialog(
     )
 }
 
-
+/**
+ * B72 (Wave 2): the metadata sources dialog — the optional
+ * logins/keys for the six metadata sources. Every field is
+ * optional: leave a source blank and the aggregator skips it
+ * without a request, and the keyless sources (HowLongToBeat +
+ * Wikipedia) always run. Credentials are stored on-device only,
+ * never logged, and never leave the device except as the auth for
+ * that source's own API.
+ *
+ * - ScreenScraper needs Rift's developer credentials (free
+ *   registration at screenscraper.fr) — without them the API
+ *   answers nothing. The user login is the optional extra that
+ *   lifts the daily quota.
+ * - TheGamesDB / MobyGames: free API keys from their sites.
+ * - IGDB: a free Twitch developer app's client id + secret.
+ * - EmuMovies: the member API key from the account page; full
+ *   video access is a paid subscription. (Its endpoint is
+ *   unverified — see MetadataSources.EmuMovies — so there is no
+ *   Test button for it yet.)
+ */
+@Composable
+private fun MetadataSourcesDialog(
+    initial: MetadataCredentials,
+    onSave: (MetadataCredentials) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val scope = rememberCoroutineScope()
+    var ssDevId by remember { mutableStateOf(initial.screenScraperDevId) }
+    var ssDevPw by remember { mutableStateOf(initial.screenScraperDevPassword) }
+    var ssUser by remember { mutableStateOf(initial.screenScraperUser) }
+    var ssPw by remember { mutableStateOf(initial.screenScraperPassword) }
+    var tgdbKey by remember { mutableStateOf(initial.theGamesDbKey) }
+    var emuUser by remember { mutableStateOf(initial.emuMoviesUser) }
+    var emuKey by remember { mutableStateOf(initial.emuMoviesKey) }
+    var mobyKey by remember { mutableStateOf(initial.mobyGamesKey) }
+    var igdbId by remember { mutableStateOf(initial.igdbClientId) }
+    var igdbSecret by remember { mutableStateOf(initial.igdbClientSecret) }
+    var ssTest by remember { mutableStateOf<String?>(null) }
+    var tgdbTest by remember { mutableStateOf<String?>(null) }
+    var mobyTest by remember { mutableStateOf<String?>(null) }
+    var igdbTest by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf<String?>(null) }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = OverclockedColors.TextPrimary,
+        unfocusedTextColor = OverclockedColors.TextPrimary,
+        focusedBorderColor = accent,
+        unfocusedBorderColor = OverclockedColors.CardElevated,
+        cursorColor = accent
+    )
+    fun creds() = MetadataCredentials(
+        screenScraperDevId = ssDevId.trim(),
+        screenScraperDevPassword = ssDevPw.trim(),
+        screenScraperUser = ssUser.trim(),
+        screenScraperPassword = ssPw.trim(),
+        theGamesDbKey = tgdbKey.trim(),
+        emuMoviesUser = emuUser.trim(),
+        emuMoviesKey = emuKey.trim(),
+        mobyGamesKey = mobyKey.trim(),
+        igdbClientId = igdbId.trim(),
+        igdbClientSecret = igdbSecret.trim()
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Metadata sources", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    "Descriptions, facts & gameplay video for your games. Every login is optional — with nothing set, the keyless sources still run and SteamGridDB keeps handling the art.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("ScreenScraper — primary (descriptions, art, video, manuals)", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Text(
+                    "Needs Rift's developer credentials — register Rift free at screenscraper.fr (Developer area). The user login is optional and lifts the daily quota.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = ssDevId, onValueChange = { ssDevId = it; ssTest = null }, label = { Text("Developer ID", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = ssDevPw, onValueChange = { ssDevPw = it; ssTest = null }, label = { Text("Developer password", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = ssUser, onValueChange = { ssUser = it; ssTest = null }, label = { Text("Your ScreenScraper username (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = ssPw, onValueChange = { ssPw = it; ssTest = null }, label = { Text("Your ScreenScraper password (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (testing != null) return@Button
+                            testing = "ss"; ssTest = null
+                            scope.launch {
+                                ssTest = when (MetadataAggregator.ScreenScraper.test(creds())) {
+                                    MetadataAggregator.ScreenScraper.Check.VALID -> "ScreenScraper login works ✓"
+                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected — check the developer credentials"
+                                    MetadataAggregator.ScreenScraper.Check.NETWORK_ERROR -> "Couldn't reach ScreenScraper"
+                                }
+                                testing = null
+                            }
+                        },
+                        enabled = ssDevId.isNotBlank() && ssDevPw.isNotBlank() && testing == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                    ) { Text(if (testing == "ss") "Testing…" else "Test ScreenScraper", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
+                }
+                ssTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("TheGamesDB — descriptions, art, screenshots", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Text("Free API key from thegamesdb.net (Account → API).", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = tgdbKey, onValueChange = { tgdbKey = it; tgdbTest = null }, label = { Text("TheGamesDB API key", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (testing != null) return@Button
+                            testing = "tgdb"; tgdbTest = null
+                            scope.launch {
+                                tgdbTest = if (MetadataAggregator.TheGamesDb.test(tgdbKey.trim())) "TheGamesDB key works ✓" else "Key rejected or unreachable — check the key"
+                                testing = null
+                            }
+                        },
+                        enabled = tgdbKey.isNotBlank() && testing == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                    ) { Text(if (testing == "tgdb") "Testing…" else "Test TheGamesDB", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
+                }
+                tgdbTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("MobyGames — descriptions, screenshots, covers", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Text("Free API key from mobygames.com (API section).", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = mobyKey, onValueChange = { mobyKey = it; mobyTest = null }, label = { Text("MobyGames API key", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (testing != null) return@Button
+                            testing = "moby"; mobyTest = null
+                            scope.launch {
+                                mobyTest = if (MetadataAggregator.MobyGames.test(mobyKey.trim())) "MobyGames key works ✓" else "Key rejected or unreachable — check the key"
+                                testing = null
+                            }
+                        },
+                        enabled = mobyKey.isNotBlank() && testing == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                    ) { Text(if (testing == "moby") "Testing…" else "Test MobyGames", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
+                }
+                mobyTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("IGDB — descriptions, screenshots, trailers, ratings", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Text("Free Twitch developer app at dev.twitch.tv — paste its client ID and secret. The token is fetched on-device and never stored.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = igdbId, onValueChange = { igdbId = it; igdbTest = null }, label = { Text("Twitch client ID", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = igdbSecret, onValueChange = { igdbSecret = it; igdbTest = null }, label = { Text("Twitch client secret", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (testing != null) return@Button
+                            testing = "igdb"; igdbTest = null
+                            scope.launch {
+                                igdbTest = if (MetadataAggregator.Igdb.test(creds())) "IGDB login works ✓" else "Login rejected or unreachable — check the client ID and secret"
+                                testing = null
+                            }
+                        },
+                        enabled = igdbId.isNotBlank() && igdbSecret.isNotBlank() && testing == null,
+                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+                    ) { Text(if (testing == "igdb") "Testing…" else "Test IGDB", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
+                }
+                igdbTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("EmuMovies — gameplay videos & manuals", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Text("Member API key from your EmuMovies account page. Full video access is a paid subscription.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = emuUser, onValueChange = { emuUser = it }, label = { Text("EmuMovies username (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(value = emuKey, onValueChange = { emuKey = it }, label = { Text("EmuMovies API key", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(creds()) }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+            }
+        },
+        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp
+    )
+}
