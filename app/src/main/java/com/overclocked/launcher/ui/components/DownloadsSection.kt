@@ -179,7 +179,7 @@ fun DownloadsSection() {
                 subtitle = listOfNotNull(entry.systems, entry.note).joinToString(" · "),
                 trailing = when {
                     downloadingEmuId == entry.id -> "${(emuProgress * 100).toInt()}%"
-                    installed -> "Installed"
+                    installed -> "✓ Installed"
                     entry.githubRepo != null && state?.apkUrl != null -> "Download ${state.tag.orEmpty()}".trim()
                     entry.githubRepo != null && refreshing -> "Checking GitHub…"
                     entry.isPlayStore -> "Play Store"
@@ -378,7 +378,7 @@ private fun DownloadRow(
             Text(
                 trailing,
                 style = OverclockedTypography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = accent,
+                color = if (trailing.startsWith("✓")) OverclockedColors.Ok else accent,
                 modifier = Modifier.padding(start = 12.dp)
             )
         }
