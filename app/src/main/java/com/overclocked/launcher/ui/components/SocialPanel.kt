@@ -26,9 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,28 +41,50 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.R
 import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.DiscordSocial
-import com.overclocked.launcher.data.SteamApi
+import com.overclocked.launcher.ui.theme.LocalTileAlpha
 import com.overclocked.launcher.ui.theme.clickable
 
 /**
  * v0.4.3: the L2 social panel — Steam + Discord friends, with Discord
- * Rich Presence. Slides in from the LEFT (L2 is the left trigger, so
- * the panel docks left — symmetric with R2's Notifications panel on
- * the right). The open animation is the Control Center's slide-in
- * (220ms tween on translationX), NOT a grow-out-of-the-corner morph:
- * Chris asked for the L2 panel to pop out like the side panels.
- * The Control Center and the Notifications panel are untouched —
- * their animations and behavior stay exactly as they are.
+ * Rich Presence. Docks left (L2 is the left trigger — symmetric with
+ * R2's Notifications panel on the right). v0.4.5: the open animation
+ * is the Notifications panel's grow-open morph (360ms emphasized
+ * decelerate, clip rect growing out of the panel's top-left corner),
+ * per Chris's correction — it used to slide in from the left edge
+ * (220ms translationX), which is gone. The Control Center and the
+ * Notifications panel are untouched — their animations and behavior
+ * stay exactly as they are.
  *
- * L1/R1 cycle the tabs (handled at the LauncherApp level, which owns
- * [tab]); B / Back / Escape / L2 closes. Tapping a friend's game on
- * the Steam tab launches it via DroidDeck ([onLaunchSteamGame]).
- * Tabs use the platform logos, not text labels.
+ * B61: the panel is a Dialog now (separate window / focus owner),
+ * so D-pad focus CANNOT escape to the home/library content behind
+ * it by construction. As an in-layout overlay it had no focus
+ * boundary — no Dialog, no focusGroup, no focus-loss watcher —
+ * and geometric focus search walked through the (clickable-only,
+ * not focusable) scrim to tiles behind the 720dp panel whenever
+ * the focused row left composition (tab switch to an empty list,
+ * thread open/close, menu dismiss, refresh). The grow-open morph,
+ * custom scrim and click-outside-to-close are re-expressed inside
+ * the Dialog; the animation itself is unchanged. Two consequences
+ * of the separate window, both handled here: (a) L1/R1/L2 are
+ * handled by MainActivity.onKeyDown, which never fires while a
+ * dialog window has focus — so tab cycling (L1/R1) and close
+ * (L2) are re-implemented in the panel's own onPreviewKeyEvent;
+ * (b) the stick-as-D-pad comes from the house Dialog wrapper
+ * (StickNav.kt), which installs StickNavEffect in the dialog
+ * window. Back / B still go through the panel's key handler
+ * (dismissOnBackPress is off) so an open DM thread backs out
+ * first instead of closing the panel.
+ *
+ * L1/R1 cycle the tabs (handled in the panel's own key handler
+ * since B61 — see above); B / Back / Escape / L2 closes. Tapping
+ * a friend's game on the Steam tab launches it via DroidDeck
+ * ([onLaunchSteamGame]). Tabs use the platform logos, not text labels.
  */
 enum class SocialTab {
     STEAM, DISCORD;
@@ -80,91 +100,190 @@ fun SocialPanel(
     onTabSelected: (SocialTab) -> Unit,
     onClose: () -> Unit,
     /**
-     * false starts the slide-out animation; [onClosed] fires when it
+     * false starts the grow-closed animation; [onClosed] fires when it
      * has finished (then the caller removes the panel). Same pattern
      * as NotificationsPanel's visible/onClosed.
      */
     visible: Boolean = true,
     onClosed: () -> Unit = {},
-    /** Caches the Steam persona name (Settings shows it, never the SteamID64). */
-    onSteamSelfName: (String) -> Unit = {},
     onLaunchSteamGame: (appId: String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    // v0.4.5: the user's persona name from a successful friends load —
+    // the caller caches it so Settings shows the name, not the id.
+    onSteamSelfName: (String) -> Unit = {},
+    // v0.4.5/B48: the SteamID64 from a fresh QR sign-in — the caller
+    // saves it so the Settings row knows the user is signed in.
+    onSteamSignedIn: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val firstFocus = remember { FocusRequester() }
+    // B59: one FocusRequester per focus target — the shared
+    // requester is gone. The old single `firstFocus` was attached
+    // to the panel container AND to the first row of whichever tab
+    // was showing, so the open animation, the Steam tab and the
+    // Discord tab fought over one attachment; on an R1 tab switch
+    // the focused Steam row left composition, focus was lost
+    // entirely, and nothing re-placed it on the Discord side (see
+    // the focus note in DiscordFriendsTab). Now the container, the
+    // Steam first row and the Discord first row each own theirs.
+    val panelFocus = remember { FocusRequester() }
+    val steamFirstFocus = remember { FocusRequester() }
+    val discordFirstFocus = remember { FocusRequester() }
     val shape = RoundedCornerShape(28.dp)
 
-    // Slide-in from the left edge (220ms, the Control Center's timing).
-    // 1 = fully off-screen left, 0 = docked.
-    val slide = remember { Animatable(1f) }
+    // v0.4.5: grow-open morph, same timing/easing as the Notifications
+    // panel (360ms emphasized decelerate open, 280ms emphasized
+    // accelerate close). The panel is laid out at its final size; a
+    // rounded clip rect grows out of its top-left corner (L2 is the
+    // left trigger) to the panel's full bounds, and the body staggers
+    // in. Replaces the old 220ms slide-in from the left edge.
+    val anim = remember { Animatable(0f) }
     LaunchedEffect(visible) {
         if (visible) {
-            // B61: the dialog window needs a beat to attach before focus lands.
+            // B61: the panel is a Dialog now — give its window a
+            // beat to attach before placing focus (same 50ms
+            // pattern as YContextMenu's first-row focus).
             kotlinx.coroutines.delay(50)
-            runCatching { firstFocus.requestFocus() }
-            slide.animateTo(0f, tween(220))
+            runCatching { panelFocus.requestFocus() }
+            anim.animateTo(1f, tween(360, easing = EmphasizedDecelerate))
         } else {
-            slide.animateTo(1f, tween(220))
+            anim.animateTo(0f, tween(280, easing = EmphasizedAccelerate))
+            // B59: closing the panel closes any open DM thread too
+            // (SetShowingChat false) — otherwise Discord would keep
+            // suppressing notifications for a chat nobody is looking at.
+            DiscordSocial.closeDm()
             onClosed()
         }
     }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val panelRadiusPx = with(density) { 28.dp.toPx() }
+    val seedW = with(density) { 200.dp.toPx() }
+    val seedH = with(density) { 64.dp.toPx() }
+    /** The clip rect at progress t, in the panel's local px. */
+    fun morphRect(t: Float, w: Float, h: Float): Pair<androidx.compose.ui.geometry.Rect, Float> {
+        val full = androidx.compose.ui.geometry.Rect(0f, 0f, w, h)
+        // Seed: a small pill at the panel's top-left corner.
+        val seed = androidx.compose.ui.geometry.Rect(0f, 0f, seedW, seedH)
+        val r = androidx.compose.ui.geometry.lerp(seed, full, t)
+        val radius = androidx.compose.ui.util.lerp(seed.height / 2f, panelRadiusPx, t)
+        return r to radius
+    }
+    fun stage(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 
-    // Discord: drive the tab from DiscordSocial's flows. Loading is
-    // local — true from a Refresh tap until the friends list updates.
+    // Steam (v0.4.5/B48): token login — the tab reads the saved
+    // session itself and shows the QR code when there is none, so
+    // there is no key or id to resolve up here any more.
+    // Discord: drive the tab from DiscordSocial's flows. B59: the
+    // loading state lives in DiscordSocial now (refreshing flow —
+    // cleared in a `finally` when the refresh FINISHES, on every
+    // path). The old local flag was cleared only by
+    // LaunchedEffect(friends), i.e. only when the list VALUE
+    // changed — an identical-list refresh left the tab saying
+    // "Refreshing…" forever.
     val discordLinkState by DiscordSocial.linkState.collectAsState()
     val discordFriends by DiscordSocial.friends.collectAsState()
     val discordActivity by DiscordSocial.ownActivity.collectAsState()
-    var discordLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(discordFriends) { discordLoading = false }
+    val discordRefreshing by DiscordSocial.refreshing.collectAsState()
+    // B59: DM thread state for the Discord tab.
+    val dmRecipient by DiscordSocial.dmRecipient.collectAsState()
+    val dmMessages by DiscordSocial.dmMessages.collectAsState()
+    val dmLoading by DiscordSocial.dmLoading.collectAsState()
+    val dmError by DiscordSocial.dmError.collectAsState()
+    val dmSending by DiscordSocial.dmSending.collectAsState()
 
-    // B61: the panel IS a Dialog (house wrapper) so focus cannot escape to
-    // the home screen behind it. Back/B/L2 stay on the panel's own key
-    // handler; L1/R1 tab cycling is re-implemented here because Activity
-    // onKeyDown never fires while a dialog window has focus.
+    // B61: Dialog (house wrapper from StickNav.kt — it installs
+    // StickNavEffect so the sticks work in this window). Separate
+    // window / focus owner: focus search stays inside the panel
+    // by construction. usePlatformDefaultWidth=false lets the
+    // content measure to the full display (the scrim is
+    // fillMaxSize, so the window sizes to the screen); the
+    // Dialog's own dismiss paths are all off — the custom scrim
+    // handles click-outside, and Back/B/L2 go through the panel's
+    // key handler below (a system Back dismiss would close the
+    // panel even with a DM thread open). onDismissRequest is only
+    // a safety net for a system-driven dismiss.
     Dialog(
         onDismissRequest = onClose,
-        properties = androidx.compose.ui.window.DialogProperties(
+        properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
-            decorFitsSystemWindows = false
-        )
+        ),
     ) {
-    // Scrim: tap anywhere outside the panel to close.
-    Box(
-        Modifier.fillMaxSize()
-            .graphicsLayer { alpha = 1f - slide.value }
-            .background(Color(0x80080710))
-            .clickable(remember { MutableInteractionSource() }, null) { onClose() }
-    )
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Scrim: tap anywhere outside the panel to close.
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = anim.value }
+                .background(Color(0x80080710))
+                .clickable(remember { MutableInteractionSource() }, null) { onClose() }
+        )
+        BoxWithConstraints(Modifier.fillMaxSize()) {
         Column(
             Modifier
                 .align(Alignment.TopStart)
                 .padding(top = 14.dp, start = 22.dp, bottom = 70.dp)
                 .width(720.dp)
                 .fillMaxHeight()
-                .graphicsLayer { translationX = -slide.value * size.width }
-                // B63: the panel background follows the tile transparency setting.
-                .background(Cc.Bg.copy(alpha = Cc.Bg.alpha * com.overclocked.launcher.ui.theme.LocalTileAlpha.current), shape)
+                // Grow-open morph: clip to the rect lerping from the
+                // top-left seed pill to the full panel (same as the
+                // Notifications panel's morphRect).
+                .graphicsLayer {
+                    val (r, rad) = morphRect(anim.value, size.width, size.height)
+                    this.shape = object : androidx.compose.ui.graphics.Shape {
+                        override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+                            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(rad)))
+                    }
+                    clip = true
+                }
+                // B63: the panel background follows the tile
+                // transparency setting too — the friend rows DID read
+                // it in B62, but they sit on this near-identical dark
+                // background, so their alpha was invisible against
+                // it. At 100% this is exactly the old solid panel;
+                // at 0% the home screen shows through (dimmed by the
+                // scrim), the same way home tiles go see-through.
+                .background(Cc.Bg.copy(alpha = LocalTileAlpha.current), shape)
                 .border(1.dp, accent.copy(alpha = 0.38f), shape)
                 .clickable(remember { MutableInteractionSource() }, null) { }
-                .focusRequester(firstFocus)
+                .focusRequester(panelFocus)
                 .focusable()
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
-                        Key.ButtonB, Key.Back, Key.Escape, Key.ButtonL2 -> { onClose(); true }
-                        Key.ButtonL1 -> { onTabSelected(SocialTab.entries[(tab.ordinal - 1 + SocialTab.entries.size) % SocialTab.entries.size]); true }
-                        Key.ButtonR1 -> { onTabSelected(SocialTab.entries[(tab.ordinal + 1) % SocialTab.entries.size]); true }
+                        // B59: B / Back / Escape back out of an open
+                        // DM thread first (the thread is in-panel,
+                        // not a separate screen); L2 always closes
+                        // the panel. The friend menu is a Dialog —
+                        // it takes Back itself and never reaches here.
+                        Key.ButtonB, Key.Back, Key.Escape -> {
+                            if (dmRecipient != null) DiscordSocial.closeDm()
+                            else onClose()
+                            true
+                        }
+                        Key.ButtonL2 -> { onClose(); true }
+                        // B61: L1/R1 cycle the tabs HERE, in the
+                        // panel. The panel is a Dialog now, so its
+                        // window has focus and MainActivity
+                        // .onKeyDown (which used to cycle the tabs)
+                        // never fires while it is open — without
+                        // this, L1/R1 would do nothing. While the
+                        // friend menu Dialog is open the keys go to
+                        // that window instead, which is correct.
+                        Key.ButtonL1 -> { onTabSelected(tab.prev()); true }
+                        Key.ButtonR1 -> { onTabSelected(tab.next()); true }
                         else -> false
                     }
                 }
                 .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
         ) {
             // Header: title + platform logo tabs.
-            Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                    .graphicsLayer {
+                        val a = stage(anim.value, 0.30f, 0.75f)
+                        alpha = a; translationY = (1f - a) * 14.dp.toPx()
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text("Friends", style = sans(26f, 800, Cc.Ink, 1.1f))
                     Spacer(Modifier.height(4.dp))
@@ -193,29 +312,72 @@ fun SocialPanel(
                 }
             }
             // Active tab content.
-            Box(Modifier.fillMaxWidth().weight(1f)) {
+            Box(
+                Modifier.fillMaxWidth().weight(1f)
+                    .graphicsLayer { alpha = stage(anim.value, 0.45f, 0.9f) }
+            ) {
                 when (tab) {
                     SocialTab.STEAM -> SteamFriendsTab(
                         onLaunchSteamGame = onLaunchSteamGame,
                         onSelfName = onSteamSelfName,
+                        onSteamSignedIn = onSteamSignedIn,
+                        firstRowFocus = steamFirstFocus,
                     )
-                    SocialTab.DISCORD -> DiscordFriendsTab(
-                        linkState = discordLinkState,
-                        friends = discordFriends,
-                        ownActivity = discordActivity,
-                        isLoading = discordLoading,
-                        onLinkDiscord = {
-                            if (DiscordSocial.beginLink(context)) {
-                                // The browser opens for the OAuth flow;
-                                // the panel stays open behind it.
-                            }
-                        },
-                        onRefresh = {
-                            discordLoading = true
-                            DiscordSocial.refreshFriends()
-                        },
-                        onOpenSetupGuide = onOpenSettings,
-                    )
+                    SocialTab.DISCORD -> {
+                        // B55-strict: opening the tab restores an
+                        // existing SDK-linked session only — a
+                        // not-linked user sees just the Link card
+                        // and no native code runs. The native client
+                        // itself starts only on Link tap (or this
+                        // restore). Idempotent: the restore runs
+                        // once per process.
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            DiscordSocial.ensureDiscordReady()
+                        }
+                        DiscordFriendsTab(
+                            linkState = discordLinkState,
+                            friends = discordFriends,
+                            ownActivity = discordActivity,
+                            isLoading = discordRefreshing,
+                            firstRowFocus = discordFirstFocus,
+                            dmRecipient = dmRecipient,
+                            dmMessages = dmMessages,
+                            dmLoading = dmLoading,
+                            dmError = dmError,
+                            dmSending = dmSending,
+                            isSdkLinked = DiscordSocial.isSdkLinked,
+                            // B61: messaging needs the communication
+                            // scopes — a pre-B61 SDK link shows the
+                            // re-link card in the thread instead.
+                            messagingReady = DiscordSocial.isMessagingReady,
+                            onOpenDm = { DiscordSocial.openDm(it) },
+                            onCloseDm = { DiscordSocial.closeDm() },
+                            onSendDmMessage = { DiscordSocial.sendDmMessage(it) },
+                            // B61: one-tap Reset + Link for a
+                            // presence-only session (fresh token with
+                            // sdk.social_layer).
+                            onRelinkDiscord = {
+                                DiscordSocial.resetDiscord(context)
+                                DiscordSocial.beginLink(context)
+                            },
+                            onLinkDiscord = {
+                                if (DiscordSocial.beginLink(context)) {
+                                    // The browser opens for the OAuth flow;
+                                    // the panel stays open behind it.
+                                }
+                            },
+                            onRefresh = {
+                                DiscordSocial.refreshFriends()
+                            },
+                            // B57: "Reset Discord" — wipes Rift's
+                            // saved Discord state (confirm first,
+                            // in the tab) and returns to NotLinked.
+                            onResetDiscord = {
+                                DiscordSocial.resetDiscord(context)
+                            },
+                            onOpenSetupGuide = onOpenSettings,
+                        )
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
@@ -255,3 +417,7 @@ private fun LogoTab(
         )
     }
 }
+
+/** Same emphasized easings as NotificationsPanel — the two panels share the grow-open feel. */
+private val EmphasizedDecelerate = androidx.compose.animation.core.CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+private val EmphasizedAccelerate = androidx.compose.animation.core.CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
