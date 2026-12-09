@@ -22,6 +22,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Star
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.ui.components.glassPanel
 import androidx.compose.foundation.layout.aspectRatio
@@ -77,6 +84,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalContext
+import android.widget.Toast
+import androidx.compose.runtime.collectAsState
+import com.overclocked.launcher.data.DetectedGpu
+import com.overclocked.launcher.data.DownloadsHub
+import com.overclocked.launcher.data.DriversCache
+import com.overclocked.launcher.data.GpuDetect
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -84,15 +97,23 @@ import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.data.ConsoleGridArtSize
 import com.overclocked.launcher.data.ConsoleLabelPosition
-import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.GameEntry
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.runtime.derivedStateOf
+import com.overclocked.launcher.data.GamesViewMode
 import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.offeredOrNull
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.ui.components.GameRowCard
+import com.overclocked.launcher.ui.components.PlaylistCollection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.gameMenuOptions
@@ -147,11 +168,15 @@ import com.overclocked.launcher.ui.theme.readableOn
  * v0.4.5 (wave 1): the two pages inside the All Games tab — the
  * games grid, and the Milestones tab. Switched from the top bar or
  * by swiping left/right; the tab never leaves the Games tab.
+ * B62: a third page, Achievements (RetroAchievements sets).
+ * B63: all three tabs sit together in ONE pill, centered in the
+ * middle of the header row, with the playlist filters to the
+ * right of the pill — the two-row B62 header is gone, so the
+ * consoles below start higher.
  */
 enum class LibrarySubTab(val label: String) {
     GAMES("Games"),
     MILESTONES("Milestones"),
-    // B62/B63: RetroAchievements page (third pill in the one header track).
     ACHIEVEMENTS("Achievements")
 }
 
@@ -162,7 +187,6 @@ fun LibraryScreen(
     romFolders: Map<String, List<String>>,
     parentRomFolder: String?,
     parentMatchedSystems: Set<String> = emptySet(),
-    scanning: Boolean,
     emulatorChoices: Map<String, String>,
     consoleDefaultEmulators: Map<String, String> = emptyMap(),
     consoleDriveModes: Map<String, ClusterTune.DriveMode> = emptyMap(),
@@ -173,7 +197,6 @@ fun LibraryScreen(
     onUnlinkFolder: (GameSystem, String) -> Unit,
     onPickParentFolder: () -> Unit,
     onUnlinkParentFolder: () -> Unit,
-    onRescan: () -> Unit,
     onLaunchGame: (GameEntry) -> Unit,
     onChangeEmulator: (GameEntry) -> Unit,
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
@@ -222,16 +245,24 @@ fun LibraryScreen(
     // columns spanned (1–3). Absent = 1 (the grid floor).
     consoleTileSpans: Map<String, Int> = emptyMap(),
     onConsoleTileSpanSelected: (GameSystem, Int) -> Unit = { _, _ -> },
-    // Console games menu view (v0.1.9, item 7): List / Grid inside
+    // Console games menu view (v0.1.9, item 7): Grid / List inside
     // the menu that grows out of the tapped tile, remembered.
-    consoleGamesLayout: DrawerLayout = DrawerLayout.GRID,
-    onConsoleGamesLayoutSelected: (DrawerLayout) -> Unit = {},
+    // B72: Cover Flow joins as a third mode.
+    consoleGamesLayout: GamesViewMode = GamesViewMode.GRID,
+    onConsoleGamesLayoutSelected: (GamesViewMode) -> Unit = {},
     // Box-art size in the menu's Grid view (v0.1.10, item 2):
     // Small / Medium / Large — Large is the current size.
     consoleGamesArtSize: ConsoleGridArtSize = ConsoleGridArtSize.LARGE,
     onConsoleGamesArtSizeSelected: (ConsoleGridArtSize) -> Unit = {},
     // v0.4.5 (wave 1): Y game-detail menu + Milestones tab + playlists.
     gameMetadata: Map<String, GameMetadata> = emptyMap(),
+    // B63: the Favorites auto-collection is a unified view — favorited
+    // games AND favorited apps — so the library needs the installed
+    // apps to resolve favorited packages into launchable entries.
+    installedApps: List<InstalledApp> = emptyList(),
+    // B63: favorite toggle for the Y detail menu's star — the caller
+    // dispatches to the game or the app favorite store by id prefix.
+    onToggleFavorite: (GameEntry) -> Unit = {},
     gameDriveModes: Map<String, ClusterTune.DriveMode> = emptyMap(),
     gameFanModes: Map<String, com.overclocked.launcher.data.GameFanMode> = emptyMap(),
     beatenGameIds: Set<String> = emptySet(),
@@ -245,15 +276,11 @@ fun LibraryScreen(
     onRenamePlaylist: (com.overclocked.launcher.data.Playlist, String) -> Unit = { _, _ -> },
     onDeletePlaylist: (com.overclocked.launcher.data.Playlist) -> Unit = {},
     onAddGameToPlaylist: (String, GameEntry) -> Unit = { _, _ -> },
-    // B63: favorited apps as "app:<package>" entries for the Favorites collection.
-    favoriteAppEntries: List<GameEntry> = emptyList(),
-    // B62: the Achievements page content (RetroAchievements); null = placeholder.
-    achievementsContent: (@Composable () -> Unit)? = null,
+    onRemoveGameFromPlaylist: (String, GameEntry) -> Unit = { _, _ -> },
     onFetchGameMetadata: (GameEntry) -> Unit = {},
-    // B72: hand edits from the full detail screen.
+    // B72 (Wave 2): hand edits from the full detail screen save
+    // back to the stored metadata (flagged user-edited).
     onSaveGameMetadata: (GameEntry, GameMetadata) -> Unit = { _, _ -> },
-    // B71/B72: RetroAchievements block for the detail screen (null = sign-in hint).
-    retroAchievementsFor: (@Composable (GameEntry) -> Unit)? = null,
     bottomClearance: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -273,14 +300,15 @@ fun LibraryScreen(
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
     // v0.4.5 (wave 1): the game the Y detail menu is open over.
     var detailGame by remember { mutableStateOf<GameEntry?>(null) }
-    // B72: the full detail screen (long-press "Game details", Y sheet "Full details", Cover Flow).
+    // B72 (Wave 2): the game the FULL detail screen is open over —
+    // the Cover Flow selection target and the long-press "Game
+    // details" target. Grid tap-to-launch is untouched.
     var fullDetailGame by remember { mutableStateOf<GameEntry?>(null) }
-    // B65: collections open in the shared console games menu.
-    var openCollection by remember { mutableStateOf<com.overclocked.launcher.ui.components.PlaylistCollection?>(null) }
-    val favoriteIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
-    val favoriteGamesList = remember(games, favoriteIds, favoriteAppEntries) {
-        games.filter { it.id in favoriteIds } + favoriteAppEntries
-    }
+    // v0.4.6: the playlist / auto-collection open in the console-style
+    // games menu (Continue Playing, Most Played, Favorites and
+    // user playlists). Rendered at this level, outside the Games tab
+    // grid, so its scrolling list is never nested inside the grid.
+    var openCollection by remember { mutableStateOf<PlaylistCollection?>(null) }
     // Where each console tile sits on screen (v0.1.9, item 7): the
     // games menu grows out of the tapped tile, so it needs the tile's
     // bounds in root coordinates at tap time.
@@ -291,6 +319,10 @@ fun LibraryScreen(
 
     /** The emulator a game launches with: per-game override, else console default, else built-in. */
     fun emulatorLabelFor(game: GameEntry): String =
+        // B63: favorited apps surface in the library as synthetic
+        // "app:<package>" entries (Favorites collection) — they are
+        // Android apps, not ROMs, so there is no emulator to name.
+        if (game.id.startsWith("app:")) "Android app" else
         // v0.4.0: non-Steam DroidDeck imports always launch through DroidDeck.
         if (game.launchSpec?.startsWith("droiddeck:") == true) "DroidDeck" else
         game.system.offeredOrNull(emulatorChoices[game.id])
@@ -307,6 +339,8 @@ fun LibraryScreen(
 
     // Back closes the console games menu first, before leaving the tab.
     BackHandler(enabled = overlaySystem != null) { overlaySystem = null }
+    // Back closes an open collection menu first, too.
+    BackHandler(enabled = openCollection != null) { openCollection = null }
     // Top-left of this screen in root coordinates (v0.1.9, item 7):
     // tile bounds arrive in root coordinates, and the menu is placed
     // inside this Box — subtracting the origin lines the two up.
@@ -316,10 +350,10 @@ fun LibraryScreen(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { rootOrigin = it.boundsInRoot().topLeft }
-            // v0.4.5 (wave 1): swipe left/right switches the two
-            // pages inside this tab (Games ↔ Milestones). The grid
-            // only scrolls vertically, so horizontal drags reach
-            // this detector; the segmented control above is the
+            // v0.4.5 (wave 1): swipe left/right switches the pages
+            // inside this tab (Games ↔ Milestones ↔ Achievements).
+            // The grid only scrolls vertically, so horizontal drags
+            // reach this detector; the segmented control above is the
             // always-reliable switch.
             .pointerInput(subTab) {
                 var totalDx = 0f
@@ -327,11 +361,15 @@ fun LibraryScreen(
                     onDragStart = { totalDx = 0f },
                     onHorizontalDrag = { _, delta -> totalDx += delta },
                     onDragEnd = {
-                        val tabs = LibrarySubTab.entries
-                        if (totalDx > 120f && subTab.ordinal < tabs.lastIndex) {
-                            subTab = tabs[subTab.ordinal + 1]
-                        } else if (totalDx < -120f && subTab.ordinal > 0) {
-                            subTab = tabs[subTab.ordinal - 1]
+                        // B62: three pages now, in order — a swipe
+                        // steps one page at a time, same direction
+                        // as before (right = forward).
+                        val order = LibrarySubTab.entries
+                        val idx = order.indexOf(subTab)
+                        if (totalDx > 120f && idx < order.lastIndex) {
+                            subTab = order[idx + 1]
+                        } else if (totalDx < -120f && idx > 0) {
+                            subTab = order[idx - 1]
                         }
                         totalDx = 0f
                     }
@@ -342,69 +380,17 @@ fun LibraryScreen(
             columns = GridCells.Fixed(gridColumns.coerceIn(3, 8)),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            // v0.1.11: the fixed status bar in MainActivity never
-            // slides, so the content only clears its ~40dp height.
+            // B65: the top clears the fixed status bar (~50dp) plus
+            // the fixed tabs row below it — 146dp on the Games tab
+            // (tall playlist cards), 96dp when the row is just the
+            // pill (Milestones / Achievements / empty library).
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 20.dp)
+                .padding(start = 20.dp, end = 20.dp, top = if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) 146.dp else 96.dp, bottom = 20.dp)
         ) {
-            // Header (v0.2.2, items 28 + 29): the total game count
-            // line is gone (per-folder counts on the tiles stay), and
-            // Rescan sits inline with the "Game Library" heading on
-            // the right, just below the status bar — no own row, so
-            // the grid starts higher.
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // v0.3.0: the redesign's big title + muted count line.
-                        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
-                            Text("Game Library", style = com.overclocked.launcher.controlcenter.sans(24f, 800, OverclockedColors.TextPrimary))
-                            Spacer(Modifier.width(10.dp))
-                            Text("Tap a console · hold for its settings", style = com.overclocked.launcher.controlcenter.sans(11f, 600, OverclockedColors.TextMuted), modifier = Modifier.padding(bottom = 4.dp))
-                        }
-                        TextButton(onClick = onRescan, enabled = !scanning, modifier = Modifier.focusOutline()) {
-                            Text(
-                                if (scanning) "Scanning…" else "Rescan",
-                                style = OverclockedTypography.labelMedium,
-                                color = accent
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    // v0.4.5 (wave 1): the two pages inside this tab —
-                    // Games and Milestones — as a segmented control.
-                    // Swiping left/right anywhere on the tab switches
-                    // too (see the drag detector on the outer Box).
-                    com.overclocked.launcher.ui.components.SegTrack {
-                        com.overclocked.launcher.ui.components.SegPill(
-                            "Games", subTab == LibrarySubTab.GAMES,
-                            onClick = { subTab = LibrarySubTab.GAMES }
-                        )
-                        com.overclocked.launcher.ui.components.SegPill(
-                            "Milestones", subTab == LibrarySubTab.MILESTONES,
-                            onClick = { subTab = LibrarySubTab.MILESTONES }
-                        )
-                        com.overclocked.launcher.ui.components.SegPill(
-                            "Achievements", subTab == LibrarySubTab.ACHIEVEMENTS,
-                            onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
-            }
-
             // v0.4.5 (wave 1): the Milestones page — the second tab
             // inside this page. The Games page below stays untouched.
-            if (subTab == LibrarySubTab.ACHIEVEMENTS) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    if (achievementsContent != null) achievementsContent()
-                    else com.overclocked.launcher.ui.components.AchievementsTab(games)
-                }
-            } else if (subTab == LibrarySubTab.MILESTONES) {
+            if (subTab == LibrarySubTab.MILESTONES) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     com.overclocked.launcher.ui.components.MilestonesTab(
                         playtime = playtime,
@@ -412,28 +398,20 @@ fun LibraryScreen(
                         beatenGameIds = beatenGameIds
                     )
                 }
-            } else {
-            // Playlists (v0.4.5, wave 1): custom groups across
-            // systems plus the auto-collections, above the consoles.
-            if (games.isNotEmpty()) {
+            } else if (subTab == LibrarySubTab.ACHIEVEMENTS) {
+                // B62: the Achievements page — the third tab. The RA
+                // sets live here (one row per game, resolved by ROM
+                // hash); Milestones stays exactly as it was.
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    com.overclocked.launcher.ui.components.PlaylistsSection(
-                        games = games,
-                        playtime = playtime,
-                        gameFirstSeen = gameFirstSeen,
-                        favoriteGames = favoriteGamesList,
-                        playlists = playlists,
-                        emulatorLabelFor = ::emulatorLabelFor,
-                        gameArtwork = gameArtwork,
-                        onLaunchGame = onLaunchGame,
-                        onLongPressGame = { game -> menuGame = game },
-                        onCreatePlaylist = onCreatePlaylist,
-                        onRenamePlaylist = onRenamePlaylist,
-                        onDeletePlaylist = onDeletePlaylist,
-                        onOpenCollection = { openCollection = it }
+                    com.overclocked.launcher.ui.components.AchievementsTab(
+                        games = games
                     )
                 }
-            }
+            } else {
+            // v0.4.5/B52: the playlists live in the header row now,
+            // to the right of the Games/Milestones pills — the old
+            // full-width band here is gone, so the consoles below
+            // start higher.
 
             // Parent ROM folder (v0.1.3, item 12): ONE tap. Pick one folder
             // and every console subfolder inside it is detected and linked
@@ -745,6 +723,83 @@ fun LibraryScreen(
             } // end of the Games page (v0.4.5)
         }
 
+        // B65: the header row is FIXED now, not a scrolling grid
+        // item — the "Game Library" title lives in the top bar
+        // (MainActivity) and this row sits just below it, so the
+        // consoles start higher and more fit on screen. Same B64
+        // layout: the Games/Milestones/Achievements pill at the far
+        // left, playlist filters taking the rest of the row.
+        // B66: the solid background B65 gave this row is gone — it
+        // read as one big black bar across the top with the top bar
+        // above it. Same fade the homepage top bar uses instead
+        // (TopBarScrim): dark at the top, fading to transparent at
+        // the row's bottom edge, so the consoles fade in underneath
+        // instead of sliding under a solid band. Row position and
+        // padding are unchanged.
+        // B67: the fade was still too tall — it ran the full height
+        // of this row and reached into the pill/filters row. Now
+        // the scrim lives ONLY on a 52dp strip above the tabs (the
+        // same extent as the home top bar's fade); the tabs row
+        // itself sits on the plain background with no fade over it.
+        // Total height is unchanged, so nothing below moves.
+        // B68: the strip is GONE — root cause of the library top
+        // still reading darker than Home. The top bar in
+        // MainActivity already draws TopBarScrim over its own
+        // height, exactly as on Home; this strip drew the SAME
+        // gradient a second time directly below it, so the top
+        // had two stacked dark bands (dark → fade → dark again →
+        // fade) — the visible "slide in" Chris saw. A plain 52dp
+        // spacer keeps the tabs row at the exact same Y; the only
+        // fade left is the top bar's own, byte-identical to Home.
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+        ) {
+            Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+            com.overclocked.launcher.ui.components.SegTrack {
+                com.overclocked.launcher.ui.components.SegPill(
+                    "Games", subTab == LibrarySubTab.GAMES,
+                    onClick = { subTab = LibrarySubTab.GAMES }
+                )
+                com.overclocked.launcher.ui.components.SegPill(
+                    "Milestones", subTab == LibrarySubTab.MILESTONES,
+                    onClick = { subTab = LibrarySubTab.MILESTONES }
+                )
+                com.overclocked.launcher.ui.components.SegPill(
+                    "Achievements", subTab == LibrarySubTab.ACHIEVEMENTS,
+                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
+                )
+            }
+            if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) {
+                Spacer(modifier = Modifier.width(16.dp))
+                com.overclocked.launcher.ui.components.PlaylistsSection(
+                    games = games,
+                    playtime = playtime,
+                    gameFirstSeen = gameFirstSeen,
+                    playlists = playlists,
+                    installedApps = installedApps,
+                    onLaunchGame = onLaunchGame,
+                    onOpenCollection = { openCollection = it },
+                    onCreatePlaylist = onCreatePlaylist,
+                    onRenamePlaylist = onRenamePlaylist,
+                    onDeletePlaylist = onDeletePlaylist,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            }
+        }
+
         // Console games menu (v0.1.9, item 7): grows out of the
         // tapped tile instead of sliding in as a separate sheet.
         // Tap outside the menu, the X, or Back closes it.
@@ -779,44 +834,57 @@ fun LibraryScreen(
                 onLongPressGame = { game -> menuGame = game },
                 // v0.4.5 (wave 1): Y on a game opens its detail menu.
                 onYPressGame = { game -> detailGame = game },
+                // B72 (Wave 2): Cover Flow taps open the full detail
+                // screen instead of launching.
                 onOpenDetails = { game -> fullDetailGame = game },
                 onClose = { overlaySystem = null }
             )
         }
 
-        // B65: a collection (Favorites, Continue Playing, a playlist…) opens
-        // in the same console games menu, minus the folder controls.
+        // Collection games menu (v0.4.6): Continue Playing, Most
+        // Played, Favorites and user playlists open in the same
+        // full-screen menu as a console folder — Grid/List, art size
+        // and Boxart/Hero/Logo — instead of the old centered dialog,
+        // whose nested scrolling crashed the app on tap. No tile to
+        // grow out of, so it grows from screen centre (null anchor).
+        // User playlists keep their per-row Remove in List view.
         openCollection?.let { collection ->
-            val cGames = collection.games
-            val carrier = cGames.firstOrNull()?.system ?: GameSystem.ARCADE
+            val userPlaylist = (collection as? PlaylistCollection.User)?.playlist
             ConsoleGamesMenu(
-                system = carrier,
+                system = null,
                 anchor = null,
-                games = cGames,
+                games = collection.games,
                 emulatorLabelFor = ::emulatorLabelFor,
                 playtime = playtime,
                 gameArtwork = gameArtwork,
                 gameHeroArtwork = gameHeroArtwork,
                 gameLogoArtwork = gameLogoArtwork,
                 gameArtworkFit = gameArtworkFit,
-                consoleDefaultEmulator = "",
                 layout = consoleGamesLayout,
                 onLayoutSelected = onConsoleGamesLayoutSelected,
                 artSize = consoleGamesArtSize,
                 onArtSizeSelected = onConsoleGamesArtSizeSelected,
                 artMode = artMode,
                 onArtModeSelected = { artMode = it },
-                onPickFolder = {},
-                onLaunchGame = onLaunchGame,
-                onLongPressGame = { game -> menuGame = game },
-                onYPressGame = { game -> detailGame = game },
-                onOpenDetails = { game -> fullDetailGame = game },
-                collectionTitle = collection.title,
-                collectionSubtitle = collection.subtitle,
-                emptyText = when (collection.key) {
-                    "favorites" -> "Nothing here yet. Press Y on a game or app to favorite it."
-                    else -> "Nothing here yet. Play a game and it'll show up."
+                headerKicker = if (userPlaylist != null) "PLAYLIST" else "COLLECTION",
+                headerTitle = collection.title,
+                emptyText = if (userPlaylist != null)
+                    "Nothing here yet. Add games from a game's detail menu (Y) — \"Add to playlist\"."
+                else if (collection.key == "favorites")
+                    "Nothing here yet — press Y on a game or app to favorite it."
+                else
+                    "Nothing here yet — play a game and it'll show up.",
+                onPickFolder = null,
+                onRemoveGame = userPlaylist?.let { playlist ->
+                    { game: GameEntry -> onRemoveGameFromPlaylist(playlist.id, game) }
                 },
+                onLaunchGame = { game -> openCollection = null; onLaunchGame(game) },
+                onLongPressGame = { game -> menuGame = game },
+                // v0.4.5 (wave 1): Y on a game opens its detail menu.
+                onYPressGame = { game -> detailGame = game },
+                // B72 (Wave 2): Cover Flow taps open the full detail
+                // screen instead of launching.
+                onOpenDetails = { game -> fullDetailGame = game },
                 onClose = { openCollection = null }
             )
         }
@@ -865,6 +933,8 @@ fun LibraryScreen(
             options = gameMenuOptions(
                 game = game,
                 onPlay = { menuGame = null; onLaunchGame(game) },
+                // B72: the long-press "Game details" entry opens the
+                // FULL detail screen (the Y sheet links to it too).
                 onDetails = { menuGame = null; fullDetailGame = game },
                 onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
                 onPin = { menuGame = null; onPinGame(game) },
@@ -911,11 +981,19 @@ fun LibraryScreen(
             onAddToPlaylist = { playlistId -> onAddGameToPlaylist(playlistId, game) },
             onCreatePlaylist = { name -> onCreatePlaylistWithGame(name, game) },
             onFetchMetadata = { onFetchGameMetadata(game) },
+            // B63: the star next to the title — toggles this game's
+            // (or app's, for "app:" entries) favorite flag.
+            onToggleFavorite = { onToggleFavorite(game) },
+            // B72: the Y sheet links out to the fuller detail screen.
             onOpenFullDetails = { detailGame = null; fullDetailGame = game },
             onDismiss = { detailGame = null }
         )
     }
 
+    // B72 (Wave 2): the FULL game detail screen — Cover Flow's
+    // selection target and the long-press "Game details" target.
+    // Big artwork left with the scraped video underneath, facts
+    // and description right, Play launches the game.
     fullDetailGame?.let { game ->
         com.overclocked.launcher.ui.components.GameDetailScreen(
             game = game,
@@ -926,8 +1004,7 @@ fun LibraryScreen(
             heroArtworkPath = gameHeroArtwork[game.id],
             onPlay = { fullDetailGame = null; onLaunchGame(game) },
             onFetchMetadata = { onFetchGameMetadata(game) },
-            onSaveMetadata = { md -> onSaveGameMetadata(game, md) },
-            retroAchievements = retroAchievementsFor?.let { f -> { f(game) } },
+            onSaveMetadata = { metadata -> onSaveGameMetadata(game, metadata) },
             onDismiss = { fullDetailGame = null }
         )
     }
@@ -940,17 +1017,30 @@ fun LibraryScreen(
  * panel — instead of sliding in as a separate sheet the way the old
  * OverlaySheet pop-up did. The menu offers the same List / Grid view
  * choice as the app drawer, switchable inside the menu and remembered
- * (one setting, stored in DataStore). Grid shows just the game
+ * (one setting, stored in DataStore). B73: the Cover Flow pill in the
+ * header is a SESSION-ONLY switch on this page — it flips the open
+ * menu into the carousel and is never stored, so tapping a console
+ * always lands in Grid/List; Cover Flow is never the state you open
+ * into. Grid shows just the game
  * squares (artwork tiles); List shows each game as a row with its
  * full name (the shared GameRowCard). Tap launches a game;
  * long-press opens the same per-game options menu as before (play,
  * change emulator, pin, artwork, hide, …). Closing shrinks the menu
  * back down toward the tile before it disappears.
+ *
+ * v0.4.6: the same menu also opens playlists and auto-collections
+ * (Continue Playing, Most Played, Favorites) — pass
+ * [system] = null with [headerKicker]/[headerTitle] instead of a
+ * console, and the menu grows from screen centre (null [anchor]).
+ * Collections get the same List/Grid, art-size and Boxart/Hero/Logo
+ * controls; user playlists additionally get a per-row Remove in List
+ * view via [onRemoveGame]. The Add-folder button only shows for a
+ * real console ([onPickFolder] non-null).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ConsoleGamesMenu(
-    system: GameSystem,
+    system: GameSystem? = null,
     anchor: Rect?,
     games: List<GameEntry>,
     emulatorLabelFor: (GameEntry) -> String,
@@ -959,26 +1049,39 @@ internal fun ConsoleGamesMenu(
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameLogoArtwork: Map<String, String> = emptyMap(),
     gameArtworkFit: Map<String, com.overclocked.launcher.data.ArtworkFit>,
-    consoleDefaultEmulator: String,
-    layout: DrawerLayout,
-    onLayoutSelected: (DrawerLayout) -> Unit,
+    consoleDefaultEmulator: String = "",
+    // B72: Grid / List / Cover Flow — the same choice as the app
+    // drawer used to be, now with Cover Flow as a third mode.
+    // B73: Cover Flow is session-only on this page (see
+    // coverFlowHere below) — [layout] itself only ever carries
+    // the stored Grid/List choice now.
+    layout: GamesViewMode,
+    onLayoutSelected: (GamesViewMode) -> Unit,
     // Box-art size in Grid view (v0.1.10, item 2): Small / Medium /
     // Large — Large is the current size. Grid only; List is unchanged.
     artSize: ConsoleGridArtSize = ConsoleGridArtSize.LARGE,
     onArtSizeSelected: (ConsoleGridArtSize) -> Unit = {},
     artMode: LibraryArtMode = LibraryArtMode.BOXART,
     onArtModeSelected: (LibraryArtMode) -> Unit = {},
-    onPickFolder: () -> Unit,
+    // Header overrides for collections (v0.4.6): when set, these
+    // replace the console-derived kicker/title. Null falls back to
+    // "${system.label} · via $consoleDefaultEmulator" / "${label} games".
+    headerKicker: String? = null,
+    headerTitle: String? = null,
+    // Empty-state text override for collections; null falls back to
+    // the console wording.
+    emptyText: String? = null,
+    onPickFolder: (() -> Unit)? = null,
+    // Per-row Remove in List view (v0.4.6): only for user playlists.
+    // Null hides the button (consoles and auto-collections).
+    onRemoveGame: ((GameEntry) -> Unit)? = null,
     onLaunchGame: (GameEntry) -> Unit,
     onLongPressGame: (GameEntry) -> Unit,
     // v0.4.5 (wave 1): Y on a game opens its detail menu.
     onYPressGame: (GameEntry) -> Unit = {},
-    // B72: Cover Flow tap/A opens the full detail screen (never launches).
+    // B72 (Wave 2): Cover Flow taps open the full detail screen
+    // instead of launching the game.
     onOpenDetails: (GameEntry) -> Unit = {},
-    // B65: set when the menu shows a collection instead of a console folder.
-    collectionTitle: String? = null,
-    collectionSubtitle: String? = null,
-    emptyText: String? = null,
     onClose: () -> Unit,
     /** Render-test hook: start fully grown instead of animating open. */
     initiallyOpen: Boolean = false
@@ -986,16 +1089,68 @@ internal fun ConsoleGamesMenu(
     val accent = LocalAccentColor.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+
+    // B65: recommended drivers for this console — the section below
+    // only renders when the system has picks. The drivers list is
+    // collected unconditionally (a DataStore read) and warmed on
+    // open when stale, so the picks resolve without a trip to
+    // Settings first.
+    val menuContext = LocalContext.current
+    val menuDriversCache by DownloadsHub.drivers(menuContext)
+        .collectAsState(initial = DriversCache(null, null, 0L, false))
+    var menuGpu by remember { mutableStateOf<DetectedGpu?>(null) }
+    var downloadingDriverId by remember { mutableStateOf<String?>(null) }
+    var driverDownloadProgress by remember { mutableStateOf(0f) }
+    LaunchedEffect(system) {
+        if (system != null && DownloadsHub.recommendedDrivers(system).isNotEmpty()) {
+            menuGpu = GpuDetect.detect()
+            DownloadsHub.refreshIfStale(menuContext)
+        }
+    }
+    // B68: which recommended drivers are already in Downloads/Rift —
+    // a downloaded pick shows a green check instead of the download
+    // arrow (same pattern as the B67 emulator installed checkmarks).
+    // Re-checked whenever the resolved assets change (driver list or
+    // GPU detection landing), and marked right after a download in
+    // this menu succeeds.
+    var downloadedDriverIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(system, menuDriversCache.drivers, menuGpu) {
+        if (system == null) return@LaunchedEffect
+        val picks = DownloadsHub.recommendedDrivers(system).mapNotNull { rec ->
+            val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+            val asset = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
+            if (asset != null) rec.driverId to asset.name else null
+        }
+        downloadedDriverIds = withContext(Dispatchers.IO) {
+            picks.filter { (_, name) -> DownloadsHub.isDriverAssetDownloaded(menuContext, name) }
+                .map { it.first }.toSet()
+        }
+    }
+    // B63: favorited games wear a star badge on their artwork tile /
+    // row — the flag lives in the DataStore favorite sets (games by
+    // id, apps by package for the synthetic "app:" entries).
+    val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
+    val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
+    fun isFavorite(game: GameEntry): Boolean =
+        game.id in favGameIds ||
+            (game.id.startsWith("app:") && game.id.removePrefix("app:") in favAppPkgs)
     val inspecting = androidx.compose.ui.platform.LocalInspectionMode.current
     val progress = remember { Animatable(if (inspecting || initiallyOpen) 1f else 0f) }
     var sizeMenuOpen by remember { mutableStateOf(false) }
+    // B73: Cover Flow is a SESSION-ONLY view on this page, never
+    // the state you land in when you tap a console. The menu always
+    // opens in the stored Grid/List layout; the Cover Flow pill in
+    // the header switches THIS open menu into Cover Flow, and it is
+    // NOT persisted — closing and reopening a console lands back in
+    // Grid/List. Keyed on the opened console/collection, so opening
+    // a different console starts fresh in Grid/List too.
+    var coverFlowHere by remember(system?.name, headerTitle) { mutableStateOf(false) }
+    val effectiveLayout = if (coverFlowHere) GamesViewMode.COVER_FLOW else layout
     val gridState: LazyGridState = rememberLazyGridState()
     val listState: LazyListState = rememberLazyListState()
-    // B73: Cover Flow is SESSION-ONLY. The menu always opens in the stored
-    // Grid/List layout; the Cover Flow pill switches this open menu only.
-    var coverFlowHere by remember(system, collectionTitle) { mutableStateOf(false) }
-    val isCollection = collectionTitle != null
-    LaunchedEffect(system) {
+    // v0.4.6: collections have no system — key the open animation on
+    // the header title instead, so reopening another menu replays it.
+    LaunchedEffect(headerTitle ?: system?.label) {
         progress.animateTo(1f, tween(350, easing = FastOutSlowInEasing))
     }
     fun requestClose() {
@@ -1058,16 +1213,20 @@ internal fun ConsoleGamesMenu(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        val headerKicker = if (isCollection) "COLLECTION" else "${system.label} · via $consoleDefaultEmulator"
-                        val headerTitle = collectionTitle ?: "${system.label} games"
-                        Kicker(headerKicker)
+                        // v0.4.6: collections override the kicker/title;
+                        // consoles keep "${label} · via $emulator".
+                        Kicker(
+                            headerKicker
+                                ?: system?.let { "${it.label} · via $consoleDefaultEmulator" }
+                                .orEmpty()
+                        )
                         Text(
-                            headerTitle,
+                            headerTitle ?: "${system?.label} games",
                             style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
                         )
                         Text(
-                            if (coverFlowHere) "${games.size} games · tap one for details"
-                            else listOfNotNull(collectionSubtitle, "${games.size} games · tap one to launch").joinToString(" · "),
+                            if (effectiveLayout == GamesViewMode.COVER_FLOW) "${games.size} games · tap one for details"
+                            else "${games.size} games · tap one to launch",
                             style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, OverclockedColors.TextMuted)
                         )
                     }
@@ -1090,18 +1249,24 @@ internal fun ConsoleGamesMenu(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Same List / Grid choice as the app drawer
-                    // (COMPACT, if ever stored, reads as List here).
+                    // B72: Grid / List / Cover Flow — Cover Flow is
+                    // the old iTunes carousel: tap opens the detail
+                    // screen instead of launching.
+                    // B73: the pill is a view switch ON this page
+                    // only. Grid/List persist (and reset the
+                    // session); Cover Flow switches this open menu
+                    // and is never stored — the next console tap
+                    // opens in Grid/List again.
                     com.overclocked.launcher.ui.components.SegTrack {
-                        com.overclocked.launcher.ui.components.SegPill("Grid", !coverFlowHere && layout == DrawerLayout.GRID, onClick = { coverFlowHere = false; onLayoutSelected(DrawerLayout.GRID) })
-                        com.overclocked.launcher.ui.components.SegPill("List", !coverFlowHere && layout != DrawerLayout.GRID, onClick = { coverFlowHere = false; onLayoutSelected(DrawerLayout.LIST) })
-                        com.overclocked.launcher.ui.components.SegPill("Cover Flow", coverFlowHere, onClick = { coverFlowHere = true })
+                        com.overclocked.launcher.ui.components.SegPill("Grid", effectiveLayout == GamesViewMode.GRID, onClick = { coverFlowHere = false; onLayoutSelected(GamesViewMode.GRID) })
+                        com.overclocked.launcher.ui.components.SegPill("List", effectiveLayout == GamesViewMode.LIST, onClick = { coverFlowHere = false; onLayoutSelected(GamesViewMode.LIST) })
+                        com.overclocked.launcher.ui.components.SegPill("Cover Flow", effectiveLayout == GamesViewMode.COVER_FLOW, onClick = { coverFlowHere = true })
                     }
                     // Box-art size (v0.1.10, item 2): grid only.
                     // A big library means a lot of scrolling at
                     // the current size; smaller art fits more
                     // games on screen. The choice persists.
-                    if (!coverFlowHere && layout == DrawerLayout.GRID) {
+                    if (effectiveLayout == GamesViewMode.GRID) {
                         Box {
                             DriveModeChip(
                                 label = "Size: ${artSize.label}",
@@ -1132,7 +1297,7 @@ internal fun ConsoleGamesMenu(
                             }
                         }
                     }
-                    if (!coverFlowHere && layout == DrawerLayout.GRID) {
+                    if (effectiveLayout == GamesViewMode.GRID) {
                         var artModeMenuOpen by remember { mutableStateOf(false) }
                         Box {
                             DriveModeChip(
@@ -1163,14 +1328,70 @@ internal fun ConsoleGamesMenu(
                             }
                         }
                     }
-                    // B67/B68: per-console recommended-driver chips, between the
-                    // art picker and Add folder.
-                    if (!isCollection) {
-                        RecommendedDriverChips(system = system, modifier = Modifier.weight(1f))
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
+                    // B67: "Recommended drivers" moved IN the controls
+                    // row, between the art picker and Add folder —
+                    // compact chips instead of the full-width block
+                    // B65 put below the controls, so the games list
+                    // gets the room back. Same picks, same one-tap
+                    // GitHub download; a chip shows the download %
+                    // while one is fetching, and does nothing until
+                    // its driver list has resolved.
+                    if (system != null) {
+                        val recommended = DownloadsHub.recommendedDrivers(system)
+                        if (recommended.isNotEmpty()) {
+                            // B68: label says what these are — picks,
+                            // not the full drivers list — and each chip
+                            // carries a download arrow, or a green
+                            // check when that driver is already in
+                            // Downloads/Rift (same pattern as the B67
+                            // emulator installed checkmarks).
+                            Text(
+                                "Recommended drivers",
+                                style = com.overclocked.launcher.controlcenter.sans(11f, 800, OverclockedColors.TextMuted),
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                            recommended.forEach { rec ->
+                                val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+                                val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
+                                val isDownloaded = downloadedDriverIds.contains(rec.driverId)
+                                DriveModeChip(
+                                    label = if (downloadingDriverId == rec.driverId) {
+                                        if (driverDownloadProgress >= 0f) "${rec.shortName} ${(driverDownloadProgress * 100).toInt()}%" else "${rec.shortName} …"
+                                    } else rec.shortName,
+                                    selected = false,
+                                    leadingIcon = if (downloadingDriverId == rec.driverId) null
+                                        else if (isDownloaded) Icons.Filled.CheckCircle
+                                        else Icons.Filled.KeyboardArrowDown,
+                                    leadingIconTint = if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok
+                                        else OverclockedColors.TextMuted,
+                                    onClick = {
+                                        if (resolved != null && downloadingDriverId == null) {
+                                            scope.launch {
+                                                downloadingDriverId = rec.driverId
+                                                driverDownloadProgress = 0f
+                                                val ok = DownloadsHub.downloadDriverAsset(menuContext, resolved.second) { done, total ->
+                                                    driverDownloadProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
+                                                }
+                                                downloadingDriverId = null
+                                                if (ok) downloadedDriverIds = downloadedDriverIds + rec.driverId
+                                                Toast.makeText(
+                                                    menuContext,
+                                                    if (ok) "Saved ${resolved.second.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
+                                                    else "Download failed — check the connection and try again",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
-                    if (!isCollection) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    // v0.4.6: Add folder is a console thing only —
+                    // collections pass onPickFolder = null and the
+                    // button disappears entirely.
+                    if (onPickFolder != null && system != null) {
                         TextButton(onClick = onPickFolder) {
                             Text(if (system.isRomSystem) "Add folder" else "+ Add PC game", style = OverclockedTypography.labelMedium, color = accent)
                         }
@@ -1178,32 +1399,20 @@ internal fun ConsoleGamesMenu(
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 val firstItemFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
-                LaunchedEffect(system, games.size) {
+                LaunchedEffect(headerTitle ?: system?.label, games.size) {
                     if (games.isNotEmpty()) {
                         kotlinx.coroutines.delay(140)
                         runCatching { firstItemFocusRequester.requestFocus() }
                     }
                 }
-                if (games.isEmpty() && emptyText != null) {
-                    Text(emptyText, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
-                } else if (coverFlowHere) {
-                    CoverFlowGames(
-                        games = games,
-                        gameArtwork = gameArtwork,
-                        gameHeroArtwork = gameHeroArtwork,
-                        playtime = playtime,
-                        onOpenDetails = onOpenDetails,
-                        onYPress = onYPressGame,
-                        modifier = Modifier.fillMaxWidth().weight(1f)
-                    )
-                } else if (games.isEmpty()) {
+                if (games.isEmpty()) {
                     Text(
-                        if (system.isRomSystem) "No games scanned from this folder yet."
+                        emptyText ?: if (system?.isRomSystem != false) "No games scanned from this folder yet."
                         else "No PC games yet. In GameNative or GameHub, add a game shortcut to the home screen and the launcher picks it up, or tap + Add PC game.",
                         style = OverclockedTypography.bodyMedium,
                         color = OverclockedColors.TextMuted
                     )
-                } else if (layout == DrawerLayout.GRID) {
+                } else if (effectiveLayout == GamesViewMode.GRID) {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(artSize.columns),
                         state = gridState,
@@ -1228,6 +1437,7 @@ internal fun ConsoleGamesMenu(
                                 aspectRatio = artMode.aspectRatio,
                                 // v0.4.5 (wave 1): hours played on the tile.
                                 playedMinutes = playtime["game:${game.id}"]?.totalMinutes ?: 0,
+                                isFavorite = isFavorite(game),
                                 onClick = { onLaunchGame(game) },
                                 onLongClick = { onLongPressGame(game) },
                                 onYPress = { onYPressGame(game) },
@@ -1235,7 +1445,7 @@ internal fun ConsoleGamesMenu(
                             )
                         }
                     }
-                } else {
+                } else if (effectiveLayout == GamesViewMode.LIST) {
                     LazyColumn(
                         state = listState,
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -1243,21 +1453,256 @@ internal fun ConsoleGamesMenu(
                     ) {
                         items(games, key = { it.id }, contentType = { "game" }) { game ->
                             val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
-                            GameRowCard(
-                                game = game,
-                                emulatorLabel = emulatorLabelFor(game),
-                                playedMinutes = played,
-                                artworkPath = gameArtwork[game.id],
-                                artworkFit = gameArtworkFit[game.id]
-                                    ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
-                                onClick = { onLaunchGame(game) },
-                                onLongClick = { onLongPressGame(game) },
-                                // v0.4.5 (wave 1): Y opens the detail menu.
-                                onYPress = { onYPressGame(game) }
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    GameRowCard(
+                                        game = game,
+                                        emulatorLabel = emulatorLabelFor(game),
+                                        playedMinutes = played,
+                                        isFavorite = isFavorite(game),
+                                        artworkPath = gameArtwork[game.id],
+                                        artworkFit = gameArtworkFit[game.id]
+                                            ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
+                                        onClick = { onLaunchGame(game) },
+                                        onLongClick = { onLongPressGame(game) },
+                                        // v0.4.5 (wave 1): Y opens the detail menu.
+                                        onYPress = { onYPressGame(game) }
+                                    )
+                                }
+                                // v0.4.6: user playlists keep their
+                                // per-row Remove here (was in the old
+                                // dialog menu); consoles and auto-
+                                // collections pass onRemoveGame = null.
+                                if (onRemoveGame != null) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    TextButton(onClick = { onRemoveGame(game) }) {
+                                        Text("Remove", style = OverclockedTypography.labelMedium, color = OverclockedColors.Bad)
+                                    }
+                                }
+                            }
                         }
                     }
+                } else {
+                    // B72 (Wave 2): Cover Flow — the old iTunes
+                    // carousel. Tap opens the detail screen; it
+                    // never launches straight into the emulator.
+                    CoverFlowGames(
+                        games = games,
+                        gameArtwork = gameArtwork,
+                        gameHeroArtwork = gameHeroArtwork,
+                        isFavorite = ::isFavorite,
+                        onOpenDetails = onOpenDetails,
+                        onLongPressGame = onLongPressGame,
+                        onYPressGame = onYPressGame,
+                        modifier = Modifier.fillMaxWidth().weight(1f)
+                    )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * B72 (Wave 2): Cover Flow — the old iTunes carousel as a third
+ * Games-tab view. A horizontal row of box art with snap scrolling;
+ * the centre game is enlarged and the neighbours shrink and fade,
+ * so the eye always knows what is selected. Stick / D-pad left and
+ * right move through the row; A (tap) opens the game's full detail
+ * screen — it never launches straight into the emulator — and Y
+ * opens the v1 detail sheet, like everywhere else. The caption
+ * under the row names the centred game.
+ *
+ * B73: the covers are sized to the height actually available, show
+ * the BOX art, and always FIT the whole box inside the card
+ * (letterboxed when the aspect differs) — B72 cropped the box two
+ * ways at once: it preferred 16:9 hero art in a portrait slot, it
+ * honored the per-game Fill/zoom, and a fixed 260dp cover was
+ * taller than the landscape row, so the LazyRow clipped its top
+ * and bottom. None of that can crop the box any more.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CoverFlowGames(
+    games: List<GameEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    isFavorite: (GameEntry) -> Boolean,
+    onOpenDetails: (GameEntry) -> Unit,
+    onLongPressGame: (GameEntry) -> Unit,
+    onYPressGame: (GameEntry) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state = rememberLazyListState()
+    // Reading these snapshot values subscribes the composition to
+    // scroll changes, so the centre scale tracks the carousel.
+    @Suppress("UNUSED_VARIABLE")
+    val scrollTick by remember {
+        derivedStateOf { state.firstVisibleItemIndex * 100000 + state.firstVisibleItemScrollOffset }
+    }
+    val centeredIndex by remember {
+        derivedStateOf {
+            val info = state.layoutInfo
+            if (info.visibleItemsInfo.isEmpty()) 0
+            else {
+                val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2
+                info.visibleItemsInfo.minByOrNull { item ->
+                    kotlin.math.abs((item.offset + item.size / 2) - viewportCenter)
+                }?.index ?: 0
+            }
+        }
+    }
+    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(140)
+        runCatching { firstFocus.requestFocus() }
+    }
+    BoxWithConstraints(modifier = modifier) {
+        // B73: size the covers to the height actually available, so
+        // the whole box fits. A fixed 260dp cover was taller than
+        // the row on landscape, and the LazyRow clipped its top and
+        // bottom — the "cuts off the box" Chris saw. The row is the
+        // area minus the caption (~32dp); the item is shrunk by
+        // 1.10x so even the centred cover at 1.08x scale stays
+        // inside the row, and the card keeps the box's 0.67 aspect
+        // (10dp spacer + ~20dp title sit below the card).
+        val rowH = (maxHeight - 32.dp).coerceAtLeast(200.dp)
+        val itemWidth = ((rowH / 1.10f - 30.dp) * 0.67f).coerceIn(160.dp, 300.dp)
+        val sidePadding = ((maxWidth - itemWidth) / 2).coerceAtLeast(0.dp)
+        Column(modifier = Modifier.fillMaxSize()) {
+            LazyRow(
+                state = state,
+                flingBehavior = rememberSnapFlingBehavior(lazyListState = state),
+                contentPadding = PaddingValues(horizontal = sidePadding),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().weight(1f)
+            ) {
+                items(games.size, key = { games[it].id }, contentType = { "game" }) { idx ->
+                    val game = games[idx]
+                    // Subscribe this item to scroll changes.
+                    @Suppress("UNUSED_VARIABLE")
+                    val tick = scrollTick
+                    val info = state.layoutInfo
+                    val itemInfo = info.visibleItemsInfo.firstOrNull { it.index == idx }
+                    val fraction = if (itemInfo == null) 0f else {
+                        val viewportCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                        val itemCenter = itemInfo.offset + itemInfo.size / 2f
+                        val halfViewport = ((info.viewportEndOffset - info.viewportStartOffset) / 2f)
+                            .coerceAtLeast(1f)
+                        (1f - kotlin.math.abs(itemCenter - viewportCenter) / halfViewport)
+                            .coerceIn(0f, 1f)
+                    }
+                    val scale = 0.78f + 0.30f * fraction
+                    val alpha = 0.55f + 0.45f * fraction
+                    val art = rememberArtworkBitmap(
+                        LocalContext.current,
+                        // B73: the cover slot shows the BOX art.
+                        // B72 preferred hero art (16:9) in this
+                        // portrait slot, so it was cropped to a
+                        // sliver; hero is only the fallback when a
+                        // game has no box art.
+                        gameArtwork[game.id] ?: gameHeroArtwork[game.id],
+                        maxDim = 512
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(itemWidth)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                this.alpha = alpha
+                            }
+                    ) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(0.67f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .onPreviewKeyEvent { e ->
+                                    if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
+                                    if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                                        onYPressGame(game)
+                                    }
+                                    true
+                                }
+                                .combinedClickable(
+                                    onClick = { onOpenDetails(game) },
+                                    onLongClick = { onLongPressGame(game) }
+                                )
+                                .focusOutline()
+                                .then(if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier),
+                            colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+                            border = com.overclocked.launcher.ui.theme.TileBorder
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                if (art != null) {
+                                    com.overclocked.launcher.ui.components.ArtworkImage(
+                                        bitmap = art,
+                                        // B73: Cover Flow always
+                                        // FITS the whole box inside
+                                        // the card (letterboxed when
+                                        // the aspect differs) — the
+                                        // per-game Fill/zoom is
+                                        // ignored here, because Fill
+                                        // crops the box. Grid/List
+                                        // still honor the per-game fit.
+                                        fit = com.overclocked.launcher.data.ArtworkFit(
+                                            com.overclocked.launcher.data.ArtworkFitMode.FIT
+                                        ),
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    val wash = LocalAccentColor.current
+                                    Box(
+                                        Modifier.fillMaxSize().background(
+                                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                                listOf(wash.copy(alpha = 0.30f), Color.Transparent)
+                                            )
+                                        )
+                                    )
+                                }
+                                if (isFavorite(game)) {
+                                    Box(
+                                        Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                                            .size(26.dp)
+                                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                                            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Star,
+                                            contentDescription = "Favorite",
+                                            tint = OverclockedColors.Warn,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            game.title,
+                            style = com.overclocked.launcher.controlcenter.sans(13f, 800, OverclockedColors.TextPrimary),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+            // Caption for the centred game.
+            val centered = games.getOrNull(centeredIndex)
+            if (centered != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "${centered.system.label} · tap for details · Y for options",
+                    style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, OverclockedColors.TextMuted),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -1280,6 +1725,9 @@ private fun ConsoleGameGridTile(
     aspectRatio: Float = 0.67f,
     // v0.4.5 (wave 1): hours played, shown under the title.
     playedMinutes: Int = 0,
+    // B63: favorited games wear a star badge on the bottom right of
+    // their artwork (box art, hero or logo).
+    isFavorite: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     // v0.4.5 (wave 1): Y opens the game's detail menu.
@@ -1333,7 +1781,8 @@ private fun ConsoleGameGridTile(
                 )
             } else {
                 Column(
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                    modifier = Modifier.align(Alignment.BottomStart)
+                        .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = if (isFavorite) 40.dp else 8.dp)
                 ) {
                     Text(
                         game.title,
@@ -1363,6 +1812,23 @@ private fun ConsoleGameGridTile(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            }
+            if (isFavorite) {
+                // B63: star badge on the bottom right of the artwork.
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        .size(26.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Star,
+                        contentDescription = "Favorite",
+                        tint = OverclockedColors.Warn,
+                        modifier = Modifier.size(15.dp)
+                    )
                 }
             }
         }
@@ -1688,13 +2154,12 @@ fun ConsoleSettingsSheet(
 }
 
 @Composable
-internal fun DriveModeChip(
+private fun DriveModeChip(
     label: String,
     selected: Boolean,
-    // B68: optional leading icon (download arrow / green check). Function-type
-    // parameter stays LAST (B59 lesson).
+    /** B68: optional small leading icon (driver chips: download arrow, green check when downloaded). */
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    leadingIconTint: Color? = null,
+    leadingIconTint: Color = OverclockedColors.TextPrimary,
     onClick: () -> Unit
 ) {
     // v0.3.0: the redesign's chip: glass pill, solid accent + glow when on.
@@ -1709,15 +2174,16 @@ internal fun DriveModeChip(
             .focusOutline()
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (leadingIcon != null) {
-                androidx.compose.material3.Icon(
-                    leadingIcon, contentDescription = null,
-                    tint = leadingIconTint ?: OverclockedColors.TextPrimary,
-                    modifier = Modifier.size(14.dp)
+        if (leadingIcon != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(leadingIcon, contentDescription = null, tint = leadingIconTint, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = label,
+                    style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
                 )
-                Spacer(Modifier.width(5.dp))
             }
+        } else {
             Text(
                 text = label,
                 style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
