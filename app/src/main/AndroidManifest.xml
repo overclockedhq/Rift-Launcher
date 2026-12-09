@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Launcher needs to list installed apps -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Battery level is read via BatteryManager / ACTION_BATTERY_CHANGED, no permission needed -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- SteamGridDB artwork (v0.1.7): the launcher calls
+         https://www.steamgriddb.com/api/v2 over plain HttpURLConnection.
+         Without INTERNET declared, Android blocks every request, so
+         Test key reported "unable to reach SteamGridDB" and scraping
+         found 0/71 even with a valid key. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "Modify system settings" (v0.1.7): the setup flow's
+         WRITE_SETTINGS toggle (R2 brightness slider) can only be
+         turned on in system Settings if the app declares this.
+         Without it the toggle on the system page is disabled. -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <!-- Do Not Disturb access (v0.1.7): the setup flow's DND toggle
+         (R2 Do Not Disturb) can only be granted if the app declares
+         this — otherwise the system page never lists the app. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Quick-settings panel (v0.1.7): reading Wi-Fi state
+         (WifiManager.isWifiEnabled) requires this; without it the
+         read throws and the toggle always shows off. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Quick-settings panel (v0.1.5): Bluetooth toggle on Android 12+
+         needs BLUETOOTH_CONNECT (runtime permission, requested in-app) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- Quick-settings panel (v0.2.2, item 34): Flashlight toggle
+         needs CAMERA (runtime permission, dangerous — the panel routes
+         an ungranted tap to the app's system details page) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Custom lock screen (v0.1.13): the lock-screen service is a
+         foreground service, and "Display over other apps" is the
+         documented exemption that lets it start its activity when the
+         display wakes. The boot receiver restarts the service after
+         a reboot when the lock screen is enabled. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v0.2.4 control center: Clear RAM, "now playing" (Usage access, user-granted),
+         Notifications tile. -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- v0.4.2: update alerts (daily check notification). Runtime
+         permission on Android 13+ — requested once in MainActivity;
+         if denied, updates still show in Settings > About. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v0.4.2: installing a downloaded update APK (the system
+         installer still asks the user to confirm). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+        xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+
+    <!-- Package visibility: ClusterTune API provider (see research/clustertune.md).
+         Required to call content://com.aure.clustertune.api once the API v1
+         integration is built; harmless while only the fallback is in place. -->
+    <queries>
+        <provider android:authorities="com.aure.clustertune.api" />
+        <package android:name="com.aure.clustertune" />
+        <!-- DroidDeck (v0.1.5, item 12): the Steam / PC system opens it.
+             QUERY_ALL_PACKAGES above already covers this; listed here so
+             the dependency is explicit. -->
+        <package android:name="com.droiddeck" />
+        <!-- v0.3.4: ARMSX2 (PS2), X360 Mobile (Xbox 360), GameNative and GameHub (Steam / PC). -->
+        <package android:name="come.nanodata.armsx2" />
+        <package android:name="emu.x360mobile.com" />
+        <package android:name="emu.x360.mobile" />
+        <package android:name="app.gamenative" />
+        <package android:name="com.xiaoji.egggame" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.OverclockedLauncher">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:stateNotNeeded="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Notification listener (v0.1.5, item 22): feeds the
+             quick-settings panel's notification list. The user must grant
+             access in system Settings (the panel surfaces a grant step);
+             the service is inert until then. -->
+        <service
+            android:name=".services.LauncherNotificationListener"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Custom lock screen (v0.1.13): shows LockScreenActivity over
+             the system keyguard when the display wakes. The activity
+             never authenticates anyone. Swipe up asks the system to show
+             its own credential entry (requestDismissKeyguard) and only
+             continues once the system reports success. -->
+        <!-- v0.3.4: accepts "Add to home screen" shortcuts (GameNative / GameHub
+             game shortcuts become games in the Steam / PC folder). -->
+        <activity
+            android:name=".services.PinShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.overclocked.launcher.pin"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
+
+        <!-- v0.3.4: own task affinity. Before, it joined the launcher's task,
+             so waking the screen during a game brought the launcher task to
+             the front; unlocking then landed on home and ended the play
+             session (playtime / Jump back in bug). -->
+        <activity
+            android:name=".ui.screens.LockScreenActivity"
+            android:taskAffinity="com.overclocked.launcher.lock"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.OverclockedLauncher.LockScreen" />
+
+        <!-- Lock-screen service (v0.1.13): watches for the display
+             waking and shows the lock screen. Runs only while the
+             lock screen is enabled in Settings. specialUse: there is
+             no narrower foreground-service type for a wake screen. -->
+        <service
+            android:name=".services.LockScreenService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows the custom lock screen when the display wakes" />
+        </service>
+
+        <!-- Restart the lock-screen service after a reboot when the
+             lock screen is enabled (best effort — the launcher also
+             syncs it the first time home opens). -->
+        <receiver
+            android:name=".services.LockScreenBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- v0.2.4: control center panel (translucent, docked to the panel side). -->
+        <activity
+            android:name=".controlcenter.ControlCenterActivity"
+            android:exported="false"
+            android:theme="@style/Theme.OverclockedLauncher.ControlCenter"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.overclocked.launcher.controlcenter"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
+
+        <!-- v0.4.2: floating metrics overlay (MangoHud-style pill over any
+             app). specialUse: there is no narrower foreground-service
+             type for a system overlay window. -->
+        <service
+            android:name=".controlcenter.MetricsOverlayService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows live device metrics over other apps" />
+        </service>
+
+        <service
+            android:name=".controlcenter.EdgeHandleService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows the control center edge handle over other apps" />
+        </service>
+
+        <!-- v0.4.0 (31): Screen record tile (MediaProjection). -->
+        <activity
+            android:name=".controlcenter.ScreenRecordActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <service
+            android:name=".controlcenter.ScreenRecordService"
+            android:foregroundServiceType="mediaProjection"
+            android:exported="false" />
+
+        <service
+            android:name=".controlcenter.ScreenshotService"
+            android:label="@string/cc_screenshot_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/cc_screenshot_service" />
+        </service>
+
+        <!-- v0.4.2: serves the downloaded update APK to the system
+             installer (FileProvider — no world-readable files). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.overclocked.launcher.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+    </application>
+
+</manifest>

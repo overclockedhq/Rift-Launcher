@@ -1,0 +1,685 @@
+package com.overclocked.launcher.data
+
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.Serializable
+import kotlin.math.roundToInt
+
+/** Languages the launcher ships with (v0.1.8): English only for
+ * now — the setup wizard's language step lists what actually exists,
+ * and the choice is stored so it applies when translations land. */
+object AppLanguages {
+    const val ENGLISH = "en"
+    val ALL: List<Pair<String, String>> = listOf(ENGLISH to "English")
+}
+
+/**
+ * Focus-outline style (v0.1.8, item 2): how the stick-focus indicator
+ * draws around the focused item — a full outline, corner brackets
+ * only, or a lighter partial (top + bottom edges only).
+ */
+enum class FocusOutlineStyle(val label: String) {
+    FULL("Full outline"),
+    CORNERS("Corners only"),
+    PARTIAL("Partial")
+}
+
+/**
+ * How one artwork image fits its tile (v0.1.8, item 12b): FILL crops
+ * the picture to cover the tile; FIT shows the whole picture
+ * letterboxed; [zoom] scales the picture bigger (1.0 = as fitted).
+ */
+@Serializable
+enum class ArtworkFitMode { FILL, FIT }
+
+@Serializable
+data class ArtworkFit(
+    val mode: ArtworkFitMode = ArtworkFitMode.FILL,
+    val zoom: Float = 1f
+) {
+    companion object {
+        val DEFAULT = ArtworkFit()
+    }
+}
+
+/**
+ * The smallest grid size any tile can shrink to (v0.1.8, items 10 &
+ * 13): one grid box wide (width snaps to sixths) and one 96dp row
+ * tall. This is the ONLY floor — no tile enforces a
+ * content-based minimum any more, so a tile shrunk past its text just
+ * clips it instead of fighting the drag.
+ *
+ * v0.2.0 (standard Android grid): the home screen is a STANDARD
+ * launcher grid — [HOME_GRID_COLUMNS] wide columns across
+ * (landscape) with rows [HOME_GRID_ROW_DP]dp tall, the way stock
+ * Android launchers lay tiles out. This replaces the v0.1.11–
+ * v0.1.13 custom 15-box grid: fifteen fine boxes made drops land
+ * unpredictably and moving tiles felt finicky no matter how the
+ * drag detector was tuned. Six wide columns make every drop land
+ * where the finger is, like a stock launcher.
+ * Every home tile (widgets, pinned apps, stats) lives on whole boxes
+ * only ([gridCol], [gridRow] on [PinnedItem] / [HomeWidget]): a tile's
+ * edges always align to box boundaries, there are no in-between
+ * positions and no overlapping ever. Resizing snaps to whole boxes
+ * too ([ResizableTile]), so a stretched tile always lands on exact
+ * box boundaries and never cuts content off. A dropped tile always
+ * snaps to a cell, so the layout stays even — but ANY cell is a valid
+ * drop target, including empty ones, and nothing ever packs or
+ * compacts tiles into gaps: an empty cell just stays empty.
+ * [TileSize.spanCols] / [TileSize.gridRows] are a tile's footprint on
+ * that grid, and [TileSize.boxQuantized] snaps a size to whole boxes
+ * (sizes are quantized at every write plus a one-time
+ * [com.overclocked.launcher.data.LauncherRepository.migrateStandardGrid], so
+ * render code can keep using widthFraction / heightDp directly).
+ * A stored coordinate of -1 means "never placed" (pre-0.1.10 data) —
+ * renderers derive it from the old [PinnedItem.position] /
+ * [HomeWidget.position] order, and the one-time
+ * [com.overclocked.launcher.data.LauncherRepository.migrateFreePlacement]
+ * persists it.
+ */
+val MIN_GRID_TILE_SIZE = TileSize(1f / 6f, 96f)
+const val HOME_GRID_COLUMNS = 6
+const val HOME_GRID_ROW_DP = 96f
+
+/** How many grid boxes this tile's width spans (min 1, max 6). */
+fun TileSize.spanCols(): Int =
+    (widthFraction * HOME_GRID_COLUMNS).roundToInt().coerceIn(1, HOME_GRID_COLUMNS)
+
+/** How many grid rows this tile's height spans (min 1). */
+fun TileSize.gridRows(): Int =
+    (heightDp / HOME_GRID_ROW_DP).roundToInt().coerceAtLeast(1)
+
+/**
+ * This size snapped to whole boxes: width to the nearest box count,
+ * height to the nearest whole row. Idempotent, so it is safe to apply
+ * at every write (resize, add, migration) as well as at read.
+ */
+fun TileSize.boxQuantized(): TileSize =
+    TileSize(
+        widthFraction = spanCols() / HOME_GRID_COLUMNS.toFloat(),
+        heightDp = gridRows() * HOME_GRID_ROW_DP
+    )
+
+/** Clamp a grid column so a tile of [spanCols] columns fits on the grid. */
+fun clampGridCol(col: Int, spanCols: Int): Int =
+    col.coerceIn(0, (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0))
+/**
+ * Home styles (v0.1.0–v0.1.11) — RETIRED in v0.1.12. The three styles
+ * are no longer a setting: their signature elements live on as
+ * addable widgets on the one unified home (DEVICE_VISUAL and
+ * JUMP_BACK_IN for Showroom, HERO for Now Playing, CLOCK + pinned
+ * tiles for Essential). The enum is kept only so a stored value
+ * still decodes — the one-time
+ * [com.overclocked.launcher.data.LauncherRepository.migrateHomeStylesToWidgets]
+ * reads it and pre-places the matching widgets. Nothing in the UI
+ * offers a style choice any more.
+ */
+enum class HomeStyle(val label: String, val description: String) {
+    SHOWROOM("Showroom", "Device front and center"),
+    NOW_PLAYING("Now Playing", "Big hero game, your widgets, performance"),
+    ESSENTIAL("Essential", "Clock, battery, four big tiles")
+}
+
+/**
+ * The device shown in the Showroom home style. Chosen in Settings; the
+ * name never appears on the home screen itself — just the device visual.
+ * Odin 3 Max and Pro are the same device for this purpose, so there is a
+ * single "Odin 3" entry.
+ */
+enum class ShowroomDevice(val label: String) {
+    ODIN_3("Odin 3"),
+    RETROID_POCKET_6("Retroid Pocket 6")
+}
+
+/**
+ * Bottom dock size. Standard is the default (v0.1.2) — a slim floating
+ * bar with labels. Compact is slimmer still (no labels); Large grows the
+ * bar for users who want a bigger touch target.
+ */
+enum class DockSize(val label: String, val barHeight: Dp, val iconSize: Dp, val showLabels: Boolean) {
+    COMPACT("Compact", 44.dp, 20.dp, false),
+    STANDARD("Standard", 60.dp, 24.dp, true),
+    LARGE("Large", 76.dp, 28.dp, true)
+}
+
+/** Bottom dock horizontal position — thumb-side placement. Default centered. */
+enum class DockPosition(val label: String) {
+    LEFT("Left"),
+    CENTER("Center"),
+    RIGHT("Right")
+}
+
+/**
+ * Bottom dock auto-hide (v0.1.5): when set, the dock hides after that
+ * long with no interaction and comes back on the next touch or tab
+ * change. OFF (0) keeps the dock always visible (the default).
+ */
+enum class DockAutoHide(val seconds: Int, val label: String) {
+    OFF(0, "Off"),
+    SECONDS_15(15, "15 seconds"),
+    SECONDS_30(30, "30 seconds"),
+    SECONDS_45(45, "45 seconds"),
+    MINUTE_60(60, "1 minute")
+}
+
+/**
+ * How the battery shows in the status bar (v0.2.0, item 8): just the
+ * percentage, the icon plus the percentage (the default — what the
+ * bar showed before), or just the icon with no number.
+ */
+enum class BatteryDisplayMode(val label: String) {
+    PERCENT_ONLY("Percentage only"),
+    ICON_AND_PERCENT("Icon + percentage"),
+    ICON_ONLY("Icon only")
+}
+
+/**
+ * App drawer layout (v0.1.3): List is the original rows (icon, label,
+ * package, PIN); Grid is square tiles like the Games tab; Compact is
+ * denser list rows (smaller icon, label only) for fitting more apps on
+ * a landscape screen.
+ */
+enum class DrawerLayout(val label: String) {
+    LIST("List"),
+    GRID("Grid"),
+    COMPACT("Compact")
+}
+
+/**
+ * Where a console tile's label sits in the Games tab (v0.1.9,
+ * item 5): underneath the tile box (the default — the name no longer
+ * hovers centred over the middle of the box), or in a corner of the
+ * box. One setting for all console tiles, chosen in Settings.
+ */
+enum class ConsoleLabelPosition(val label: String) {
+    UNDERNEATH("Underneath the box"),
+    CORNER("In a corner of the box")
+}
+
+/**
+ * Controller style (v0.1.3, item 16): which controller the user is
+ * holding. The physical buttons are the same Android keycodes either
+ * way — only the NAMES change, so every button prompt in the launcher
+ * (add-widgets, tab cycling) uses this layout's naming:
+ *
+ * - Xbox 360: A bottom, B right, X left, Y top; LB / RB bumpers.
+ * - PlayStation: Cross bottom, Circle right, Square left, Triangle top;
+ *   L1 / R1 bumpers.
+ * - Nintendo: B bottom, A right, Y left, X top; L / R bumpers.
+ */
+enum class ControllerType(val label: String) {
+    XBOX_360("Xbox 360"),
+    PLAYSTATION("PlayStation"),
+    NINTENDO("Nintendo");
+
+    /** Bottom face button: A / Cross / B. */
+    val bottomButton: String get() = when (this) {
+        XBOX_360 -> "A"
+        PLAYSTATION -> "Cross"
+        NINTENDO -> "B"
+    }
+
+    /** Right face button: B / Circle / A. */
+    val rightButton: String get() = when (this) {
+        XBOX_360 -> "B"
+        PLAYSTATION -> "Circle"
+        NINTENDO -> "A"
+    }
+
+    /** Left face button: X / Square / Y. */
+    val leftButton: String get() = when (this) {
+        XBOX_360 -> "X"
+        PLAYSTATION -> "Square"
+        NINTENDO -> "Y"
+    }
+
+    /** Top face button: Y / Triangle / X — the add-widgets button. */
+    val topButton: String get() = when (this) {
+        XBOX_360 -> "Y"
+        PLAYSTATION -> "Triangle"
+        NINTENDO -> "X"
+    }
+
+    /** Left bumper: LB / L1 / L — previous tab. */
+    val leftBumper: String get() = when (this) {
+        XBOX_360 -> "LB"
+        PLAYSTATION -> "L1"
+        NINTENDO -> "L"
+    }
+
+    /** Right bumper: RB / R1 / R — next tab. */
+    val rightBumper: String get() = when (this) {
+        XBOX_360 -> "RB"
+        PLAYSTATION -> "R1"
+        NINTENDO -> "R"
+    }
+}
+
+/**
+ * Home background (v0.1.2): a built-in dark color, or a custom image from
+ * the device. The choice applies across all home styles and persists.
+ * When [customImageUri] is set (an SAF document URI string with a
+ * persisted permission), the image is shown; otherwise the built-in
+ * color is. [builtIn] is the fallback underneath the image too, so a
+ * photo that can no longer be read degrades to a plain background.
+ */
+@Serializable
+enum class BuiltInBackground(val label: String, val argb: Int) {
+    DEFAULT("Default dark", 0xFF121116.toInt()),
+    MIDNIGHT("Midnight", 0xFF0B0F1A.toInt()),
+    FOREST("Forest", 0xFF0E1A14.toInt()),
+    BURGUNDY("Burgundy", 0xFF1C1016.toInt()),
+    CHARCOAL("Charcoal", 0xFF17181C.toInt())
+}
+
+@Serializable
+data class HomeBackground(
+    val builtIn: BuiltInBackground = BuiltInBackground.DEFAULT,
+    val customImageUri: String? = null,
+    /**
+     * Animated GIF background (v0.1.5): an SAF document URI for a GIF,
+     * animated on the home screen. Takes priority over
+     * [customImageUri] when set; both fall back to [builtIn].
+     */
+    val gifUri: String? = null
+)
+
+/**
+ * The size of a home-screen tile (v0.1.4): a continuous, freely
+ * draggable size — NOT the old stepped S / M / L presets.
+ *
+ * - [widthFraction] is the tile's width as a fraction of the width
+ *   available to it (the home column, the stats row, or the pinned
+ *   row's viewport): 1.0 = full width.
+ * - [heightDp] is the tile's height in dp.
+ *
+ * The size is set by dragging the tile's corner handle on the home
+ * screen (see [com.overclocked.launcher.ui.components.ResizeHandle])
+ * and persists in DataStore alongside the item itself. The drag
+ * clamps only to the grid floor ([MIN_GRID_TILE_SIZE]) and the tile's
+ * own max — no content-based minimum: a tile shrunk past its text
+ * just clips it (v0.1.8, items 10 & 13).
+ */
+@Serializable
+data class TileSize(
+    val widthFraction: Float = 1f,
+    val heightDp: Float = 120f
+)
+
+/**
+ * The pre-v0.1.4 stepped size (S / M / L). Only kept so old persisted
+ * sizes still decode: a stored `"size":"M"` maps to a continuous size
+ * per tile kind (see the `to*Size` helpers below) instead of dropping
+ * the user's whole pinned/widget list on upgrade.
+ */
+@Serializable
+enum class LegacyTileSize { S, M, L }
+
+/** Pinned-item shape as stored before v0.1.4 (stepped size). */
+@Serializable
+data class PinnedItemLegacy(
+    val packageName: String,
+    val label: String,
+    val position: Int,
+    val size: LegacyTileSize = LegacyTileSize.M
+)
+
+/** Home-widget shape as stored before v0.1.4 (stepped size). */
+@Serializable
+data class HomeWidgetLegacy(
+    val id: String,
+    val type: HomeWidgetType,
+    val label: String,
+    val target: String,
+    val position: Int,
+    val size: LegacyTileSize = LegacyTileSize.M
+)
+
+/** A pinned item's old stepped size → its continuous equivalent. */
+fun LegacyTileSize.toPinnedSize(): TileSize = when (this) {
+    // Old Showroom row was a fixed 72dp tall; old Essential heights
+    // were 80 / 120 / 160 — the mapping keeps the Essential look.
+    LegacyTileSize.S -> TileSize(0.10f, 80f)
+    LegacyTileSize.M -> TileSize(0.15f, 120f)
+    LegacyTileSize.L -> TileSize(0.21f, 160f)
+}
+
+/** A home widget's old stepped size → its continuous equivalent. */
+fun LegacyTileSize.toWidgetSize(): TileSize = when (this) {
+    // Widgets were always full-width; only the height stepped.
+    LegacyTileSize.S -> TileSize(1f, 72f)
+    LegacyTileSize.M -> TileSize(1f, 120f)
+    LegacyTileSize.L -> TileSize(1f, 180f)
+}
+
+/** A stat tile's old stepped size → its continuous equivalent. */
+fun LegacyTileSize.toStatSize(): TileSize = when (this) {
+    // Old weights were 0.7 / 1 / 1.5 across three stats; normalised
+    // to fractions of the row, with the old content height.
+    LegacyTileSize.S -> TileSize(0.22f, 110f)
+    LegacyTileSize.M -> TileSize(0.31f, 110f)
+    LegacyTileSize.L -> TileSize(0.47f, 110f)
+}
+
+/**
+ * One recorded battery level (v0.1.4): the launcher samples the battery
+ * while it runs so the battery detail popup can draw a simple drain
+ * graph. Kept small — one sample per ~15 minutes, last 24 hours max.
+ */
+@Serializable
+data class BatterySample(
+    val epochMs: Long,
+    val level: Int
+)
+
+/**
+ * One pinned item on the customizable home screen.
+ * [packageName] is the app to launch; [position] is its order on the grid.
+ *
+ * v0.1.10, item 4 (free placement): [gridCol] / [gridRow] are the
+ * tile's cell on the invisible home grid ([HOME_GRID_COLUMNS] columns;
+ * rows are [HOME_GRID_ROW_DP]dp). -1 = never placed (pre-0.1.10 data)
+ * — renderers derive it from [position] order, and the one-time
+ * migration persists it.
+ *
+ * v0.2.2, item 26: there is no pinned row any more — pinned apps
+ * render as APP widgets in the same unified flow as every other
+ * home tile (see UnifiedHomeScreen.mergePinnedIntoFlow), so
+ * [gridCol] / [gridRow] are cells in that one shared grid, and a
+ * pinned app can sit at any cell including row 0. The stored list
+ * stays separate (the repository still keeps pinned apps apart
+ * from widgets); only the rendering — and the drag/drop that acts
+ * on it — is unified.
+ */
+@Serializable
+data class PinnedItem(
+    val packageName: String,
+    val label: String,
+    val position: Int,
+    val size: TileSize = TileSize(0.15f, 96f),
+    val gridCol: Int = -1,
+    val gridRow: Int = -1
+)
+
+/**
+ * A user-added widget / pin on the home screen (v0.1.2 — the "Up Next"
+ * list was removed and this replaces it: the user puts their own main
+ * things on the home screen instead of a suggested-games list).
+ *
+ * - CLOCK: a live-ticking clock widget. [target] is unused (one clock max).
+ * - PHOTO: a picture from the user's storage. [target] is the persisted
+ *   SAF document URI string of the image (OpenDocument + persistable
+ *   permission, so it survives restarts).
+ * - GAME: a specific game pinned to the home screen. [target] is the
+ *   game id (`SYSTEM:documentId`); tapping it launches the game
+ *   immediately in its default emulator (v0.1.4, one-tap launch).
+ * - APP: a specific app pinned as a widget card. [target] is the package
+ *   name; tapping it launches the app. (Apps can also be pinned the old
+ *   way from the drawer — that makes a [PinnedItem] instead.)
+ * - PLAYTIME: the most-played games/apps by accumulated playtime.
+ *   [target] is unused (one playtime widget max, like the clock).
+ * - QUICK_SETTINGS (v0.1.5): inline quick toggles — Wi-Fi,
+ *   Bluetooth, airplane mode — with a tap opening the full
+ *   quick-settings panel (brightness, notifications).
+ *   [target] is unused (one max).
+ * - HERO (v0.1.8): a Now Playing hero card for one game — its
+ *   artwork as the background, tap to launch. [target] is the game
+ *   id; the game can be swapped from the card in edit mode. Addable
+ *   on ANY home style, not just Now Playing.
+ * - STAT (v0.1.7): one stat tile (battery / storage / games) that
+ *   was dragged out of the stats strip into the widgets flow.
+ *   [target] is the stat key; tapping it opens that stat's detail
+ *   sheet, exactly like tapping it in the strip. Dragging it back
+ *   up out of the widgets section returns it to the strip.
+ * - DEVICE_VISUAL (v0.1.12): the old Showroom device visual — the
+ *   handheld silhouette for the device picked in Settings — as a
+ *   widget on the unified home. [target] is unused (one max); the
+ *   device itself is still picked in Settings ("Device visual").
+ * - JUMP_BACK_IN (v0.1.12): the old Showroom "Jump back in" card —
+ *   the most recently played game (falling back to the first game
+ *   in the library), one tap to launch. [target] is unused (one
+ *   max); the game is resolved at render time, so it always points
+ *   at what was played last.
+ *
+ * [position] is the order in the widgets section; [size] is a
+ * continuous width fraction + height (v0.1.4, corner-drag resize).
+ *
+ * v0.1.10, item 4 (free placement): [gridCol] / [gridRow] are the
+ * widget's cell on the invisible home grid ([HOME_GRID_COLUMNS]
+ * columns; rows are [HOME_GRID_ROW_DP]dp). -1 = never placed
+ * (pre-0.1.10 data) — renderers derive it from [position] order,
+ * and the one-time migration persists it.
+ */
+@Serializable
+/** v0.3.3: how the home Games widget shows the library (Steam Deck library feel). */
+enum class GamesWidgetStyle(val label: String) {
+    BOX_ART("Box art"),
+    HERO("Hero"),
+    COLLAGE("Collage"),
+    OFF("Off")
+}
+
+enum class HomeWidgetType { CLOCK, PHOTO, GAME, APP, PLAYTIME, QUICK_SETTINGS, STAT, HERO, DEVICE_VISUAL, JUMP_BACK_IN, DRIVE_MODES, FAVORITES }
+
+@Serializable
+data class HomeWidget(
+    val id: String,
+    val type: HomeWidgetType,
+    val label: String,
+    val target: String,
+    val position: Int,
+    val size: TileSize = TileSize(1f, 120f),
+    val gridCol: Int = -1,
+    val gridRow: Int = -1
+)
+
+/**
+ * Box-art size in the console games menu's Grid view (v0.1.10,
+ * item 2): Small / Medium / Large, as grid columns — Large is the
+ * current 3-across size, so more tiles fit per row as the art gets
+ * smaller. List view is unaffected. Persisted in DataStore.
+ */
+enum class ConsoleGridArtSize(val label: String, val columns: Int) {
+    SMALL("Small", 5),
+    MEDIUM("Medium", 4),
+    LARGE("Large", 3)
+}
+
+/**
+ * Accumulated playtime for one game or app (v0.1.2).
+ * Map key: `"game:<gameId>"` for a game, `"app:<packageName>"` for an app.
+ * [totalMinutes] accumulates across sessions; [lastPlayedEpochMs] is the
+ * end of the most recent session (epoch millis), for "recently played".
+ */
+@Serializable
+data class PlaytimeEntry(
+    val totalMinutes: Int = 0,
+    val lastPlayedEpochMs: Long = 0,
+    /** v0.3.4: leftover seconds under a minute, carried to the next session. */
+    val carrySeconds: Int = 0,
+    /** v0.4.5 (wave 1): finished sessions for this target — one per launch that ended. */
+    val sessions: Int = 0,
+    /** v0.4.5 (wave 1): epoch-day numbers (epochMs / 86400000) this target was played on, last 90 days. */
+    val playedDays: List<Long> = emptyList(),
+    /** v0.4.5 (wave 1): longest single session in whole minutes. */
+    val longestSessionMinutes: Int = 0
+)
+
+/**
+ * v0.4.5 (wave 1): per-game fan mode, applied when that game launches
+ * and restored when the launcher returns — the fan half of a game's
+ * performance profile. Values are the AYN fan_mode ints (see
+ * ControlCenterPanel.FAN_LABELS): Off 0, Quiet 1, Smart 4, Sport 5.
+ * Absent (null in the stored map) = follow the current/global fan mode.
+ */
+enum class GameFanMode(val label: String, val value: Int) {
+    OFF("Off", 0),
+    QUIET("Quiet", 1),
+    SMART("Smart", 4),
+    SPORT("Sport", 5);
+
+    companion object {
+        fun ofValue(value: Int?): GameFanMode? = entries.firstOrNull { it.value == value }
+        fun ofName(name: String?): GameFanMode? = entries.firstOrNull { it.name == name }
+    }
+}
+
+/**
+ * v0.4.5 (wave 1): a user-created playlist — a named group of games
+ * across systems. [gameIds] are stable game ids (`SYSTEM:documentId`).
+ * Auto-collections (Continue Playing, Most Played, Recently Added,
+ * Surprise me) are computed live from playtime data, not stored.
+ */
+@Serializable
+data class Playlist(
+    val id: String,
+    val name: String,
+    val gameIds: List<String> = emptyList(),
+    val createdEpochMs: Long = 0
+)
+
+/**
+ * The play session in progress, if any: what was launched from the
+ * launcher and when. Written when a game/app launches, read and cleared
+ * when the launcher comes back to the foreground — the elapsed time is
+ * then added to that target's [PlaytimeEntry]. Persisted so a session
+ * survives the launcher process being killed while a game is open.
+ */
+@Serializable
+data class PlaySession(
+    val targetKey: String,
+    val startedEpochMs: Long,
+    /** v0.3.4: the package that was launched (emulator / front-end / game app). */
+    val packageName: String? = null
+)
+
+/**
+ * A game system the launcher knows how to read.
+ *
+ * ROM systems are scanned from user-linked folders (see
+ * [com.overclocked.launcher.data.RomScanner]): [extensions] is the file
+ * list a folder scan matches, [defaultEmulator] is the first launch
+ * choice and [alternates] are the other emulators offered per game.
+ * PC is not a ROM system — PC games launch through DroidDeck and are
+ * out of scope for folder scanning.
+ *
+ * v0.1.5: the full ES-DE sub-ROM-folder set (the Overclocked guides
+ * don't publish one explicit folder list, so this follows the
+ * standard ES-DE system folders — ps3, xbox360, wiiu, xbox, psvita,
+ * nes, snes, gb, gbc, genesis, mastersystem, gamegear, atari2600,
+ * neogeo, arcade, pcengine, segacd, 32x, ngpc, wonderswan, c64, msx —
+ * on top of the original 12). Only systems whose folders actually
+ * contain game files are shown in the Games tab.
+ */
+@Serializable
+enum class GameSystem(
+    val label: String,
+    val defaultEmulator: String,
+    val alternates: List<String> = emptyList(),
+    val extensions: List<String> = emptyList(),
+    val isRomSystem: Boolean = true
+) {
+    SWITCH("Switch", "Eden", listOf("Sudachi"), listOf("nsp", "xci")),
+    PS2("PS2", "AetherSX2", listOf("NetherSX2", "ARMSX2", "RetroArch"), listOf("iso", "bin", "chd")),
+    PSP("PSP", "PPSSPP", listOf("RetroArch"), listOf("iso", "cso", "chd", "pbp")),
+    GAMECUBE("GameCube", "Dolphin", listOf("RetroArch"), listOf("iso", "gcm", "rvz", "ciso")),
+    WII("Wii", "Dolphin", listOf("RetroArch"), listOf("iso", "wbfs", "rvz", "ciso")),
+    PS1("PS1", "DuckStation", listOf("RetroArch"), listOf("bin", "cue", "iso", "chd", "pbp", "img", "mdf")),
+    N64("N64", "Mupen64Plus FZ", listOf("Mupen64Plus AE", "RetroArch"), listOf("n64", "z64", "v64")),
+    GBA("GBA", "mGBA", listOf("RetroArch"), listOf("gba")),
+    DS("DS", "MelonDS", listOf("DraStic", "RetroArch"), listOf("nds")),
+    N3DS("3DS", "Azahar", listOf("Lime3DS", "Citra", "RetroArch"), listOf("3ds", "cia", "cci")),
+    DREAMCAST("Dreamcast", "Flycast", listOf("RetroArch"), listOf("cdi", "gdi", "chd")),
+    SATURN("Saturn", "Yaba Sanshiro", listOf("RetroArch"), listOf("iso", "bin", "cue", "chd", "mds")),
+    PS3("PS3", "ARMSX3", listOf("RPCS3"), listOf("iso", "pkg", "bin", "cue", "chd", "ps3")),
+    XBOX360("Xbox 360", "Xendroid+", listOf("X360 Mobile"), listOf("iso", "xex")),
+    WIIU("Wii U", "Cemu", listOf("RetroArch"), listOf("wud", "wux", "rpx", "rpl")),
+    XBOX("Xbox", "Xemu", listOf("RetroArch"), listOf("iso", "xiso")),
+    PSVITA("PS Vita", "Vita3K", emptyList(), listOf("vpk")),
+    NES("NES", "RetroArch", listOf("Nestopia"), listOf("nes")),
+    SNES("SNES", "Snes9x EX+", listOf("RetroArch"), listOf("sfc", "smc")),
+    GB("Game Boy", "RetroArch", listOf("mGBA"), listOf("gb")),
+    GBC("Game Boy Color", "RetroArch", listOf("mGBA"), listOf("gbc")),
+    GENESIS("Genesis", "RetroArch", listOf("MD.emu"), listOf("md", "bin", "smd", "gen")),
+    MASTER_SYSTEM("Master System", "RetroArch", listOf("MD.emu"), listOf("sms")),
+    GAME_GEAR("Game Gear", "RetroArch", listOf("MD.emu"), listOf("gg")),
+    ATARI2600("Atari 2600", "RetroArch", listOf("Stella"), listOf("a26", "bin")),
+    NEOGEO("Neo Geo", "RetroArch", listOf("MAME"), listOf("zip", "neo")),
+    ARCADE("Arcade", "MAME4droid", listOf("RetroArch"), listOf("zip")),
+    PCENGINE("PC Engine", "RetroArch", emptyList(), listOf("pce", "sgx")),
+    SEGACD("Sega CD", "RetroArch", listOf("MD.emu"), listOf("iso", "bin", "cue", "chd")),
+    SEGA32X("32X", "RetroArch", emptyList(), listOf("32x", "bin")),
+    NGPC("Neo Geo Pocket", "RetroArch", emptyList(), listOf("ngp", "ngc")),
+    WONDERSWAN("WonderSwan", "RetroArch", emptyList(), listOf("ws", "wsc")),
+    C64("Commodore 64", "RetroArch", emptyList(), listOf("d64", "t64", "crt", "prg")),
+    MSX("MSX", "RetroArch", emptyList(), listOf("mx1", "mx2", "rom")),
+    // v0.3.4: the Steam / PC folder. Its "emulators" are the PC front-ends;
+    // GameNative moved here from Xbox 360 (it runs PC games).
+    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck"), emptyList(), isRomSystem = false);
+
+    companion object {
+        /** The systems folder scanning covers, in library order. */
+        val romSystems: List<GameSystem> = entries.filter { it.isRomSystem }
+    }
+}
+
+/**
+ * A game in the library.
+ *
+ * Scanned games carry [fileUri] — the Storage Access Framework document
+ * URI of the ROM file, used to hand the game to its emulator at launch.
+ * [id] is stable across rescans (`SYSTEM:documentId`), so remembered
+ * per-game emulator choices and drive modes survive a rescan.
+ * [lastPlayedMinutes] is 0 until playtime tracking exists.
+ */
+@Serializable
+data class GameEntry(
+    val id: String,
+    val title: String,
+    val system: GameSystem,
+    val emulatorOptions: List<String>,
+    val fileUri: String? = null,
+    val lastPlayedMinutes: Int = 0,
+    /**
+     * v0.3.4, Steam / PC folder only: how to start the game.
+     * "shortcut:<package>/<shortcutId>" (a pinned front-end shortcut),
+     * "steam:<appId>" (manual entry, launched through the folder's front-end),
+     * or null (opens the front-end itself).
+     */
+    val launchSpec: String? = null
+)
+
+/** v0.3.4: a PC game the user added by hand to the Steam / PC folder. */
+@Serializable
+data class ManualPcGame(
+    val id: String,
+    val title: String,
+    val steamAppId: String? = null
+)
+
+/** The three separate SteamGridDB artwork slots per game/console (v0.2.3, bug 41). */
+enum class ArtworkSlot(val label: String, val keySuffix: String) {
+    ICON("Icon", ""),
+    HERO("Hero", "-hero"),
+    LOGO("Logo", "-logo")
+}
+
+/** Paths for one game's three artwork slots (v0.2.3, bug 41). Icon is the legacy gameArtwork entry. */
+@kotlinx.serialization.Serializable
+data class GameArtworkSlots(
+    val icon: String? = null,
+    val hero: String? = null,
+    val logo: String? = null
+)
+
+
+/** v0.3.4: a saved emulator choice, or null when this console no longer offers it. */
+fun GameSystem.offeredOrNull(choice: String?): String? =
+    choice?.takeIf { it == defaultEmulator || it in alternates }
+
+
+/** v0.4.0 (31): per-game presentation of a pinned home game tile (home only). */
+enum class GameHomeLook(val label: String) {
+    COVER("Box cover"), HERO("Hero image"), LOGO("Logo");
+    companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: COVER }
+}

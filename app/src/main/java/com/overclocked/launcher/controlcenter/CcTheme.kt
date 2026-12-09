@@ -1,0 +1,77 @@
+package com.overclocked.launcher.controlcenter
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.overclocked.launcher.R
+
+/**
+ * Control center design tokens, copied 1:1 from
+ * overclocked-launcher-design/control-center/styles.css. The panel is laid
+ * out in "mockup pixels": [ControlCenterScale] swaps LocalDensity so that
+ * 1.dp == 1 CSS px of the 1920x1080 mockup on any screen, which is what
+ * makes the on-device panel match the reference PNGs.
+ */
+object Cc {
+    val Bg = Color(0xFF121116)
+    val Card = Color(0xFF1C1B21)
+    val Card2 = Color(0xFF24232B)
+    val Ink = Color(0xFFF2F0F5)
+    val Muted = Color(0xFF9A98A6)
+    val Faint = Color(0xFF6F6880)
+    val Line = Color(0x14FFFFFF) // rgba(255,255,255,.08)
+    val Ok = Color(0xFF57C785)
+    val Warn = Color(0xFFE8C15A)
+    val Bad = Color(0xFFE05C5C)
+    val Blue = Color(0xFF5B8DEF)
+    val Fan = Color(0xFF7EC8FF)
+    val Track = Color(0xFF141318)
+    val SegBg = Color(0xFF18171D)
+    val OrbOff = Color(0xFF2C2B33)
+    val Inner = Color(0xFF17161C)
+    val DefaultAccent = Color(0xFFC258A0)
+
+    /** Accent swatches offered in edit mode, in mockup order. */
+    val Swatches = listOf(
+        Color(0xFFC258A0), Color(0xFFE05C5C), Color(0xFFE8C15A),
+        Color(0xFF57C785), Color(0xFF5B8DEF), Color(0xFFF27A4C),
+    )
+}
+
+val LocalCcAccent = staticCompositionLocalOf { Cc.DefaultAccent }
+
+val Manrope = FontFamily(
+    Font(R.font.manrope_400, FontWeight.Normal),
+    Font(R.font.manrope_500, FontWeight.Medium),
+    Font(R.font.manrope_600, FontWeight.SemiBold),
+    Font(R.font.manrope_700, FontWeight.Bold),
+    Font(R.font.manrope_800, FontWeight.ExtraBold),
+)
+
+val PlexMono = FontFamily(
+    Font(R.font.ibm_plex_mono_400, FontWeight.Normal),
+    Font(R.font.ibm_plex_mono_500, FontWeight.Medium),
+    Font(R.font.ibm_plex_mono_600, FontWeight.SemiBold),
+)
+
+fun sans(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = null) = TextStyle(
+    fontFamily = Manrope,
+    fontSize = size.sp,
+    fontWeight = FontWeight(weight),
+    color = color,
+    lineHeight = lineHeight?.let { (size * it).sp } ?: TextUnit.Unspecified,
+)
+
+fun mono(size: Float, weight: Int = 500, color: Color = Cc.Muted, spacingEm: Float = 0f) = TextStyle(
+    fontFamily = PlexMono,
+    fontSize = size.sp,
+    fontWeight = FontWeight(weight),
+    color = color,
+    letterSpacing = spacingEm.em,
+)

@@ -1,0 +1,178 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.data.HOME_GRID_COLUMNS
+import com.overclocked.launcher.data.HOME_GRID_ROW_DP
+import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
+import com.overclocked.launcher.data.TileSize
+import com.overclocked.launcher.data.boxQuantized
+import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.spanCols
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.OverclockedColors
+import kotlin.math.roundToInt
+
+/**
+ * The corner-drag resize handle (v0.1.4): the Cocoon-style freeform
+ * resize for every home-screen tile. It replaces the old button-based
+ * S / M / L size cycling everywhere.
+ *
+ * The handle sits on the tile's bottom-right corner while the home
+ * screen is in edit mode (long-press a tile to enter it, as before).
+ * Grab it and drag: the tile resizes freely and continuously — drag
+ * right / down to grow, left / up to shrink — clamped to [minSize]
+ * and [maxSize] for that tile type.
+ *
+ * v0.1.5: the drag SNAPPED to a grid live — width to twelfths of the
+ * available width and height to 8dp steps — which made resizing feel
+ * stepped and sticky.
+ *
+ * v0.1.11 (15-box grid): the drag SNAPPED TO WHOLE BOXES LIVE — a
+ * box was 1/15 of the available width wide and 56dp tall. The tile
+ * grew / shrank a whole box at a time as the finger crossed box
+ * boundaries, so a stretched tile always landed on exact box
+ * boundaries and never cut content off. (The unsnapped finger
+ * position is still accumulated internally, so sub-box movement is
+ * not lost — the tile just only changes size when the finger crosses
+ * a boundary.) The only minimum is the grid floor
+ * ([MIN_GRID_TILE_SIZE]: one box wide, one row tall) — there is no
+ * content minimum, so a tile shrunk small enough that its text
+ * clips is allowed; the user asked for that size and the tile must
+ * not fight them. Callers pass their own [minSize]/[maxSize], but
+ * they must never be above the grid floor — [effectiveMin] enforces
+ * that here so a one-way-only minimum cannot sneak back in (item 13).
+ *
+ * - [size] is the tile's current size; [availableWidth] is the width
+ *   the tile's fraction is measured against (home column, stats row,
+ *   or pinned-row viewport), so a horizontal drag maps to a width
+ *   fraction.
+ * - [onResizeLive] fires on every drag step so the tile resizes under
+ *   the finger; [onResizeEnd] fires once when the drag finishes (or
+ *   is cancelled) — that is when the new size is persisted. The two
+ *   are split so a drag does not hammer DataStore on every pixel.
+ *   The size passed to both is already box-snapped.
+ *
+ * The handle's own drag wins over the tile body's move-drag: it is
+ * the innermost pointer handler on the corner, so a drag starting on
+ * it resizes, while a drag starting anywhere else on the picked-up
+ * tile moves it.
+ */
+@Composable
+fun ResizeHandle(
+    size: TileSize,
+    minSize: TileSize,
+    maxSize: TileSize,
+    availableWidth: Dp,
+    onResizeLive: (TileSize) -> Unit,
+    onResizeEnd: (TileSize) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val accent = LocalAccentColor.current
+    val latestSize by rememberUpdatedState(size)
+    val latestLive by rememberUpdatedState(onResizeLive)
+    val latestEnd by rememberUpdatedState(onResizeEnd)
+    val latestAvailableWidth by rememberUpdatedState(availableWidth)
+    // The grid floor is the only minimum (v0.1.8, items 10 & 13):
+    // a caller's min can never be larger than it.
+    val effectiveMin = TileSize(
+        widthFraction = minOf(minSize.widthFraction, MIN_GRID_TILE_SIZE.widthFraction),
+        heightDp = minOf(minSize.heightDp, MIN_GRID_TILE_SIZE.heightDp)
+    )
+
+    Box(
+        modifier = modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+            .background(OverclockedColors.CardElevated.copy(alpha = 0.85f))
+            .pointerInput(Unit) {
+                // `raw` accumulates the unsnapped finger position so
+                // sub-box movement is not lost between drag events;
+                // `current` is the box-snapped size actually shown
+                // and persisted. Box geometry: 1/HOME_GRID_COLUMNS
+                // of the available width wide, HOME_GRID_ROW_DP tall
+                // (v0.2.0: 6 columns, 96dp rows).
+                var raw = latestSize
+                var current = latestSize.boxQuantized()
+                // Box-clamped limits: the min/max sizes in whole boxes.
+                val minCols = effectiveMin.spanCols()
+                val minRows = effectiveMin.gridRows()
+                val maxCols = maxSize.boxQuantized().spanCols()
+                val maxRows = maxSize.boxQuantized().gridRows()
+                detectDragGestures(
+                    onDragStart = {
+                        raw = latestSize
+                        current = latestSize.boxQuantized()
+                    },
+                    onDragEnd = {
+                        // Already box-snapped live — just persist it.
+                        latestLive(current)
+                        latestEnd(current)
+                    },
+                    onDragCancel = { latestEnd(current) },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val availPx = with(density) { latestAvailableWidth.toPx() }
+                            .coerceAtLeast(1f)
+                        // Accumulate the free (unsnapped) size, then
+                        // snap to whole boxes for display.
+                        raw = TileSize(
+                            widthFraction = (
+                                (raw.widthFraction * availPx + dragAmount.x) / availPx
+                                ).coerceIn(effectiveMin.widthFraction, maxSize.widthFraction),
+                            heightDp = (
+                                raw.heightDp + with(density) { dragAmount.y.toDp().value }
+                                ).coerceIn(effectiveMin.heightDp, maxSize.heightDp)
+                        )
+                        current = TileSize(
+                            widthFraction = (
+                                (raw.widthFraction * HOME_GRID_COLUMNS).roundToInt()
+                                    .coerceIn(minCols, maxCols)
+                                ) / HOME_GRID_COLUMNS.toFloat(),
+                            heightDp = (
+                                (raw.heightDp / HOME_GRID_ROW_DP).roundToInt()
+                                    .coerceIn(minRows, maxRows)
+                                ) * HOME_GRID_ROW_DP
+                        )
+                        latestLive(current)
+                    }
+                )
+            }
+    ) {
+        // Classic resize grip: three short diagonal lines, bottom-right.
+        // (DrawScope.size — the outer `size` param is a TileSize and
+        // shadows it, so the receiver is named explicitly.)
+        Canvas(modifier = Modifier.size(36.dp)) {
+            val line = accent
+            val step = this.size.minDimension / 4f
+            val end = Offset(this.size.width - 6.dp.toPx(), this.size.height - 6.dp.toPx())
+            for (i in 0..2) {
+                val offset = step * i
+                drawLine(
+                    color = line,
+                    start = Offset(end.x - offset, end.y),
+                    end = Offset(end.x, end.y - offset),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}

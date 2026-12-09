@@ -1,0 +1,293 @@
+package com.overclocked.launcher.data
+
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.util.Log
+
+/**
+ * Scans a user-linked ROM folder (Storage Access Framework tree URI) for
+ * one console and returns the games found there.
+ *
+ * The scan is read-only and bounded: it recurses at most [MAX_DEPTH]
+ * levels deep and stops after [MAX_FILES] files so a huge folder (or a
+ * folder the user linked by mistake, like the whole SD card) can't hang
+ * the app. Titles come from filenames, cleaned up — there is no box-art
+ * lookup yet, so the library uses a placeholder tile per game.
+ */
+object RomScanner {
+    private const val TAG = "RomScanner"
+    private const val MAX_DEPTH = 4
+    private const val MAX_FILES = 10_000
+
+    private data class Candidate(val entry: GameEntry, val stem: String, val ext: String)
+
+    /**
+     * Scans [treeUri] for files whose extension is in [system.extensions].
+     * For PS1/Saturn, a `.bin` is skipped when a `.cue` with the same stem
+     * exists (the cue is the playable entry; the bin alone is not).
+     *
+     * [startDocumentId] is the document to start listing from, instead
+     * of the tree root (v0.1.4): when a parent ROM folder is linked,
+     * the rescan starts here at each matched console subfolder's id,
+     * enumerating the game files one level deeper — through the
+     * granted parent tree URI, so linking just the parent folder is
+     * enough for games to appear. File URIs and game ids are built
+     * from the same document ids either way, so per-game emulator
+     * choices and drive modes survive whichever path scanned them.
+     */
+    fun scanFolder(
+        context: Context,
+        treeUri: Uri,
+        system: GameSystem,
+        startDocumentId: String? = null
+    ): List<GameEntry> {
+        val candidates = mutableListOf<Candidate>()
+        var scannedFiles = 0
+        try {
+            val rootId = startDocumentId ?: DocumentsContract.getTreeDocumentId(treeUri)
+            val stack = ArrayDeque<Pair<String, Int>>()
+            stack.add(rootId to 0)
+            val resolver = context.contentResolver
+            while (stack.isNotEmpty() && scannedFiles < MAX_FILES) {
+                val (parentId, depth) = stack.removeLast()
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+                val cursor = resolver.query(
+                    childrenUri,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    ),
+                    null, null, null
+                ) ?: continue
+                cursor.use {
+                    val idIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    while (it.moveToNext() && scannedFiles < MAX_FILES) {
+                        val docId = it.getString(idIdx) ?: continue
+                        val name = it.getString(nameIdx) ?: continue
+                        val mime = it.getString(mimeIdx) ?: ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < MAX_DEPTH) stack.add(docId to depth + 1)
+                            continue
+                        }
+                        scannedFiles++
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (ext.isEmpty() || ext !in system.extensions) continue
+                        val stem = name.substringBeforeLast('.').lowercase()
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        candidates.add(
+                            Candidate(
+                                entry = GameEntry(
+                                    id = "${system.name}:$docId",
+                                    title = cleanRomTitle(name),
+                                    system = system,
+                                    emulatorOptions = listOf(system.defaultEmulator) + system.alternates,
+                                    fileUri = docUri.toString()
+                                ),
+                                stem = stem,
+                                ext = ext
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Scan failed for $system ($treeUri): ${e.message}")
+        }
+        // Drop .bin entries shadowed by a same-stem .cue (PS1/Saturn/PS2/Sega CD): the
+        // cue is the playable entry, the bin alone is not.
+        val cueStems = candidates
+            .filter { it.ext == "cue" }
+            .map { it.stem }
+            .toSet()
+        return candidates
+            .filterNot { c ->
+                c.ext == "bin" &&
+                    c.entry.system in setOf(GameSystem.PS1, GameSystem.SATURN, GameSystem.PS2, GameSystem.SEGACD) &&
+                    c.stem in cueStems
+            }
+            .map { it.entry }
+            .sortedBy { it.title.lowercase() }
+    }
+
+    /**
+     * Turns a ROM filename into a display title: drops the extension and
+     * bracketed tags like `(USA)` / `[!]`, and turns separators into spaces.
+     * e.g. `Mario_Kart_8_Deluxe_(USA).nsp` → `Mario Kart 8 Deluxe`.
+     */
+    fun cleanRomTitle(fileName: String): String {
+        var name = fileName.substringBeforeLast('.')
+        name = name.replace(Regex("\\([^)]*\\)|\\[[^]]*\\]"), " ")
+        name = name.replace(Regex("[._\\-]+"), " ")
+        name = name.replace(Regex("\\s+"), " ").trim()
+        return name.ifEmpty { fileName }
+    }
+
+    /**
+     * Matches a subfolder name to a console, case-insensitively, against
+     * known names / aliases for each supported console.
+     * Used when the user links one big parent ROM folder: its subfolders
+     * are matched to systems automatically, so each console does not
+     * need its folder linked individually.
+     *
+     * Matching is by whole word/phrase (regex word boundaries), checked
+     * in priority order so a more specific name wins: "PlayStation 2"
+     * is PS2, not PS1 ("PlayStation"); "3DS" is N3DS, not DS; "PlayStation
+     * Portable" is PSP, not PS1; "Wii U" is Wii U, not Wii; "Game Boy
+     * Color" is GBC, not GB; "Xbox 360" is 360, not Xbox. A bare
+     * "PlayStation" is the original PS1.
+     *
+     * v0.1.5: the full ES-DE set — the Overclocked guides don't publish
+     * one explicit folder list, so this follows the standard ES-DE
+     * system folders (ps3, xbox360, wiiu, xbox, psvita, nes, snes, gb,
+     * gbc, genesis, mastersystem, gamegear, atari2600, neogeo, arcade,
+     * pcengine, segacd, 32x, ngpc, wonderswan, c64, msx).
+     */
+    private val SYSTEM_ALIASES: List<Pair<GameSystem, List<String>>> = listOf(
+        GameSystem.N3DS to listOf("nintendo 3ds", "3ds", "n3ds"),
+        GameSystem.DS to listOf("nintendo ds", "nds", "ds"),
+        GameSystem.WIIU to listOf("wii u", "wiiu"),
+        GameSystem.GBC to listOf("game boy color", "gameboy color", "gbc"),
+        GameSystem.GB to listOf("game boy", "gameboy", "gb"),
+        GameSystem.PS3 to listOf("playstation 3", "ps3"),
+        GameSystem.XBOX360 to listOf("xbox 360", "xbox360", "x360"),
+        GameSystem.PSVITA to listOf("ps vita", "playstation vita", "vita", "psvita"),
+        GameSystem.XBOX to listOf("xbox"),
+        GameSystem.PSP to listOf("playstation portable", "psp"),
+        GameSystem.PS2 to listOf("playstation 2", "ps2"),
+        GameSystem.PS1 to listOf("playstation 1", "playstation", "ps1", "psx", "psone"),
+        GameSystem.GAMECUBE to listOf("nintendo gamecube", "gamecube", "ngc", "gcn", "gc"),
+        GameSystem.WII to listOf("nintendo wii", "wii"),
+        GameSystem.N64 to listOf("nintendo 64", "n64"),
+        GameSystem.GBA to listOf("game boy advance", "gameboy advance", "gba"),
+        GameSystem.SWITCH to listOf("nintendo switch", "switch", "nsw"),
+        GameSystem.DREAMCAST to listOf("sega dreamcast", "dreamcast", "dc"),
+        GameSystem.SATURN to listOf("sega saturn", "saturn"),
+        GameSystem.NES to listOf("nintendo entertainment system", "nes"),
+        GameSystem.SNES to listOf("super nintendo", "super nes", "snes"),
+        GameSystem.GENESIS to listOf("mega drive", "genesis", "md"),
+        GameSystem.MASTER_SYSTEM to listOf("master system", "mastersystem", "sms"),
+        GameSystem.GAME_GEAR to listOf("game gear", "gamegear", "gg"),
+        GameSystem.ATARI2600 to listOf("atari 2600", "2600", "atari"),
+        GameSystem.NEOGEO to listOf("neo geo", "neogeo"),
+        GameSystem.ARCADE to listOf("arcade", "mame", "fba"),
+        GameSystem.PCENGINE to listOf("pc engine", "turbografx", "turbografx 16", "pce"),
+        GameSystem.SEGACD to listOf("sega cd", "segacd", "mega cd"),
+        GameSystem.SEGA32X to listOf("sega 32x", "32x"),
+        GameSystem.NGPC to listOf("neo geo pocket", "ngpc", "ngp"),
+        GameSystem.WONDERSWAN to listOf("wonderswan", "ws"),
+        GameSystem.C64 to listOf("commodore 64", "c64"),
+        GameSystem.MSX to listOf("msx")
+    )
+
+    /**
+     * Matches a subfolder name to a console. The name is normalized
+     * first — lowercased, with every run of separators turned into a
+     * space — so "Nintendo-64", "PS2_Games", "PlayStation 2" and "ps2"
+     * all match. Covers the standard ES-DE layout one subfolder per
+     * system (ps2, psp, switch, gc, wii, psx, n64, gba, nds, 3ds,
+     * dreamcast, saturn) plus the common long names.
+     */
+    fun matchSystem(folderName: String): GameSystem? {
+        val name = folderName.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        if (name.isEmpty()) return null
+        for ((system, aliases) in SYSTEM_ALIASES) {
+            for (alias in aliases) {
+                val regex = Regex("(?<![a-z0-9])" + Regex.escape(alias) + "(?![a-z0-9])")
+                if (regex.containsMatchIn(name)) return system
+            }
+        }
+        return null
+    }
+
+    /**
+     * Lists the direct subfolders of a parent ROM folder tree and matches
+     * each one to a system by name. Returns system → child-folder tree URI
+     * string (a `buildTreeDocumentUri` URI, so the child scans exactly like
+     * a directly linked folder). Unmatched subfolders are skipped; when
+     * two subfolders match the same system, the first one wins.
+     *
+     * One level of nesting is also checked: if a direct subfolder does
+     * not match a system itself, its own subfolders are tried — so
+     * picking a folder that contains a `roms/` folder (whose children
+     * are the system folders) still just works. Direct matches always
+     * win over nested ones.
+     *
+     * Detecting the subfolder is only half the job (v0.1.4): the rescan
+     * then enumerates the game files INSIDE each matched subfolder —
+     * see [LauncherRepository.rescanRoms] — so linking just the parent
+     * folder is enough for every console's games to appear.
+     */
+    fun matchSubfolders(context: Context, treeUri: Uri): Map<GameSystem, String> {
+        val result = mutableMapOf<GameSystem, String>()
+        try {
+            val authority = treeUri.authority ?: return emptyMap()
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val directChildren = listChildDirs(context, treeUri, rootId)
+            // Direct subfolders first — they win over nested matches.
+            for ((docId, name) in directChildren) {
+                val system = matchSystem(name) ?: continue
+                if (system in result) continue
+                result[system] = DocumentsContract.buildTreeDocumentUri(authority, docId).toString()
+            }
+            // One level deeper, for a wrapper folder (e.g. `roms/`).
+            for ((docId, name) in directChildren) {
+                if (matchSystem(name) != null) continue
+                for ((nestedId, nestedName) in listChildDirs(context, treeUri, docId)) {
+                    val system = matchSystem(nestedName) ?: continue
+                    if (system in result) continue
+                    result[system] = DocumentsContract.buildTreeDocumentUri(authority, nestedId).toString()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Parent folder match failed ($treeUri): ${e.message}")
+        }
+        return result
+    }
+
+    /** Direct subfolders of one document id: (documentId, displayName). */
+    private fun listChildDirs(
+        context: Context,
+        treeUri: Uri,
+        parentId: String
+    ): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val cursor = context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            ),
+            null, null, null
+        ) ?: return out
+        cursor.use {
+            val idIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            val mimeIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            while (it.moveToNext()) {
+                val docId = it.getString(idIdx) ?: continue
+                val name = it.getString(nameIdx) ?: continue
+                val mime = it.getString(mimeIdx) ?: ""
+                if (mime != DocumentsContract.Document.MIME_TYPE_DIR) continue
+                out.add(docId to name)
+            }
+        }
+        return out
+    }
+
+    /** Short display name for a linked tree URI, e.g. `ROMs/Switch`. */
+    fun folderDisplayName(treeUriString: String): String {
+        return try {
+            val treeId = DocumentsContract.getTreeDocumentId(Uri.parse(treeUriString))
+            val decoded = Uri.decode(treeId)
+            decoded.substringAfter(':').ifEmpty { decoded }.ifEmpty { treeUriString }
+        } catch (_: Exception) {
+            treeUriString
+        }
+    }
+}

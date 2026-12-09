@@ -1,0 +1,20 @@
+keystore.properties
+*.keystore
+*.jks
+local.properties
+build/
+.gradle/
+.kotlin/
+.forward-proxy.log
+
+# rebuild extras
+*.keystore
+*.jks
+keystore.properties
+local.properties
+build/
+**/build/
+.gradle/
+.kotlin/
+.cxx/
+*.apk

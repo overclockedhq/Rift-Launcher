@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v0.4.0 placeholder rebrand. applicationId stays com.overclocked.launcher. -->
+    <string name="app_name">Rift</string>
+    <string name="notification_listener_label">Rift notifications</string>
+</resources>

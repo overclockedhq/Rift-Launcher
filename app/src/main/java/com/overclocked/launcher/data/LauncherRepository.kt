@@ -1,0 +1,2905 @@
+package com.overclocked.launcher.data
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.compose.ui.graphics.asImageBitmap
+import com.overclocked.launcher.clustertune.ClusterTune
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(name = "overclocked_launcher")
+
+/** A launchable installed app, as shown in the drawer. */
+data class InstalledApp(
+    val packageName: String,
+    val label: String,
+    val category: AppCategory,
+    /** The app's real icon, loaded via PackageManager (null if it could not be read). */
+    val icon: androidx.compose.ui.graphics.ImageBitmap? = null,
+    /** v0.3.3: auto-detected "is a game" (Play category GAME / isGame flag / Steam-PC front-ends). */
+    val autoGame: Boolean = false
+)
+
+/** v0.3.4: package names of the Steam / PC front-ends the Steam folder can use. */
+object PcFrontEnds {
+    const val GAMENATIVE = "app.gamenative"
+    val GAMEHUB = listOf("com.xiaoji.egggame", "gamehub.lite", "com.xiaoji.egggame.realme", "com.xiaoji.egggame.redmagic")
+    const val WINLATOR = "com.winlator"
+}
+
+fun isPcFrontEnd(pkg: String): Boolean {
+    val p = pkg.lowercase()
+    return p == PcFrontEnds.GAMENATIVE || p in PcFrontEnds.GAMEHUB || p.startsWith(PcFrontEnds.WINLATOR) ||
+        listOf("gamenative", "gamehub", "winlator", "droiddeck").any { it in p }
+}
+
+/** v0.3.3: effective Game-vs-App class of an app: the user's override wins, else auto-detection. */
+fun InstalledApp.isGame(overrides: Map<String, Boolean>): Boolean = overrides[packageName] ?: autoGame
+
+/**
+ * v0.3.3: playtime that counts GAMES only. ROM entries ("game:") always
+ * count; an Android app ("app:pkg") only counts while it is classified as a game.
+ */
+fun gamesOnlyPlaytime(
+    playtime: Map<String, PlaytimeEntry>,
+    apps: List<InstalledApp>,
+    overrides: Map<String, Boolean>
+): Map<String, PlaytimeEntry> {
+    val gamePkgs = apps.filter { it.isGame(overrides) }.map { it.packageName }.toSet()
+    return playtime.filterKeys { key ->
+        !key.startsWith("app:") || key.removePrefix("app:").let { it in gamePkgs || overrides[it] == true }
+    }
+}
+
+/** Drawer category filters. */
+enum class AppCategory(val label: String) {
+    ALL("All"),
+    EMULATORS("Emulators"),
+    GAMES("Game Apps"),
+    MEDIA("Media"),
+    TOOLS("Tools"),
+    OTHER("Other")
+}
+
+/**
+ * Everything the launcher persists, backed by DataStore Preferences:
+ * home style, pinned home-screen items, per-game emulator choice,
+ * UI scale, accent color, user name, Showroom device, dock size/position,
+ * linked ROM folders + scan results, and per-game drive modes.
+ */
+class LauncherRepository(private val context: Context) {
+
+    companion object {
+        /** Default accent — Overclocked pink #C258A0. */
+        const val DEFAULT_ACCENT_ARGB: Int = 0xFFC258A0.toInt()
+        const val MIN_UI_SCALE = 0.8f
+        const val MAX_UI_SCALE = 1.2f
+        /**
+         * Standard UI scale (v0.1.2): 90% is the default and the baseline
+         * ("technically 100%") — the best fit for the screen. The slider
+         * shows scale relative to this: 0.9 renders as 100%.
+         */
+        const val DEFAULT_UI_SCALE = 0.9f
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private val homeStyleKey = stringPreferencesKey("home_style")
+    private val pinnedItemsKey = stringPreferencesKey("pinned_items_json")
+    private val homeWidgetsKey = stringPreferencesKey("home_widgets_json")
+    private val emulatorChoicesKey = stringPreferencesKey("emulator_choices_json")
+    private val uiScaleKey = floatPreferencesKey("ui_scale")
+    private val accentArgbKey = intPreferencesKey("accent_color_argb")
+    private val userNameKey = stringPreferencesKey("user_name")
+    private val showroomDeviceKey = stringPreferencesKey("showroom_device")
+    private val dockSizeKey = stringPreferencesKey("dock_size")
+    private val dockPositionKey = stringPreferencesKey("dock_position")
+    private val romFoldersKey = stringPreferencesKey("rom_folders_json")
+    private val parentRomFolderKey = stringPreferencesKey("parent_rom_folder")
+    private val parentMatchedSystemsKey = stringPreferencesKey("parent_matched_systems_json")
+    private val gamesGridColumnsKey = intPreferencesKey("games_grid_columns")
+    private val appCategoryOverridesKey = stringPreferencesKey("app_category_overrides_json")
+    private val appGameOverridesKey = stringPreferencesKey("app_game_overrides_json")
+    private val gamesWidgetStyleKey = stringPreferencesKey("games_widget_style")
+    private val manualPcGamesKey = stringPreferencesKey("manual_pc_games_json")
+    // v0.4.0: DroidDeck sync folder (SAF tree) and the games read from it.
+    private val droidDeckFolderKey = stringPreferencesKey("droiddeck_folder_uri")
+    private val importedPcGamesKey = stringPreferencesKey("imported_pc_games_json")
+    private val scannedGamesKey = stringPreferencesKey("scanned_games_json")
+    private val hiddenGamesKey = stringPreferencesKey("hidden_games_json")
+    // v0.2.3, bug 48: favorites flag (mirror of the hidden-games pattern).
+    private val favoriteGamesKey = stringPreferencesKey("favorite_games_json")
+    private val favoriteAppsKey = stringPreferencesKey("favorite_apps_json")
+    private val playtimeKey = stringPreferencesKey("playtime_json")
+    private val activeSessionKey = stringPreferencesKey("active_play_session_json")
+    private val homeBackgroundKey = stringPreferencesKey("home_background_json")
+    private val gameDriveModesKey = stringPreferencesKey("game_drive_modes_json")
+    /** v0.4.5 (wave 1): per-game fan mode (GameFanMode name), absent = follow global. */
+    private val gameFanModesKey = stringPreferencesKey("game_fan_modes_json")
+    /** v0.4.5 (wave 1): game ids manually marked as beaten. */
+    private val beatenGamesKey = stringPreferencesKey("beaten_games_json")
+    /** v0.4.5 (wave 1): user-created playlists. */
+    private val playlistsKey = stringPreferencesKey("playlists_json")
+    /** v0.4.5 (wave 1): game id → epoch ms the game was first seen in a scan (Recently Added). */
+    private val gameFirstSeenKey = stringPreferencesKey("game_first_seen_json")
+    private val statsStripVisibleKey = booleanPreferencesKey("stats_strip_visible")
+    private val fullScreenKey = booleanPreferencesKey("full_screen")
+    private val hiddenStatsKey = stringPreferencesKey("hidden_stats_json")
+    private val statSizesKey = stringPreferencesKey("stat_sizes_json")
+    private val statOrderKey = stringPreferencesKey("stat_order_json")
+    private val driveModeCompactKey = booleanPreferencesKey("drive_mode_compact")
+    private val driveModeVisibleKey = booleanPreferencesKey("drive_mode_visible")
+    private val drawerLayoutKey = stringPreferencesKey("drawer_layout")
+    private val controllerTypeKey = stringPreferencesKey("controller_type")
+    private val driveModeSizeKey = stringPreferencesKey("drive_mode_size_json")
+    private val consoleDefaultEmulatorsKey = stringPreferencesKey("console_default_emulators_json")
+    private val consoleDriveModesKey = stringPreferencesKey("console_drive_modes_json")
+    private val batterySamplesKey = stringPreferencesKey("battery_samples_json")
+    // v0.1.5 keys.
+    private val dockAutoHideKey = stringPreferencesKey("dock_auto_hide")
+    // v0.1.6 keys.
+    private val dockOpacityKey = floatPreferencesKey("dock_opacity")
+    private val tileOpacityKey = floatPreferencesKey("tile_opacity")
+    private val clock24HourKey = booleanPreferencesKey("clock_24_hour")
+    private val reduceEffectsKey = booleanPreferencesKey("reduce_effects")
+    private val showControllerHintsKey = booleanPreferencesKey("show_controller_hints")
+    private val steamGridDbApiKey = stringPreferencesKey("steamgriddb_api_key")
+    // v0.4.3: Steam friends (Web API key + the user's own SteamID64) and
+    // the Discord app's client ID (OAuth2 linking for the Social SDK).
+    private val steamApiKey = stringPreferencesKey("steam_api_key")
+    private val steamId64Key = stringPreferencesKey("steam_id64")
+    private val discordClientIdKey = stringPreferencesKey("discord_client_id")
+    private val gameArtworkKey = stringPreferencesKey("game_artwork_json")
+    private val appArtworkKey = stringPreferencesKey("app_artwork_json")
+    private val appHeroArtworkKey = stringPreferencesKey("app_hero_artwork_json")
+    private val appLogoArtworkKey = stringPreferencesKey("app_logo_artwork_json")
+    private val appHomeLookKey = stringPreferencesKey("app_home_look_json")
+    private val consoleArtworkKey = stringPreferencesKey("console_artwork_json")
+    // v0.2.3, bug 41: Hero / Logo slots (Icon stays gameArtwork/consoleArtwork).
+    private val gameHeroArtworkKey = stringPreferencesKey("game_hero_artwork_json")
+    private val gameLogoArtworkKey = stringPreferencesKey("game_logo_artwork_json")
+    /** v0.4.0 (31): how each pinned home game is shown: COVER, HERO or LOGO. Home only. */
+    private val gameHomeLookKey = stringPreferencesKey("game_home_look_json")
+    private val consoleHeroArtworkKey = stringPreferencesKey("console_hero_artwork_json")
+    private val consoleLogoArtworkKey = stringPreferencesKey("console_logo_artwork_json")
+    private val quickSettingsTogglesKey = stringPreferencesKey("quick_settings_toggles_json")
+    private val heroSizeKey = stringPreferencesKey("hero_size_json")
+    private val heroBelowWidgetsKey = booleanPreferencesKey("hero_below_widgets")
+    private val essentialClockSizeKey = stringPreferencesKey("essential_clock_size_json")
+    private val essentialClockBelowTilesKey = booleanPreferencesKey("essential_clock_below_tiles")
+    private val keepScreenOnKey = booleanPreferencesKey("keep_screen_on")
+    // v0.1.6 keys.
+    private val setupCompletedKey = booleanPreferencesKey("setup_completed")
+    private val steamGridDbKeyValidKey = stringPreferencesKey("steamgriddb_key_valid")
+    private val batteryTileMigratedKey = booleanPreferencesKey("battery_tile_migrated")
+    private val driveModeWidgetMigratedKey = booleanPreferencesKey("drive_mode_widget_migrated_031")
+    private val scrapeRegionKey = stringPreferencesKey("scrape_region")
+    private val scrapePlatformsKey = stringPreferencesKey("scrape_platforms_json")
+    private val gameMetadataKey = stringPreferencesKey("game_metadata_json")
+    private val parentUnlinkedSystemsKey = stringPreferencesKey("parent_unlinked_systems_json")
+    private val parentMatchedFoldersKey = stringPreferencesKey("parent_matched_folders_json")
+    // v0.1.8 keys.
+    private val focusOutlineArgbKey = intPreferencesKey("focus_outline_argb")
+    private val focusOutlineStyleKey = stringPreferencesKey("focus_outline_style")
+    private val dataFolderUriKey = stringPreferencesKey("data_folder_uri")
+    private val languageCodeKey = stringPreferencesKey("language_code")
+    private val gameArtworkFitKey = stringPreferencesKey("game_artwork_fit_json")
+    private val consoleArtworkFitKey = stringPreferencesKey("console_artwork_fit_json")
+    private val driveModeAtTopKey = booleanPreferencesKey("drive_mode_at_top")
+    // v0.1.9 keys.
+    private val consoleLabelPositionKey = stringPreferencesKey("console_label_position")
+    private val showGameCountsKey = booleanPreferencesKey("show_game_counts")
+    private val consoleGamesArtSizeKey = stringPreferencesKey("console_games_art_size")
+    private val statGridColsKey = stringPreferencesKey("stat_grid_cols_json")
+    private val freePlacementMigratedKey = booleanPreferencesKey("free_placement_migrated")
+    // v0.2.0: the 15-box grid is replaced by the standard 6-column
+    // Android grid — see migrateStandardGrid(). The old grid15 flag
+    // is retired with it.
+    private val standardGridMigratedKey = booleanPreferencesKey("standard_grid_migrated")
+    // v0.1.12: home styles become widgets — see
+    // migrateHomeStylesToWidgets().
+    private val homeStyleWidgetsMigratedKey = booleanPreferencesKey("home_style_widgets_migrated")
+    private val consoleTileSpansKey = stringPreferencesKey("console_tile_spans_json")
+    private val consoleGamesLayoutKey = stringPreferencesKey("console_games_layout")
+    // v0.1.13: custom lock screen — off by default (a bad build must
+    // never lock the user out of their own device). The widgets are
+    // the same [HomeWidget] model as the home screen, ordered by
+    // position; the lock screen renders them in a plain vertical
+    // list, ignoring grid position/size.
+    private val lockScreenEnabledKey = booleanPreferencesKey("lock_screen_enabled")
+    private val lockScreenWidgetsKey = stringPreferencesKey("lock_screen_widgets_json")
+    // v0.2.0, item 8: how the battery shows in the status bar.
+    private val batteryDisplayKey = stringPreferencesKey("battery_display")
+    // v0.2.0, item 9: whether the dock shows labels under its icons,
+    // independent of the dock size.
+    private val dockShowLabelsKey = booleanPreferencesKey("dock_show_labels")
+    // v0.4.2: in-app update checking (GitHub releases, once a day).
+    private val autoUpdateCheckKey = booleanPreferencesKey("auto_update_check")
+    private val updateLastCheckedAtKey = longPreferencesKey("update_last_checked_at")
+    private val updateLastSeenTagKey = stringPreferencesKey("update_last_seen_tag")
+    private val updateLastSeenAssetUpdatedAtKey = stringPreferencesKey("update_last_seen_asset_updated_at")
+    private val updateLastSeenVersionCodeKey = intPreferencesKey("update_last_seen_version_code")
+    private val notificationPermissionAskedKey = booleanPreferencesKey("notification_permission_asked")
+
+    /**
+     * v0.1.4 size migration: tile sizes used to be stepped S / M / L
+     * strings; they are now continuous [TileSize] objects. Old JSON
+     * still decodes — through the legacy shapes, mapped per tile kind
+     * — so upgrading never drops the user's pinned items or widgets.
+     * The next save of the list writes the new format.
+     */
+    private fun decodePinnedItems(raw: String?): List<PinnedItem> {
+        if (raw == null) return emptyList()
+        runCatching { json.decodeFromString<List<PinnedItem>>(raw) }.getOrNull()
+            ?.let { return it }
+        return runCatching { json.decodeFromString<List<PinnedItemLegacy>>(raw) }.getOrNull()
+            ?.map { legacy ->
+                PinnedItem(legacy.packageName, legacy.label, legacy.position, legacy.size.toPinnedSize())
+            } ?: emptyList()
+    }
+
+    private fun decodeHomeWidgets(raw: String?): List<HomeWidget> {
+        if (raw == null) return emptyList()
+        runCatching { json.decodeFromString<List<HomeWidget>>(raw) }.getOrNull()
+            ?.let { return it }
+        return runCatching { json.decodeFromString<List<HomeWidgetLegacy>>(raw) }.getOrNull()
+            ?.map { legacy ->
+                HomeWidget(legacy.id, legacy.type, legacy.label, legacy.target, legacy.position, legacy.size.toWidgetSize())
+            } ?: emptyList()
+    }
+
+    private fun decodeStatSizes(raw: String?): Map<String, TileSize> {
+        if (raw == null) return emptyMap()
+        runCatching { json.decodeFromString<Map<String, TileSize>>(raw) }.getOrNull()
+            ?.let { return it }
+        return runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+            ?.mapNotNull { (key, sizeName) ->
+                runCatching { LegacyTileSize.valueOf(sizeName) }.getOrNull()
+                    ?.let { key to it.toStatSize() }
+            }?.toMap() ?: emptyMap()
+    }
+
+    val homeStyle: Flow<HomeStyle> = context.launcherDataStore.data.map { prefs ->
+        prefs[homeStyleKey]?.let { runCatching { HomeStyle.valueOf(it) }.getOrNull() }
+            ?: HomeStyle.SHOWROOM
+    }
+
+    val pinnedItems: Flow<List<PinnedItem>> = context.launcherDataStore.data.map { prefs ->
+        decodePinnedItems(prefs[pinnedItemsKey])
+    }
+
+    /** User-added home-screen widgets / pins (v0.1.2): clock, photo, game, app. */
+    val homeWidgets: Flow<List<HomeWidget>> = context.launcherDataStore.data.map { prefs ->
+        decodeHomeWidgets(prefs[homeWidgetsKey])
+    }
+
+    val emulatorChoices: Flow<Map<String, String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[emulatorChoicesKey]?.let {
+            runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** Global UI scale, 0.8–1.2 (0.9 = 100% standard, v0.1.2). */
+    val uiScale: Flow<Float> = context.launcherDataStore.data.map { prefs ->
+        (prefs[uiScaleKey] ?: DEFAULT_UI_SCALE).coerceIn(MIN_UI_SCALE, MAX_UI_SCALE)
+    }
+
+    /** Accent color as an ARGB int. */
+    val accentArgb: Flow<Int> = context.launcherDataStore.data.map { prefs ->
+        prefs[accentArgbKey] ?: DEFAULT_ACCENT_ARGB
+    }
+
+    /** Accent color as set by the user, or null when never chosen (the
+     * metrics overlay falls back to coral #E05C5C instead of the pink
+     * code default — v0.4.2). */
+    val accentArgbOrNull: Flow<Int?> = context.launcherDataStore.data.map { prefs ->
+        prefs[accentArgbKey]
+    }
+
+    /** The user's profile name for the home-screen greeting ("Hello, [name]"). */
+    val userName: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[userNameKey] ?: ""
+    }
+
+    /** Device shown in the Showroom home style (Odin 3 / Retroid Pocket 6). */
+    val showroomDevice: Flow<ShowroomDevice> = context.launcherDataStore.data.map { prefs ->
+        prefs[showroomDeviceKey]?.let { runCatching { ShowroomDevice.valueOf(it) }.getOrNull() }
+            ?: ShowroomDevice.ODIN_3
+    }
+
+    /** Bottom dock size — Standard is the default (v0.1.2). */
+    val dockSize: Flow<DockSize> = context.launcherDataStore.data.map { prefs ->
+        prefs[dockSizeKey]?.let { runCatching { DockSize.valueOf(it) }.getOrNull() }
+            ?: DockSize.STANDARD
+    }
+
+    /** Bottom dock horizontal position — Left is the default (v0.1.2, was Center). */
+    val dockPosition: Flow<DockPosition> = context.launcherDataStore.data.map { prefs ->
+        prefs[dockPositionKey]?.let { runCatching { DockPosition.valueOf(it) }.getOrNull() }
+            ?: DockPosition.LEFT
+    }
+
+    /** How the battery shows in the status bar (v0.2.0, item 8). */
+    val batteryDisplay: Flow<BatteryDisplayMode> = context.launcherDataStore.data.map { prefs ->
+        prefs[batteryDisplayKey]?.let { runCatching { BatteryDisplayMode.valueOf(it) }.getOrNull() }
+            ?: BatteryDisplayMode.ICON_AND_PERCENT
+    }
+
+    /** Whether the dock shows labels under its icons (v0.2.0, item 9). */
+    val dockShowLabels: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[dockShowLabelsKey] ?: true
+    }
+
+    /**
+     * Linked ROM folders (v0.1.6): system name → the SAF tree URI
+     * strings for that system, in link order. A platform can draw
+     * games from MORE than one folder — e.g. some GameCube ROMs on
+     * internal storage and the rest on the SD card — and a folder can
+     * live anywhere the system folder picker can reach (internal,
+     * SD card, external SSD), not only inside the parent ROM folder.
+     * PC is never here — PC games launch through DroidDeck, not ROM
+     * folders. Parent-matched folders also live in this map (see
+     * [syncParentFolderMatches]); [parentMatchedSystems] says which
+     * entries the parent contributed.
+     *
+     * Stored shape is system → list. Old installs stored system →
+     * one URI string; that decodes into a single-item list, so
+     * upgrading never drops a linked folder.
+     */
+    val romFolders: Flow<Map<String, List<String>>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[romFoldersKey]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, List<String>>>(raw) }.getOrNull()
+                    ?: runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+                        ?.mapValues { (_, uri) -> listOf(uri) }
+            } ?: emptyMap()
+        }
+
+    /**
+     * One big parent ROM folder (v0.1.2): a single folder with a subfolder
+     * per system. Its subfolders are matched to systems by name and their
+     * folders land in [romFolders] (see [syncParentFolderMatches]).
+     * Null when no parent folder is linked.
+     */
+    val parentRomFolder: Flow<String?> = context.launcherDataStore.data.map { prefs ->
+        prefs[parentRomFolderKey]
+    }
+
+    /** Systems whose folder came from the parent folder (so a rescan can keep them in sync). */
+    val parentMatchedSystems: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[parentMatchedSystemsKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    /** Games-tab grid columns, 3–8 (default 7). */
+    val gamesGridColumns: Flow<Int> = context.launcherDataStore.data.map { prefs ->
+        (prefs[gamesGridColumnsKey] ?: 7).coerceIn(3, 8)
+    }
+
+    /**
+     * Manual per-app category overrides (v0.1.2): package name → category.
+     * Auto-categorization is the default; an override wins until cleared.
+     */
+    val appCategoryOverrides: Flow<Map<String, AppCategory>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[appCategoryOverridesKey]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            }?.mapNotNull { (pkg, catName) ->
+                runCatching { AppCategory.valueOf(catName) }.getOrNull()
+                    ?.let { pkg to it }
+            }?.toMap() ?: emptyMap()
+        }
+
+    /** Last scan results, so the library survives restarts without rescanning. */
+    val scannedGames: Flow<List<GameEntry>> = context.launcherDataStore.data.map { prefs ->
+        prefs[scannedGamesKey]?.let {
+            runCatching { json.decodeFromString<List<GameEntry>>(it) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /** Game ids the user hid from the library (long-press → Hide). Hidden games can be unhidden. */
+    val hiddenGameIds: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[hiddenGamesKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    /**
+     * Accumulated playtime per game/app (v0.1.2): target key
+     * (`"game:<id>"` / `"app:<package>"`) → totals. Shown in the Games
+     * tab, the game launch sheet, and the playtime home widget.
+     */
+    val playtime: Flow<Map<String, PlaytimeEntry>> = context.launcherDataStore.data.map { prefs ->
+        prefs[playtimeKey]?.let {
+            runCatching { json.decodeFromString<Map<String, PlaytimeEntry>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** v0.3.3: per-app Game-vs-App override (package to isGame). Absent means auto-detect. */
+    val appGameOverrides: Flow<Map<String, Boolean>> = context.launcherDataStore.data.map { prefs ->
+        prefs[appGameOverridesKey]?.let {
+            runCatching { json.decodeFromString<Map<String, Boolean>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    suspend fun setAppGameOverride(packageName: String, isGame: Boolean?) {
+        val current = appGameOverrides.first().toMutableMap()
+        if (isGame == null) current.remove(packageName) else current[packageName] = isGame
+        context.launcherDataStore.edit { it[appGameOverridesKey] = json.encodeToString(current) }
+    }
+
+    /** v0.3.4: PC games the user added by hand to the Steam / PC folder. */
+    val manualPcGames: Flow<List<ManualPcGame>> = context.launcherDataStore.data.map { prefs ->
+        prefs[manualPcGamesKey]?.let {
+            runCatching { json.decodeFromString<List<ManualPcGame>>(it) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    suspend fun addManualPcGame(title: String, steamAppId: String?) {
+        val current = manualPcGames.first().toMutableList()
+        current += ManualPcGame(
+            id = "PC:m:" + java.util.UUID.randomUUID().toString().take(8),
+            title = title.trim(),
+            steamAppId = steamAppId?.trim()?.takeIf { it.isNotEmpty() }
+        )
+        context.launcherDataStore.edit { it[manualPcGamesKey] = json.encodeToString(current) }
+    }
+
+    suspend fun removeManualPcGame(id: String) {
+        val current = manualPcGames.first().filterNot { it.id == id }
+        context.launcherDataStore.edit { it[manualPcGamesKey] = json.encodeToString(current) }
+    }
+
+    /** v0.4.0: the DroidDeck sync folder picked in Settings (SAF tree URI), or null. */
+    val droidDeckFolder: Flow<String?> = context.launcherDataStore.data.map { it[droidDeckFolderKey] }
+
+    suspend fun setDroidDeckFolder(uri: String?) {
+        context.launcherDataStore.edit {
+            if (uri == null) { it.remove(droidDeckFolderKey); it.remove(importedPcGamesKey) } else it[droidDeckFolderKey] = uri
+        }
+    }
+
+    /** v0.4.0: games last read from the DroidDeck folder (kept so the library shows them before a rescan). */
+    val importedPcGames: Flow<List<ImportedPcGame>> = context.launcherDataStore.data.map { prefs ->
+        prefs[importedPcGamesKey]?.let {
+            runCatching { json.decodeFromString<List<ImportedPcGame>>(it) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /**
+     * v0.4.0: read DroidDeck's *.steam (and .epic / .gog / ...) files from the
+     * picked folder and its images/ subfolder. Saves and returns the list.
+     * Returns null (and keeps the old list) when the folder can't be read, e.g.
+     * the permission was revoked, so a failed scan never empties the library.
+     */
+    suspend fun scanDroidDeckFolder(): List<ImportedPcGame>? = withContext(Dispatchers.IO) {
+        val tree = droidDeckFolder.first() ?: return@withContext null
+        val result = runCatching {
+            val treeUri = Uri.parse(tree)
+            data class Doc(val id: String, val name: String, val mime: String)
+            fun list(parentId: String): List<Doc> {
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+                val out = ArrayList<Doc>()
+                context.contentResolver.query(
+                    children,
+                    arrayOf(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    ), null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) out += Doc(c.getString(0) ?: continue, c.getString(1) ?: "", c.getString(2) ?: "")
+                } ?: error("folder not readable")
+                return out
+            }
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val top = list(rootId)
+            val images = HashMap<String, String>()
+            top.firstOrNull { it.mime == DocumentsContract.Document.MIME_TYPE_DIR && it.name.equals("images", true) }?.let { dir ->
+                runCatching { list(dir.id) }.getOrDefault(emptyList()).forEach { d ->
+                    val ext = d.name.substringAfterLast('.', "").lowercase()
+                    if (ext in SteamImport.IMAGE_EXTENSIONS) {
+                        images[d.name.substringBeforeLast('.').lowercase()] =
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, d.id).toString()
+                    }
+                }
+            }
+            top.filter { it.mime != DocumentsContract.Document.MIME_TYPE_DIR && SteamImport.isGameFile(it.name) }
+                .mapNotNull { d ->
+                    val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, d.id)
+                    val text = runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { s -> String(s.readBytes().take(4096).toByteArray()) }
+                    }.getOrNull() ?: return@mapNotNull null
+                    SteamImport.parse(d.name, text)?.let { g -> g.copy(imageUri = SteamImport.matchImage(g, images)) }
+                }
+                .sortedBy { it.title.lowercase() }
+        }.getOrNull() ?: return@withContext null
+        context.launcherDataStore.edit { it[importedPcGamesKey] = json.encodeToString(result) }
+        result
+    }
+
+    /**
+     * v0.3.4: Steam / PC games published as launcher shortcuts by the PC
+     * front-ends (GameNative, GameHub, Winlator, DroidDeck). As the default
+     * home app the launcher may read every app's pinned and dynamic
+     * shortcuts (LauncherApps). GameNative and GameHub create a pinned
+     * shortcut per game ("Add to home screen"), which [PinShortcutActivity]
+     * accepts. Empty when the launcher is not the default home app.
+     */
+    fun shortcutPcGames(): List<GameEntry> = runCatching {
+        val la = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        if (!la.hasShortcutHostPermission()) return emptyList()
+        val q = android.content.pm.LauncherApps.ShortcutQuery().setQueryFlags(
+            android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
+                android.content.pm.LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC
+        )
+        (la.getShortcuts(q, android.os.Process.myUserHandle()) ?: emptyList())
+            .filter { isPcFrontEnd(it.`package`) }
+            .distinctBy { it.`package` + "/" + it.id }
+            .map { sc ->
+                GameEntry(
+                    id = "PC:sc:${sc.`package`}/${sc.id}",
+                    title = (sc.shortLabel ?: sc.longLabel ?: sc.id).toString(),
+                    system = GameSystem.PC,
+                    emulatorOptions = listOf(GameSystem.PC.defaultEmulator) + GameSystem.PC.alternates,
+                    launchSpec = "shortcut:${sc.`package`}/${sc.id}"
+                )
+            }
+            .sortedBy { it.title.lowercase() }
+    }.getOrDefault(emptyList())
+
+    /** Start a pinned / dynamic front-end shortcut. */
+    fun startShortcut(pkg: String, id: String): Boolean = runCatching {
+        val la = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        la.startShortcut(pkg, id, null, null, android.os.Process.myUserHandle()); true
+    }.getOrDefault(false)
+
+    /** v0.3.3: how the home Games widget shows your library (default: box art carousel). */
+    val gamesWidgetStyle: Flow<GamesWidgetStyle> = context.launcherDataStore.data.map { prefs ->
+        prefs[gamesWidgetStyleKey]?.let { runCatching { GamesWidgetStyle.valueOf(it) }.getOrNull() }
+            ?: GamesWidgetStyle.BOX_ART
+    }
+
+    suspend fun setGamesWidgetStyle(style: GamesWidgetStyle) {
+        context.launcherDataStore.edit { it[gamesWidgetStyleKey] = style.name }
+    }
+
+    /** Home background (v0.1.2): a built-in color or a custom image. */
+    val homeBackground: Flow<HomeBackground> = context.launcherDataStore.data.map { prefs ->
+        prefs[homeBackgroundKey]?.let {
+            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
+        } ?: HomeBackground()
+    }
+
+    /** Per-game drive mode: game id → DriveMode name. Absent = follow the global mode. */
+    val gameDriveModes: Flow<Map<String, ClusterTune.DriveMode>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[gameDriveModesKey]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            }?.mapNotNull { (gameId, modeName) ->
+                runCatching { ClusterTune.DriveMode.valueOf(modeName) }.getOrNull()
+                    ?.let { gameId to it }
+            }?.toMap() ?: emptyMap()
+        }
+
+    /**
+     * Stats strip visibility (v0.1.3): the battery / storage / games
+     * strip is a standard element on all three home styles, shown by
+     * default. Long-pressing it on the home screen removes it; it comes
+     * back from the add-widgets picker. Persisted, so a removal survives
+     * restarts.
+     */
+    val statsStripVisible: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[statsStripVisibleKey] ?: true
+    }
+
+    /**
+     * Full-screen home (v0.1.3): when on, the status bar is hidden on
+     * the home screen so it takes up more of the space. Other screens
+     * keep the status bar. Off by default.
+     */
+    val fullScreen: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[fullScreenKey] ?: false
+    }
+
+    suspend fun setStatsStripVisible(visible: Boolean) {
+        context.launcherDataStore.edit { it[statsStripVisibleKey] = visible }
+    }
+
+    suspend fun setFullScreen(enabled: Boolean) {
+        context.launcherDataStore.edit { it[fullScreenKey] = enabled }
+    }
+
+    // ---- v0.1.5 settings ----
+
+    /** Dock auto-hide (v0.1.5): OFF keeps the dock always visible. */
+    val dockAutoHide: Flow<DockAutoHide> = context.launcherDataStore.data.map { prefs ->
+        prefs[dockAutoHideKey]?.let { runCatching { DockAutoHide.valueOf(it) }.getOrNull() }
+            ?: DockAutoHide.OFF
+    }
+
+    suspend fun setDockAutoHide(value: DockAutoHide) {
+        context.launcherDataStore.edit { it[dockAutoHideKey] = value.name }
+    }
+
+    /** Dock transparency (v0.1.6): 1.0 is fully solid, 0.25 the most see-through. */
+    val dockOpacity: Flow<Float> = context.launcherDataStore.data.map { prefs ->
+        (prefs[dockOpacityKey] ?: 1f).coerceIn(0.25f, 1f)
+    }
+
+    suspend fun setDockOpacity(value: Float) {
+        context.launcherDataStore.edit { it[dockOpacityKey] = value.coerceIn(0.25f, 1f) }
+    }
+
+    /**
+     * Tile transparency (v0.1.7, item 9): 1.0 is fully solid, 0.0 fully
+     * see-through — the whole range, unlike the dock's 0.25 floor.
+     * Applies ONLY to tile backgrounds (home / Games-tab tiles); it is
+     * never read by a screen, sheet, dialog or the dock.
+     */
+    val tileOpacity: Flow<Float> = context.launcherDataStore.data.map { prefs ->
+        (prefs[tileOpacityKey] ?: 1f).coerceIn(0f, 1f)
+    }
+
+    suspend fun setTileOpacity(value: Float) {
+        context.launcherDataStore.edit { it[tileOpacityKey] = value.coerceIn(0f, 1f) }
+    }
+
+    /** 12-hour clock by default; 24-hour is a Settings toggle (v0.1.5). */
+    /** Build 37: solid tiles and no auto-moving rows, for smoother frames on busy screens. */
+    val reduceEffects: Flow<Boolean> = context.launcherDataStore.data.map { prefs -> prefs[reduceEffectsKey] ?: false }
+
+    suspend fun setReduceEffects(enabled: Boolean) {
+        context.launcherDataStore.edit { it[reduceEffectsKey] = enabled }
+    }
+
+    val showControllerHints: Flow<Boolean> = context.launcherDataStore.data.map { prefs -> prefs[showControllerHintsKey] ?: true }
+
+    suspend fun setShowControllerHints(enabled: Boolean) {
+        context.launcherDataStore.edit { it[showControllerHintsKey] = enabled }
+    }
+
+    // ---- v0.4.2: in-app update checking ----
+
+    /** Stored state of the update checker (DataStore). */
+    val updatePrefs: Flow<AppUpdate.UpdatePrefs> = context.launcherDataStore.data.map { prefs ->
+        AppUpdate.UpdatePrefs(
+            autoCheckEnabled = prefs[autoUpdateCheckKey] ?: true,
+            lastCheckedAt = prefs[updateLastCheckedAtKey] ?: 0L,
+            lastSeenTag = prefs[updateLastSeenTagKey],
+            lastSeenAssetUpdatedAt = prefs[updateLastSeenAssetUpdatedAtKey],
+            lastSeenVersionCode = prefs[updateLastSeenVersionCodeKey]
+        )
+    }
+
+    /**
+     * UI state for the Settings Updates section: the stored prefs plus
+     * whether the APK for the latest seen build is already cached.
+     */
+    val updateState: Flow<AppUpdate.UpdateState> = updatePrefs.map { prefs ->
+        AppUpdate.UpdateState(
+            autoCheckEnabled = prefs.autoCheckEnabled,
+            lastCheckedAt = prefs.lastCheckedAt,
+            latestTag = prefs.lastSeenTag,
+            latestVersionCode = prefs.lastSeenVersionCode,
+            apkCached = prefs.lastSeenTag
+                ?.let { AppUpdate.cachedApkFile(context, it).exists() } ?: false
+        )
+    }
+
+    /** True once the POST_NOTIFICATIONS prompt has been shown (asked only once). */
+    val notificationPermissionAsked: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[notificationPermissionAskedKey] ?: false
+    }
+
+    suspend fun setAutoUpdateCheck(enabled: Boolean) {
+        context.launcherDataStore.edit { it[autoUpdateCheckKey] = enabled }
+    }
+
+    suspend fun setNotificationPermissionAsked() {
+        context.launcherDataStore.edit { it[notificationPermissionAskedKey] = true }
+    }
+
+    /**
+     * Records one update check. Null tag / asset time / versionCode mean
+     * "nothing verified yet" — the keys are removed, not stored as null.
+     */
+    suspend fun recordUpdateCheck(tag: String?, assetUpdatedAt: String?, versionCode: Int?, checkedAt: Long) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[updateLastCheckedAtKey] = checkedAt
+            if (tag != null) prefs[updateLastSeenTagKey] = tag else prefs.remove(updateLastSeenTagKey)
+            if (assetUpdatedAt != null) prefs[updateLastSeenAssetUpdatedAtKey] = assetUpdatedAt
+            else prefs.remove(updateLastSeenAssetUpdatedAtKey)
+            if (versionCode != null) prefs[updateLastSeenVersionCodeKey] = versionCode
+            else prefs.remove(updateLastSeenVersionCodeKey)
+        }
+    }
+
+    val clock24Hour: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[clock24HourKey] ?: false
+    }
+
+    suspend fun setClock24Hour(enabled: Boolean) {
+        context.launcherDataStore.edit { it[clock24HourKey] = enabled }
+    }
+
+    /**
+     * Custom lock screen (v0.1.13): off by default. The overlay never
+     * replaces the system keyguard — it only shows over it and
+     * dismisses back into it — so this can never lock the user out;
+     * turning it off stops the service and restores the stock lock
+     * screen immediately.
+     */
+    val lockScreenEnabled: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[lockScreenEnabledKey] ?: false
+    }
+
+    suspend fun setLockScreenEnabled(enabled: Boolean) {
+        context.launcherDataStore.edit { it[lockScreenEnabledKey] = enabled }
+    }
+
+    /** Widgets the user chose for the lock screen (v0.1.13): same model as home widgets, in display order. Empty = clock + date only. */
+    val lockScreenWidgets: Flow<List<HomeWidget>> = context.launcherDataStore.data.map { prefs ->
+        decodeHomeWidgets(prefs[lockScreenWidgetsKey]).sortedBy { it.position }
+    }
+
+    suspend fun setLockScreenWidgets(items: List<HomeWidget>) {
+        val ordered = items.mapIndexed { index, widget -> widget.copy(position = index) }
+        context.launcherDataStore.edit { it[lockScreenWidgetsKey] = json.encodeToString(ordered) }
+    }
+
+    /**
+     * SteamGridDB API key (v0.1.5): stored in DataStore, never logged
+     * and never hardcoded. Empty = no key set; scraping prompts for
+     * the key instead of failing silently.
+     */
+    val steamGridDbKey: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[steamGridDbApiKey] ?: ""
+    }
+
+    suspend fun setSteamGridDbKey(key: String) {
+        context.launcherDataStore.edit { it[steamGridDbApiKey] = key.trim() }
+    }
+
+    /**
+     * Steam Web API key (v0.4.3, social panel): the user's own free key
+     * from steamcommunity.com/dev/apikey. Stored in DataStore, never
+     * logged and never hardcoded — same rule as the SteamGridDB key.
+     * Empty = no key set; the Steam tab prompts for it instead of
+     * failing silently.
+     */
+    val steamApiKeyFlow: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[steamApiKey] ?: ""
+    }
+
+    suspend fun setSteamApiKey(key: String) {
+        context.launcherDataStore.edit { it[steamApiKey] = key.trim() }
+    }
+
+    /**
+     * The user's own SteamID64 (v0.4.3, social panel): a 17-digit id,
+     * or a vanity/profile name that [SteamApi.resolveVanity] turns
+     * into one. Stored trimmed; empty = not set.
+     */
+    val steamId64Flow: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[steamId64Key] ?: ""
+    }
+
+    suspend fun setSteamId64(id: String) {
+        context.launcherDataStore.edit { it[steamId64Key] = id.trim() }
+    }
+
+    /**
+     * Discord app client ID (v0.4.3, social panel): set once Chris
+     * creates the Discord app in the Developer Portal (see
+     * DISCORD_SETUP_0.4.3.md). Empty = the Discord app does not exist
+     * yet, so the Discord tab shows the setup steps instead of a
+     * link button. Never a secret — the client ID is public by
+     * design; the client secret must never be stored in the app.
+     */
+    val discordClientIdFlow: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[discordClientIdKey] ?: ""
+    }
+
+    suspend fun setDiscordClientId(id: String) {
+        context.launcherDataStore.edit { it[discordClientIdKey] = id.trim() }
+    }
+
+    /**
+     * Whether the first-run permissions setup has been completed
+     * (v0.1.6). False on a fresh install — the setup flow shows on
+     * first launch. Skipping it is fine: the launcher works without
+     * every grant, and the flow is re-openable from Settings as
+     * "Permissions & setup".
+     */
+    val setupCompleted: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[setupCompletedKey] ?: false
+    }
+
+    suspend fun setSetupCompleted(completed: Boolean) {
+        context.launcherDataStore.edit { it[setupCompletedKey] = completed }
+    }
+
+    /**
+     * Last live SteamGridDB key check (v0.1.6): true = the key was
+     * verified working against SteamGridDB, false = it was rejected
+     * (401/403), null = never tested (or cleared with the key).
+     * Persisted so Settings can show the verified checkmark without
+     * re-testing on every open; re-validated whenever the key value
+     * changes. A network error never writes here — an unreachable
+     * API says nothing about the key.
+     */
+    val steamGridDbKeyValid: Flow<Boolean?> = context.launcherDataStore.data.map { prefs ->
+        when (prefs[steamGridDbKeyValidKey]) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        }
+    }
+
+    suspend fun setSteamGridDbKeyValid(valid: Boolean?) {
+        context.launcherDataStore.edit {
+            if (valid == null) it.remove(steamGridDbKeyValidKey)
+            else it[steamGridDbKeyValidKey] = valid.toString()
+        }
+    }
+
+    /**
+     * Scrape region (v0.1.6): which artwork language SteamGridDB
+     * should prefer — US, EU, JP, or ROK (Korea). See
+     * [SteamGridDb.ArtworkRegion].
+     */
+    val scrapeRegion: Flow<SteamGridDb.ArtworkRegion> =
+        context.launcherDataStore.data.map { prefs ->
+            val raw = prefs[scrapeRegionKey]
+            SteamGridDb.ArtworkRegion.entries.firstOrNull { it.name == raw }
+                ?: SteamGridDb.ArtworkRegion.US
+        }
+
+    suspend fun setScrapeRegion(region: SteamGridDb.ArtworkRegion) {
+        context.launcherDataStore.edit { it[scrapeRegionKey] = region.name }
+    }
+
+    /**
+     * Scrape platform selection (v0.1.6): the systems "Scrape all"
+     * covers on the artwork screen. Empty = all platforms. Only
+     * systems with linked folders/games are offered as choices; the
+     * stored set is filtered to those on read so a stale entry (an
+     * unlinked system) never blocks a scrape.
+     */
+    val scrapePlatforms: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[scrapePlatformsKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    suspend fun setScrapePlatforms(systems: Set<String>) {
+        context.launcherDataStore.edit {
+            it[scrapePlatformsKey] = json.encodeToString(systems.toList())
+        }
+    }
+
+    /**
+     * Scraped / custom artwork per game (v0.1.5): game id → local file
+     * path of the cached grid image (SteamGridDB scrape) or an SAF
+     * document URI string (manual pick). Read by game rows, the Now
+     * Playing hero, and pinned game tiles.
+     */
+    val gameArtwork: Flow<Map<String, String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[gameArtworkKey]?.let {
+            runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** Build 35: custom icon art per Android app (package name -> cached SteamGridDB image path). */
+    val appArtwork: Flow<Map<String, String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[appArtworkKey]?.let {
+            runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    suspend fun setAppArtwork(packageName: String, artworkPath: String?) {
+        val current = appArtwork.first().toMutableMap()
+        if (artworkPath == null) current.remove(packageName) else current[packageName] = artworkPath
+        context.launcherDataStore.edit { it[appArtworkKey] = json.encodeToString(current) }
+    }
+
+    /** Build 36: hero and logo art, and the home look (cover, hero or logo), per app package. Icon slot = [appArtwork] (the cover). */
+    val appHeroArtwork: Flow<Map<String, String>> get() = slotMap(appHeroArtworkKey)
+    val appLogoArtwork: Flow<Map<String, String>> get() = slotMap(appLogoArtworkKey)
+    val appHomeLook: Flow<Map<String, String>> get() = slotMap(appHomeLookKey)
+
+    suspend fun setAppArtworkSlot(packageName: String, slot: ArtworkSlot, artworkPath: String?) {
+        when (slot) {
+            ArtworkSlot.ICON -> setAppArtwork(packageName, artworkPath)
+            ArtworkSlot.HERO -> setSlotEntry(appHeroArtworkKey, appHeroArtwork, packageName, artworkPath)
+            ArtworkSlot.LOGO -> setSlotEntry(appLogoArtworkKey, appLogoArtwork, packageName, artworkPath)
+        }
+    }
+
+    suspend fun setAppHomeLook(packageName: String, look: GameHomeLook) =
+        setSlotEntry(appHomeLookKey, appHomeLook, packageName, look.takeIf { it != GameHomeLook.COVER }?.name)
+
+    suspend fun setGameArtwork(gameId: String, artworkPath: String?) {
+        val current = gameArtwork.first().toMutableMap()
+        if (artworkPath == null) current.remove(gameId) else current[gameId] = artworkPath
+        context.launcherDataStore.edit { it[gameArtworkKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Artwork per console (v0.1.5): system name → SAF document URI
+     * string (custom image pick) or a local cached file path
+     * (SteamGridDB scrape). Console tiles show it when set.
+     */
+    val consoleArtwork: Flow<Map<String, String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[consoleArtworkKey]?.let {
+            runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    suspend fun setConsoleArtwork(system: GameSystem, artworkPath: String?) {
+        val current = consoleArtwork.first().toMutableMap()
+        if (artworkPath == null) current.remove(system.name) else current[system.name] = artworkPath
+        context.launcherDataStore.edit { it[consoleArtworkKey] = json.encodeToString(current) }
+    }
+
+    // v0.2.3, bug 41: three separate artwork slots. The existing
+    // gameArtwork / setGameArtwork (and console equivalents) ARE the Icon
+    // slot by definition, so every saved icon keeps working unchanged.
+    private fun slotMap(key: androidx.datastore.preferences.core.Preferences.Key<String>): Flow<Map<String, String>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[key]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            } ?: emptyMap()
+        }
+    val gameHeroArtwork: Flow<Map<String, String>> = slotMap(gameHeroArtworkKey)
+    val gameLogoArtwork: Flow<Map<String, String>> = slotMap(gameLogoArtworkKey)
+    val gameHomeLook: Flow<Map<String, String>> = slotMap(gameHomeLookKey)
+    suspend fun setGameHomeLook(gameId: String, look: GameHomeLook) =
+        setSlotEntry(gameHomeLookKey, gameHomeLook, gameId, look.takeIf { it != GameHomeLook.COVER }?.name)
+    val consoleHeroArtwork: Flow<Map<String, String>> = slotMap(consoleHeroArtworkKey)
+    val consoleLogoArtwork: Flow<Map<String, String>> = slotMap(consoleLogoArtworkKey)
+
+    private suspend fun setSlotEntry(
+        key: androidx.datastore.preferences.core.Preferences.Key<String>,
+        flow: Flow<Map<String, String>>,
+        id: String,
+        path: String?
+    ) {
+        val current = flow.first().toMutableMap()
+        if (path == null) current.remove(id) else current[id] = path
+        context.launcherDataStore.edit { it[key] = json.encodeToString(current) }
+    }
+
+    suspend fun setGameArtworkSlot(gameId: String, slot: ArtworkSlot, artworkPath: String?) {
+        when (slot) {
+            ArtworkSlot.ICON -> setGameArtwork(gameId, artworkPath)
+            ArtworkSlot.HERO -> setSlotEntry(gameHeroArtworkKey, gameHeroArtwork, gameId, artworkPath)
+            ArtworkSlot.LOGO -> setSlotEntry(gameLogoArtworkKey, gameLogoArtwork, gameId, artworkPath)
+        }
+    }
+
+    suspend fun setConsoleArtworkSlot(system: GameSystem, slot: ArtworkSlot, artworkPath: String?) {
+        when (slot) {
+            ArtworkSlot.ICON -> setConsoleArtwork(system, artworkPath)
+            ArtworkSlot.HERO -> setSlotEntry(consoleHeroArtworkKey, consoleHeroArtwork, system.name, artworkPath)
+            ArtworkSlot.LOGO -> setSlotEntry(consoleLogoArtworkKey, consoleLogoArtwork, system.name, artworkPath)
+        }
+    }
+
+    /**
+     * Focus outline (v0.1.8, item 2): the outline color is null when
+     * the user hasn't picked one — then the accent color is used — and
+     * the style defaults to a full outline.
+     */
+    val focusOutlineArgb: Flow<Int?> = context.launcherDataStore.data.map { prefs ->
+        prefs[focusOutlineArgbKey]
+    }
+    val focusOutlineStyle: Flow<FocusOutlineStyle> = context.launcherDataStore.data.map { prefs ->
+        prefs[focusOutlineStyleKey]?.let { runCatching { FocusOutlineStyle.valueOf(it) }.getOrNull() }
+            ?: FocusOutlineStyle.FULL
+    }
+
+    /** Null clears the custom color — the outline follows the accent again. */
+    suspend fun setFocusOutlineArgb(argb: Int?) {
+        context.launcherDataStore.edit {
+            if (argb == null) it.remove(focusOutlineArgbKey) else it[focusOutlineArgbKey] = argb
+        }
+    }
+
+    suspend fun setFocusOutlineStyle(style: FocusOutlineStyle) {
+        context.launcherDataStore.edit { it[focusOutlineStyleKey] = style.name }
+    }
+
+    /**
+     * Launcher data folder (v0.1.8, item 8): the SAF tree URI the user
+     * picked for launcher files (scraped artwork lives in an
+     * `artwork` subfolder inside it). Null = the legacy internal
+     * location (filesDir/artwork/) — which is also what every existing
+     * install already uses, so nothing already scraped moves or breaks.
+     */
+    val dataFolderUri: Flow<String?> = context.launcherDataStore.data.map { prefs ->
+        prefs[dataFolderUriKey]
+    }
+
+    suspend fun setDataFolderUri(uriString: String?) {
+        context.launcherDataStore.edit {
+            if (uriString == null) it.remove(dataFolderUriKey) else it[dataFolderUriKey] = uriString
+        }
+    }
+
+    /** App language (v0.1.8, item 9): "en" — the only language shipped so far. */
+    val languageCode: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[languageCodeKey] ?: AppLanguages.ENGLISH
+    }
+
+    suspend fun setLanguageCode(code: String) {
+        context.launcherDataStore.edit { it[languageCodeKey] = code }
+    }
+
+    /**
+     * Per-tile artwork fit (v0.1.8, item 12b): game id → fit, system
+     * name → fit. Absent = [ArtworkFit.DEFAULT] (fill, no zoom).
+     */
+    val gameArtworkFit: Flow<Map<String, ArtworkFit>> = context.launcherDataStore.data.map { prefs ->
+        prefs[gameArtworkFitKey]?.let {
+            runCatching { json.decodeFromString<Map<String, ArtworkFit>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    suspend fun setGameArtworkFit(gameId: String, fit: ArtworkFit) {
+        val current = gameArtworkFit.first().toMutableMap()
+        current[gameId] = fit
+        context.launcherDataStore.edit { it[gameArtworkFitKey] = json.encodeToString(current) }
+    }
+
+    val consoleArtworkFit: Flow<Map<String, ArtworkFit>> = context.launcherDataStore.data.map { prefs ->
+        prefs[consoleArtworkFitKey]?.let {
+            runCatching { json.decodeFromString<Map<String, ArtworkFit>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    suspend fun setConsoleArtworkFit(system: GameSystem, fit: ArtworkFit) {
+        val current = consoleArtworkFit.first().toMutableMap()
+        current[system.name] = fit
+        context.launcherDataStore.edit { it[consoleArtworkFitKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Drive-mode card position (v0.1.8, item 13): false = the usual
+     * spot at the bottom of the home screen; true = dragged up top,
+     * right under the stats strip.
+     */
+    val driveModeAtTop: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[driveModeAtTopKey] ?: false
+    }
+
+    suspend fun setDriveModeAtTop(atTop: Boolean) {
+        context.launcherDataStore.edit { it[driveModeAtTopKey] = atTop }
+    }
+
+    /** Point a hero widget at a different game (v0.1.8, item 12a). */
+    suspend fun retargetHomeWidget(widgetId: String, target: String, label: String) {
+        val current = homeWidgets.first().map {
+            if (it.id == widgetId) it.copy(target = target, label = label) else it
+        }
+        setHomeWidgets(current)
+    }
+
+    /**
+     * Quick-settings toggles the user wants in the panel (v0.1.5), in
+     * the user's own order (v0.1.8, item 16 — the R2 panel lets them
+     * drag toggles around and add/remove them). The stored JSON was
+     * already a list, so an upgrade keeps the old selection and its
+     * order; unknown ids are dropped.
+     */
+    val quickSettingsToggles: Flow<List<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[quickSettingsTogglesKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.filter { it in QuickSettingsToggleDefaults.ALL }
+            ?.takeIf { it.isNotEmpty() }
+            ?: QuickSettingsToggleDefaults.ALL.toList()
+    }
+
+    suspend fun setQuickSettingsToggles(toggles: List<String>) {
+        context.launcherDataStore.edit {
+            it[quickSettingsTogglesKey] = json.encodeToString(toggles)
+        }
+    }
+
+    /** Now Playing hero size (v0.1.5): corner-drag resize, persisted. */
+    val heroSize: Flow<TileSize> = context.launcherDataStore.data.map { prefs ->
+        prefs[heroSizeKey]?.let {
+            runCatching { json.decodeFromString<TileSize>(it) }.getOrNull()
+        } ?: TileSize(1f, 160f)
+    }
+
+    suspend fun setHeroSize(size: TileSize) {
+        // v0.1.11: sizes are stored box-quantized (whole boxes only).
+        context.launcherDataStore.edit { it[heroSizeKey] = json.encodeToString(size.boxQuantized()) }
+    }
+
+    /** Hero position (v0.1.5): false = above the widgets, true = below them. */
+    val heroBelowWidgets: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[heroBelowWidgetsKey] ?: false
+    }
+
+    suspend fun setHeroBelowWidgets(below: Boolean) {
+        context.launcherDataStore.edit { it[heroBelowWidgetsKey] = below }
+    }
+
+    /** Essential clock size (v0.1.5): corner-drag resize, persisted. */
+    val essentialClockSize: Flow<TileSize> = context.launcherDataStore.data.map { prefs ->
+        prefs[essentialClockSizeKey]?.let {
+            runCatching { json.decodeFromString<TileSize>(it) }.getOrNull()
+        } ?: TileSize(1f, 120f)
+    }
+
+    suspend fun setEssentialClockSize(size: TileSize) {
+        context.launcherDataStore.edit { it[essentialClockSizeKey] = json.encodeToString(size.boxQuantized()) }
+    }
+
+    /** Essential clock position (v0.1.5): false = above the tiles, true = below them. */
+    val essentialClockBelowTiles: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[essentialClockBelowTilesKey] ?: false
+    }
+
+    suspend fun setEssentialClockBelowTiles(below: Boolean) {
+        context.launcherDataStore.edit { it[essentialClockBelowTilesKey] = below }
+    }
+
+    /** Keep-screen-on toggle state for the quick-settings panel (v0.1.5). */
+    val keepScreenOn: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[keepScreenOnKey] ?: false
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.launcherDataStore.edit { it[keepScreenOnKey] = enabled }
+    }
+
+    /**
+     * Individually hidden stats (v0.1.3, item 6): each stats-strip item
+     * — "battery", "storage", "games" — can be removed on its own from
+     * the home screen. The strip itself stays visible until all three
+     * are hidden; the add-widgets picker brings them all back.
+     */
+    val hiddenStats: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[hiddenStatsKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    /** Per-stat size (v0.1.4): stat key → continuous [TileSize], default M-equivalent. */
+    val statSizes: Flow<Map<String, TileSize>> = context.launcherDataStore.data.map { prefs ->
+        decodeStatSizes(prefs[statSizesKey])
+    }
+
+    /** Stats-strip order (v0.1.3): the stat keys in display order.
+     *
+     * v0.1.6: the battery stat is NOT in the default order any more —
+     * the strip defaults to storage + games, and battery lives in the
+     * top bar next to the clock instead (see GreetingHeader). Battery
+     * can be added back from the add-widgets picker ([addBatteryStat]).
+     * Any non-empty subset of the three keys is valid; anything else
+     * falls back to the default.
+     */
+    val statOrder: Flow<List<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[statOrderKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.filter { it in listOf("battery", "storage", "games") }
+            ?.takeIf { it.isNotEmpty() } ?: listOf("storage", "games")
+    }
+
+    /**
+     * Drive-mode card compact mode (v0.1.4): just the four mode chips.
+     * Compact is the default now — the card hugs its four options
+     * instead of carrying a tall status block. The full card (status
+     * text, install / open actions) is one toggle away in edit mode.
+     *
+     * v0.1.5: the default flips back to EXPANDED — the tile is labeled
+     * "Performance ClusterTune" and shows the active mode and status.
+     * Long-press still shrinks it to modes-only.
+     */
+    val driveModeCompact: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[driveModeCompactKey] ?: false
+    }
+
+    /** Drive-mode card visibility (v0.1.3): removable like any home item. */
+    val driveModeVisible: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[driveModeVisibleKey] ?: true
+    }
+
+    suspend fun setStatHidden(statKey: String, hidden: Boolean) {
+        val current = hiddenStats.first().toMutableSet()
+        if (hidden) current.add(statKey) else current.remove(statKey)
+        context.launcherDataStore.edit { it[hiddenStatsKey] = json.encodeToString(current.toList()) }
+    }
+
+    /** Unhide every stat and show the strip (the picker's "Stats strip" re-add). */
+    suspend fun restoreStatsStrip() {
+        context.launcherDataStore.edit {
+            it[statsStripVisibleKey] = true
+            it[hiddenStatsKey] = json.encodeToString(emptyList<String>())
+        }
+    }
+
+    /**
+     * Add the battery stat back to the strip (v0.1.6): appends
+     * "battery" to the strip order (if absent) and unhides it.
+     * Used by the add-widgets picker's "Battery" row — the battery
+     * tile is opt-in now that the top bar shows the level.
+     */
+    suspend fun addBatteryStat() {
+        // Never duplicate a battery stat that already lives as a STAT
+        // widget in the widgets flow (v0.1.7, item 7: a stat dragged
+        // out of the strip becomes a widget, and must not reappear in
+        // the strip too).
+        if (homeWidgets.first().any { it.type == HomeWidgetType.STAT && it.target == "battery" }) return
+        val order = statOrder.first().toMutableList()
+        if ("battery" !in order) order.add("battery")
+        val hidden = hiddenStats.first().toMutableSet().apply { remove("battery") }
+        context.launcherDataStore.edit {
+            it[statOrderKey] = json.encodeToString(order)
+            it[hiddenStatsKey] = json.encodeToString(hidden.toList())
+        }
+    }
+
+    /**
+     * Remove a stat from the strip order (v0.1.7, item 7): the stat was
+     * dragged out of the strip into the widgets flow, where it lives
+     * as a STAT widget now. Its saved size is kept, so dragging it
+     * back restores the size it had.
+     */
+    suspend fun removeStatFromOrder(statKey: String) {
+        val order = statOrder.first().toMutableList()
+        if (!order.remove(statKey)) return
+        context.launcherDataStore.edit { it[statOrderKey] = json.encodeToString(order) }
+    }
+
+    /**
+     * Append a stat to the strip order (v0.1.7, item 7): a STAT widget
+     * dragged back up out of the widgets flow returns to the strip.
+     * No-op if it is already there.
+     */
+    suspend fun addStatToOrder(statKey: String) {
+        if (statKey !in listOf("battery", "storage", "games")) return
+        val order = statOrder.first().toMutableList()
+        if (statKey in order) return
+        order.add(statKey)
+        val hidden = hiddenStats.first().toMutableSet().apply { remove(statKey) }
+        context.launcherDataStore.edit {
+            it[statOrderKey] = json.encodeToString(order)
+            it[hiddenStatsKey] = json.encodeToString(hidden.toList())
+        }
+    }
+
+    /**
+     * v0.3.1, one-time: the ClusterTune drive-mode card used to be a fixed
+     * full-width section pinned above or below the widgets, so it could never
+     * be placed anywhere else. If it is on the home screen, turn it into a
+     * normal DRIVE_MODES widget in the same visual spot (bottom: after the last
+     * widget; top: row 0, with everything else shifted down by its height), so
+     * the arranged home looks the same and the card is free from then on.
+     * Nothing else is moved, resized or removed.
+     */
+    suspend fun migrateDriveModeToWidget() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[driveModeWidgetMigratedKey] == true) return
+        val visible = prefs[driveModeVisibleKey] ?: true
+        val atTop = prefs[driveModeAtTopKey] ?: false
+        val widgets = homeWidgets.first()
+        if (!visible || widgets.any { it.type == HomeWidgetType.DRIVE_MODES }) {
+            context.launcherDataStore.edit { it[driveModeWidgetMigratedKey] = true }
+            return
+        }
+        val size = driveModeSize.first()
+        val pinned = pinnedItems.first()
+        val card: HomeWidget
+        var newWidgets = widgets
+        if (atTop) {
+            val shift = size.gridRows() + 1
+            newWidgets = widgets.map { if (it.gridRow >= 0) it.copy(gridRow = it.gridRow + shift) else it }
+            setPinnedItems(pinned.map { if (it.gridRow >= 0) it.copy(gridRow = it.gridRow + shift) else it })
+            card = HomeWidget("drive-modes", HomeWidgetType.DRIVE_MODES, "Drive modes", "", 0, size, gridCol = 0, gridRow = 0)
+        } else {
+            val bottomRow = maxOf(
+                widgets.maxOfOrNull { if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0 } ?: 0,
+                pinned.maxOfOrNull { if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0 } ?: 0
+            )
+            card = HomeWidget("drive-modes", HomeWidgetType.DRIVE_MODES, "Drive modes", "", 0, size, gridCol = 0, gridRow = bottomRow)
+        }
+        setHomeWidgets(newWidgets + card.copy(position = newWidgets.size))
+        context.launcherDataStore.edit {
+            it[driveModeVisibleKey] = false
+            it[driveModeWidgetMigratedKey] = true
+        }
+    }
+
+    /**
+     * v0.3.1: add a stat (storage / games / battery) to the home as a free
+     * STAT widget at the bottom of the grid, instead of putting it back in
+     * the fixed strip above everything. No-op if it is already in the strip
+     * or already a widget.
+     */
+    suspend fun addStatWidget(statKey: String) {
+        if (statKey !in listOf("battery", "storage", "games")) return
+        val widgets = homeWidgets.first()
+        if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey }) return
+        val inStrip = statsStripVisible.first() && statKey in statOrder.first() && statKey !in hiddenStats.first()
+        if (inStrip) return
+        val size = statSizes.first()[statKey] ?: TileSize(2f / 6f, 80f)
+        val w = HomeWidget(
+            id = java.util.UUID.randomUUID().toString(),
+            type = HomeWidgetType.STAT,
+            label = statKey.replaceFirstChar { it.uppercase() },
+            target = statKey,
+            position = 0,
+            size = size
+        )
+        addHomeWidget(w)
+    }
+
+    /**
+     * One-time v0.1.6 migration: on an install that still has the old
+     * default strip order (battery, storage, games), drop battery
+     * from the strip — it lives in the top bar now. A custom order
+     * (the user moved things around) is left alone. Runs once, guarded
+     * by [batteryTileMigratedKey].
+     */
+    suspend fun migrateBatteryTileDefault() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[batteryTileMigratedKey] == true) return
+        val raw = prefs[statOrderKey]
+        val order = raw?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }
+        context.launcherDataStore.edit { editable ->
+            editable[batteryTileMigratedKey] = true
+            if (order == listOf("battery", "storage", "games")) {
+                editable[statOrderKey] = json.encodeToString(listOf("storage", "games"))
+            }
+        }
+    }
+
+    suspend fun setStatSize(statKey: String, size: TileSize) {
+        val current = statSizes.first().toMutableMap()
+        current[statKey] = size.boxQuantized()
+        context.launcherDataStore.edit { it[statSizesKey] = json.encodeToString(current) }
+    }
+
+    suspend fun setDriveModeCompact(compact: Boolean) {
+        context.launcherDataStore.edit { it[driveModeCompactKey] = compact }
+    }
+
+    suspend fun setDriveModeVisible(visible: Boolean) {
+        context.launcherDataStore.edit { it[driveModeVisibleKey] = visible }
+    }
+
+    /**
+     * Drive-mode card size (v0.1.4): the freeform corner-drag size of
+     * the performance tile. Default is the compact height — just the
+     * four mode chips (about 64dp) — full width. The height is a
+     * minimum: the expanded card's content can grow taller than it,
+     * but never shorter.
+     */
+    val driveModeSize: Flow<TileSize> = context.launcherDataStore.data.map { prefs ->
+        prefs[driveModeSizeKey]?.let {
+            runCatching { json.decodeFromString<TileSize>(it) }.getOrNull()
+        } ?: TileSize(1f, 64f)
+    }
+
+    suspend fun setDriveModeSize(size: TileSize) {
+        context.launcherDataStore.edit { it[driveModeSizeKey] = json.encodeToString(size.boxQuantized()) }
+    }
+
+    /**
+     * Default emulator per console (v0.1.4, one-tap launch): system
+     * name → emulator label. Absent = the console's built-in default
+     * ([GameSystem.defaultEmulator]). A per-game remembered override
+     * still beats this. The long-press console settings sheet and the
+     * Settings per-console section edit the same value.
+     */
+    val consoleDefaultEmulators: Flow<Map<String, String>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[consoleDefaultEmulatorsKey]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            } ?: emptyMap()
+        }
+
+    suspend fun setConsoleDefaultEmulator(system: GameSystem, emulator: String) {
+        val current = consoleDefaultEmulators.first().toMutableMap()
+        current[system.name] = emulator
+        context.launcherDataStore.edit { it[consoleDefaultEmulatorsKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Drive mode per console (v0.1.4): system name → drive mode,
+     * applied when one of that console's games launches. Absent = no
+     * console mode (the global mode stays). A per-game drive mode
+     * still beats this. Same single source of truth for the
+     * long-press console sheet and Settings.
+     */
+    val consoleDriveModes: Flow<Map<String, ClusterTune.DriveMode>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[consoleDriveModesKey]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            }?.mapNotNull { (systemName, modeName) ->
+                runCatching { ClusterTune.DriveMode.valueOf(modeName) }.getOrNull()
+                    ?.let { systemName to it }
+            }?.toMap() ?: emptyMap()
+        }
+
+    /** Set (or clear, with null) a console's drive mode. */
+    suspend fun setConsoleDriveMode(system: GameSystem, mode: ClusterTune.DriveMode?) {
+        val current = consoleDriveModes.first().mapValues { it.value.name }.toMutableMap()
+        if (mode == null) current.remove(system.name) else current[system.name] = mode.name
+        context.launcherDataStore.edit { it[consoleDriveModesKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Battery samples for the drain graph (v0.1.4): timestamped levels
+     * recorded while the launcher runs. One sample per ~15 minutes,
+     * last 24 hours, capped at 96 — the graph draws from these, so
+     * with no history yet it simply says so instead of inventing data.
+     */
+    val batterySamples: Flow<List<BatterySample>> = context.launcherDataStore.data.map { prefs ->
+        prefs[batterySamplesKey]?.let {
+            runCatching { json.decodeFromString<List<BatterySample>>(it) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /** Record a battery level sample (no-op if the last one is under 10 minutes old). */
+    suspend fun recordBatterySample(level: Int) {
+        val now = System.currentTimeMillis()
+        val current = batterySamples.first()
+            .filter { now - it.epochMs <= 24 * 60 * 60 * 1000L }
+        val last = current.lastOrNull()
+        if (last != null && now - last.epochMs < 10 * 60 * 1000L) return
+        val updated = (current + BatterySample(now, level.coerceIn(0, 100))).takeLast(96)
+        context.launcherDataStore.edit { it[batterySamplesKey] = json.encodeToString(updated) }
+    }
+
+    /** App drawer layout (v0.1.3): List / Grid / Compact. Grid is the default (v0.1.4). */
+    val drawerLayout: Flow<DrawerLayout> = context.launcherDataStore.data.map { prefs ->
+        prefs[drawerLayoutKey]?.let { runCatching { DrawerLayout.valueOf(it) }.getOrNull() }
+            ?: DrawerLayout.GRID
+    }
+
+    suspend fun setDrawerLayout(layout: DrawerLayout) {
+        context.launcherDataStore.edit { it[drawerLayoutKey] = layout.name }
+    }
+
+    /**
+     * Console tile label position (v0.1.9, item 5): underneath the
+     * tile box (default) or in a corner of the box. One setting for
+     * all console tiles, chosen in Settings.
+     */
+    val consoleLabelPosition: Flow<ConsoleLabelPosition> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[consoleLabelPositionKey]?.let {
+                runCatching { ConsoleLabelPosition.valueOf(it) }.getOrNull()
+            } ?: ConsoleLabelPosition.UNDERNEATH
+        }
+
+    suspend fun setConsoleLabelPosition(position: ConsoleLabelPosition) {
+        context.launcherDataStore.edit { it[consoleLabelPositionKey] = position.name }
+    }
+
+    /**
+     * Game counts on console tiles (v0.1.10, item 7A): ONE global
+     * switch — show the count on every console tile, or hide it on
+     * every one. The v0.1.9 per-system toggles are gone: nobody wants
+     * it on for Switch but off for Xbox. Default shown. Lives in
+     * Settings → Customization.
+     */
+    val showGameCounts: Flow<Boolean> =
+        context.launcherDataStore.data.map { prefs -> prefs[showGameCountsKey] ?: true }
+
+    suspend fun setShowGameCounts(shown: Boolean) {
+        context.launcherDataStore.edit { it[showGameCountsKey] = shown }
+    }
+
+    /**
+     * Box-art size in the console games menu's Grid view (v0.1.10,
+     * item 2): Small / Medium / Large. Default Large (the current
+     * 3-across size). List view is unaffected.
+     */
+    val consoleGamesArtSize: Flow<ConsoleGridArtSize> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[consoleGamesArtSizeKey]?.let {
+                runCatching { ConsoleGridArtSize.valueOf(it) }.getOrNull()
+            } ?: ConsoleGridArtSize.LARGE
+        }
+
+    suspend fun setConsoleGamesArtSize(size: ConsoleGridArtSize) {
+        context.launcherDataStore.edit { it[consoleGamesArtSizeKey] = size.name }
+    }
+
+    /**
+     * Per-stat grid column (v0.1.10, item 4): stat key → column on
+     * the invisible home grid. Absent = never placed — the strip
+     * derives it from the strip order, and the one-time migration
+     * persists it. The strip is a single row, so there is no row map.
+     */
+    val statGridCols: Flow<Map<String, Int>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[statGridColsKey]?.let {
+                runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull()
+            } ?: emptyMap()
+        }
+
+    /**
+     * Move one stat to a grid column in the strip (v0.1.10, item 4):
+     * the tile snaps to the column; if another stat's span covers
+     * that column the two SWAP columns — nothing else moves, and no
+     * tile is ever packed into a gap. The strip order list is kept
+     * as the fallback order for unplaced stats.
+     */
+    suspend fun setStatGridCol(statKey: String, newCol: Int) {
+        val cols = statGridCols.first().toMutableMap()
+        val sizes = statSizes.first()
+        val span = (sizes[statKey] ?: TileSize(0.31f, 110f)).spanCols()
+        val target = clampGridCol(newCol, span)
+        val oldCol = cols[statKey]
+        // v0.1.12: swap with the MOST-overlapped stat, not the first
+        // one found — a wide tile dropped across two small ones used
+        // to swap with the wrong one and leave the other overlapped.
+        val overlapOf: (String) -> Int = { otherKey ->
+            val otherCol = cols[otherKey]
+            val otherSpan = (sizes[otherKey] ?: TileSize(0.31f, 110f)).spanCols()
+            if (otherCol == null) 0
+            else (minOf(target + span, otherCol + otherSpan) - maxOf(target, otherCol)).coerceAtLeast(0)
+        }
+        cols.keys.filter { it != statKey }
+            .maxByOrNull { overlapOf(it) }
+            ?.takeIf { overlapOf(it) > 0 }
+            ?.let { otherKey ->
+                if (oldCol != null) cols[otherKey] = oldCol else cols.remove(otherKey)
+            }
+        cols[statKey] = target
+        // v0.1.12: normalize — a swap can still leave two stats on
+        // one cell (the swapped stat is narrower than the space it
+        // lands in, or its old cell is now covered). Walk the strip
+        // in order, pushing a stat right ONLY where its footprint
+        // would overlap the previous one — gaps are preserved.
+        val order = statOrder.first()
+        val normalized = mutableMapOf<String, Int>()
+        var cursor = 0
+        order.forEach { key ->
+            val keySpan = (sizes[key] ?: TileSize(0.31f, 110f)).spanCols()
+            val col = (cols[key] ?: cursor).coerceAtLeast(cursor)
+                .coerceIn(0, (HOME_GRID_COLUMNS - keySpan).coerceAtLeast(0))
+            normalized[key] = col
+            cursor = col + keySpan
+        }
+        context.launcherDataStore.edit { it[statGridColsKey] = json.encodeToString(normalized) }
+    }
+
+    /**
+     * One-time v0.1.10 migration (item 4): give every existing home
+     * tile a grid cell derived from the order it already had, so the
+     * layout on upgrade looks exactly like it did — widgets stacked
+     * in a single column (col 0, rows by height), pinned apps and
+     * stats laid out left-to-right by their widths. Guarded by
+     * [freePlacementMigratedKey]; tiles placed after this are never
+     * touched.
+     */
+    suspend fun migrateFreePlacement() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[freePlacementMigratedKey] == true) return
+        val widgets = homeWidgets.first().sortedBy { it.position }
+        var row = 0
+        val placedWidgets = widgets.map { widget ->
+            if (widget.gridCol >= 0 && widget.gridRow >= 0) widget
+            else {
+                val placed = widget.copy(gridCol = 0, gridRow = row)
+                row += widget.size.gridRows() + 1 // 1-row (8dp) gap, as before
+                placed
+            }
+        }
+        val pinned = pinnedItems.first().sortedBy { it.position }
+        var col = 0
+        val placedPinned = pinned.map { item ->
+            if (item.gridCol >= 0) item
+            else {
+                val placed = item.copy(gridCol = col, gridRow = 0)
+                col += item.size.spanCols()
+                placed
+            }
+        }
+        val order = statOrder.first()
+        val sizes = statSizes.first()
+        var statCol = 0
+        val placedStatCols = mutableMapOf<String, Int>()
+        order.forEach { key ->
+            placedStatCols[key] = statCol
+            statCol += (sizes[key] ?: TileSize(0.31f, 110f)).spanCols()
+        }
+        context.launcherDataStore.edit { editable ->
+            editable[freePlacementMigratedKey] = true
+            editable[homeWidgetsKey] = json.encodeToString(
+                placedWidgets.mapIndexed { i, w -> w.copy(position = i) }
+            )
+            editable[pinnedItemsKey] = json.encodeToString(
+                placedPinned.mapIndexed { i, item -> item.copy(position = i) }
+            )
+            editable[statGridColsKey] = json.encodeToString(placedStatCols)
+        }
+    }
+
+    /**
+     * One-time v0.2.0 migration: the custom 15-box grid (56dp rows)
+     * becomes the standard 6-column Android grid (96dp rows).
+     * Stored cells are scaled down (columns ×6/15, rows ×56/96),
+     * sizes are re-quantized to the new boxes, and every tile is
+     * re-placed so nothing overlaps:
+     *
+     *  - The old spans (15-col) would collide in 6-col: a stat at
+     *    0.31 width was 5 columns (15-col) and becomes 2 (6-col),
+     *    so stored columns past 5 would sit off the grid entirely
+     *    — scaling the cells first keeps every tile roughly where
+     *    it was, and the re-place pass fixes any that still collide.
+     *  - Tiles are re-placed in reading order: a tile keeps its
+     *    stored cell when its (quantized) footprint is free, and
+     *    otherwise scans row-major from there for the first free
+     *    cell. Gaps are preserved — only colliding tiles move.
+     *  - Stats are re-laid left-to-right in strip order, pushing
+     *    right only where a footprint would overlap.
+     *
+     * Guarded by [standardGridMigratedKey]; runs after
+     * [migrateFreePlacement] in MainActivity. Tiles placed after
+     * this are never touched — new sizes are quantized at every
+     * write instead.
+     */
+    suspend fun migrateStandardGrid() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[standardGridMigratedKey] == true) return
+        // Scale stored 15-box cells onto the 6-column grid
+        // (rounded to the nearest new cell).
+        fun scaleCol(oldCol: Int): Int =
+            if (oldCol < 0) oldCol else (oldCol * HOME_GRID_COLUMNS + 7) / 15
+        fun scaleRow(oldRow: Int): Int =
+            if (oldRow < 0) oldRow else (oldRow * 56 + 48) / 96
+        val widgets = homeWidgets.first().sortedBy { it.position }
+        val placedWidgets = placeTiles(
+            tiles = widgets.map {
+                it.copy(
+                    size = it.size.boxQuantized(),
+                    gridCol = scaleCol(it.gridCol),
+                    gridRow = scaleRow(it.gridRow)
+                )
+            },
+            colOf = { it.gridCol },
+            rowOf = { it.gridRow },
+            spanColsOf = { it.size.spanCols() },
+            spanRowsOf = { it.size.gridRows() },
+            setCell = { w, c, r -> w.copy(gridCol = c, gridRow = r) }
+        )
+        val pinned = pinnedItems.first().sortedBy { it.position }
+        val placedPinned = placeTiles(
+            tiles = pinned.map {
+                it.copy(
+                    size = it.size.boxQuantized(),
+                    gridCol = scaleCol(it.gridCol),
+                    gridRow = scaleRow(it.gridRow)
+                )
+            },
+            colOf = { it.gridCol },
+            rowOf = { it.gridRow },
+            spanColsOf = { it.size.spanCols() },
+            spanRowsOf = { it.size.gridRows() },
+            setCell = { item, c, r -> item.copy(gridCol = c, gridRow = r) }
+        )
+        // Stats: quantize sizes, then lay the strip out left to
+        // right in order, pushing a stat right only where its
+        // footprint would overlap the previous one.
+        val order = statOrder.first()
+        val sizes = statSizes.first().mapValues { it.value.boxQuantized() }
+        val storedCols = statGridCols.first()
+        val placedStatCols = mutableMapOf<String, Int>()
+        var cursor = 0
+        order.forEach { key ->
+            val span = (sizes[key] ?: TileSize(0.31f, 110f).boxQuantized()).spanCols()
+            val col = (storedCols[key]?.let { scaleCol(it) } ?: cursor).coerceAtLeast(cursor)
+                .coerceIn(0, (HOME_GRID_COLUMNS - span).coerceAtLeast(0))
+            placedStatCols[key] = col
+            cursor = col + span
+        }
+        val hero = heroSize.first().boxQuantized()
+        val clock = essentialClockSize.first().boxQuantized()
+        val drive = driveModeSize.first().boxQuantized()
+        context.launcherDataStore.edit { editable ->
+            editable[standardGridMigratedKey] = true
+            editable[homeWidgetsKey] = json.encodeToString(
+                placedWidgets.mapIndexed { i, w -> w.copy(position = i) }
+            )
+            editable[pinnedItemsKey] = json.encodeToString(
+                placedPinned.mapIndexed { i, item -> item.copy(position = i) }
+            )
+            editable[statGridColsKey] = json.encodeToString(placedStatCols)
+            editable[statSizesKey] = json.encodeToString(sizes)
+            editable[heroSizeKey] = json.encodeToString(hero)
+            editable[essentialClockSizeKey] = json.encodeToString(clock)
+            editable[driveModeSizeKey] = json.encodeToString(drive)
+        }
+    }
+
+    /**
+     * One-time v0.1.12 migration: home styles become widgets. The
+     * stored home style (kept only for this read) decides which
+     * signature widgets get pre-placed at the TOP of the widgets
+     * flow, in reading order, so the home on upgrade looks like the
+     * style it replaces:
+     *  - SHOWROOM → Device visual + Jump back in
+     *  - NOW_PLAYING → Hero card for the most recently played game
+     *    (first game in the library when nothing has been played;
+     *    nothing when the library is empty)
+     *  - ESSENTIAL → Clock (only when no clock widget is there yet)
+     * Existing widgets shift down by the inserted rows; their
+     * relative order and gaps are unchanged. Guarded by
+     * [homeStyleWidgetsMigratedKey]; runs after migrateStandardGrid in
+     * MainActivity, so every tile already has a grid cell.
+     */
+    suspend fun migrateHomeStylesToWidgets() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[homeStyleWidgetsMigratedKey] == true) return
+        val style = homeStyle.first()
+        val current = homeWidgets.first().sortedBy { it.position }.toMutableList()
+        // The game the hero / jump-back-in card points at: most
+        // recently played by playtime, else the first game scanned.
+        val games = scannedGames.first()
+        val playtimeMap = playtime.first()
+        val recentGame: GameEntry? = games.maxByOrNull { game ->
+            playtimeMap["game:${game.id}"]?.lastPlayedEpochMs ?: 0L
+        }?.takeIf { game ->
+            (playtimeMap["game:${game.id}"]?.lastPlayedEpochMs ?: 0L) > 0L
+        } ?: games.firstOrNull()
+        val inserts = mutableListOf<HomeWidget>()
+        when (style) {
+            HomeStyle.SHOWROOM -> {
+                if (current.none { it.type == HomeWidgetType.DEVICE_VISUAL }) {
+                    inserts += HomeWidget(
+                        id = "device-visual",
+                        type = HomeWidgetType.DEVICE_VISUAL,
+                        label = "Device visual",
+                        target = "",
+                        position = 0,
+                        size = TileSize(1f, 224f)
+                    )
+                }
+                if (current.none { it.type == HomeWidgetType.JUMP_BACK_IN }) {
+                    inserts += HomeWidget(
+                        id = "jump-back-in",
+                        type = HomeWidgetType.JUMP_BACK_IN,
+                        label = "Jump back in",
+                        target = "",
+                        position = 0,
+                        size = TileSize(1f, 112f)
+                    )
+                }
+            }
+            HomeStyle.NOW_PLAYING -> {
+                val game = recentGame
+                if (game != null && current.none {
+                        it.type == HomeWidgetType.HERO && it.target == game.id
+                    }
+                ) {
+                    inserts += HomeWidget(
+                        id = "hero-${game.id}",
+                        type = HomeWidgetType.HERO,
+                        label = game.title,
+                        target = game.id,
+                        position = 0,
+                        size = TileSize(1f, 168f)
+                    )
+                }
+            }
+            HomeStyle.ESSENTIAL -> {
+                if (current.none { it.type == HomeWidgetType.CLOCK }) {
+                    inserts += HomeWidget(
+                        id = "clock",
+                        type = HomeWidgetType.CLOCK,
+                        label = "Clock",
+                        target = "",
+                        position = 0,
+                        size = TileSize(1f, 120f)
+                    )
+                }
+            }
+        }
+        if (inserts.isEmpty()) {
+            context.launcherDataStore.edit { it[homeStyleWidgetsMigratedKey] = true }
+            return
+        }
+        // Place the inserts at the top of the flow, one gap row
+        // between each, and shift everything already there down.
+        var row = 0
+        val placedInserts = inserts.map { widget ->
+            val placed = widget.copy(
+                size = widget.size.boxQuantized(),
+                gridCol = 0,
+                gridRow = row
+            )
+            row += placed.size.gridRows() + 1
+            placed
+        }
+        val shiftRows = row
+        val shifted = current.map { widget ->
+            if (widget.gridRow >= 0) widget.copy(gridRow = widget.gridRow + shiftRows)
+            else widget
+        }
+        val merged = (placedInserts + shifted).mapIndexed { i, w -> w.copy(position = i) }
+        setHomeWidgets(merged)
+        context.launcherDataStore.edit { it[homeStyleWidgetsMigratedKey] = true }
+    }
+
+    /**
+     * Re-place tiles in reading order on the standard grid: a tile
+     * keeps its stored cell when its footprint is free there, and
+     * otherwise scans row-major from that cell for the first free
+     * one. Cells already taken by an earlier tile are never reused,
+     * so the result has no overlaps — and a tile that was already
+     * clear never moves, so gaps are preserved.
+     */
+    private fun <T> placeTiles(
+        tiles: List<T>,
+        colOf: (T) -> Int,
+        rowOf: (T) -> Int,
+        spanColsOf: (T) -> Int,
+        spanRowsOf: (T) -> Int,
+        setCell: (T, Int, Int) -> T
+    ): List<T> {
+        val occupied = mutableSetOf<Pair<Int, Int>>()
+        fun footprintFree(col: Int, row: Int, spanCols: Int, spanRows: Int): Boolean {
+            if (col < 0 || row < 0 || col + spanCols > HOME_GRID_COLUMNS) return false
+            for (c in col until col + spanCols) {
+                for (r in row until row + spanRows) {
+                    if ((c to r) in occupied) return false
+                }
+            }
+            return true
+        }
+        fun occupy(col: Int, row: Int, spanCols: Int, spanRows: Int) {
+            for (c in col until col + spanCols) {
+                for (r in row until row + spanRows) occupied += (c to r)
+            }
+        }
+        return tiles.map { tile ->
+            val spanCols = spanColsOf(tile).coerceIn(1, HOME_GRID_COLUMNS)
+            val spanRows = spanRowsOf(tile).coerceAtLeast(1)
+            var col = colOf(tile).coerceAtLeast(0)
+                .coerceIn(0, (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0))
+            var row = rowOf(tile).coerceAtLeast(0)
+            if (!footprintFree(col, row, spanCols, spanRows)) {
+                var found: Pair<Int, Int>? = null
+                var r = row
+                while (found == null && r < row + 64) {
+                    var c = if (r == row) col else 0
+                    while (c + spanCols <= HOME_GRID_COLUMNS) {
+                        if (footprintFree(c, r, spanCols, spanRows)) {
+                            found = c to r
+                            break
+                        }
+                        c++
+                    }
+                    r++
+                }
+                val (foundCol, foundRow) = found ?: (0 to row)
+                col = foundCol
+                row = foundRow
+            }
+            occupy(col, row, spanCols, spanRows)
+            setCell(tile, col, row)
+        }
+    }
+
+    /**
+     * Per-console tile width (v0.1.9, item 2): system name → how many
+     * grid columns that console's tile spans (1–3). Absent = 1 column
+     * (the grid floor). The Games-tab grid is a fixed-column grid, so
+     * a tile's width can only change in whole-column steps — the span
+     * is that width, set from the console's long-press settings.
+     */
+    val consoleTileSpans: Flow<Map<String, Int>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[consoleTileSpansKey]?.let {
+                runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull()
+            } ?: emptyMap()
+        }
+
+    suspend fun setConsoleTileSpan(system: GameSystem, span: Int) {
+        val current = consoleTileSpans.first().toMutableMap()
+        current[system.name] = span.coerceIn(1, 3)
+        context.launcherDataStore.edit {
+            it[consoleTileSpansKey] = json.encodeToString(current)
+        }
+    }
+
+    /**
+     * Console games menu view (v0.1.9, item 7): List / Grid for the
+     * games inside a tapped console tile — the same choice as the app
+     * drawer, switched inside the menu and remembered. COMPACT is
+     * treated as List by the menu. Default Grid.
+     */
+    val consoleGamesLayout: Flow<DrawerLayout> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[consoleGamesLayoutKey]?.let {
+                runCatching { DrawerLayout.valueOf(it) }.getOrNull()
+            } ?: DrawerLayout.GRID
+        }
+
+    suspend fun setConsoleGamesLayout(layout: DrawerLayout) {
+        context.launcherDataStore.edit { it[consoleGamesLayoutKey] = layout.name }
+    }
+
+    /**
+     * Controller style (v0.1.3, item 16): which controller the user is
+     * holding, so button prompts use the right names. Default Xbox 360
+     * — the Odin 3's built-in controller follows the Xbox layout.
+     */
+    val controllerType: Flow<ControllerType> = context.launcherDataStore.data.map { prefs ->
+        prefs[controllerTypeKey]?.let { runCatching { ControllerType.valueOf(it) }.getOrNull() }
+            ?: ControllerType.XBOX_360
+    }
+
+    suspend fun setControllerType(type: ControllerType) {
+        context.launcherDataStore.edit { it[controllerTypeKey] = type.name }
+    }
+
+    suspend fun setHomeStyle(style: HomeStyle) {
+        context.launcherDataStore.edit { it[homeStyleKey] = style.name }
+    }
+
+    suspend fun setUiScale(scale: Float) {
+        context.launcherDataStore.edit { it[uiScaleKey] = scale.coerceIn(MIN_UI_SCALE, MAX_UI_SCALE) }
+    }
+
+    suspend fun setAccentArgb(argb: Int) {
+        context.launcherDataStore.edit { it[accentArgbKey] = argb }
+    }
+
+    suspend fun setUserName(name: String) {
+        context.launcherDataStore.edit { it[userNameKey] = name.trim().take(40) }
+    }
+
+    suspend fun setShowroomDevice(device: ShowroomDevice) {
+        context.launcherDataStore.edit { it[showroomDeviceKey] = device.name }
+    }
+
+    suspend fun setDockSize(size: DockSize) {
+        context.launcherDataStore.edit { it[dockSizeKey] = size.name }
+    }
+
+    suspend fun setDockPosition(position: DockPosition) {
+        context.launcherDataStore.edit { it[dockPositionKey] = position.name }
+    }
+
+    suspend fun setBatteryDisplay(mode: BatteryDisplayMode) {
+        context.launcherDataStore.edit { it[batteryDisplayKey] = mode.name }
+    }
+
+    suspend fun setDockShowLabels(show: Boolean) {
+        context.launcherDataStore.edit { it[dockShowLabelsKey] = show }
+    }
+
+    suspend fun setPinnedItems(items: List<PinnedItem>) {
+        // v0.1.11: sizes are stored box-quantized (whole boxes only).
+        val quantized = items.map { it.copy(size = it.size.boxQuantized()) }
+        context.launcherDataStore.edit { it[pinnedItemsKey] = json.encodeToString(quantized) }
+    }
+
+    /** Add an app to the home screen (appended at the end). No-op if already pinned. */
+    suspend fun pinApp(app: InstalledApp, size: TileSize = TileSize(0.15f, 96f)) {
+        val current = pinnedItems.first().toMutableList()
+        if (current.any { it.packageName == app.packageName }) return
+        val span = size.spanCols()
+        var col = 0
+        while (col + span <= HOME_GRID_COLUMNS && current.any {
+                it.gridCol >= 0 && col < it.gridCol + it.size.spanCols() &&
+                    it.gridCol < col + span
+            }) col++
+        current.add(
+            PinnedItem(
+                packageName = app.packageName,
+                label = app.label,
+                position = current.size,
+                size = size,
+                gridCol = col.coerceIn(0, (HOME_GRID_COLUMNS - span).coerceAtLeast(0)),
+                gridRow = 0
+            )
+        )
+        setPinnedItems(current)
+    }
+
+    /** Remove a pinned item. */
+    suspend fun unpinApp(packageName: String) {
+        val current = pinnedItems.first()
+            .filterNot { it.packageName == packageName }
+            .mapIndexed { index, item -> item.copy(position = index) }
+        setPinnedItems(current)
+    }
+
+    /**
+     * Move a pinned item to a grid cell (v0.1.10, item 4): the tile
+     * snaps to the column (row 0 in the Showroom row; the Essential
+     * 2×2 grid's row otherwise); if another pinned tile's span
+     * covers that column the two SWAP cells — nothing else moves,
+     * nothing packs into gaps. [position] is renumbered in reading
+     * order (row, then column) so order-based code keeps working.
+     */
+    suspend fun movePinnedItemToGrid(packageName: String, newCol: Int, newRow: Int = 0) {
+        val current = pinnedItems.first().toMutableList()
+        val index = current.indexOfFirst { it.packageName == packageName }
+        if (index == -1) return
+        val item = current[index]
+        val span = item.size.spanCols()
+        val rows = item.size.gridRows()
+        val targetCol = clampGridCol(newCol, span)
+        val targetRow = newRow.coerceAtLeast(0)
+        val oldCol = item.gridCol
+        val oldRow = item.gridRow
+        // v0.1.11: the overlap test is 2-D (columns AND rows). The
+        // v0.1.10 test checked columns only, so on Essential's 2-row
+        // grid a drop could swap with the WRONG tile (same column,
+        // other row) and leave two tiles on one cell.
+        // v0.1.12: swap with the MOST-overlapped tile, not the first
+        // one found — a wide tile dropped across two small ones used
+        // to swap with the wrong one and leave the other overlapped.
+        fun overlapArea(other: PinnedItem): Int {
+            if (other.packageName == packageName || other.gridCol < 0) return 0
+            val cols = (minOf(targetCol + span, other.gridCol + other.size.spanCols()) -
+                maxOf(targetCol, other.gridCol)).coerceAtLeast(0)
+            val otherRow = other.gridRow.coerceAtLeast(0)
+            val rowsOverlap = (minOf(targetRow + rows, otherRow + other.size.gridRows()) -
+                maxOf(targetRow, otherRow)).coerceAtLeast(0)
+            return cols * rowsOverlap
+        }
+        current.indices.filter { overlapArea(current[it]) > 0 }
+            .maxByOrNull { overlapArea(current[it]) }
+            ?.let { otherIndex ->
+                val other = current[otherIndex]
+                current[otherIndex] = other.copy(
+                    gridCol = oldCol.coerceAtLeast(0), gridRow = oldRow.coerceAtLeast(0)
+                )
+            }
+        current[index] = item.copy(gridCol = targetCol, gridRow = targetRow)
+        // v0.1.12: de-overlap — the swap can still leave two tiles
+        // on one cell (the swapped tile is smaller than the space it
+        // lands in, or a second tile was also under the drop). The
+        // dragged tile goes first so it keeps its drop cell; every
+        // other tile keeps its cell when free and otherwise scans
+        // row-major for the first free one. Gaps are preserved.
+        val deOverlapped = placeTiles(
+            tiles = listOf(current[index]) + current.filterIndexed { i, _ -> i != index },
+            colOf = { it.gridCol },
+            rowOf = { it.gridRow },
+            spanColsOf = { it.size.spanCols() },
+            spanRowsOf = { it.size.gridRows() },
+            setCell = { tile, c, r -> tile.copy(gridCol = c, gridRow = r) }
+        )
+        setPinnedItems(
+            deOverlapped.sortedWith(compareBy({ it.gridRow }, { it.gridCol }, { it.position }))
+                .mapIndexed { i, it -> it.copy(position = i) }
+        )
+    }
+
+    /** Resize a pinned item (S / M / L). */
+    suspend fun resizePinnedItem(packageName: String, size: TileSize) {
+        val current = pinnedItems.first().map {
+            if (it.packageName == packageName) it.copy(size = size) else it
+        }
+        setPinnedItems(current)
+    }
+
+    suspend fun setHomeWidgets(items: List<HomeWidget>) {
+        // v0.1.11: sizes are stored box-quantized (whole boxes only).
+        val quantized = items.map { it.copy(size = it.size.boxQuantized()) }
+        context.launcherDataStore.edit { it[homeWidgetsKey] = json.encodeToString(quantized) }
+    }
+
+    /**
+     * Add a home-screen widget / pin. No-op if it is already there: only
+     * one clock and one playtime widget, and photos/games/apps dedup by
+     * their target.
+     */
+    suspend fun addHomeWidget(widget: HomeWidget) {
+        val current = homeWidgets.first().toMutableList()
+        // One-max types (v0.1.12: DEVICE_VISUAL and JUMP_BACK_IN join
+        // CLOCK and PLAYTIME — one device visual and one jump-back-in
+        // card on the home screen, like one clock).
+        if ((widget.type == HomeWidgetType.CLOCK || widget.type == HomeWidgetType.PLAYTIME ||
+                widget.type == HomeWidgetType.DEVICE_VISUAL ||
+                widget.type == HomeWidgetType.JUMP_BACK_IN) &&
+            current.any { it.type == widget.type }
+        ) return
+        if (current.any { it.type == widget.type && it.target == widget.target }) return
+        val placed = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
+            widget.copy(position = current.size)
+        } else {
+            val bottomRow = current.maxOfOrNull {
+                if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0
+            } ?: 0
+            widget.copy(position = current.size, gridCol = 0, gridRow = bottomRow)
+        }
+        current.add(placed)
+        setHomeWidgets(current)
+    }
+
+    /** Remove a home-screen widget / pin. */
+    suspend fun removeHomeWidget(id: String) {
+        val current = homeWidgets.first()
+            .filterNot { it.id == id }
+            .mapIndexed { index, item -> item.copy(position = index) }
+        setHomeWidgets(current)
+    }
+
+    /**
+     * Move a home-screen widget to a grid cell (v0.1.10, item 4):
+     * the tile snaps to (col, row); if another widget's footprint
+     * covers the target cell the two SWAP cells — nothing else
+     * moves, nothing packs into gaps, and an empty cell just stays
+     * empty. [position] is renumbered in reading order (row, then
+     * column) so order-based code keeps working.
+     */
+    suspend fun moveHomeWidgetToGrid(id: String, newCol: Int, newRow: Int) {
+        val current = homeWidgets.first().toMutableList()
+        val index = current.indexOfFirst { it.id == id }
+        if (index == -1) return
+        val item = current[index]
+        val span = item.size.spanCols()
+        val rows = item.size.gridRows()
+        val targetCol = clampGridCol(newCol, span)
+        val targetRow = newRow.coerceAtLeast(0)
+        val oldCol = item.gridCol
+        val oldRow = item.gridRow
+        // v0.1.12: swap with the MOST-overlapped widget, not the
+        // first one found — a wide tile dropped across two small
+        // ones used to swap with the wrong one and leave the other
+        // overlapped, so the drop looked like it snapped back (the
+        // tile underneath kept rendering on top).
+        fun overlapArea(other: HomeWidget): Int {
+            if (other.id == id || other.gridCol < 0 || other.gridRow < 0) return 0
+            val cols = (minOf(targetCol + span, other.gridCol + other.size.spanCols()) -
+                maxOf(targetCol, other.gridCol)).coerceAtLeast(0)
+            val rowsOverlap = (minOf(targetRow + rows, other.gridRow + other.size.gridRows()) -
+                maxOf(targetRow, other.gridRow)).coerceAtLeast(0)
+            return cols * rowsOverlap
+        }
+        current.indices.filter { overlapArea(current[it]) > 0 }
+            .maxByOrNull { overlapArea(current[it]) }
+            ?.let { otherIndex ->
+                val other = current[otherIndex]
+                current[otherIndex] = other.copy(
+                    gridCol = oldCol.coerceAtLeast(0),
+                    gridRow = oldRow.coerceAtLeast(0)
+                )
+            }
+        current[index] = item.copy(gridCol = targetCol, gridRow = targetRow)
+        // v0.1.12: de-overlap — the swap can still leave two tiles
+        // on one cell (the swapped tile is smaller than the space it
+        // lands in, or a second tile was also under the drop). The
+        // dragged tile goes first so it keeps its drop cell; every
+        // other tile keeps its cell when free and otherwise scans
+        // row-major for the first free one. Gaps are preserved.
+        val deOverlapped = placeTiles(
+            tiles = listOf(current[index]) + current.filterIndexed { i, _ -> i != index },
+            colOf = { it.gridCol },
+            rowOf = { it.gridRow },
+            spanColsOf = { it.size.spanCols() },
+            spanRowsOf = { it.size.gridRows() },
+            setCell = { w, c, r -> w.copy(gridCol = c, gridRow = r) }
+        )
+        setHomeWidgets(
+            deOverlapped.sortedWith(compareBy({ it.gridRow }, { it.gridCol }, { it.position }))
+                .mapIndexed { i, it -> it.copy(position = i) }
+        )
+    }
+
+    /** Resize a home-screen widget (S / M / L). */
+    suspend fun resizeHomeWidget(id: String, size: TileSize) {
+        val current = homeWidgets.first().map {
+            if (it.id == id) it.copy(size = size) else it
+        }
+        setHomeWidgets(current)
+    }
+
+    /** Remember which emulator launches a given game. */
+    suspend fun setEmulatorForGame(gameId: String, emulator: String) {
+        val current = emulatorChoices.first().toMutableMap()
+        current[gameId] = emulator
+        context.launcherDataStore.edit { it[emulatorChoicesKey] = json.encodeToString(current) }
+    }
+
+    /** Clear a game's remembered emulator override — it goes back to the console default. */
+    suspend fun clearEmulatorForGame(gameId: String) {
+        val current = emulatorChoices.first().toMutableMap()
+        if (current.remove(gameId) == null) return
+        context.launcherDataStore.edit { it[emulatorChoicesKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Link a ROM folder for one console (SAF tree URI string).
+     * ADDS the folder to the console's folder list (v0.1.6) — a
+     * console can draw games from more than one folder, and folders
+     * can live anywhere the picker reaches (internal, SD, SSD).
+     * Linking the same folder twice is a no-op.
+     */
+    suspend fun addRomFolder(system: GameSystem, treeUriString: String) {
+        val current = romFolders.first().toMutableMap()
+        val folders = current[system.name].orEmpty().toMutableList()
+        if (treeUriString !in folders) folders.add(treeUriString)
+        current[system.name] = folders
+        context.launcherDataStore.edit { it[romFoldersKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Replace one linked folder with another (v0.1.6): the Platforms
+     * screen's "Change folder" action. If [oldUriString] is not in
+     * the list, the new folder is just added.
+     */
+    suspend fun replaceRomFolder(system: GameSystem, oldUriString: String, treeUriString: String) {
+        val current = romFolders.first().toMutableMap()
+        val folders = current[system.name].orEmpty().toMutableList()
+        val index = folders.indexOf(oldUriString)
+        if (index >= 0) folders[index] = treeUriString
+        else if (treeUriString !in folders) folders.add(treeUriString)
+        current[system.name] = folders
+        context.launcherDataStore.edit { it[romFoldersKey] = json.encodeToString(current) }
+    }
+
+    /**
+     * Unlink ONE folder from a console (v0.1.6). The console's other
+     * folders keep working; games from the removed folder disappear
+     * on the next rescan, and a console with no games anywhere stops
+     * showing in the Games tab (existing rule).
+     * If the removed folder was the parent folder's match for this
+     * system, the system is marked parent-unlinked so the next
+     * rescan does not silently re-add a folder the user deliberately
+     * removed.
+     */
+    suspend fun removeRomFolder(system: GameSystem, treeUriString: String) {
+        val current = romFolders.first().toMutableMap()
+        val folders = current[system.name].orEmpty().toMutableList()
+        if (!folders.remove(treeUriString)) return
+        if (folders.isEmpty()) current.remove(system.name) else current[system.name] = folders
+        context.launcherDataStore.edit { it[romFoldersKey] = json.encodeToString(current) }
+        // Only the parent-contributed entry affects parent
+        // bookkeeping: removing an explicit folder leaves the parent
+        // match alone.
+        val parentUri = parentMatchedFolders.first()[system.name]
+        if (parentUri != null && parentUri == treeUriString) {
+            val matched = parentMatchedSystems.first().toMutableSet()
+            if (matched.remove(system.name)) {
+                val unlinked = parentUnlinkedSystems.first().toMutableSet()
+                unlinked.add(system.name)
+                val matchedFolders = parentMatchedFolders.first().toMutableMap()
+                matchedFolders.remove(system.name)
+                context.launcherDataStore.edit {
+                    it[parentMatchedSystemsKey] = json.encodeToString(matched.toList())
+                    it[parentUnlinkedSystemsKey] = json.encodeToString(unlinked.toList())
+                    it[parentMatchedFoldersKey] = json.encodeToString(matchedFolders)
+                }
+            }
+        }
+    }
+
+    /** Systems the user deliberately unlinked from the parent folder (never re-added by a rescan). */
+    val parentUnlinkedSystems: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[parentUnlinkedSystemsKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    /**
+     * The parent folder's current match per system (system name →
+     * child folder URI), as synced by [syncParentFolderMatches].
+     * Lets the sync tell the parent's entry apart from explicit
+     * folders in the same system's list.
+     */
+    val parentMatchedFolders: Flow<Map<String, String>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[parentMatchedFoldersKey]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            } ?: emptyMap()
+        }
+
+    /**
+     * Rich scraped metadata per game (v0.1.6): game id → [GameMetadata].
+     * Fetched alongside artwork during a scrape; shown on the game's
+     * detail sheet. Fields stay null when their source had nothing.
+     */
+    val gameMetadata: Flow<Map<String, GameMetadata>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[gameMetadataKey]?.let {
+                runCatching { json.decodeFromString<Map<String, GameMetadata>>(it) }.getOrNull()
+            } ?: emptyMap()
+        }
+
+    suspend fun setGameMetadata(gameId: String, metadata: GameMetadata) {
+        val current = gameMetadata.first().toMutableMap()
+        current[gameId] = metadata
+        context.launcherDataStore.edit { it[gameMetadataKey] = json.encodeToString(current) }
+    }
+
+    /** Games-tab grid columns (3–8). */
+    suspend fun setGamesGridColumns(columns: Int) {
+        context.launcherDataStore.edit { it[gamesGridColumnsKey] = columns.coerceIn(3, 8) }
+    }
+
+    /**
+     * Set (or clear, with null) a manual category override for one app.
+     * Null clears the override and the app goes back to auto-categorization.
+     */
+    suspend fun setAppCategory(packageName: String, category: AppCategory?) {
+        val current = appCategoryOverrides.first().mapValues { it.value.name }.toMutableMap()
+        if (category == null) current.remove(packageName) else current[packageName] = category.name
+        context.launcherDataStore.edit {
+            it[appCategoryOverridesKey] = json.encodeToString(current)
+        }
+    }
+
+    /**
+     * Link one big parent ROM folder (v0.1.2): the folder's subfolders are
+     * matched to systems by name ([RomScanner.matchSubfolders]) and each
+     * match becomes one of that system's linked folders — alongside any
+     * explicitly linked folders (v0.1.6: a system can have both).
+     * Re-linking the parent clears the parent-unlinked exclusions, so
+     * a fresh link starts clean. A rescan afterwards picks the games up.
+     */
+    suspend fun setParentRomFolder(treeUriString: String) {
+        context.launcherDataStore.edit {
+            it[parentRomFolderKey] = treeUriString
+            it[parentUnlinkedSystemsKey] = json.encodeToString(emptyList<String>())
+        }
+        syncParentFolderMatches()
+    }
+
+    /**
+     * Unlink the parent ROM folder. Folders it contributed are unlinked
+     * too; explicitly linked folders stay.
+     */
+    suspend fun removeParentRomFolder() {
+        val matchedFolders = parentMatchedFolders.first()
+        if (matchedFolders.isNotEmpty()) {
+            val current = romFolders.first().toMutableMap()
+            matchedFolders.forEach { (systemName, parentUri) ->
+                val folders = current[systemName].orEmpty().toMutableList()
+                folders.remove(parentUri)
+                if (folders.isEmpty()) current.remove(systemName) else current[systemName] = folders
+            }
+            context.launcherDataStore.edit { it[romFoldersKey] = json.encodeToString(current) }
+        }
+        context.launcherDataStore.edit {
+            it.remove(parentRomFolderKey)
+            it[parentMatchedSystemsKey] = json.encodeToString(emptyList<String>())
+            it[parentUnlinkedSystemsKey] = json.encodeToString(emptyList<String>())
+            it[parentMatchedFoldersKey] = json.encodeToString(emptyMap<String, String>())
+        }
+    }
+
+    /**
+     * Re-matches the parent folder's subfolders to systems and syncs
+     * [romFolders] for the systems the parent manages: new matches are
+     * added (alongside any explicit folders), renamed/moved subfolders
+     * are updated, and subfolders that disappeared are unlinked.
+     * Systems the user deliberately unlinked from the parent
+     * ([parentUnlinkedSystems]) are never re-added. Returns the
+     * current matches (system → child folder URI) for [rescanRoms].
+     * Runs on Dispatchers.IO.
+     */
+    suspend fun syncParentFolderMatches(): Map<GameSystem, String> = withContext(Dispatchers.IO) {
+        val parentUriString = parentRomFolder.first() ?: return@withContext emptyMap()
+        val treeUri = runCatching { Uri.parse(parentUriString) }.getOrNull()
+            ?: return@withContext emptyMap()
+        val matches = RomScanner.matchSubfolders(context, treeUri)
+        val currentFolders = romFolders.first().toMutableMap()
+        val oldMatchedFolders = parentMatchedFolders.first().toMutableMap()
+        val matched = oldMatchedFolders.keys.toMutableSet()
+        val unlinked = parentUnlinkedSystems.first()
+        var changed = false
+        // Previously parent-managed systems the parent no longer
+        // matches: drop the parent entry, keep explicit folders.
+        for ((systemName, oldUri) in oldMatchedFolders) {
+            if (matches.keys.none { it.name == systemName }) {
+                val folders = currentFolders[systemName].orEmpty().toMutableList()
+                if (folders.remove(oldUri)) {
+                    if (folders.isEmpty()) currentFolders.remove(systemName)
+                    else currentFolders[systemName] = folders
+                    changed = true
+                }
+                matched.remove(systemName)
+            }
+        }
+        // Current matches: add new ones, update renamed/moved ones.
+        for ((system, childUriString) in matches) {
+            if (system.name in unlinked) continue
+            val oldUri = oldMatchedFolders[system.name]
+            if (oldUri != null) {
+                if (oldUri != childUriString) {
+                    val folders = currentFolders[system.name].orEmpty().toMutableList()
+                    val index = folders.indexOf(oldUri)
+                    if (index >= 0) folders[index] = childUriString
+                    else if (childUriString !in folders) folders.add(childUriString)
+                    currentFolders[system.name] = folders
+                    changed = true
+                }
+            } else {
+                val folders = currentFolders[system.name].orEmpty().toMutableList()
+                if (childUriString !in folders) {
+                    folders.add(childUriString)
+                    currentFolders[system.name] = folders
+                    changed = true
+                }
+                matched.add(system.name)
+            }
+        }
+        val newMatchedFolders = matches
+            .filterKeys { it.name in matched }
+            .entries.associate { it.key.name to it.value }
+        if (changed) {
+            context.launcherDataStore.edit {
+                it[romFoldersKey] = json.encodeToString(currentFolders)
+                it[parentMatchedSystemsKey] = json.encodeToString(matched.toList())
+                it[parentMatchedFoldersKey] = json.encodeToString(newMatchedFolders)
+            }
+        }
+        matches
+    }
+
+    /**
+     * Re-scans every linked ROM folder and persists the results.
+     * Runs on Dispatchers.IO — call from a coroutine. Returns the games found.
+     * A folder that fails to scan (permission revoked, drive unplugged)
+     * contributes nothing instead of failing the whole rescan.
+     * The parent folder's subfolders are re-matched first, so a renamed
+     * or newly added subfolder is picked up by the rescan.
+     *
+     * v0.1.4 (parent-folder deep scan): a folder the parent folder
+     * matched is scanned one level deeper THROUGH the granted parent
+     * tree URI, starting at the console subfolder's document id — the
+     * game files inside the matched subfolder are enumerated, so
+     * linking just the parent folder is enough for games to appear.
+     * The derived child tree URI alone did not yield games in v0.1.3
+     * (the scan stopped at detecting the subfolders), so the parent
+     * URI is the primary path; the child URI is tried only if it
+     * finds nothing. An explicitly linked per-console folder always
+     * wins: it is never in [parentMatchedSystems], so it scans
+     * through its own tree URI as before.
+     */
+    suspend fun rescanRoms(): List<GameEntry> = withContext(Dispatchers.IO) {
+        val matches = syncParentFolderMatches()
+        val folders = romFolders.first()
+        val parentTreeUri = parentRomFolder.first()?.let {
+            runCatching { Uri.parse(it) }.getOrNull()
+        }
+        val all = mutableListOf<GameEntry>()
+        for ((systemName, treeUriStrings) in folders) {
+            val system = runCatching { GameSystem.valueOf(systemName) }.getOrNull()
+                ?: continue
+            if (!system.isRomSystem) continue
+            for (treeUriString in treeUriStrings) {
+                val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: continue
+                val found = if (parentTreeUri != null && matches[system] == treeUriString) {
+                    // Parent-managed: scan inside the matched console
+                    // subfolder, through the granted parent tree URI.
+                    val childDocId = runCatching {
+                        DocumentsContract.getTreeDocumentId(treeUri)
+                    }.getOrNull()
+                    val viaParent = if (childDocId != null) {
+                        RomScanner.scanFolder(context, parentTreeUri, system, startDocumentId = childDocId)
+                    } else {
+                        emptyList()
+                    }
+                    // Fall back to the derived child tree URI if the
+                    // parent-URI scan found nothing (never both — a game
+                    // must not appear twice).
+                    if (viaParent.isEmpty()) RomScanner.scanFolder(context, treeUri, system) else viaParent
+                } else {
+                    RomScanner.scanFolder(context, treeUri, system)
+                }
+                all += found
+            }
+        }
+        // Dedupe by game id: the same file reached through two trees
+        // (e.g. the parent folder and an explicit link to the same
+        // subfolder) carries the same document id, so it must appear
+        // once. Different files keep their own entries.
+        val deduped = all.distinctBy { it.id }
+        val sorted = deduped.sortedWith(compareBy({ it.system.ordinal }, { it.title.lowercase() }))
+        context.launcherDataStore.edit { prefs ->
+            prefs[scannedGamesKey] = json.encodeToString(sorted)
+            // v0.4.5 (wave 1): stamp first-seen for new ids only, so
+            // "Recently Added" survives rescans. Never rewrites an
+            // existing stamp.
+            val seen = prefs[gameFirstSeenKey]?.let {
+                runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull()
+            }?.toMutableMap() ?: mutableMapOf()
+            val now = System.currentTimeMillis()
+            var changed = false
+            for (game in sorted) {
+                if (game.id !in seen) { seen[game.id] = now; changed = true }
+            }
+            if (changed) prefs[gameFirstSeenKey] = json.encodeToString(seen)
+        }
+        sorted
+    }
+
+    /** Set (or clear, with null) a game's drive mode — applied when that game launches. */
+    suspend fun setGameDriveMode(gameId: String, mode: ClusterTune.DriveMode?) {
+        val current = gameDriveModes.first()
+            .mapValues { it.value.name }.toMutableMap()
+        if (mode == null) current.remove(gameId) else current[gameId] = mode.name
+        context.launcherDataStore.edit { it[gameDriveModesKey] = json.encodeToString(current) }
+    }
+
+    /** Per-game fan mode: game id → GameFanMode. Absent = follow the global fan mode. */
+    val gameFanModes: Flow<Map<String, GameFanMode>> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[gameFanModesKey]?.let {
+                runCatching { json.decodeFromString<Map<String, String>>(it) }.getOrNull()
+            }?.mapNotNull { (gameId, modeName) ->
+                GameFanMode.ofName(modeName)?.let { gameId to it }
+            }?.toMap() ?: emptyMap()
+        }
+
+    /** Set (or clear, with null) a game's fan mode — applied when that game launches. */
+    suspend fun setGameFanMode(gameId: String, mode: GameFanMode?) {
+        val current = gameFanModes.first()
+            .mapValues { it.value.name }.toMutableMap()
+        if (mode == null) current.remove(gameId) else current[gameId] = mode.name
+        context.launcherDataStore.edit { it[gameFanModesKey] = json.encodeToString(current) }
+    }
+
+    /** Game ids manually marked as beaten (v0.4.5, wave 1 — the honest "beaten", see Milestones). */
+    val beatenGameIds: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[beatenGamesKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    /** Mark (or unmark) a game as beaten. */
+    suspend fun setGameBeaten(gameId: String, beaten: Boolean) {
+        val current = beatenGameIds.first().toMutableSet()
+        if (beaten) current.add(gameId) else current.remove(gameId)
+        context.launcherDataStore.edit { it[beatenGamesKey] = json.encodeToString(current.toList()) }
+    }
+
+    /** User-created playlists (v0.4.5, wave 1). Auto-collections are computed live, not stored. */
+    val playlists: Flow<List<Playlist>> = context.launcherDataStore.data.map { prefs ->
+        prefs[playlistsKey]?.let {
+            runCatching { json.decodeFromString<List<Playlist>>(it) }.getOrNull()
+        } ?: emptyList()
+    }
+
+    /** Create a playlist and return it. Names are trimmed; blank names are rejected by the caller. */
+    suspend fun addPlaylist(name: String): Playlist {
+        val playlist = Playlist(
+            id = "pl-${System.currentTimeMillis()}-${(0..9999).random()}",
+            name = name.trim(),
+            createdEpochMs = System.currentTimeMillis()
+        )
+        val current = playlists.first().toMutableList()
+        current += playlist
+        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(current) }
+        return playlist
+    }
+
+    suspend fun renamePlaylist(playlistId: String, name: String) {
+        val current = playlists.first().map {
+            if (it.id == playlistId) it.copy(name = name.trim()) else it
+        }
+        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(current) }
+    }
+
+    suspend fun deletePlaylist(playlistId: String) {
+        val current = playlists.first().filterNot { it.id == playlistId }
+        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(current) }
+    }
+
+    /** Add a game to a playlist (no-op when already there). Returns false when the playlist is gone. */
+    suspend fun addGameToPlaylist(playlistId: String, gameId: String): Boolean {
+        val current = playlists.first()
+        if (current.none { it.id == playlistId }) return false
+        val updated = current.map {
+            if (it.id == playlistId && gameId !in it.gameIds) it.copy(gameIds = it.gameIds + gameId) else it
+        }
+        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(updated) }
+        return true
+    }
+
+    suspend fun removeGameFromPlaylist(playlistId: String, gameId: String) {
+        val updated = playlists.first().map {
+            if (it.id == playlistId) it.copy(gameIds = it.gameIds - gameId) else it
+        }
+        context.launcherDataStore.edit { it[playlistsKey] = json.encodeToString(updated) }
+    }
+
+    /** Epoch ms each game id was first seen in a scan (v0.4.5 — "Recently Added"). */
+    val gameFirstSeen: Flow<Map<String, Long>> = context.launcherDataStore.data.map { prefs ->
+        prefs[gameFirstSeenKey]?.let {
+            runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** Favorite game ids (v0.2.3, bug 48). Persisted only; no view reads it yet. */
+    val favoriteGameIds: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[favoriteGamesKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    /** Favorite (or unfavorite) a game (v0.2.3, bug 48). */
+    suspend fun setGameFavorite(gameId: String, favorite: Boolean) {
+        val current = favoriteGameIds.first().toMutableSet()
+        if (favorite) current.add(gameId) else current.remove(gameId)
+        context.launcherDataStore.edit { it[favoriteGamesKey] = json.encodeToString(current.toList()) }
+    }
+
+    val favoriteAppPackages: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[favoriteAppsKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it).toSet() }.getOrNull()
+        } ?: emptySet()
+    }
+
+    suspend fun setAppFavorite(packageName: String, favorite: Boolean) {
+        val current = favoriteAppPackages.first().toMutableSet()
+        if (favorite) current.add(packageName) else current.remove(packageName)
+        context.launcherDataStore.edit { it[favoriteAppsKey] = json.encodeToString(current.toList()) }
+    }
+
+    /** Hide (or unhide) a game in the library. Hidden games stay in scan results; they are just not shown. */
+    suspend fun setGameHidden(gameId: String, hidden: Boolean) {
+        val current = hiddenGameIds.first().toMutableSet()
+        if (hidden) current.add(gameId) else current.remove(gameId)
+        context.launcherDataStore.edit { it[hiddenGamesKey] = json.encodeToString(current.toList()) }
+    }
+
+    /**
+     * Playtime tracking (v0.1.2): session timing, no special permission.
+     * [startPlaySession] is called when the launcher launches a game or
+     * app; [endPlaySession] is called when the launcher comes back to the
+     * foreground and attributes the elapsed time to that target. The
+     * session is persisted, so it survives the launcher process being
+     * killed while a game is open. Elapsed time is capped at 12 hours so
+     * a stale session (e.g. device off for days) cannot inflate totals.
+     * Sessions under a minute add nothing.
+     */
+    suspend fun startPlaySession(targetKey: String, packageName: String? = null) {
+        // v0.3.4: a new launch while a session is still open (e.g. launched
+        // from the lock screen or the Y menu without returning home first)
+        // closes the old one first instead of silently overwriting it.
+        endPlaySession()
+        context.launcherDataStore.edit {
+            it[activeSessionKey] = json.encodeToString(
+                PlaySession(targetKey, System.currentTimeMillis(), packageName)
+            )
+        }
+    }
+
+    /** True when the launcher can read Usage access (for accurate foreground time). */
+    fun hasUsageAccess(): Boolean = runCatching {
+        val ops = context.getSystemService(android.app.AppOpsManager::class.java)
+        @Suppress("DEPRECATION")
+        ops.checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), context.packageName) ==
+            android.app.AppOpsManager.MODE_ALLOWED
+    }.getOrDefault(false)
+
+    /** Usage events in a window, as plain [PlaySessions.Event]s (empty without Usage access). */
+    fun usageEvents(startMs: Long, endMs: Long): List<PlaySessions.Event> = runCatching {
+        if (!hasUsageAccess()) return emptyList()
+        val usm = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+        val events = usm.queryEvents(startMs, endMs)
+        val out = ArrayList<PlaySessions.Event>()
+        val e = android.app.usage.UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            if (e.eventType == PlaySessions.RESUMED || e.eventType == PlaySessions.PAUSED ||
+                e.eventType == PlaySessions.SCREEN_OFF || e.eventType == PlaySessions.SCREEN_ON
+            ) out += PlaySessions.Event(e.eventType, e.timeStamp, e.packageName)
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Last time each of [packages] was in the foreground (Usage access), for Jump back in. */
+    fun lastUsedTimes(packages: Collection<String>): Map<String, Long> = runCatching {
+        if (!hasUsageAccess() || packages.isEmpty()) return emptyMap()
+        val usm = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+        val now = System.currentTimeMillis()
+        usm.queryUsageStats(android.app.usage.UsageStatsManager.INTERVAL_BEST, now - 14L * 24 * 3600_000, now)
+            .filter { it.packageName in packages && it.lastTimeUsed > 0 }
+            .groupBy { it.packageName }
+            .mapValues { (_, v) -> v.maxOf { it.lastTimeUsed } }
+    }.getOrDefault(emptyMap())
+
+    suspend fun endPlaySession() {
+        val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return
+        val session = runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull()
+        context.launcherDataStore.edit { it.remove(activeSessionKey) }
+        if (session == null) return
+        val now = System.currentTimeMillis()
+        // v0.3.4: real foreground time of the launched package when Usage access
+        // is on (screen off / other apps excluded), else the wall-clock window.
+        val measured = session.packageName?.let { pkg ->
+            // Query from a minute early: the launched app usually RESUMES just
+            // before the session is recorded; foregroundMs clips to the window.
+            PlaySessions.foregroundMs(usageEvents(session.startedEpochMs - 60_000, now), pkg, session.startedEpochMs, now)
+        }
+        val playedMs = measured ?: PlaySessions.wallClockMs(session, now)
+        val current = playtime.first().toMutableMap()
+        current[session.targetKey] = PlaySessions.apply(current[session.targetKey], playedMs, now)
+        context.launcherDataStore.edit { it[playtimeKey] = json.encodeToString(current) }
+    }
+
+    suspend fun setHomeBackground(background: HomeBackground) {
+        context.launcherDataStore.edit { it[homeBackgroundKey] = json.encodeToString(background) }
+    }
+
+    /** Use a custom image as the home background (persisted SAF document URI). */
+    suspend fun setCustomBackgroundImage(imageUriString: String) {
+        val current = homeBackground.first()
+        setHomeBackground(current.copy(customImageUri = imageUriString))
+    }
+
+    /** Pick a built-in background (clears any custom image and any GIF). */
+    suspend fun setBuiltInBackground(builtIn: BuiltInBackground) {
+        setHomeBackground(HomeBackground(builtIn = builtIn, customImageUri = null, gifUri = null))
+    }
+
+    /** Remove the custom background image, back to the built-in color. */
+    suspend fun clearCustomBackgroundImage() {
+        val current = homeBackground.first()
+        setHomeBackground(current.copy(customImageUri = null))
+    }
+
+    /** Use an animated GIF as the home background (v0.1.5, persisted SAF document URI). */
+    suspend fun setBackgroundGif(gifUriString: String) {
+        val current = homeBackground.first()
+        setHomeBackground(current.copy(gifUri = gifUriString))
+    }
+
+    /** Remove the animated GIF background (falls back to the static image / built-in color). */
+    suspend fun clearBackgroundGif() {
+        val current = homeBackground.first()
+        setHomeBackground(current.copy(gifUri = null))
+    }
+
+    /**
+     * All launchable apps, sorted A–Z. Runs on the calling thread — call
+     * from a coroutine. Each app carries its real icon (loaded via
+     * PackageManager) and its category: a manual override from
+     * [appCategoryOverrides] wins, otherwise the automatic guess.
+     */
+    fun getInstalledApps(overrides: Map<String, AppCategory> = emptyMap()): List<InstalledApp> {
+        val pm: PackageManager = context.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolveInfos: List<ResolveInfo> =
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        return resolveInfos
+            .map { info ->
+                val label = info.loadLabel(pm)?.toString() ?: info.activityInfo.packageName
+                val packageName = info.activityInfo.packageName
+                val icon = runCatching { info.loadIcon(pm)?.let { drawableToBitmap(it) } }.getOrNull()
+                InstalledApp(
+                    packageName,
+                    label,
+                    overrides[packageName] ?: categorize(packageName, label),
+                    icon,
+                    autoGame = detectGame(pm, info, packageName, label)
+                )
+            }
+            .distinctBy { it.packageName }
+            .sortedBy { it.label.lowercase() }
+    }
+
+    /**
+     * Renders an app icon drawable into a bitmap for the drawer and
+     * home tiles. v0.1.12: 256px, not 96 — the old 96px render
+     * upscaled to the bigger tiles (Apps tab grid tiles show icons
+     * at 72dp, ~144px at 2x density, and home tiles larger still)
+     * is where the softness came from. 256px stays crisp at every
+     * size the launcher shows, and adaptive icons are still drawn
+     * into fixed bounds so they render correctly too.
+     */
+    private fun drawableToBitmap(drawable: android.graphics.drawable.Drawable): androidx.compose.ui.graphics.ImageBitmap {
+        val size = 256
+        val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(canvas)
+        return bitmap.asImageBitmap()
+    }
+
+    /** Launch an app by package name. Returns false if it cannot be launched. */
+    fun launchApp(packageName: String): Boolean {
+        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+            ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    /** Rough category guess from package/label keywords. User can re-filter; refine later. */
+    /**
+     * v0.3.3 auto-detect: an installed app is a game when Android says so
+     * (Play category GAME, or the legacy isGame flag), or when it is one of the
+     * Steam / PC-on-Android front-ends (DroidDeck, GameNative, GameHub, Winlator,
+     * Steam), which launch games. Emulators themselves stay Apps: their ROM
+     * entries are the games.
+     */
+    private fun detectGame(pm: PackageManager, info: ResolveInfo, packageName: String, label: String): Boolean {
+        val appInfo = info.activityInfo.applicationInfo
+        if (android.os.Build.VERSION.SDK_INT >= 26 &&
+            appInfo.category == android.content.pm.ApplicationInfo.CATEGORY_GAME
+        ) return true
+        @Suppress("DEPRECATION")
+        if (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0) return true
+        val haystack = "$packageName $label".lowercase()
+        return listOf("droiddeck", "gamenative", "gamehub", "winlator", "steam").any { it in haystack }
+    }
+
+    private fun categorize(packageName: String, label: String): AppCategory {
+        return categorizeImpl(packageName, label)
+    }
+
+    private fun categorizeImpl(packageName: String, label: String): AppCategory {
+        val haystack = "$packageName $label".lowercase()
+        return when {
+            listOf("droiddeck", "eden", "ppsspp", "dolphin", "aethersx2", "retroarch",
+                "emulator", "yuzu", "citra", "azahar", "duckstation", "melonds",
+                "xendroid", "gamenative", "gamehub", "armsx2", "x360mobile", "x360.mobile", "winlator").any { it in haystack } -> AppCategory.EMULATORS
+            listOf("steam", "epic", "play", "game", "xbox", "geforce").any { it in haystack } -> AppCategory.GAMES
+            listOf("youtube", "netflix", "spotify", "vlc", "plex", "twitch", "music", "video",
+                "gallery", "photo").any { it in haystack } -> AppCategory.MEDIA
+            listOf("settings", "files", "chrome", "browser", "terminal", "manager",
+                "store", "keyboard").any { it in haystack } -> AppCategory.TOOLS
+            else -> AppCategory.OTHER
+        }
+    }
+}
+
+/** Quick-settings toggle ids (v0.1.5). Brightness is always shown and is not in this set. */
+object QuickSettingsToggleDefaults {
+    const val WIFI = "wifi"
+    const val BLUETOOTH = "bluetooth"
+    const val AIRPLANE = "airplane"
+    const val BATTERY_SAVER = "battery_saver"
+    const val DND = "dnd"
+    const val KEEP_SCREEN_ON = "keep_screen_on"
+    const val FLASHLIGHT = "flashlight"
+    // v0.2.3, bug 38: Smooth display flips the system refresh rate
+    // 60 <-> 120 Hz (peak/min_refresh_rate, needs WRITE_SETTINGS).
+    const val SMOOTH_DISPLAY = "smooth_display"
+    // v0.2.3, bug 38 — Odin performance mode deliberately SKIPPED: AYN's
+    // Standard / Performance / High Performance profiles have no public
+    // API (research/clustertune.md §2.5); they live only in AYN's own
+    // quick-settings tile / Game Assistant. No id is added, nothing faked.
+    val ALL: Set<String> = setOf(WIFI, BLUETOOTH, AIRPLANE, BATTERY_SAVER, DND, KEEP_SCREEN_ON, FLASHLIGHT, SMOOTH_DISPLAY)
+    val LABELS: Map<String, String> = mapOf(
+        WIFI to "Wi-Fi",
+        BLUETOOTH to "Bluetooth",
+        AIRPLANE to "Airplane mode",
+        BATTERY_SAVER to "Battery Saver",
+        DND to "Do Not Disturb",
+        KEEP_SCREEN_ON to "Keep screen on",
+        FLASHLIGHT to "Flashlight",
+        SMOOTH_DISPLAY to "Smooth display"
+    )
+}

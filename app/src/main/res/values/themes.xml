@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compose handles theming; this just keeps the window dark and chromeless.
+         NOTE: parent must be a platform theme — androidx.compose.material3
+         ships no XML themes (Theme.Material3.* lives in the views 'material'
+         library, which this app doesn't depend on). -->
+    <style name="Theme.OverclockedLauncher" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/launcher_background</item>
+        <item name="android:navigationBarColor">@color/launcher_background</item>
+        <item name="android:statusBarColor">@color/launcher_background</item>
+    </style>
+    <!-- v0.2.4 control center: translucent, dims what is behind it (the veil). -->
+    <style name="Theme.OverclockedLauncher.ControlCenter" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.5</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <!-- v0.3.5: translucent so unlock can fade/slide the lock away and reveal
+         home underneath, with no default task slide-in from the left. -->
+    <style name="Theme.OverclockedLauncher.LockScreen" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+    </style>
+</resources>
+

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cc_screenshot_service_label">Rift control center</string>
+    <string name="cc_screenshot_service_desc">Opens the Rift control center over any game or emulator when you hold Select and press R3, and takes a screenshot when you press the control center Screenshot button. It only watches for that button combo and reads nothing on screen.</string>
+</resources>

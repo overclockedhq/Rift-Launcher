@@ -1,0 +1,143 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import com.overclocked.launcher.ui.theme.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+
+import androidx.compose.ui.window.DialogProperties
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.focusOutline
+
+/**
+ * Which home item currently holds focus (v0.2.3, bug 48). GAME / HERO /
+ * APP / Jump-back-in tiles report themselves; the floating add-widget
+ * button and the dock report null so a stale item can't open its menu.
+ */
+data class FocusedHomeItem(
+    val widgetId: String? = null,
+    val gameId: String? = null,
+    val appPackage: String? = null
+)
+
+/** One row of the Y menu: icon + label, optional button badge (Y / R1). */
+data class YMenuRow(
+    val label: String,
+    val icon: ImageVector,
+    val badge: String? = null,
+    val onClick: () -> Unit
+)
+
+/**
+ * Y context menu (v0.2.3, bug 48): a centered dark card with icon +
+ * label rows and thin dividers. Overclocked card + pink — the Cocoon
+ * pattern, never its purple. The focused row glows via focusOutline,
+ * and the first row is auto-focused so the stick can move at once.
+ */
+@Composable
+fun YContextMenu(
+    title: String,
+    rows: List<YMenuRow>,
+    onDismiss: () -> Unit
+) {
+    val firstRow = remember { FocusRequester() }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        YContextMenuContent(title, rows, onDismiss, firstRow)
+    }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { firstRow.requestFocus() }
+    }
+}
+
+/**
+ * v0.3.0: the Y menu as a glass panel: kicker title, then each action as
+ * its own rounded row (icon, label, key-cap badge), as in the redesign.
+ */
+@Composable
+fun YContextMenuContent(
+    title: String,
+    rows: List<YMenuRow>,
+    onDismiss: () -> Unit,
+    firstRow: FocusRequester = remember { FocusRequester() },
+) {
+    val accent = LocalAccentColor.current
+    Column(
+        modifier = Modifier
+            .widthIn(min = 260.dp, max = 360.dp)
+            .glassPanel(accent, RoundedCornerShape(18.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            title.uppercase(),
+            style = com.overclocked.launcher.controlcenter.mono(9.5f, 600, accent, 0.14f),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+        rows.forEachIndexed { index, row ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xB824232B))
+                    .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
+                    .then(if (index == 0) Modifier.focusRequester(firstRow) else Modifier)
+                    .clickable {
+                        row.onClick()
+                        onDismiss()
+                    }
+                    .focusOutline()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = row.icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    row.label,
+                    style = com.overclocked.launcher.controlcenter.sans(13f, 700, OverclockedColors.TextPrimary),
+                    modifier = Modifier.weight(1f)
+                )
+                row.badge?.let { badge -> HintGlyph(badge, if (badge == "Y") com.overclocked.launcher.controlcenter.Cc.Warn else null) }
+            }
+        }
+    }
+}

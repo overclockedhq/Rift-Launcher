@@ -1,0 +1,1048 @@
+package com.overclocked.launcher.controlcenter
+
+import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import com.overclocked.launcher.ui.components.controllerKeyName
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+private val PERF_LABELS = listOf(0 to "Standard", 1 to "Performance", 2 to "High")
+private val FAN_LABELS = listOf(0 to "Off", 1 to "Quiet", 4 to "Smart", 5 to "Sport")
+
+fun fanLabel(v: Int?) = FAN_LABELS.firstOrNull { it.first == v }?.second ?: "–"
+fun perfLabel(v: Int?) = PERF_LABELS.firstOrNull { it.first == v }?.second ?: "–"
+
+/**
+ * The glass panel itself (no veil, no window). All sizes are mockup CSS px
+ * (see [Cc]); wrap in [ControlCenterScale] when hosting on a device.
+ */
+@Composable
+fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifier, drawHandle: Boolean = true, handleInside: Boolean = false) {
+    val accent = ui.accent
+    val cfg = ui.config
+    val right = cfg.panelSide == PanelSide.RIGHT
+    val shape = if (right) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+    else RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+    val sign = if (right) -1f else 1f
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalCcAccent provides accent) {
+        Box(modifier.width(cfg.panelWidth.px.dp).fillMaxHeight()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .glow(Color.Black.copy(alpha = 0.55f), 80.dp, shape, dx = (24 * sign).dp)
+                    .glow(accent.copy(alpha = 0.18f), 40.dp, shape, dx = (8 * sign).dp)
+                    .clip(shape)
+                    .drawBehind { drawGlass(accent, cfg.glass, right) }
+            )
+            ScrollingPanelBody(
+                ui, actions,
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp),
+            )
+            if (drawHandle) {
+                Box(
+                    Modifier
+                        .align(if (right) Alignment.CenterStart else Alignment.CenterEnd)
+                        .offset(x = if (handleInside) 0.dp else if (right) (-7).dp else 7.dp)
+                        .size(7.dp, 88.dp)
+                        .glow(accent.copy(alpha = 0.8f), 16.dp, Pill)
+                        .background(accent, Pill)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * v0.3.3: the panel is bigger (the activity scales the whole panel up) and the
+ * content scrolls when it is taller than the screen: touch, D-pad, stick (the
+ * focused control scrolls into view) all work. The footer hint bar stays
+ * pinned at the bottom. The fan curve view does not scroll: its chart flexes
+ * to the space that is left.
+ */
+@Composable
+private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier) {
+    androidx.compose.runtime.key(ui.view) {
+        Column(modifier) {
+            val scroll = androidx.compose.foundation.rememberScrollState(ui.previewScroll)
+            Column(
+                Modifier.weight(1f).then(
+                    if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll)
+                )
+            ) {
+                when (ui.view) {
+                    CcView.OPEN -> OpenView(ui, actions)
+                    CcView.EDIT -> EditView(ui, actions)
+                    CcView.CURVE -> CurveView(ui, actions)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            when (ui.view) {
+                CcView.OPEN -> OpenFooter(actions)
+                CcView.EDIT -> EditFooter(actions)
+                CcView.CURVE -> CurveFooter(actions)
+            }
+        }
+    }
+}
+
+/** `.panel` background: two elliptical pink radial washes over rgba(18,17,22,glass) + 1px accent edge. */
+private fun DrawScope.drawGlass(accent: Color, glass: Float, right: Boolean) {
+    val w = size.width
+    val h = size.height
+    drawRect(Color(0xFF121116).copy(alpha = glass))
+    fun ellipse(cx: Float, cy: Float, rx: Float, ry: Float, c: Color, stop: Float) {
+        scale(1f, ry / rx, pivot = Offset(cx, cy)) {
+            drawCircle(
+                Brush.radialGradient(0f to c, stop to Color.Transparent, 1f to Color.Transparent, center = Offset(cx, cy), radius = rx),
+                radius = rx, center = Offset(cx, cy),
+            )
+        }
+    }
+    val nearX = if (right) 0f else w
+    val farX = if (right) w else 0f
+    ellipse(farX, h, 0.8f * w, 0.4f * h, accent.copy(alpha = 0.10f), 0.50f)
+    ellipse(nearX, 0f, 1.2f * w, 0.6f * h, accent.copy(alpha = 0.22f), 0.55f)
+    // border-left 1px rgba(accent,.38) following the 28px corners
+    val r = 28.dp.toPx()
+    val sw = 1.dp.toPx()
+    val c = accent.copy(alpha = 0.38f)
+    val x = if (right) sw / 2 else w - sw / 2
+    drawLine(c, Offset(x, r), Offset(x, h - r), sw)
+    val left = if (right) sw / 2 else w - 2 * r + sw / 2
+    drawArc(c, if (right) 180f else 270f, 90f, false, Offset(left, sw / 2), Size(2 * r - sw, 2 * r - sw), style = Stroke(sw))
+    drawArc(c, if (right) 90f else 0f, 90f, false, Offset(left, h - 2 * r + sw / 2), Size(2 * r - sw, 2 * r - sw), style = Stroke(sw))
+}
+
+// ---------------------------------------------------------------- headers
+
+@Composable
+private fun Header(
+    title: String, sub: String, clock: String, accent: Color,
+    /** v0.4.2: quick overlay toggle in the header (main view only) — null hides the button. */
+    overlayOn: Boolean? = null,
+    onOverlayToggle: (() -> Unit)? = null,
+) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = sans(29f, 800, Cc.Ink, 1.1f).copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.3f, androidx.compose.ui.unit.TextUnitType.Sp)))
+            Spacer(Modifier.height(4.dp))
+            Text(sub, style = sans(14f, 700, Cc.Muted))
+        }
+        if (overlayOn != null && onOverlayToggle != null) {
+            // v0.4.2: overlay on/off right in the header, between the title and the clock.
+            Row(
+                Modifier
+                    .padding(top = 2.dp, end = 10.dp)
+                    .background(if (overlayOn) accent else Cc.Card2, Pill)
+                    .border(1.dp, if (overlayOn) accent else Cc.Line, Pill)
+                    .ccClick { onOverlayToggle() }
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CcIcon(CcIcons.Fps, if (overlayOn) Color.White else Cc.Muted, 14.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("Overlay", style = sans(12.5f, 800, if (overlayOn) Color.White else Cc.Ink))
+            }
+        }
+        Clock(clock, accent)
+    }
+}
+
+@Composable
+private fun Clock(clock: String, accent: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+        Box(Modifier.size(8.dp).glow(accent.copy(alpha = 0.35f), 6.dp).background(accent, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text(clock, style = mono(13.5f, 700, Cc.Muted))
+    }
+}
+
+// ---------------------------------------------------------------- open view
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.OpenView(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    val cfg = ui.config
+    Header(
+        "Control Center",
+        "Opened from the right edge. Press ${controllerKeyName("B", com.overclocked.launcher.ui.components.LocalControllerType.current)} to close.",
+        ui.clock, accent,
+        overlayOn = ui.config.overlayOn,
+        // Same behavior as the "Metrics overlay" quick toggle (permission flow included).
+        onOverlayToggle = { a.tile(TileId.FPS) },
+    )
+    Presets(ui, a)
+    StatsSection(ui, a, edit = false)
+    SectionBlocks(ui, a, edit = false)
+    Sliders(ui, a)
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Kicker("Quick toggles", accent)
+        Toggles(ui, a, edit = false)
+    }
+    Actions(ui, a)
+    ui.message?.let {
+        Text(it, style = sans(12f, 700, Cc.Warn), modifier = Modifier.padding(top = 8.dp), maxLines = 2)
+    }
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+private fun OpenFooter(a: CcActions) {
+    HintRow(
+        listOf(Triple("B", Cc.Bad, "Close"), Triple("Y", Cc.Warn, "Edit tiles"), Triple("A", Cc.Ok, "Apply preset"))
+    ) { g -> when (g) { "B" -> a.close(); "Y" -> a.enterEdit() } }
+}
+
+@Composable
+private fun Presets(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Preset.entries.forEach { p ->
+            val on = ui.config.preset == p
+            Row(
+                Modifier
+                    .then(if (on) Modifier.glow(accent.copy(alpha = 0.4f), 18.dp, Pill) else Modifier)
+                    .background(if (on) accent else Cc.Card2.copy(alpha = 0.7f), Pill)
+                    .border(1.dp, if (on) accent else Cc.Line, Pill)
+                    .ccClick { a.preset(p) }
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(p.mini.uppercase(), style = mono(10f, 600, (if (on) Color.White else Cc.Ink).copy(alpha = 0.85f), 0.1f))
+                Spacer(Modifier.width(6.dp))
+                Text(p.label, style = sans(14f, 800, if (on) Color.White else Cc.Ink))
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        val g = ui.config.games.firstOrNull { it.name == ui.nowPlaying } ?: ui.config.games.firstOrNull()
+        if (g != null) {
+            val preset = Preset.entries.firstOrNull { it.name == g.preset }
+            Text(
+                "Per game · ${g.name} uses ${preset?.label ?: "Balanced"}".uppercase(),
+                style = mono(10f, 600, accent, 0.1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .background(accent.copy(alpha = 0.12f), Pill)
+                    .border(1.dp, accent.copy(alpha = 0.3f), Pill)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Tools(drag: Boolean = true, minus: (() -> Unit)?, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 6.dp).offset(y = (-11).dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        if (drag) {
+            Box(
+                Modifier.size(22.dp).glow(Color.Black.copy(alpha = 0.45f), 12.dp).background(Color(0xFF0E0D12), CircleShape)
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    repeat(2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            repeat(2) { Box(Modifier.size(3.dp).background(Color.White, CircleShape)) }
+                        }
+                    }
+                }
+            }
+        } else Spacer(Modifier.size(22.dp))
+        if (minus != null) {
+            Box(
+                // v0.4.0 (31): touch only, so the d-pad highlight stays on whole tiles (X removes).
+                Modifier.size(22.dp).glow(Color.Black.copy(alpha = 0.45f), 12.dp).background(Color(0xFFA03434), CircleShape)
+                    .pointerInput(minus) { detectTapGestures { minus() } },
+                contentAlignment = Alignment.Center,
+            ) { Text("−", style = sans(11f, 800, Color.White)) }
+        }
+    }
+}
+
+@Composable
+private fun Editable(
+    edit: Boolean, accent: Color, radius: Int = 16, minus: (() -> Unit)? = null, drag: Boolean = true,
+    a: CcActions? = null, section: CcSection? = null, highlighted: Boolean = false, picked: Boolean = false, content: @Composable () -> Unit,
+) {
+    if (!edit) { content(); return }
+    // v0.4.0 (31): in edit mode a section is one whole focusable tile. Its
+    // inner options (Standard / High, fan modes) are locked, so the highlight
+    // outlines the whole tile and nothing inside can be selected.
+    var focused by remember { mutableStateOf(false) }
+    val lit = focused || highlighted
+    Box(
+        Modifier
+            .then(if (picked) Modifier.scale(1.03f) else Modifier)
+            .then(if (lit) Modifier.glow(accent.copy(alpha = if (picked) 0.55f else 0.30f), 18.dp, RoundedCornerShape(radius.dp)) else Modifier)
+            .dashedOutline(if (lit) Color.White else accent.copy(alpha = 0.75f), radius.dp, if (lit) 2.dp else 1.5.dp, solid = lit)
+            .onFocusChanged { focused = it.isFocused; a?.focusSection(section, it.isFocused) }
+            .focusable()
+    ) {
+        // v0.4.2: the inner options are locked by LocalCcEditLock (ccClick
+        // is a no-op under it), so there is no blanket pointer consumer
+        // here anymore — the old one swallowed every touch in the Initial
+        // pass, which also killed the panel's scroll for any drag starting
+        // on a section (the deadzone between the meters and the toggles).
+        androidx.compose.runtime.CompositionLocalProvider(LocalCcEditLock provides true) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun StatsSection(ui: CcUi, a: CcActions, edit: Boolean) {
+    val accent = ui.accent
+    val s = ui.stats
+    val cfg = ui.config
+    val visibleMeters = cfg.orderedMeters.filter { !cfg.hiddenMeter(it) }
+    val hiddenMeters = CcMeter.entries.filter { cfg.hiddenMeter(it) }
+    Column(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
+        Kicker("Live stats", accent, ui.nowPlaying?.let { "Now playing · $it" })
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val ring = if (edit) 104 else 118
+            val inner = if (edit) 80 else 90
+            val gv = if (edit) 20f else 23f
+            fun tc(t: Int?) = when { t == null -> Cc.Muted; t >= 80 -> Cc.Bad; t >= 70 -> Cc.Warn; else -> Cc.Ok }
+            visibleMeters.forEach { meter ->
+                val isHighlighted = edit && ui.editHighlight == "METER_${meter.name}"
+                val isPicked = edit && ui.pickedMeter == meter
+                val borderModifier = if (edit) {
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isPicked) accent.copy(alpha = 0.16f) else Color.Transparent)
+                        .border(
+                            width = if (isHighlighted || isPicked) 2.dp else 1.dp,
+                            color = if (isHighlighted || isPicked) accent else Cc.Line,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .clickable {
+                            if (ui.pickedMeter == meter) a.pickMeter(null) else a.pickMeter(meter)
+                        }
+                        .padding(vertical = 4.dp)
+                } else {
+                    Modifier.weight(1f)
+                }
+                Box(modifier = borderModifier) {
+                    Row(Modifier.fillMaxWidth()) {
+                        when (meter) {
+                            CcMeter.CPU_TEMP -> Gauge(s.cpuTemp?.div(100f), tc(s.cpuTemp), s.cpuTemp?.let { "$it°" } ?: "–", "CPU", s.cpuLoad?.let { "$it% load" } ?: "load –", ring, inner, gv)
+                            CcMeter.GPU_TEMP -> Gauge(s.gpuTemp?.div(100f), tc(s.gpuTemp), s.gpuTemp?.let { "$it°" } ?: "–", "GPU", s.gpuLoad?.let { "$it% load" } ?: "load –", ring, inner, gv)
+                            CcMeter.CPU_LOAD -> Gauge(s.cpuLoad?.div(100f), accent, s.cpuLoad?.let { "$it%" } ?: "–", "CPU", "Load", ring, inner, gv)
+                            CcMeter.GPU_LOAD -> Gauge(s.gpuLoad?.div(100f), accent, s.gpuLoad?.let { "$it%" } ?: "–", "GPU", "Load", ring, inner, gv)
+                            CcMeter.FPS -> Gauge(
+                                s.fps?.let { (it / s.displayRefreshHz.toFloat().coerceAtLeast(60f)).coerceIn(0f, 1f) },
+                                Cc.Ok,
+                                s.fps?.toString() ?: "–",
+                                "FPS",
+                                "${s.displayRefreshHz} Hz",
+                                ring, inner, gv
+                            )
+                        }
+                    }
+                    if (edit) {
+                        Row(
+                            Modifier.align(Alignment.TopEnd).padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(18.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Cc.Card2)
+                                    .clickable { a.moveMeter(meter, -1) },
+                                contentAlignment = Alignment.Center
+                            ) { Text("‹", style = sans(12f, 800, Cc.Ink)) }
+                            Box(
+                                Modifier
+                                    .size(18.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(Cc.Card2)
+                                    .clickable { a.moveMeter(meter, 1) },
+                                contentAlignment = Alignment.Center
+                            ) { Text("›", style = sans(12f, 800, Cc.Ink)) }
+                            if (visibleMeters.size > 1) {
+                                Box(
+                                    Modifier
+                                        .size(18.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(Cc.Bad.copy(alpha = 0.85f))
+                                        .clickable { a.removeMeter(meter) },
+                                    contentAlignment = Alignment.Center
+                                ) { Text("−", style = sans(12f, 800, Color.White)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (edit && hiddenMeters.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                hiddenMeters.forEach { m ->
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Cc.Card2)
+                            .border(1.dp, Cc.Line, RoundedCornerShape(999.dp))
+                            .clickable { a.addMeter(m) }
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("+ ${m.label}", style = sans(11f, 700, accent))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Build 35: the movable blocks, in the saved order. RAM and battery share a row only while they sit next to each other. */
+@Composable
+private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
+    val cfg = ui.config
+    val order = cfg.orderedSections.filter { !cfg.hidden(it) }
+    val accent = ui.accent
+    val s = ui.stats
+    @Composable fun ram() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.RAM) }, a = a, section = CcSection.RAM, highlighted = ui.editHighlight == "RAM", picked = ui.pickedSection == CcSection.RAM) {
+        BarCard("RAM", "%.1f / %.0f GB".format(s.ramUsedGb, s.ramTotalGb), if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f, accent)
+    }
+    @Composable fun bat() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.BATTERY) }, a = a, section = CcSection.BATTERY, highlighted = ui.editHighlight == "BATTERY", picked = ui.pickedSection == CcSection.BATTERY) {
+        BarCard("Battery", "${s.batteryPct}%" + (s.batteryNote?.let { " · $it" } ?: ""), s.batteryPct / 100f, accent)
+    }
+    var i = 0
+    while (i < order.size) {
+        val cur = order[i]
+        val next = order.getOrNull(i + 1)
+        val pair = (cur == CcSection.RAM && next == CcSection.BATTERY) || (cur == CcSection.BATTERY && next == CcSection.RAM)
+        when {
+            pair -> {
+                Row(Modifier.fillMaxWidth().padding(bottom = if (edit) 12.dp else 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.weight(1f)) { if (cur == CcSection.RAM) ram() else bat() }
+                    Box(Modifier.weight(1f)) { if (cur == CcSection.RAM) bat() else ram() }
+                }
+                i += 2
+            }
+            cur == CcSection.RAM -> { Box(Modifier.fillMaxWidth().padding(bottom = if (edit) 12.dp else 14.dp)) { ram() }; i++ }
+            cur == CcSection.BATTERY -> { Box(Modifier.fillMaxWidth().padding(bottom = if (edit) 12.dp else 14.dp)) { bat() }; i++ }
+            cur == CcSection.PERF -> { PerfSection(ui, a, edit); i++ }
+            cur == CcSection.FAN -> { FanSection(ui, a, edit); i++ }
+            cur == CcSection.METRICS -> { MetricsSection(ui, a, edit); i++ }
+            else -> { ClusterSection(ui, a, edit); i++ }
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.Gauge(
+    p: Float?, color: Color, value: String, label: String, cap: String, ring: Int, inner: Int, gv: Float,
+) {
+    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .widthIn(max = ring.dp)
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .glow(color.copy(alpha = 0.42f), 22.dp)
+                .drawBehind {
+                    drawCircle(Color(0xFF131217))
+                    drawCircle(Color.White.copy(alpha = 0.07f))
+                    val sweep = 360f * (p ?: 0f).coerceIn(0f, 1f)
+                    drawArc(color, -90f, sweep, useCenter = true)
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier.fillMaxSize(inner.toFloat() / ring).background(Cc.Inner, CircleShape).border(1.dp, Color.White.copy(alpha = 0.05f), CircleShape),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(value, style = sans(gv, 800, Cc.Ink, 1f).copy(letterSpacing = androidx.compose.ui.unit.TextUnit(-0.3f, androidx.compose.ui.unit.TextUnitType.Sp)))
+                Spacer(Modifier.height(3.dp))
+                Text(label.uppercase(), style = mono(10f, 700, Cc.Muted, 0.12f))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(cap, style = sans(12.5f, 800, Cc.Muted))
+    }
+}
+
+@Composable
+private fun BarCard(name: String, num: String, frac: Float, accent: Color) {
+    Column(
+        Modifier.fillMaxWidth()
+            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .border(1.dp, Cc.Line, RoundedCornerShape(14.dp))
+            .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 11.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 7.dp), verticalAlignment = Alignment.Bottom) {
+            Text(name, style = sans(15f, 800))
+            Spacer(Modifier.weight(1f))
+            Text(num, style = mono(13.5f, 700, Cc.Muted))
+        }
+        Box(
+            Modifier.fillMaxWidth().height(8.dp).clip(Pill).background(Cc.Track).drawBehind {
+                val w = size.width * frac.coerceIn(0f, 1f)
+                drawRoundRect(
+                    Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.38f), accent), 0f, w.coerceAtLeast(1f)),
+                    size = Size(w, size.height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2),
+                )
+            }
+        )
+    }
+}
+
+@Composable
+private fun SegLg(options: List<Pair<Int, String>>, selected: Int?, failed: Boolean, accent: Color, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Cc.SegBg, Pill).border(1.dp, if (failed) Cc.Bad else Cc.Line, Pill).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        options.forEach { (v, label) ->
+            val on = v == selected
+            Box(
+                Modifier.weight(1f)
+                    .then(if (on) Modifier.glow(accent.copy(alpha = 0.4f), 16.dp, Pill) else Modifier)
+                    .background(if (on) accent else Color.Transparent, Pill)
+                    .ccClick { onSelect(v) }
+                    .padding(horizontal = 6.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = sans(15f, 800, if (on) Color.White else Cc.Muted), maxLines = 1) }
+        }
+    }
+}
+
+/**
+ * Metrics overlay picker (v0.4.2, concept "Shown on overlay"): the metrics
+ * as checkboxes that apply immediately, plus Reset. The concept's Done
+ * button has no meaning here — the picker is a live section of the panel,
+ * not a modal. Below the checkboxes: the style (Pill / Top bar), the pill
+ * size preset (pill only), and the shared background (Opaque /
+ * Transparent) for both styles.
+ */
+@Composable
+private fun MetricsSection(ui: CcUi, a: CcActions, edit: Boolean) {
+    val accent = ui.accent
+    val canOverlay = Settings.canDrawOverlays(LocalContext.current)
+    val style = ui.config.overlayStyleEnum
+    Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
+        Editable(edit, accent, 14, minus = { a.removeSection(CcSection.METRICS) }, a = a, section = CcSection.METRICS, highlighted = ui.editHighlight == "METRICS", picked = ui.pickedSection == CcSection.METRICS) {
+            Column {
+                Kicker("Metrics overlay", accent, if (ui.config.overlayOn) "On" else null)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OverlayMetric.entries.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { m ->
+                                MetricCheck(
+                                    m = m,
+                                    on = m.name in ui.config.overlayMetrics,
+                                    accent = accent,
+                                    modifier = Modifier.weight(1f),
+                                    onToggle = { a.toggleOverlayMetric(m) },
+                                )
+                            }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                // Style: Pill or the Steam Deck-style top bar.
+                Spacer(Modifier.height(10.dp))
+                FieldLab("Style")
+                TinySeg(
+                    OverlayStyle.entries.map { it.label },
+                    style.ordinal, accent, Modifier.fillMaxWidth(),
+                ) { a.setOverlayStyle(OverlayStyle.entries[it]) }
+                // Pill size presets (the corner-handle resize was hard to use).
+                if (style == OverlayStyle.PILL) {
+                    Spacer(Modifier.height(10.dp))
+                    FieldLab("Pill size")
+                    TinySeg(
+                        OverlayPillSize.entries.map { it.label },
+                        ui.config.overlayPillSizeEnum.ordinal, accent, Modifier.fillMaxWidth(),
+                    ) { a.setOverlayPillSize(OverlayPillSize.entries[it]) }
+                }
+                // Top-bar alignment (Left / Center / Right) — top bar only.
+                if (style == OverlayStyle.TOP_BAR) {
+                    Spacer(Modifier.height(10.dp))
+                    FieldLab("Alignment")
+                    TinySeg(
+                        OverlayAlignment.entries.map { it.label },
+                        ui.config.overlayAlignmentEnum.ordinal, accent, Modifier.fillMaxWidth(),
+                    ) { a.setOverlayAlignment(OverlayAlignment.entries[it]) }
+                }
+                // Shared background for both styles (pill keeps its accent border when transparent).
+                Spacer(Modifier.height(10.dp))
+                FieldLab("Background")
+                TinySeg(
+                    OverlayBackground.entries.map { it.label },
+                    ui.config.overlayBackgroundEnum.ordinal, accent, Modifier.fillMaxWidth(),
+                ) { a.setOverlayBackground(OverlayBackground.entries[it]) }
+                Row(
+                    Modifier.padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .background(Cc.Card2, Pill)
+                            .border(1.dp, Cc.Line, Pill)
+                            .ccClick { a.resetOverlayMetrics() }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("Reset", style = sans(13f, 800, Cc.Ink)) }
+                    if (!canOverlay) {
+                        Text(
+                            "Needs “Display over other apps” to show over games.",
+                            style = sans(12f, 600, Cc.Muted),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricCheck(m: OverlayMetric, on: Boolean, accent: Color, modifier: Modifier = Modifier, onToggle: () -> Unit) {
+    Row(
+        modifier
+            .background(if (on) accent.copy(alpha = 0.12f) else Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .border(1.dp, if (on) accent.copy(alpha = 0.5f) else Cc.Line, RoundedCornerShape(10.dp))
+            .ccClick { onToggle() }
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(18.dp)
+                .background(if (on) accent else Color.Transparent, RoundedCornerShape(5.dp))
+                .border(1.5.dp, if (on) accent else Cc.Muted, RoundedCornerShape(5.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (on) CcIcon(CcIcons.Check, Color.White, 12.dp)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(m.label, style = sans(13.5f, 700, if (on) Cc.Ink else Cc.Muted), maxLines = 1)
+    }
+}
+
+@Composable
+private fun PerfSection(ui: CcUi, a: CcActions, edit: Boolean) {
+    Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
+        Editable(edit, ui.accent, minus = { a.removeSection(CcSection.PERF) }, a = a, section = CcSection.PERF, highlighted = ui.editHighlight == "PERF", picked = ui.pickedSection == CcSection.PERF) {
+            Column {
+                Kicker("Performance", ui.accent, if (ui.perfFailed) "Didn't stick" else null)
+                SegLg(PERF_LABELS, ui.perf, ui.perfFailed, ui.accent) { a.perf(it) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FanSection(ui: CcUi, a: CcActions, edit: Boolean) {
+    Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
+        Editable(edit, ui.accent, minus = { a.removeSection(CcSection.FAN) }, a = a, section = CcSection.FAN, highlighted = ui.editHighlight == "FAN", picked = ui.pickedSection == CcSection.FAN) {
+            Column {
+                Kicker("Fan", ui.accent, if (ui.fanFailed) "Didn't stick" else null)
+                SegLg(FAN_LABELS, ui.fan, ui.fanFailed, ui.accent) { a.fan(it) }
+                if (!edit) {
+                    Row(
+                        Modifier.padding(top = 8.dp).ccClick(6.dp) { a.openCurve() },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Custom curve", style = sans(14f, 800, ui.accent))
+                        Spacer(Modifier.width(6.dp))
+                        CcIcon(CcIcons.Chev, ui.accent, 14.dp, Modifier.rotate(180f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val CLUSTER_LABELS = listOf(0 to "Chill", 1 to "Balanced", 2 to "Sport", 3 to "Beast")
+private val CLUSTER_NOTES = listOf("Lowest power, coolest", "Everyday gaming", "One step below full", "Full stock clocks")
+
+/**
+ * Build 34: CPU cluster caps through ClusterTune's public API (Chill, Balanced,
+ * Sport, Beast = the launcher's drive modes). Without ClusterTune the section
+ * offers "Get ClusterTune"; when the API is not usable it offers "Open ClusterTune".
+ */
+@Composable
+private fun ClusterSection(ui: CcUi, a: CcActions, edit: Boolean) {
+    val c = ui.cluster
+    val note = when (c.phase) {
+        ClusterPhase.READY -> c.mode?.let { CLUSTER_NOTES.getOrNull(it) } ?: "Custom limits"
+        ClusterPhase.CHECKING -> "Checking"
+        ClusterPhase.NOT_INSTALLED -> "Device not supported"
+        ClusterPhase.PENDING -> "Waiting for approval"
+        ClusterPhase.DENIED -> "Access denied"
+        ClusterPhase.UNAVAILABLE -> "Unavailable"
+    }
+    Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
+        Editable(edit, ui.accent, minus = { a.removeSection(CcSection.CLUSTER) }, a = a, section = CcSection.CLUSTER, highlighted = ui.editHighlight == "CLUSTER", picked = ui.pickedSection == CcSection.CLUSTER) {
+            Column {
+                Kicker("ClusterTune", ui.accent, if (c.failed) "Didn't stick" else note)
+                when (c.phase) {
+                    ClusterPhase.READY -> {
+                        SegLg(CLUSTER_LABELS, c.mode, c.failed, ui.accent) { a.clusterMode(it) }
+                        if (!edit) ClusterLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+                    }
+                    ClusterPhase.CHECKING -> Text("Reading ClusterTune.", style = sans(13f, 600, Cc.Muted))
+                    ClusterPhase.NOT_INSTALLED -> {
+                        Text("Device not supported — ClusterTune is not installed.", style = sans(13f, 600, Cc.Muted))
+                        ClusterLink("Get ClusterTune", ui.accent) { a.getClusterTune() }
+                    }
+                    ClusterPhase.PENDING -> {
+                        Text("Approve Rift in ClusterTune, then reopen this panel.", style = sans(13f, 600, Cc.Muted))
+                        ClusterLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+                    }
+                    ClusterPhase.DENIED -> {
+                        Text("Allow Rift in ClusterTune, Settings, App access.", style = sans(13f, 600, Cc.Muted))
+                        ClusterLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+                    }
+                    ClusterPhase.UNAVAILABLE -> {
+                        Text(c.detail?.let { "ClusterTune cannot tune right now: $it" } ?: "ClusterTune cannot tune right now. It needs version 1.5 or newer.", style = sans(13f, 600, Cc.Muted), maxLines = 3)
+                        ClusterLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClusterLink(label: String, accent: Color, onClick: () -> Unit) {
+    Row(Modifier.padding(top = 8.dp).ccClick(6.dp) { onClick() }, verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = sans(14f, 800, accent))
+        Spacer(Modifier.width(6.dp))
+        CcIcon(CcIcons.Chev, accent, 14.dp, Modifier.rotate(180f))
+    }
+}
+
+@Composable
+private fun Sliders(ui: CcUi, a: CcActions) {
+    Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SliderRow(CcIcons.Sun, "Brightness", ui.brightness, ui.accent) { a.brightness(it) }
+        SliderRow(CcIcons.Vol, "Volume", ui.volume, ui.accent) { a.volume(it) }
+    }
+}
+
+@Composable
+private fun SliderRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: Float, accent: Color, onChange: (Float) -> Unit) {
+    var width by remember { mutableStateOf(1) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            CcIcon(icon, Cc.Muted, 16.dp)
+        }
+        Text(label.uppercase(), style = mono(11f, 700, accent, 0.12f), modifier = Modifier.width(92.dp), maxLines = 1)
+        SliderTrack(
+            value, accent, 10.dp,
+            Modifier.weight(1f).height(18.dp)
+                .onSizeChanged { width = it.width.coerceAtLeast(1) }
+                .ccFocus()
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (e.key) {
+                        Key.DirectionLeft -> { onChange((value - 0.05f).coerceIn(0f, 1f)); true }
+                        Key.DirectionRight -> { onChange((value + 0.05f).coerceIn(0f, 1f)); true }
+                        else -> false
+                    }
+                }
+                .focusable()
+                .pointerInput(Unit) { detectTapGestures { onChange((it.x / width).coerceIn(0f, 1f)) } }
+                .pointerInput(Unit) { detectDragGestures { ch, _ -> onChange((ch.position.x / width).coerceIn(0f, 1f)) } },
+        )
+        Text("${(value * 100).roundToInt()}%", style = mono(14.5f, 700, Cc.Ink), textAlign = TextAlign.End, modifier = Modifier.width(42.dp))
+    }
+}
+
+
+@Composable
+private fun Toggles(ui: CcUi, a: CcActions, edit: Boolean) {
+    val accent = ui.accent
+    var cell by remember { mutableStateOf(IntSize(1, 1)) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    val tiles = ui.tiles
+    // v0.4.0 (31): one focus requester per slot, so the highlight follows the
+    // picked tile as it moves; the left stick arrives here as synthetic d-pad
+    // keys (StickNav), so a held Y plus stick moves the tile too.
+    val reqs = remember(tiles.size) { List(tiles.size) { androidx.compose.ui.focus.FocusRequester() } }
+    val pickedIdx = tiles.indexOfFirst { it.id == ui.picked }
+    androidx.compose.runtime.LaunchedEffect(ui.picked, pickedIdx) { if (edit && pickedIdx >= 0) runCatching { reqs[pickedIdx].requestFocus() } }
+    Column(
+        Modifier.onPreviewKeyEvent { e ->
+            if (!edit || ui.picked == null) return@onPreviewKeyEvent false
+            val d = when (e.nativeKeyEvent.keyCode) {
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1; android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                android.view.KeyEvent.KEYCODE_DPAD_UP -> -5; android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 5
+                else -> return@onPreviewKeyEvent false
+            }
+            if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) a.movePickedBy(d)
+            true
+        },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tiles.chunked(5).forEachIndexed { row, chunk ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                chunk.forEachIndexed { col, t ->
+                    val index = row * 5 + col
+                    val picked = edit && ui.picked == t.id
+                    Box(
+                        Modifier.weight(1f)
+                            .onSizeChanged { cell = it }
+                            .then(if (picked) Modifier.offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) } else Modifier)
+                            .then(
+                                if (edit) Modifier.pointerInput(t.id, tiles.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = { dragOffset = Offset.Zero; a.pick(t.id) },
+                                        onDrag = { ch, d -> ch.consume(); dragOffset += d },
+                                        onDragEnd = {
+                                            val dx = (dragOffset.x / (cell.width + 6.dp.toPx())).roundToInt()
+                                            val dy = (dragOffset.y / (cell.height + 8.dp.toPx())).roundToInt()
+                                            dragOffset = Offset.Zero
+                                            a.moveTile(t.id, (index + dx + dy * 5).coerceIn(0, tiles.size - 1))
+                                            a.pick(null)
+                                        },
+                                        onDragCancel = { dragOffset = Offset.Zero; a.pick(null) },
+                                    )
+                                } else Modifier
+                            )
+                    ) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .then(if (picked) Modifier.scale(1.06f) else Modifier)
+                                .then(
+                                    if (picked) Modifier.glow(Color.Black.copy(alpha = 0.55f), 24.dp, RoundedCornerShape(16.dp))
+                                        .dashedOutline(accent, 16.dp, 2.dp, 3.dp, solid = true)
+                                    else if (edit) Modifier.dashedOutline(accent.copy(alpha = 0.75f), 16.dp) else Modifier
+                                )
+                        ) {
+                            Tog(t, accent, edit, Modifier.focusRequester(reqs[index]), lit = edit && ui.editHighlight == t.id.name, onFocus = { f -> a.focusTile(t.id, f) }) { if (edit) a.pick(if (picked) null else t.id) else a.tile(t.id) }
+                            if (edit) Tools(true, { a.removeTile(t.id) }, Modifier.align(Alignment.TopCenter))
+                        }
+                    }
+                }
+                repeat(5 - chunk.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
+    val ringC = t.ringColor ?: accent
+    Column(
+        modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }.ccClick(16.dp, onClick = onClick)
+            .then(if (lit) Modifier.dashedOutline(Color.White, 16.dp, 2.dp, solid = true) else Modifier).padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val orbMod = when {
+            t.on && t.glowRing -> Modifier
+                .glow(ringC.copy(alpha = 0.6f), 18.dp, spread = 2.dp)
+                .background(ringC, CircleShape)
+                .padding(2.dp)
+                .background(androidx.compose.ui.graphics.lerp(ringC, Color(0xFF121116), 0.85f), CircleShape)
+            t.on -> Modifier.glow(accent.copy(alpha = 0.55f), 20.dp).background(accent, CircleShape)
+            else -> Modifier.background(Cc.OrbOff, CircleShape).border(1.dp, Color.White.copy(alpha = 0.05f), CircleShape)
+        }
+        Box(
+            Modifier.size(66.dp).then(orbMod).then(if (t.failed) Modifier.border(2.dp, Cc.Bad, CircleShape) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) { CcIcon(t.id.icon(), if (t.on) Color.White else Cc.Muted, 28.dp) }
+        Spacer(Modifier.height(7.dp))
+        Text(
+            t.label, style = sans(12.5f, 800, if (t.on) Cc.Ink else Cc.Muted, 1.2f), textAlign = TextAlign.Center,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+fun TileId.icon() = when (this) {
+    TileId.WIFI -> CcIcons.Wifi
+    TileId.BLUETOOTH -> CcIcons.Bluetooth
+    TileId.DND -> CcIcons.Moon
+    TileId.BYPASS -> CcIcons.Bolt
+    TileId.AIRPLANE -> CcIcons.Plane
+    TileId.XBOX -> CcIcons.Pad
+    TileId.TRIGGERS -> CcIcons.Trig
+    TileId.STICK -> CcIcons.Led
+    TileId.HZ120 -> CcIcons.Hz
+    TileId.SCREENSHOT -> CcIcons.Cam
+    TileId.FLASHLIGHT -> CcIcons.Flashlight
+    TileId.SCREEN_ON -> CcIcons.ScreenOn
+    TileId.VIBRATION -> CcIcons.Vibration
+    TileId.CHARGE_LIMIT -> CcIcons.ChargeLimit
+    TileId.FPS -> CcIcons.Fps
+    TileId.NOTIFICATIONS -> CcIcons.Bell
+    TileId.SCREEN_RECORD -> CcIcons.Record
+}
+
+@Composable
+private fun Actions(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.weight(1.3f).height(46.dp)
+                .glow(accent.copy(alpha = 0.45f), 22.dp, Pill)
+                .background(accent, Pill)
+                .ccClick { a.clearRam() },
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CcIcon(CcIcons.Ram, Color.White, 16.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("Clear RAM · %.1f GB".format(ui.stats.ramUsedGb), style = sans(16f, 800, Color.White))
+        }
+        Row(
+            Modifier.weight(1f).height(46.dp)
+                .background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill)
+                .ccClick { a.screenshot() },
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CcIcon(CcIcons.Cam, Cc.Ink, 16.dp)
+            Spacer(Modifier.width(8.dp))
+            Text("Screenshot", style = sans(16f, 800, Cc.Ink))
+        }
+    }
+}
+
+// ---------------------------------------------------------------- edit view
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.EditView(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    val cfg = ui.config
+    // v0.4.0 (31): edit mode only arranges tiles. Side, width, visibility,
+    // the edge handle and the rest live in Launcher Settings > Control Panel.
+    Header("Arrange", "D-pad picks a block or tile, hold Y and move it. X removes it, A saves.", ui.clock, accent)
+    Text(
+        "Look and behavior settings are in Launcher Settings > Control Panel.",
+        style = sans(12f, 700, Cc.Muted),
+        modifier = Modifier.padding(bottom = 12.dp),
+    )
+    StatsSection(ui, a, edit = true)
+    SectionBlocks(ui, a, edit = true)
+    Column(Modifier.padding(bottom = 8.dp)) {
+        Kicker("Tiles", accent)
+        Toggles(ui, a, edit = true)
+    }
+    // .add-tray
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp)
+            .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .dashedBorder(accent.copy(alpha = 0.4f), 16)
+            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)
+    ) {
+        Kicker("Add tile", accent, modifier = Modifier.padding(bottom = 0.dp))
+        FlowRow(Modifier.padding(top = 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.addable.isEmpty()) Text("Every tile is on the panel.", style = sans(12f, 700, Cc.Muted))
+            ui.addable.forEach { key ->
+                val label = TileId.entries.firstOrNull { it.name == key }?.label
+                    ?: when (key) { "PERF" -> "Performance"; "FAN" -> "Fan"; "RAM" -> "RAM"; "BATTERY" -> "Battery"; "CLUSTER" -> "ClusterTune"; else -> key }
+                Row(
+                    Modifier.background(Cc.Card, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.add(key) }
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(color = accent, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold)) { append("+ ") }
+                            append(label)
+                        },
+                        style = sans(12f, 700, Cc.Ink),
+                    )
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+}
+
+@Composable
+private fun EditFooter(a: CcActions) {
+    HintRow(
+        listOf(Triple("B", Cc.Bad, "Back"), Triple("Y", Cc.Warn, "Hold to move"), Triple("X", Color(0xFF5AA0E8), "Remove"), Triple("A", Cc.Ok, "Save"))
+    ) { g -> when (g) { "B" -> a.cancelEdit(); "A" -> a.doneEdit() } }
+}
+
+private fun Color.toArgbLong(): Long = (toArgb().toLong() and 0xFFFFFFFFL)
+
+@Composable
+private fun FieldLab(text: String) {
+    Text(text, style = sans(12f, 700, Cc.Muted), modifier = Modifier.padding(bottom = 6.dp))
+}
+
+private fun Modifier.dashedBorder(color: Color, radius: Int) = drawBehind {
+    drawRoundRect(
+        color, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.dp.toPx()),
+        style = Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
+    )
+}

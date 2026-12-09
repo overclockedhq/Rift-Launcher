@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.4.2: FileProvider paths for the update flow — the downloaded
+     update APK lives under cacheDir/updates/ and is handed to the
+     system installer as a content URI (no world-readable files). -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

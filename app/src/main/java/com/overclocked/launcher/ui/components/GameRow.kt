@@ -1,0 +1,166 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.overclocked.launcher.ui.theme.combinedClickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.OverclockedTypography
+
+/**
+ * One game row, shared by the console games menu and the
+ * all-games detail popup (v0.1.4): title, playtime if any, and the
+ * emulator it will launch with. Tap launches immediately (one-tap
+ * launch); long-press opens the game's options menu. The press
+ * highlight is clipped to the row's own rounded corners.
+ *
+ * v0.1.5: scraped / custom artwork shows as a thumbnail on the left
+ * when the game has it (item 19).
+ *
+ * v0.4.5 (wave 1): [onYPress] — Y on a focused row opens the game's
+ * detail menu, the same sheet the long-press "Game details" opens.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun GameRowCard(
+    game: GameEntry,
+    emulatorLabel: String,
+    playedMinutes: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    artworkPath: String? = null,
+    // Per-tile artwork fit (v0.1.8, item 12b).
+    artworkFit: com.overclocked.launcher.data.ArtworkFit =
+        com.overclocked.launcher.data.ArtworkFit.DEFAULT,
+    onYPress: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artworkPath, maxDim = 640)
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .onPreviewKeyEvent { e ->
+                if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
+                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                    onYPress?.invoke()
+                }
+                true
+            }
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (art != null) {
+                ArtworkImage(
+                    bitmap = art,
+                    fit = artworkFit,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    game.title,
+                    style = OverclockedTypography.bodyLarge,
+                    color = OverclockedColors.TextPrimary
+                )
+                if (playedMinutes > 0) {
+                    Text(
+                        "${formatPlaytime(playedMinutes)} played",
+                        style = OverclockedTypography.labelSmall,
+                        color = OverclockedColors.TextMuted
+                    )
+                }
+            }
+            Text(
+                emulatorLabel,
+                style = OverclockedTypography.labelSmall,
+                color = LocalAccentColor.current
+            )
+        }
+    }
+}
+
+/**
+ * The long-press options for one game, shared by the console games
+ * menu and the all-games popup. "Play" launches immediately with the
+ * game's resolved emulator; "Change emulator" opens the emulator
+ * picker, where a new choice becomes that game's remembered override
+ * (and beats the console default for that game); "Change artwork" /
+ * "Scrape artwork" set the game's tile art (v0.1.5, item 19) — the
+ * scrape prompts for the SteamGridDB key when none is set. "Open file"
+ * only appears when the game has a file URI to open.
+ *
+ * v0.1.8: "Browse artwork…" opens the SteamGridDB browser to pick
+ * an image directly (item 7), and "Artwork fit…" adjusts how the art
+ * fits the tile — Fill / Fit + zoom, per tile (item 12b).
+ */
+fun gameMenuOptions(
+    game: GameEntry,
+    onPlay: () -> Unit,
+    onChangeEmulator: () -> Unit,
+    onPin: () -> Unit,
+    onEmulatorInfo: () -> Unit,
+    onOpenFile: (() -> Unit)?,
+    onHide: () -> Unit,
+    onChangeArtwork: (() -> Unit)? = null,
+    onScrapeArtwork: (() -> Unit)? = null,
+    onBrowseArtwork: (() -> Unit)? = null,
+    onArtworkFit: (() -> Unit)? = null,
+    // v0.4.5 (wave 1): open the Y detail menu for the game.
+    onDetails: (() -> Unit)? = null
+): List<MenuOption> = buildList {
+    add(MenuOption("Play", onPlay))
+    if (onDetails != null) {
+        add(MenuOption("Game details", onDetails))
+    }
+    add(MenuOption(if (game.system == com.overclocked.launcher.data.GameSystem.PC) "Change front-end" else "Change emulator", onChangeEmulator))
+    add(MenuOption("Pin to home", onPin))
+    if (onChangeArtwork != null) {
+        add(MenuOption("Change artwork…", onChangeArtwork))
+    }
+    if (onScrapeArtwork != null) {
+        add(MenuOption("Scrape artwork", onScrapeArtwork))
+    }
+    if (onBrowseArtwork != null) {
+        add(MenuOption("Browse artwork…", onBrowseArtwork))
+    }
+    if (onArtworkFit != null) {
+        add(MenuOption("Artwork fit…", onArtworkFit))
+    }
+    add(MenuOption("Emulator info", onEmulatorInfo))
+    if (onOpenFile != null) {
+        add(MenuOption("Open file", onOpenFile))
+    }
+    add(MenuOption("Hide game", onHide))
+}

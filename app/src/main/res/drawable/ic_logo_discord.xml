@@ -1,0 +1,16 @@
+<!-- Discord "Clyde" logo, simplified for tab-icon size (v0.4.3, social panel).
+     A rounded game-controller face with two eye holes (evenOdd fill, so
+     the eyes cut through to the background). Fill is white; the caller
+     tints it (Discord blurple #5865F2 on the active tab, muted otherwise). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M4.2,7.5 C4.2,4.8 6.2,3.2 8.3,3.8 C9.6,4.2 10.8,5 12,5 C13.2,5 14.4,4.2 15.7,3.8 C17.8,3.2 19.8,4.8 19.8,7.5 L19.8,13 C19.8,16.8 16.3,19.8 12,19.8 C7.7,19.8 4.2,16.8 4.2,13 Z
+            M6.9,11.8 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 Z
+            M13.7,11.8 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 Z" />
+</vector>

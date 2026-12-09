@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v0.2.4: GLOBAL_ACTION_TAKE_SCREENSHOT from the control center.
+     v0.3.4: also filters key events for the Select + R3 control center
+     shortcut over any app (only that combo is consumed). -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/cc_screenshot_service_desc"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="1000"
+    android:canRetrieveWindowContent="false"
+    android:canRequestFilterKeyEvents="true"
+    android:accessibilityFlags="flagDefault|flagRequestFilterKeyEvents" />

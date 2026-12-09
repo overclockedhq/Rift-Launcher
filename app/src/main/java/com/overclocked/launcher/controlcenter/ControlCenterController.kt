@@ -1,0 +1,794 @@
+package com.overclocked.launcher.controlcenter
+
+import android.app.ActivityManager
+import android.view.KeyEvent
+import android.app.NotificationManager
+import android.app.usage.UsageStatsManager
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.controlcenter.OdinControl.Key
+
+/** Owns the panel state and performs every action (device writes off the main thread, with read-back). */
+class ControlCenterController(
+    appContext: Context,
+    private val scope: kotlinx.coroutines.CoroutineScope,
+    /** Closes whatever hosts the panel (the overlay window, or the legacy activity inside the launcher). */
+    private val closeHost: () -> Unit,
+    private val onWindowChanged: () -> Unit,
+) : CcActions() {
+    private val ctx: Context = appContext.applicationContext
+    private val repo = CcRepository(ctx)
+    private val stats = LiveStats(ctx)
+    private val isAyn = OdinControl.isAyn(ctx)
+    private var editSnapshot: CcConfig? = null
+    private var messageJob: Job? = null
+    private var askedWritePermission = false
+    private var torchOn = false
+    private var torchId: String? = null
+    private val failedTiles = mutableSetOf<TileId>()
+
+    private val launcherRepo = com.overclocked.launcher.data.LauncherRepository(ctx)
+
+    var ui by mutableStateOf(CcUi(isAyn = isAyn, launcherAccent = initialLauncherAccent()))
+        private set
+
+    /** First-frame accent: a quick blocking DataStore read, so the panel never flashes the old saved color. */
+    private fun initialLauncherAccent(): Long? = runCatching {
+        kotlinx.coroutines.runBlocking {
+            kotlinx.coroutines.withTimeoutOrNull(400) { launcherRepo.accentArgb.first() }
+        }?.let { it.toLong() and 0xFFFFFFFFL }
+    }.getOrNull()
+
+    /** Tile under controller focus (for Y-hold drag, A = done, X = remove in edit mode). */
+    var focusedTile: TileId? = null
+
+    /** v0.3.2: the controller layout from Launcher Settings, for the button glyphs. */
+    var controllerType by mutableStateOf(com.overclocked.launcher.data.ControllerType.XBOX_360)
+        private set
+
+    fun start() {
+        // v0.4.2: keep the FPS frame counter warm so the meter shows a
+        // value the moment the panel opens (a no-op once started).
+        FpsSampler.start()
+        startClusterObserver()
+        scope.launch { launcherRepo.accentArgb.collect { argb -> ui = ui.copy(launcherAccent = (argb.toLong() and 0xFFFFFFFFL)) } }
+        scope.launch { launcherRepo.controllerType.collect { controllerType = it } }
+        scope.launch {
+            val first = repo.config.first()
+            if (!first.gamesSeeded) seedGames()
+            repo.config.collect { cfg -> if (editSnapshot == null) setConfig(cfg) }
+        }
+        scope.launch {
+            while (isActive) {
+                val s = withContext(Dispatchers.IO) { runCatching { stats.sample() }.getOrNull() }
+                ui = ui.copy(stats = s ?: ui.stats, clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()))
+                delay(2000)
+            }
+        }
+        // v0.3.3: compute first, THEN copy. `ui.copy(x = withContext(..))` read `ui`
+        // before suspending and wrote that stale snapshot back afterwards, which
+        // silently reverted the launcher accent (and any config change) whenever
+        // the usage-stats lookup finished after them. That was the "control center
+        // only sometimes follows the accent" bug.
+        scope.launch {
+            val playing = withContext(Dispatchers.IO) { nowPlaying() }
+            ui = ui.copy(nowPlaying = playing)
+        }
+        registerTorch()
+        refresh()
+    }
+
+    private fun setConfig(cfg: CcConfig) {
+        val prevSide = ui.config.side; val prevWidth = ui.config.width
+        ui = ui.copy(config = cfg, tiles = tilesFor(cfg), addable = addableFor(cfg))
+        if (cfg.side != prevSide || cfg.width != prevWidth) onWindowChanged()
+    }
+
+    private suspend fun seedGames() {
+        val pm = ctx.packageManager
+        val candidates = listOf(
+            GameProfile("dev.eden.eden_emulator", "Eden", "Switch emulation", "SW", 0xFFE60012, Preset.MAX_POWER.name),
+            GameProfile("com.droiddeck", "DroidDeck", "PC titles", "ST", 0xFF1B2838, Preset.BALANCED.name),
+        ).filter { g -> runCatching { pm.getPackageInfo(g.pkg, 0) }.isSuccess }
+        repo.update { it.copy(games = candidates, gamesSeeded = true) }
+    }
+
+    private fun nowPlaying(): String? = runCatching {
+        val usm = ctx.getSystemService(UsageStatsManager::class.java)
+        val now = System.currentTimeMillis()
+        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 3_600_000, now)
+        val home = ctx.packageName
+        // v0.3.3: Now Playing only reports GAMES, honoring the per-app Game/App override.
+        val overrides = kotlinx.coroutines.runBlocking { launcherRepo.appGameOverrides.first() }
+        val pick = stats.filter { it.packageName != home && it.lastTimeUsed > 0 && it.totalTimeInForeground > 0 }
+            .filter { s ->
+                val ai = runCatching { ctx.packageManager.getApplicationInfo(s.packageName, 0) }.getOrNull()
+                overrides[s.packageName] ?: (
+                    ai != null && ai.category == android.content.pm.ApplicationInfo.CATEGORY_GAME ||
+                        s.packageName in ui.config.games.map { it.pkg }
+                    )
+            }
+            .maxByOrNull { it.lastTimeUsed } ?: return@runCatching null
+        ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pick.packageName, 0)).toString()
+    }.getOrNull()
+
+    // ------------------------------------------------------------ reads
+
+    fun refresh() {
+        refreshCluster()
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                val cr = ctx.contentResolver
+                val bright = runCatching { Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f)
+                val am = ctx.getSystemService(AudioManager::class.java)
+                val vol = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                Triple(bright, vol, OdinControl.readInt(ctx, Key.PERF_MODE) to OdinControl.readInt(ctx, Key.FAN_MODE))
+            }
+            ui = ui.copy(
+                brightness = r.first, volume = r.second,
+                perf = if (isAyn) r.third.first else null, fan = if (isAyn) r.third.second else null,
+                tiles = tilesFor(ui.config),
+            )
+        }
+    }
+
+    // ------------------------------------------------------------ ClusterTune (build 34)
+
+    private var clusterJob: Job? = null
+    private var clusterObserver: android.database.ContentObserver? = null
+
+    /** Re-reads ClusterTune's state. Never throws; the first call can wait for ClusterTune's one-time approval. */
+    private fun refreshCluster() {
+        if (ui.config.hidden(CcSection.CLUSTER)) return
+        clusterJob?.cancel()
+        clusterJob = scope.launch {
+            val next = withContext(Dispatchers.IO) {
+                runCatching {
+                    when (val st = ClusterTune.detect(ctx)) {
+                        ClusterTune.Status.NotInstalled -> ClusterUi(ClusterPhase.NOT_INSTALLED)
+                        ClusterTune.Status.AccessPending -> ClusterUi(ClusterPhase.PENDING)
+                        ClusterTune.Status.AccessDenied -> ClusterUi(ClusterPhase.DENIED)
+                        is ClusterTune.Status.Unavailable -> ClusterUi(ClusterPhase.UNAVAILABLE, detail = st.reason)
+                        is ClusterTune.Status.Ready -> ClusterUi(ClusterPhase.READY, mode = ClusterTune.currentDriveMode(ctx)?.ordinal)
+                    }
+                }.getOrElse { ClusterUi(ClusterPhase.UNAVAILABLE, detail = it.message) }
+            }
+            ui = ui.copy(cluster = next)
+        }
+    }
+
+    private fun startClusterObserver() {
+        if (clusterObserver != null) return
+        clusterObserver = runCatching { ClusterTune.registerObserver(ctx) { refreshCluster() } }.getOrNull()
+        scope.coroutineContext[Job]?.invokeOnCompletion {
+            clusterObserver?.let { o -> runCatching { ctx.contentResolver.unregisterContentObserver(o) } }
+            clusterObserver = null
+        }
+    }
+
+    override fun clusterMode(index: Int) {
+        val mode = ClusterTune.DriveMode.entries.getOrNull(index) ?: return
+        scope.launch {
+            val prev = ui.cluster
+            ui = ui.copy(cluster = prev.copy(mode = index, failed = false))
+            val res = withContext(Dispatchers.IO) { runCatching { ClusterTune.applyDriveMode(ctx, mode) }.getOrElse { ClusterTune.DriveModeResult.Failed(it.message) } }
+            when (res) {
+                ClusterTune.DriveModeResult.Applied -> say("${mode.label} applied.")
+                ClusterTune.DriveModeResult.NotSupported -> { ui = ui.copy(cluster = prev.copy(failed = true)); say("ClusterTune has no ${mode.label} profile on this device.") }
+                ClusterTune.DriveModeResult.NotInstalled -> ui = ui.copy(cluster = ClusterUi(ClusterPhase.NOT_INSTALLED))
+                ClusterTune.DriveModeResult.AccessPending -> ui = ui.copy(cluster = ClusterUi(ClusterPhase.PENDING))
+                ClusterTune.DriveModeResult.AccessDenied -> ui = ui.copy(cluster = ClusterUi(ClusterPhase.DENIED))
+                is ClusterTune.DriveModeResult.Unavailable -> ui = ui.copy(cluster = ClusterUi(ClusterPhase.UNAVAILABLE, detail = res.reason))
+                is ClusterTune.DriveModeResult.Failed -> { ui = ui.copy(cluster = prev.copy(failed = true)); say("ClusterTune would not apply ${mode.label}.") }
+            }
+            refreshCluster()
+        }
+    }
+
+    /** Starting an Activity from the overlay can be refused by Android; then say how to open it by hand. */
+    override fun openClusterTune() {
+        val ok = runCatching { ClusterTune.openApp(ctx) }.getOrDefault(false)
+        if (ok) closeHost() else say("Android would not open ClusterTune from here. Open it from the app list.")
+    }
+
+    override fun getClusterTune() {
+        val ok = runCatching { ClusterTune.openInstallPage(ctx) }.getOrDefault(false)
+        if (ok) closeHost() else say("Could not open the download page. Search GitHub for AurelioB ClusterTune.")
+    }
+
+    private fun tilesFor(cfg: CcConfig): List<TileUi> = cfg.tileIds.filter { !it.aynOnly || isAyn }.map { tileUi(it) }
+
+    private fun addableFor(cfg: CcConfig): List<String> {
+        val tiles = TileId.entries.filter { it !in cfg.tileIds && (!it.aynOnly || isAyn) }.map { it.name }
+        return cfg.hiddenSections + tiles
+    }
+
+    private fun tileUi(id: TileId): TileUi {
+        val cr = ctx.contentResolver
+        fun sys(name: String) = runCatching { Settings.System.getString(cr, name) }.getOrNull()
+        val failed = id in failedTiles
+        return when (id) {
+            TileId.WIFI -> TileUi(id, id.label, runCatching { ctx.getSystemService(WifiManager::class.java).isWifiEnabled }.getOrDefault(false))
+            TileId.BLUETOOTH -> TileUi(id, id.label, runCatching { ctx.getSystemService(BluetoothManager::class.java).adapter?.isEnabled == true }.getOrDefault(false))
+            TileId.DND -> TileUi(id, id.label, ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL)
+            TileId.AIRPLANE -> TileUi(id, id.label, Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
+            TileId.BYPASS -> TileUi(id, id.label, OdinControl.readInt(ctx, Key.CHARGE_SEPARATION) == 1, failed = failed)
+            TileId.XBOX -> {
+                val v = OdinControl.readInt(ctx, Key.ABXY_LAYOUT)
+                TileUi(id, if (v == 2) "Pad off" else "Xbox layout", v == 0, failed = failed)
+            }
+            TileId.TRIGGERS -> {
+                val v = OdinControl.readInt(ctx, Key.TRIGGER_MODE)
+                val l = when (v) { 0 -> "Analog"; 1 -> "Digital"; 2 -> "Both"; else -> "–" }
+                TileUi(id, "Triggers · $l", v != null, failed = failed)
+            }
+            TileId.STICK -> {
+                val on = OdinControl.read(ctx, Key.JOYSTICK_LIGHT)?.split(",")?.any { it.trim() == "1" } == true
+                val c = sys(OdinControl.KEY_LED_COLOR)?.trim()?.toLongOrNull()?.let { Color((it or 0xFF000000L).toInt()) }
+                TileUi(id, id.label, on, glowRing = true, ringColor = c, failed = failed)
+            }
+            TileId.HZ120 -> TileUi(id, "120 Hz", (OdinControl.read(ctx, Key.PEAK_REFRESH)?.toFloatOrNull() ?: 60f) >= 119f, failed = failed)
+            TileId.SCREENSHOT -> TileUi(id, id.label, false)
+            TileId.FLASHLIGHT -> TileUi(id, id.label, torchOn)
+            TileId.SCREEN_ON -> TileUi(id, id.label, runCatching { Settings.System.getInt(cr, Settings.System.SCREEN_OFF_TIMEOUT) }.getOrDefault(0) >= 30 * 60_000, failed = failed)
+            TileId.VIBRATION -> TileUi(id, id.label, runCatching { Settings.System.getInt(cr, Settings.System.HAPTIC_FEEDBACK_ENABLED) }.getOrDefault(0) == 1, failed = failed)
+            TileId.CHARGE_LIMIT -> TileUi(id, "Charge limit · soon", false)
+            TileId.FPS -> TileUi(id, "Metrics overlay", MetricsOverlayService.running)
+            TileId.NOTIFICATIONS -> TileUi(id, id.label, false)
+            TileId.SCREEN_RECORD -> TileUi(id, if (ScreenRecordService.running) "Recording" else id.label, ScreenRecordService.running)
+        }
+    }
+
+    // ------------------------------------------------------------ helpers
+
+    private fun say(msg: String) {
+        messageJob?.cancel()
+        ui = ui.copy(message = msg)
+        messageJob = scope.launch { delay(4500); ui = ui.copy(message = null) }
+    }
+
+    private fun open(intent: Intent) {
+        runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { say("This device has no screen for that setting.") }
+    }
+
+    private fun askWriteSettings() {
+        say("Allow \u201cModify system settings\u201d for Rift, then try again.")
+        if (!askedWritePermission) {
+            askedWritePermission = true
+            open(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+        }
+    }
+
+    /** Writes, reads back, and reports. Returns true on a verified write. */
+    private suspend fun odin(vararg writes: Pair<Key, String>, tile: TileId? = null): Boolean {
+        val results = withContext(Dispatchers.IO) { writes.map { (k, v) -> OdinControl.write(ctx, k, v) } }
+        val ok = results.all { it.ok }
+        if (tile != null) { if (ok) failedTiles.remove(tile) else failedTiles.add(tile) }
+        if (!ok) {
+            if (results.any { it.needsWritePermission }) askWriteSettings()
+            else say("That setting didn't stick. The device refused the change.")
+        }
+        return ok
+    }
+
+    private fun canWrite(): Boolean = Settings.System.canWrite(ctx).also { if (!it) askWriteSettings() }
+
+    // ------------------------------------------------------------ actions
+
+    override fun close() { closeHost() }
+
+    override fun perf(v: Int) {
+        scope.launch {
+            val ok = odin(Key.PERF_MODE to v.toString())
+            ui = ui.copy(perfFailed = !ok)
+            repo.update { it.copy(activePreset = null) }
+            refresh()
+        }
+    }
+
+    override fun fan(v: Int) {
+        scope.launch {
+            val ok = odin(Key.FAN_MODE to v.toString())
+            if (ok) withContext(Dispatchers.IO) { OdinControl.notifyFanUi(ctx) }
+            ui = ui.copy(fanFailed = !ok)
+            repo.update { it.copy(activePreset = null) }
+            refresh()
+        }
+    }
+
+    override fun preset(p: Preset) {
+        scope.launch {
+            val w = mutableListOf(Key.PERF_MODE to p.perf.toString(), Key.FAN_MODE to p.fan.toString())
+            p.hz?.let { hz -> val r = "$hz.0"; w += Key.MIN_REFRESH to r; w += Key.PEAK_REFRESH to r }
+            val ok = odin(*w.toTypedArray())
+            withContext(Dispatchers.IO) { OdinControl.notifyFanUi(ctx) }
+            ui = ui.copy(perfFailed = !ok, fanFailed = !ok)
+            if (ok) { repo.update { it.copy(activePreset = p.name) }; say("${p.label} applied.") }
+            refresh()
+        }
+    }
+
+    override fun openCurve() { ui = ui.copy(view = CcView.CURVE) }
+    override fun backFromCurve() { ui = ui.copy(view = CcView.OPEN) }
+
+    override fun brightness(v: Float) {
+        if (!canWrite()) return
+        ui = ui.copy(brightness = v)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                Settings.System.putInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS, (v * 255).roundToInt().coerceIn(1, 255))
+            }
+        }
+    }
+
+    override fun volume(v: Float) {
+        val am = ctx.getSystemService(AudioManager::class.java)
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, (v * max).roundToInt(), 0)
+        ui = ui.copy(volume = am.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max)
+    }
+
+    override fun tile(id: TileId) {
+        val t = ui.tiles.firstOrNull { it.id == id }
+        val on = t?.on == true
+        scope.launch {
+            when (id) {
+                TileId.WIFI -> open(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                TileId.BLUETOOTH -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                TileId.AIRPLANE -> open(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+                TileId.DND -> {
+                    val nm = ctx.getSystemService(NotificationManager::class.java)
+                    if (nm.isNotificationPolicyAccessGranted) {
+                        nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+                    } else {
+                        say("Allow Do Not Disturb access for Rift.")
+                        open(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    }
+                }
+                TileId.BYPASS -> odin(Key.CHARGE_SEPARATION to if (on) "0" else "1", tile = id)
+                TileId.XBOX -> if (on) odin(Key.ABXY_LAYOUT to "1", Key.FLIP_BUTTON_LAYOUT to "0", Key.NO_CREATE_GAMEPAD to "0", tile = id)
+                else odin(Key.ABXY_LAYOUT to "0", Key.FLIP_BUTTON_LAYOUT to "1", Key.NO_CREATE_GAMEPAD to "0", tile = id)
+                TileId.TRIGGERS -> {
+                    val cur = OdinControl.readInt(ctx, Key.TRIGGER_MODE) ?: 2
+                    odin(Key.TRIGGER_MODE to ((cur + 1) % 3).toString(), tile = id)
+                }
+                TileId.STICK -> {
+                    val hasHandle = OdinControl.read(ctx, Key.JOYSTICK_HANDLE_LIGHT) != null
+                    val w = mutableListOf(Key.JOYSTICK_LIGHT to if (on) "0,0" else "1,1")
+                    if (hasHandle) w += Key.JOYSTICK_HANDLE_LIGHT to if (on) "0,0,0,0" else "1,1,1,1"
+                    odin(*w.toTypedArray(), tile = id)
+                }
+                TileId.HZ120 -> { val r = if (on) "60.0" else "120.0"; odin(Key.MIN_REFRESH to r, Key.PEAK_REFRESH to r, tile = id) }
+                TileId.SCREENSHOT -> screenshot()
+                TileId.SCREEN_RECORD -> {
+                    val wasOn = ScreenRecordService.running
+                    ScreenRecordService.toggle(ctx)
+                    // Close the panel so the recording shows the game, not Rift.
+                    if (!wasOn) closeHost() else { kotlinx.coroutines.delay(300); refresh() }
+                }
+                TileId.FLASHLIGHT -> torch(!on)
+                TileId.SCREEN_ON -> if (canWrite()) withContext(Dispatchers.IO) {
+                    val prefs = ctx.getSharedPreferences("cc_misc", Context.MODE_PRIVATE)
+                    val cr = ctx.contentResolver
+                    runCatching {
+                        if (on) Settings.System.putInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, prefs.getInt("prev_timeout", 120_000))
+                        else {
+                            prefs.edit().putInt("prev_timeout", Settings.System.getInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, 120_000)).apply()
+                            Settings.System.putInt(cr, Settings.System.SCREEN_OFF_TIMEOUT, 60 * 60_000)
+                        }
+                    }
+                }
+                TileId.VIBRATION -> if (canWrite()) withContext(Dispatchers.IO) {
+                    runCatching { Settings.System.putInt(ctx.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, if (on) 0 else 1) }
+                }
+                TileId.CHARGE_LIMIT -> say("Charge limit is coming soon. No verified AYN setting for it yet.")
+                TileId.FPS -> {
+                if (!Settings.canDrawOverlays(ctx)) {
+                    say("Allow \u201cDisplay over other apps\u201d, then turn the overlay on again.")
+                    open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)))
+                } else {
+                    val on = !MetricsOverlayService.running
+                    repo.update { it.copy(overlayOn = on) }
+                    MetricsOverlayService.sync(ctx, on)
+                    say(if (on) "Metrics overlay on." else "Metrics overlay off.")
+                }
+            }
+                TileId.NOTIFICATIONS -> expandNotifications()
+            }
+            delay(150)
+            refresh()
+        }
+    }
+
+    private fun expandNotifications() {
+        val ok = runCatching {
+            val sb = ctx.getSystemService("statusbar")
+            sb!!.javaClass.getMethod("expandNotificationsPanel").invoke(sb)
+        }.isSuccess
+        if (ok) closeHost() else say("This device won't let apps open the notification shade.")
+    }
+
+    private fun registerTorch() {
+        val cm = ctx.getSystemService(CameraManager::class.java) ?: return
+        torchId = runCatching {
+            cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+        }.getOrNull()
+        runCatching {
+            cm.registerTorchCallback(object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == torchId) { torchOn = enabled; ui = ui.copy(tiles = tilesFor(ui.config)) }
+                }
+            }, null)
+        }
+    }
+
+    private fun torch(on: Boolean) {
+        val id = torchId ?: return say("No flashlight on this device.")
+        runCatching { ctx.getSystemService(CameraManager::class.java).setTorchMode(id, on) }
+            .onFailure { say("The flashlight is busy.") }
+    }
+
+    override fun clearRam() {
+        scope.launch {
+            val freed = withContext(Dispatchers.IO) {
+                val am = ctx.getSystemService(ActivityManager::class.java)
+                val before = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
+                val pm = ctx.packageManager
+                pm.getInstalledApplications(0)
+                    .filter { it.packageName != ctx.packageName && (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 }
+                    .forEach { runCatching { am.killBackgroundProcesses(it.packageName) } }
+                delay(600)
+                val after = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.availMem
+                (after - before) / (1024f * 1024f)
+            }
+            say(if (freed > 1f) "Freed ${freed.roundToInt()} MB." else "Nothing left to clear.")
+        }
+    }
+
+    override fun screenshot() {
+        if (ScreenshotService.instance == null) {
+            say("Turn on \u201cRift control center\u201d in Accessibility to use Screenshot.")
+            open(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return
+        }
+        ScreenshotService.takeAfter(450)
+        closeHost()
+    }
+
+    // ------------------------------------------------------------ edit mode
+
+    override fun enterEdit() {
+        if (ui.view == CcView.EDIT) return
+        editSnapshot = ui.config
+        ui = ui.copy(view = CcView.EDIT, picked = null, pickedSection = null)
+        // The edit cursor lives here (not in Compose focus): an overlay window without
+        // input focus never reports Compose focus, which is why Y and A did nothing there.
+        ui = ui.copy(editHighlight = editItems().firstOrNull())
+    }
+
+    private fun editConfig(block: (CcConfig) -> CcConfig) {
+        if (editSnapshot == null) editSnapshot = ui.config
+        setConfig(block(ui.config))
+    }
+
+    override fun cancelEdit() {
+        editSnapshot?.let { setConfig(it) }
+        editSnapshot = null
+        yHeld = false
+        ui = ui.copy(view = CcView.OPEN, picked = null, pickedSection = null, editHighlight = null)
+    }
+
+    /** Saves the arranged layout (tiles, sections, their order) and returns to the panel. */
+    override fun doneEdit() {
+        val cfg = ui.config
+        editSnapshot = null
+        yHeld = false
+        ui = ui.copy(view = CcView.OPEN, picked = null, pickedSection = null, editHighlight = null)
+        scope.launch {
+            repo.update { cfg }
+            if (cfg.edgeHandle) EdgeHandleService.sync(ctx, true)
+        }
+    }
+
+    override fun pick(id: TileId?) {
+        ui = ui.copy(picked = id, pickedSection = null, editHighlight = id?.name ?: ui.editHighlight)
+    }
+
+    override fun pickSection(s: CcSection?) {
+        ui = ui.copy(pickedSection = s, picked = null, pickedMeter = null, editHighlight = s?.name ?: ui.editHighlight)
+    }
+
+    override fun pickMeter(m: CcMeter?) {
+        ui = ui.copy(pickedMeter = m, picked = null, pickedSection = null, editHighlight = m?.let { "METER_${it.name}" } ?: ui.editHighlight)
+    }
+
+    // ---- edit-mode keys (shared by the overlay's key filter and the Activity) ----
+
+    private var yHeld = false
+
+    /** Meter names, then section names, then tile names: the order the cursor walks. */
+    fun editItems(): List<String> {
+        val cfg = ui.config
+        return cfg.orderedMeters.filter { !cfg.hiddenMeter(it) }.map { "METER_${it.name}" } +
+            cfg.orderedSections.filter { !cfg.hidden(it) }.map { it.name } +
+            ui.tiles.map { it.id.name }
+    }
+
+    private fun meterCount() = ui.config.orderedMeters.count { !ui.config.hiddenMeter(it) }
+    private fun sectionCount() = meterCount() + ui.config.orderedSections.count { !ui.config.hidden(it) }
+
+    private fun cursorKey(): String? = ui.editHighlight?.takeIf { it in editItems() } ?: editItems().firstOrNull()
+
+    private fun moveCursor(keyCode: Int) {
+        val items = editItems()
+        if (items.isEmpty()) return
+        val nS = sectionCount()
+        var idx = items.indexOf(cursorKey()).coerceAtLeast(0)
+        val back = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
+        val horizontal = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+        if (idx < nS) {
+            idx = (idx + if (back) -1 else 1).coerceIn(0, items.lastIndex)
+        } else {
+            val k = idx - nS
+            val tiles = items.size - nS
+            val nk = when {
+                horizontal -> k + if (back) -1 else 1
+                back -> k - 5
+                else -> k + 5
+            }
+            idx = when {
+                nk in 0 until tiles -> nS + nk
+                !horizontal && back && nS > 0 -> nS - 1 // up from the first tile row goes to the last block
+                else -> idx
+            }
+        }
+        ui = ui.copy(editHighlight = items[idx])
+    }
+
+    private fun movePicked(keyCode: Int) {
+        val back = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
+        ui.pickedMeter?.let { moveMeter(it, if (back) -1 else 1); return }
+        ui.pickedSection?.let { moveSection(it, if (back) -1 else 1); return }
+        movePickedBy(when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            KeyEvent.KEYCODE_DPAD_UP -> -5; else -> 5
+        })
+    }
+
+    private fun pickAtCursor() {
+        val key = cursorKey() ?: return
+        if (key.startsWith("METER_")) {
+            CcMeter.entries.firstOrNull { "METER_${it.name}" == key }?.let { pickMeter(it); return }
+        }
+        TileId.entries.firstOrNull { it.name == key }?.let { pick(it); return }
+        CcSection.entries.firstOrNull { it.name == key }?.let { pickSection(it) }
+    }
+
+    private fun removeAtCursor() {
+        val key = cursorKey() ?: return
+        val items = editItems()
+        val at = items.indexOf(key)
+        if (key.startsWith("METER_")) {
+            CcMeter.entries.firstOrNull { "METER_${it.name}" == key }?.let { removeMeter(it) }
+        } else {
+            TileId.entries.firstOrNull { it.name == key }?.let { removeTile(it) }
+                ?: CcSection.entries.firstOrNull { it.name == key }?.let { removeSection(it) }
+        }
+        val after = editItems()
+        ui = ui.copy(editHighlight = after.getOrNull(at.coerceAtMost(after.lastIndex)))
+    }
+
+    /**
+     * Handles one key while the panel is in edit mode. D-pad walks the blocks and
+     * tiles, holding Y picks one up (d-pad moves it, release drops it), X removes,
+     * B cancels, A or Start saves. Returns true when the key was used.
+     */
+    fun handleEditKey(event: KeyEvent): Boolean {
+        if (ui.view != CcView.EDIT) return false
+        val down = event.action == KeyEvent.ACTION_DOWN
+        val first = down && event.repeatCount == 0
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> { if (first) cancelEdit(); return true }
+            KeyEvent.KEYCODE_BUTTON_Y -> {
+                if (first) { yHeld = true; pickAtCursor() }
+                else if (!down && yHeld) { yHeld = false; pick(null); ui = ui.copy(pickedSection = null, pickedMeter = null) }
+                return true
+            }
+            KeyEvent.KEYCODE_BUTTON_X -> { if (first) removeAtCursor(); return true }
+            KeyEvent.KEYCODE_BUTTON_START -> { if (first) doneEdit(); return true }
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                if (ui.picked == null && ui.pickedSection == null && ui.pickedMeter == null && first) doneEdit()
+                return true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (down) { if (ui.picked != null || ui.pickedSection != null || ui.pickedMeter != null) movePicked(event.keyCode) else moveCursor(event.keyCode) }
+                return true
+            }
+        }
+        return false
+    }
+
+    override fun moveMeter(m: CcMeter, by: Int) = editConfig { c ->
+        val order = c.orderedMeters.toMutableList()
+        val vis = order.filter { !c.hiddenMeter(it) }
+        val vi = vis.indexOf(m)
+        if (vi < 0) return@editConfig c
+        val tv = (vi + by).coerceIn(0, vis.lastIndex)
+        if (tv == vi) return@editConfig c
+        val target = vis[tv]
+        order.remove(m)
+        order.add(order.indexOf(target) + if (tv > vi) 1 else 0, m)
+        c.copy(meterOrder = order.map { it.name })
+    }
+
+    override fun removeMeter(m: CcMeter) = editConfig { c -> c.copy(hiddenMeters = c.hiddenMeters + m.name) }
+    override fun addMeter(m: CcMeter) = editConfig { c -> c.copy(hiddenMeters = c.hiddenMeters - m.name) }
+
+    override fun moveSection(s: CcSection, by: Int) = editConfig { c ->
+        val order = c.orderedSections.toMutableList()
+        val vis = order.filter { !c.hidden(it) }
+        val vi = vis.indexOf(s)
+        if (vi < 0) return@editConfig c
+        val tv = (vi + by).coerceIn(0, vis.lastIndex)
+        if (tv == vi) return@editConfig c
+        val target = vis[tv]
+        order.remove(s)
+        order.add(order.indexOf(target) + if (tv > vi) 1 else 0, s)
+        c.copy(sectionOrder = order.map { it.name })
+    }
+
+    override fun moveTile(id: TileId, to: Int) = editConfig { c ->
+        val visible = c.tileIds.filter { !it.aynOnly || isAyn }
+        val list = visible.toMutableList()
+        val from = list.indexOf(id)
+        if (from < 0) return@editConfig c
+        list.removeAt(from); list.add(to.coerceIn(0, list.size), id)
+        val hidden = c.tileIds.filter { it !in visible }
+        c.copy(tiles = (list + hidden).map { it.name })
+    }
+
+    var focusedSection: CcSection? = null
+    override fun movePickedBy(delta: Int) = moveFocusedBy(delta)
+    override fun focusTile(id: TileId?, focused: Boolean) {
+        if (focused) { focusedTile = id; focusedSection = null } else if (focusedTile == id) focusedTile = null
+    }
+    override fun focusSection(s: CcSection?, focused: Boolean) {
+        if (focused) { focusedSection = s; focusedTile = null } else if (focusedSection == s) focusedSection = null
+    }
+
+    fun moveFocusedBy(delta: Int) {
+        val id = ui.picked ?: return
+        val idx = ui.tiles.indexOfFirst { it.id == id }
+        if (idx >= 0) moveTile(id, idx + delta)
+    }
+
+    override fun removeTile(id: TileId) = editConfig { c -> c.copy(tiles = c.tiles - id.name) }
+    override fun removeSection(s: CcSection) = editConfig { c -> c.copy(hiddenSections = (c.hiddenSections + s.name).distinct()) }
+    override fun add(key: String) = editConfig { c ->
+        when {
+            key.startsWith("METER_") -> c.copy(hiddenMeters = c.hiddenMeters - key.removePrefix("METER_"))
+            CcSection.entries.any { it.name == key } -> c.copy(hiddenSections = c.hiddenSections - key)
+            else -> c.copy(tiles = c.tiles + key)
+        }
+    }
+    override fun accent(c: Long) = editConfig { it.copy(accent = c) }
+    override fun glass(v: Float) = editConfig { it.copy(glass = (v * 100).roundToInt() / 100f) }
+    override fun side(s: PanelSide) = editConfig { it.copy(side = s.name) }
+    override fun width(w: PanelWidth) = editConfig { it.copy(width = w.name) }
+
+    override fun edgeHandle(on: Boolean) {
+        if (on && !Settings.canDrawOverlays(ctx)) {
+            say("Allow \u201cDisplay over other apps\u201d, then turn the edge handle on again.")
+            open(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)))
+            return
+        }
+        ui = ui.copy(config = ui.config.copy(edgeHandle = on))
+        editSnapshot = editSnapshot?.copy(edgeHandle = on)
+        scope.launch {
+            repo.update { it.copy(edgeHandle = on) }
+            EdgeHandleService.sync(ctx, on)
+        }
+    }
+
+    // ------------------------------------------------------------ metrics overlay (v0.4.2)
+
+    override fun toggleOverlayMetric(m: OverlayMetric) {
+        scope.launch {
+            repo.update { c ->
+                val cur = c.overlayMetrics
+                c.copy(overlayMetrics = if (m.name in cur) cur - m.name else cur + m.name)
+            }
+        }
+    }
+
+    override fun resetOverlayMetrics() {
+        scope.launch { repo.update { it.copy(overlayMetrics = OverlayMetric.Defaults.map { m -> m.name }) } }
+        say("Overlay metrics reset.")
+    }
+
+    override fun setOverlayStyle(style: OverlayStyle) {
+        scope.launch { repo.update { it.copy(overlayStyle = style.name) } }
+    }
+
+    override fun setOverlayPillSize(size: OverlayPillSize) {
+        scope.launch { repo.update { it.copy(overlayPillSize = size.name) } }
+    }
+
+    override fun setOverlayBackground(background: OverlayBackground) {
+        scope.launch { repo.update { it.copy(overlayBackground = background.name) } }
+    }
+
+    override fun setOverlayAlignment(alignment: OverlayAlignment) {
+        scope.launch { repo.update { it.copy(overlayAlignment = alignment.name) } }
+    }
+
+    // ------------------------------------------------------------ fan curve
+
+    override fun curveSelect(i: Int) { ui = ui.copy(curveSel = i) }
+
+    override fun curveSet(i: Int, pct: Int) {
+        val pts = ui.config.curve.toMutableList()
+        if (i !in pts.indices) return
+        val lo = pts.getOrNull(i - 1)?.pct ?: 0
+        val hi = pts.getOrNull(i + 1)?.pct ?: 100
+        pts[i] = pts[i].copy(pct = if (i == pts.lastIndex) 100 else pct.coerceIn(lo, hi))
+        ui = ui.copy(config = ui.config.copy(curve = pts))
+    }
+
+    override fun curveReset() { ui = ui.copy(config = ui.config.copy(curve = CcConfig.DefaultCurve)); say("Curve reset (not saved yet).") }
+
+    override fun curveSave() {
+        val cfg = ui.config
+        scope.launch {
+            repo.update { it.copy(curve = cfg.curve, follow = cfg.follow) }
+            say("Curve saved to Balanced. Driving the fan from it is coming soon.")
+        }
+    }
+
+    override fun follow(f: CurveFollow) { ui = ui.copy(config = ui.config.copy(follow = f.name)) }
+
+    override fun addGameProfile() { say("Adding game profiles is coming soon.") }
+
+    override fun gamePreset(pkg: String) {
+        scope.launch {
+            repo.update { c ->
+                c.copy(games = c.games.map { g ->
+                    if (g.pkg != pkg) g else {
+                        val cur = Preset.entries.indexOfFirst { it.name == g.preset }.coerceAtLeast(0)
+                        g.copy(preset = Preset.entries[(cur + 1) % Preset.entries.size].name)
+                    }
+                })
+            }
+        }
+    }
+
+    fun hasPackage(pkg: String) = runCatching { ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_META_DATA) }.isSuccess
+}

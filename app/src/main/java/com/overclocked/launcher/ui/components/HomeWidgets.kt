@@ -1,0 +1,1276 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import com.overclocked.launcher.ui.theme.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import com.overclocked.launcher.controlcenter.glow
+import com.overclocked.launcher.data.ArtworkFit
+import com.overclocked.launcher.data.BatterySample
+import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.HomeWidget
+import com.overclocked.launcher.data.HomeWidgetType
+import com.overclocked.launcher.data.InstalledApp
+import com.overclocked.launcher.data.HOME_GRID_COLUMNS
+import com.overclocked.launcher.data.HOME_GRID_ROW_DP
+import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
+import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.ShowroomDevice
+import com.overclocked.launcher.data.spanCols
+import com.overclocked.launcher.data.TileSize
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.focusOutline
+import com.overclocked.launcher.ui.theme.tileCardColor
+import com.overclocked.launcher.ui.theme.OverclockedTypography
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+/**
+ * The user's own home-screen widgets (v0.1.2) — this section replaces the
+ * removed "Up Next" suggested-games list on Now Playing, and also renders
+ * on Showroom and Essential. Clock, photo, pinned game, pinned app and
+ * playtime widgets are added from the add-widgets picker; the list is
+ * empty until the user adds something, in which case the section renders
+ * nothing at all.
+ *
+ * v0.1.3 (items 2, 3, 6): long-pressing any widget picks it up and turns
+ * on on-home edit mode — no separate Edit screen needed. While editing,
+ * every widget shows a minus badge in its top corner (tap → confirmation
+ * dialog before removing), move arrows underneath, and the picked-up
+ * widget can be dragged up / down to move it (v0.1.9, item 3: the swap
+ * happens live, the moment the tile crosses half a slot — the other
+ * tiles shift aside under the finger). Widgets come back from the
+ * add-widgets picker (edit-mode bar, empty-space long-press, or Y).
+ *
+ * v0.1.4: sizes are continuous, not S / M / L — every widget has a
+ * freeform width (fraction of the home column) and height (dp), set by
+ * dragging the corner handle that appears on the tile in edit mode.
+ * The handle drag resizes; a body drag on the picked-up widget moves
+ * it. The dragged size persists (same DataStore size the widget
+ * already carries). Minimums keep content legible: a widget never
+ * shrinks below a third of the column wide or 72dp tall (playtime
+ * 120dp, so its rows still fit); maximum is the full column width.
+ * Press highlights are clipped to each card's own rounded corners.
+ *
+ * v0.1.5: moving is FREE drag-and-drop with grid snap — the picked-up
+ * widget follows the finger and snaps to the nearest slot on release.
+ * The old up/down arrow buttons are gone entirely. Pinned GAME widgets
+ * show their scraped artwork when they have it, and a QUICK_SETTINGS
+ * widget renders the inline quick toggles (tap opens the full panel).
+ */
+/*
+ * v0.2.3, bug 43 audit: no forced spans, pinned rows or per-type
+ * reservations remain in this file, TileDrag.kt or ResizableTile.kt.
+ * The STAT-only strip-return escape is the one per-type rule left (a
+ * STAT can sit at row 0 freely; the escape only returns it to the
+ * strip, the one allowed reserved zone).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun HomeWidgetsSection(
+    widgets: List<HomeWidget>,
+    games: List<GameEntry>,
+    apps: List<InstalledApp>,
+    playtime: Map<String, PlaytimeEntry>,
+    jumpBackInGame: GameEntry? = null,
+    onLaunchApp: (String) -> Unit,
+    onLaunchGame: (GameEntry) -> Unit,
+    editing: Boolean = false,
+    pickedUpId: String? = null,
+    onPickUp: (HomeWidget) -> Unit = {},
+    onDrop: () -> Unit = {},
+    onRemoveWidget: (HomeWidget) -> Unit = {},
+    // v0.1.10, item 4: the grid cell (column, row) the widget was
+    // dropped on — never a packed-list position any more.
+    onMoveWidget: (HomeWidget, Int, Int) -> Unit = { _, _, _ -> },
+    onResizeWidget: (HomeWidget, TileSize) -> Unit = { _, _ -> },
+    gameArtwork: Map<String, String> = emptyMap(),
+    // v0.2.3, bug 41: hero-slot art for HERO widgets (falls back to icon).
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    // Per-tile artwork fit (v0.1.8, item 12b): Fill / Fit + zoom,
+    // keyed by game id so each tile is tuned on its own.
+    gameArtworkFit: Map<String, ArtworkFit> = emptyMap(),
+    // Retarget a HERO widget to a different game (v0.1.8, item 12a):
+    // the add-widget picker creates it for a game, and edit mode
+    // offers "Change game" to pick another.
+    onRetargetHero: (HomeWidget) -> Unit = {},
+    onOpenQuickSettings: () -> Unit = {},
+    // v0.3.1: the ClusterTune card as a free DRIVE_MODES widget.
+    driveModeUi: DriveModeUi? = null,
+    driveModeCompact: Boolean = false,
+    quickSettingsToggles: List<String> = com.overclocked.launcher.data.QuickSettingsToggleDefaults.ALL.toList(),
+    batterySamples: List<BatterySample> = emptyList(),
+    onTapStat: (String) -> Unit = {},
+    // v0.1.7, item 7 (v0.2.2, item 26: STAT only, and only when
+    // dragged clear up ONTO the stats strip — see
+    // [statEscapeAboveLocalYPx]): a STAT widget dragged up out of
+    // this section converts back to the stats strip. APP widgets
+    // no longer escape at all — the pinned row they used to
+    // convert back to is gone.
+    onWidgetEscapeAbove: (HomeWidget) -> Unit = {},
+    // v0.2.2, item 26: the section-local Y above which a STAT
+    // widget escapes to the strip (the strip's bottom edge in this
+    // section's coordinates, from the home screen); null when the
+    // strip is hidden or not measured yet, so nothing escapes.
+    statEscapeAboveLocalYPx: Float? = null,
+    // v0.1.12: the device shown by a DEVICE_VISUAL widget (picked
+    // in Settings — its name never appears on the home screen).
+    device: ShowroomDevice = ShowroomDevice.ODIN_3,
+    // v0.1.12: drag auto-scroll — the dragged tile's center Y in px
+    // below the section's top, reported live while dragging.
+    onDragFingerY: (Float) -> Unit = {},
+    // v0.1.12: drag auto-scroll compensation (see
+    // DragAutoScrollState) — the distance the screen has scrolled
+    // during this drag.
+    dragScrollCompPx: Float = 0f,
+    // v0.2.3, bug 48: GAME / HERO / APP / Jump-back-in tiles report
+    // themselves here when they take focus (Y opens their menu).
+    onFocusedItem: (FocusedHomeItem?) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    // v0.3.4, item 4: widget text about 12% bigger (and one weight step
+    // bolder, in the styles below), only inside home widgets.
+    val widgetBaseDensity = LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalDensity provides androidx.compose.ui.unit.Density(widgetBaseDensity.density, widgetBaseDensity.fontScale * 1.12f)
+    ) {
+    // Effective grid cell per widget (v0.1.10, item 4): the stored
+    // cell, or — for a widget placed before the grid existed — the
+    // cell its old position implies, stacked in one column (col 0,
+    // rows by height) exactly like the pre-grid layout. Gaps are
+    // real: nothing is packed or renumbered here.
+    val ordered = widgets.sortedBy { it.position }
+    val placed = remember(ordered) {
+        val cells = mutableMapOf<String, Pair<Int, Int>>()
+        var cursorRow = 0
+        ordered.forEach { widget ->
+            val cell = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
+                widget.gridCol to widget.gridRow
+            } else {
+                0 to cursorRow
+            }
+            cells[widget.id] = cell
+            cursorRow = cell.second + widget.size.gridRows() + 1
+        }
+        cells
+    }
+    if (ordered.isEmpty() && !editing) return@CompositionLocalProvider
+    BoxWithConstraints(modifier = modifier) {
+        val availableWidth = maxWidth
+        val density = LocalDensity.current
+        val cellWidthPx = with(density) {
+            (availableWidth / HOME_GRID_COLUMNS).toPx()
+        }.coerceAtLeast(1f)
+        val rowHeightPx = with(density) { HOME_GRID_ROW_DP.dp.toPx() }.coerceAtLeast(1f)
+        val sectionHeightDp = if (ordered.isEmpty()) {
+            // Editing with no widgets yet: keep a drop area visible.
+            120.dp
+        } else {
+            val bottomPx = ordered.maxOf { widget ->
+                val cell = placed[widget.id] ?: (0 to 0)
+                cell.second * rowHeightPx +
+                    with(density) { widget.size.heightDp.dp.toPx() }
+            }
+            with(density) { bottomPx.toDp() }
+        }
+        // Absolute grid layout (v0.1.10, item 4): every widget sits
+        // at its own grid cell — side by side, with gaps, anywhere —
+        // instead of in a packed vertical list. (v0.1.9, item 4: no
+        // "My home" header any more — the homepage is directly
+        // editable, long-press a tile to move / resize / remove it.)
+        Box(modifier = Modifier.fillMaxWidth().height(sectionHeightDp)) {
+            ordered.forEach { widget ->
+                val cell = placed[widget.id] ?: (0 to 0)
+                // v0.1.8, item 10: the only minimum is the grid
+                // floor — every widget shrinks all the way down,
+                // even if its text clips.
+                // v0.1.9, item 3: keyed by widget id, so a tile's
+                // drag / resize state follows the TILE when the list
+                // reorders mid-drag — before, the frame was keyed by
+                // position, so after a live swap the next tile
+                // inherited the dragged tile's offset and jumped.
+                val minSize = MIN_GRID_TILE_SIZE
+                key(widget.id) {
+                val frame = @Composable { content: @Composable (TileSize) -> Unit ->
+                    EditableWidgetFrame(
+                        widget = widget,
+                        editing = editing,
+                        pickedUp = pickedUpId == widget.id,
+                        availableWidth = availableWidth,
+                        minSize = minSize,
+                        maxSize = TileSize(1f, 320f),
+                        onPickUp = { onPickUp(widget) },
+                        onDrop = onDrop,
+                        onRemove = { onRemoveWidget(widget) },
+                        onMoveTo = { col, row -> onMoveWidget(widget, col, row) },
+                        onResize = { size -> onResizeWidget(widget, size) },
+                        originXPx = cell.first * cellWidthPx,
+                        originYPx = cell.second * rowHeightPx,
+                        cellWidthPx = cellWidthPx,
+                        rowHeightPx = rowHeightPx,
+                        onEscapeAbove = { onWidgetEscapeAbove(widget) },
+                        escapeAboveLocalYPx = statEscapeAboveLocalYPx,
+                        dragScrollCompPx = dragScrollCompPx,
+                        onDragFingerY = onDragFingerY,
+                        content = content
+                    )
+                }
+                when (widget.type) {
+                    HomeWidgetType.CLOCK -> frame { size ->
+                        ClockWidgetCard(size, onLongPress = { onPickUp(widget) })
+                    }
+                    HomeWidgetType.PHOTO -> frame { size ->
+                        PhotoWidgetCard(size, widget, onLongPress = { onPickUp(widget) })
+                    }
+                    HomeWidgetType.PLAYTIME -> frame { size ->
+                        PlaytimeWidgetCard(
+                            size, widget, games, apps, playtime,
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    HomeWidgetType.GAME -> {
+                        val game = games.firstOrNull { it.id == widget.target }
+                        if (game != null) {
+                            frame { size ->
+                                // Pinned game tile (v0.1.5, item 18): small
+                                // SQUARE by default, resizable bigger
+                                // after. Scraped artwork is the tile
+                                // background when it exists (item 19).
+                                // v0.1.8, item 12b: the art honors this
+                                // tile's own fit (Fill / Fit + zoom).
+                                val context = androidx.compose.ui.platform.LocalContext.current
+                                // v0.4.0 (31): the per-game look (box cover, hero image or logo).
+                                val lookCfg = LocalGameLook.current
+                                val look = com.overclocked.launcher.data.GameHomeLook.of(lookCfg.looks[game.id])
+                                val tileMaxDim = (size.heightDp * LocalDensity.current.density * 1.5f).toInt().coerceIn(320, 640)
+                                val lookArt = rememberLookArt(context, look, gameArtwork[game.id], lookCfg.hero[game.id], lookCfg.logo[game.id], maxDim = tileMaxDim)
+                                val art = lookArt.art
+                                val logoArt = lookArt.logo
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(size.heightDp.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        // v0.4.0 (31): X is the widget style button; on a game it opens the look menu.
+                                        .onPreviewKeyEvent { e ->
+                                            if (e.key != androidx.compose.ui.input.key.Key.ButtonX || editing) return@onPreviewKeyEvent false
+                                            if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) lookCfg.onStyle(game)
+                                            true
+                                        }
+                                        .combinedClickable(
+                                            onClick = { if (!editing) onLaunchGame(game) },
+                                            onLongClick = { onPickUp(widget) }
+                                        )
+                                        // v0.2.3, bug 48: report focus for the Y menu.
+                                        .onFocusChanged {
+                                            if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
+                                        }
+                                        .focusOutline(),
+                                    colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        // v0.2.3, bug 45: art-only tile — the
+                                        // "<system> · Tap to play" kicker, the
+                                        // title and the 0.45 scrim are gone.
+                                        if (art != null) {
+                                            ArtworkImage(
+                                                bitmap = art,
+                                                fit = if (look == com.overclocked.launcher.data.GameHomeLook.COVER) gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT else ArtworkFit.DEFAULT,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        if (logoArt != null) {
+                                            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (art != null) 0.35f else 0f)))
+                                            androidx.compose.foundation.Image(
+                                                bitmap = logoArt,
+                                                contentDescription = game.title,
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize().padding(14.dp)
+                                            )
+                                        } else if (art == null && !lookArt.hold) {
+                                            // No art scraped yet: keep a plain
+                                            // title so the tile isn't blank.
+                                            Text(
+                                                game.title,
+                                                style = OverclockedTypography.titleMedium,
+                                                color = OverclockedColors.TextPrimary,
+                                                modifier = Modifier.align(Alignment.Center).padding(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            frame { size ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(size.heightDp.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .combinedClickable(
+                                            onClick = {},
+                                            onLongClick = { onPickUp(widget) }
+                                        )
+                                        .focusOutline(),
+                                    colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            widget.label,
+                                            style = OverclockedTypography.titleMedium,
+                                            color = OverclockedColors.TextPrimary
+                                        )
+                                        Text(
+                                            "No longer in the game library. Remove it with a long-press on the home screen.",
+                                            style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                            color = OverclockedColors.TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // The Now Playing hero as a widget on ANY home
+                    // style (v0.1.8, item 12a): the same full-bleed
+                    // artwork card, tap to launch. In edit mode a
+                    // "Change game" button retargets it to another
+                    // game; a hero with no game yet shows the empty
+                    // state instead of disappearing.
+                    HomeWidgetType.HERO -> {
+                        val game = games.firstOrNull { it.id == widget.target }
+                        frame { size ->
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val art = game?.let {
+                                // v0.2.3, bug 41: the hero slot first,
+                                // icon as fallback.
+                                rememberArtworkBitmap(context, gameHeroArtwork[it.id] ?: gameArtwork[it.id], maxDim = 640)
+                            }
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(size.heightDp.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = { if (!editing && game != null) onLaunchGame(game) },
+                                        onLongClick = { onPickUp(widget) }
+                                    )
+                                    // v0.2.3, bug 48: report focus for the Y menu.
+                                    .onFocusChanged {
+                                        if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id))
+                                    }
+                                    .focusOutline(),
+                                colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    // v0.3.0: full-bleed key art with the redesign's
+                                    // bottom-left shade, big title, meta line and a
+                                    // glowing accent play button.
+                                    if (art != null) {
+                                        ArtworkImage(
+                                            bitmap = art,
+                                            fit = gameArtworkFit[game!!.id] ?: ArtworkFit.DEFAULT,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                    0f to Color(0x14121116), 0.45f to Color(0x55121116), 1f to Color(0xF0121116)
+                                                )
+                                            )
+                                    )
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(start = 18.dp, end = 76.dp, bottom = 14.dp, top = 14.dp),
+                                        verticalArrangement = Arrangement.Bottom
+                                    ) {
+                                        if (game != null) {
+                                            val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
+                                            Kicker("Now playing · ${game.system.label}")
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(26f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(
+                                                buildString {
+                                                    append(game.system.label); append(" · via "); append(game.system.defaultEmulator)
+                                                    if (played > 0) { append(" · "); append(formatPlaytime(played)); append(" played") }
+                                                },
+                                                style = com.overclocked.launcher.controlcenter.sans(11.5f, 700, OverclockedColors.TextMuted),
+                                                maxLines = 1
+                                            )
+                                        } else {
+                                            Text(
+                                                widget.label.ifBlank { "Hero" },
+                                                style = OverclockedTypography.titleMedium,
+                                                color = OverclockedColors.TextPrimary
+                                            )
+                                            Text(
+                                                "No game chosen yet. Pick one while editing.",
+                                                style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                                color = OverclockedColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                    if (game != null) {
+                                        val accent = LocalAccentColor.current
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(14.dp)
+                                                .size(46.dp)
+                                                .glow(accent.copy(alpha = 0.55f), 14.dp)
+                                                .background(accent, androidx.compose.foundation.shape.CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            androidx.compose.material3.Icon(com.overclocked.launcher.controlcenter.CcIcons.Play, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                        }
+                                    }
+                                    if (editing) {
+                                        // v0.3.0: a pill up top so it never covers the title.
+                                        PillButton(
+                                            "Change game",
+                                            onClick = { onRetargetHero(widget) },
+                                            modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
+                                            labelColor = LocalAccentColor.current
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HomeWidgetType.APP -> {
+                        frame { size ->
+                            val icon = apps.firstOrNull { it.packageName == widget.target }?.icon
+                            PinnedAppTile(
+                                widget = widget, icon = icon, heightDp = size.heightDp, editing = editing,
+                                onLaunchApp = onLaunchApp, onPickUp = { onPickUp(widget) },
+                                onFocusedItem = onFocusedItem,
+                            )
+                        }
+                    }
+                    HomeWidgetType.DRIVE_MODES -> {
+                        if (driveModeUi != null) frame { size ->
+                            DriveModeCardBody(
+                                driveModeUi, driveModeCompact,
+                                TileSize(1f, size.heightDp),
+                                onLongPress = { onPickUp(widget) }
+                            )
+                        }
+                    }
+                    HomeWidgetType.FAVORITES -> {
+                        val favGameIds = LocalFavoriteGameIds.current
+                        val favAppPkgs = LocalFavoriteAppPackages.current
+                        val favGames = games.filter { it.id in favGameIds }
+                        val favApps = apps.filter { it.packageName in favAppPkgs }
+                        frame { size ->
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(size.heightDp.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+                                border = com.overclocked.launcher.ui.theme.TileBorder
+                            ) {
+                                Column(Modifier.fillMaxSize().padding(10.dp)) {
+                                    Text(
+                                        "FAVORITES",
+                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                        color = LocalAccentColor.current
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    if (favGames.isEmpty() && favApps.isEmpty()) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Text(
+                                                "Press Y on any game or app to favorite it",
+                                                style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                                                color = OverclockedColors.TextMuted
+                                            )
+                                        }
+                                    } else {
+                                        androidx.compose.foundation.lazy.LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            items(favGames.size, key = { "fav-game-${favGames[it].id}" }) { idx ->
+                                                val g = favGames[idx]
+                                                Card(
+                                                    modifier = Modifier
+                                                        .width(84.dp)
+                                                        .height(64.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .combinedClickable(
+                                                            onClick = { if (!editing) onLaunchGame(g) },
+                                                            onLongClick = { onPickUp(widget) }
+                                                        ),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
+                                                ) {
+                                                    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            g.title,
+                                                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                                            color = OverclockedColors.TextPrimary,
+                                                            maxLines = 2,
+                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            items(favApps.size, key = { "fav-app-${favApps[it].packageName}" }) { idx ->
+                                                val a = favApps[idx]
+                                                Card(
+                                                    modifier = Modifier
+                                                        .width(84.dp)
+                                                        .height(64.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .combinedClickable(
+                                                            onClick = { if (!editing) onLaunchApp(a.packageName) },
+                                                            onLongClick = { onPickUp(widget) }
+                                                        ),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
+                                                ) {
+                                                    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            a.label,
+                                                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                                            color = OverclockedColors.TextPrimary,
+                                                            maxLines = 2,
+                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HomeWidgetType.QUICK_SETTINGS -> {
+                        frame { size ->
+                            QuickSettingsWidgetCard(
+                                size = size,
+                                toggles = quickSettingsToggles,
+                                onClick = { if (!editing) onOpenQuickSettings() },
+                                onLongPress = { onPickUp(widget) }
+                            )
+                        }
+                    }
+                    // One stat tile dragged out of the strip (v0.1.7,
+                    // item 7): same card and tap behavior as in the
+                    // strip — tap opens its detail sheet.
+                    HomeWidgetType.STAT -> {
+                        frame { size ->
+                            StatWidgetCard(
+                                statKey = widget.target,
+                                size = size,
+                                gamesCount = games.size,
+                                games = games,
+                                gameArtwork = gameArtwork,
+                                gameHeroArtwork = gameHeroArtwork,
+                                gameArtworkFit = gameArtworkFit,
+                                batterySamples = batterySamples,
+                                editing = editing,
+                                onTap = { if (!editing) onTapStat(widget.target) },
+                                onLongPress = { onPickUp(widget) }
+                            )
+                        }
+                    }
+                    // The old Showroom device visual as a widget
+                    // (v0.1.12): the handheld silhouette for the
+                    // device picked in Settings. Tap does nothing —
+                    // long-press picks it up to move / resize it.
+                    HomeWidgetType.DEVICE_VISUAL -> frame { size ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(size.heightDp.dp)
+                                .clip(RoundedCornerShape(24.dp))
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { onPickUp(widget) }
+                                )
+                                .focusOutline()
+                        ) {
+                            DeviceVisual(device = device, modifier = Modifier.fillMaxSize())
+                        }
+                    }
+                    // The old Showroom "Jump back in" card as a
+                    // widget (v0.1.12): the most recently played
+                    // game, falling back to the first game in the
+                    // library — one tap launches it. The game is
+                    // resolved at render time, so the card always
+                    // points at what was played last.
+                    HomeWidgetType.JUMP_BACK_IN -> {
+                        // v0.3.4: MainActivity resolves the real last game played
+                        // (ROM, Steam / PC and Android games, Usage access fallback).
+                        val game = jumpBackInGame ?: games.maxByOrNull {
+                            playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L
+                        }?.takeIf {
+                            (playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L) > 0L
+                        } ?: games.firstOrNull()
+                        frame { size ->
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(size.heightDp.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .combinedClickable(
+                                        onClick = { if (!editing && game != null) onLaunchGame(game) },
+                                        onLongClick = { onPickUp(widget) }
+                                    )
+                                    // v0.2.3, bug 48: report focus for the Y menu.
+                                    .onFocusChanged {
+                                        if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id))
+                                    }
+                                    .focusOutline(),
+                                colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                            ) {
+                                // v0.3.2: the card shows the hero (SteamGridDB hero slot) of the
+                                // last game played, like the Now Playing hero. Fallback order:
+                                // hero, then grid/cover art, then an accent-washed placeholder.
+                                val jbArt = game?.let { rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameHeroArtwork[it.id] ?: gameArtwork[it.id], maxDim = 640) }
+                                val jbAccent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
+                                Box(Modifier.fillMaxSize()) {
+                                    if (jbArt != null) {
+                                        ArtworkImage(bitmap = jbArt, fit = gameArtworkFit[game!!.id] ?: ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
+                                    } else {
+                                        Box(
+                                            Modifier.fillMaxSize().background(
+                                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                                    listOf(jbAccent.copy(alpha = 0.28f), Color(0xFF1A1920))
+                                                )
+                                            )
+                                        )
+                                    }
+                                    Box(
+                                        Modifier.fillMaxSize().background(
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                0f to Color(0x66121116), 0.45f to Color(0x1A121116), 1f to Color(0xE6121116)
+                                            )
+                                        )
+                                    )
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(Modifier.weight(1f)) { Kicker("Jump back in") }
+                                        if (game != null) Text("Resume", style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, Color(0xFFE8E6EE)))
+                                    }
+                                    Column(
+                                        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        if (game != null) {
+                                            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(16f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(
+                                                when {
+                                                    game.id.startsWith("app:") -> "Android game"
+                                                    game.system == com.overclocked.launcher.data.GameSystem.PC -> "Steam / PC"
+                                                    else -> "${game.system.label} · ${game.system.defaultEmulator}"
+                                                },
+                                                style = com.overclocked.launcher.controlcenter.sans(11f, 700, Color(0xFFC9C7D2)),
+                                                maxLines = 1
+                                            )
+                                        } else {
+                                            Text(
+                                                "No games yet. Link a ROM folder.",
+                                                style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                                                color = OverclockedColors.TextMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                } // key(widget.id)
+            }
+        }
+    }
+    }
+}
+
+/**
+ * The edit-mode frame around one home widget (v0.1.3, item 6): minus
+ * badge in the top corner, and — for the picked-up widget — drag to
+ * move it. Taps on the widget itself do nothing while editing, so
+ * nothing launches by accident.
+ *
+ * v0.1.4: the corner handle on the tile's bottom-right resizes it
+ * freely (handle drag = resize, body drag = move). The live drag size
+ * is local state — the persisted size only changes when the drag ends.
+ *
+ * v0.1.10, item 4: the drag is free in 2D with NO live reflow —
+ * the other tiles never shift while dragging. On release the tile
+ * snaps to the nearest grid cell (swapping with whoever covers that
+ * cell, or landing in the empty cell with the gap preserved). The
+ * old up/down arrow buttons are gone entirely.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+/** v0.4.0 (31): per-game home looks, the hero/logo art they need, and the X style action. */
+data class GameLookConfig(
+    val looks: Map<String, String> = emptyMap(),
+    val hero: Map<String, String> = emptyMap(),
+    val logo: Map<String, String> = emptyMap(),
+    val onStyle: (GameEntry) -> Unit = {},
+    /** Build 36: the same look, hero and logo storage per Android app package, and its X action (label, package). */
+    val appLooks: Map<String, String> = emptyMap(),
+    val appHero: Map<String, String> = emptyMap(),
+    val appLogo: Map<String, String> = emptyMap(),
+    val onStyleApp: (String, String) -> Unit = { _, _ -> },
+)
+val LocalGameLook = androidx.compose.runtime.staticCompositionLocalOf { GameLookConfig() }
+
+@Composable
+private fun EditableWidgetFrame(
+    widget: HomeWidget,
+    editing: Boolean,
+    pickedUp: Boolean,
+    availableWidth: Dp,
+    minSize: TileSize,
+    maxSize: TileSize,
+    onPickUp: () -> Unit,
+    onDrop: () -> Unit,
+    onRemove: () -> Unit,
+    onMoveTo: (Int, Int) -> Unit,
+    onResize: (TileSize) -> Unit,
+    originXPx: Float = 0f,
+    originYPx: Float = 0f,
+    cellWidthPx: Float = 1f,
+    rowHeightPx: Float = 1f,
+    onEscapeAbove: () -> Unit = {},
+    // v0.2.2, item 26: the section-local Y above which a STAT
+    // widget escapes to the stats strip (the strip's bottom edge in
+    // this section's coordinates); null = no escape (strip hidden
+    // or not measured yet).
+    escapeAboveLocalYPx: Float? = null,
+    // v0.1.12: drag auto-scroll — the distance the screen has
+    // scrolled during this drag, added to the drag translation so
+    // the tile stays under the finger while content moves beneath
+    // it, and to the drop math so it lands in the right cell.
+    dragScrollCompPx: Float = 0f,
+    // v0.1.12: drag auto-scroll — the dragged tile's center Y in px
+    // below the section's top, reported live while dragging.
+    onDragFingerY: (Float) -> Unit = {},
+    content: @Composable (TileSize) -> Unit
+) {
+    val density = LocalDensity.current
+    var dragOffsetX by remember { mutableStateOf(0f) }
+    var dragOffsetY by remember { mutableStateOf(0f) }
+    var dragSize by remember { mutableStateOf<TileSize?>(null) }
+    val size = dragSize ?: widget.size
+    val width = (size.widthFraction * availableWidth.value).dp
+        .coerceIn(0.dp, availableWidth)
+    Box(
+        modifier = Modifier
+            // Absolute grid position (v0.1.10, item 4): the tile
+            // sits at its grid cell, never packed into a list.
+            .offset { IntOffset(originXPx.roundToInt(), originYPx.roundToInt()) }
+            .width(width)
+            .graphicsLayer {
+                translationX = dragOffsetX
+                // v0.1.12: auto-scroll compensation — the tile stays
+                // under the finger while the content scrolls beneath it.
+                translationY = dragOffsetY + dragScrollCompPx
+            }
+            .then(
+                if (pickedUp) Modifier.graphicsLayer { scaleX = 1.03f; scaleY = 1.03f }
+                else Modifier
+            )
+            // v0.1.11: the unified long-press drag (TileDrag) is
+            // ALWAYS installed — not gated on `editing && pickedUp`.
+            // The v0.1.10 gate + the inner combinedClickable
+            // consuming the down meant a body drag could never
+            // start (see StatTile).
+            .homeTileDrag(
+                tileKey = widget.id,
+                pickedUp = pickedUp,
+                onPickUp = onPickUp,
+                onDrag = { dragAmount ->
+                    dragOffsetX += dragAmount.x
+                    dragOffsetY += dragAmount.y
+                    // v0.1.12: drag auto-scroll — report the tile's
+                    // center Y below the section's top, live, with
+                    // the scroll compensation included so the
+                    // reported position tracks the finger.
+                    val tileHeightPx = with(density) { size.heightDp.dp.toPx() }
+                    onDragFingerY(originYPx + dragOffsetY + dragScrollCompPx + tileHeightPx / 2f)
+                },
+                onDragEnd = {
+                    // Escape above the section (v0.1.7, item 7): a
+                    // STAT widget dragged clear up ONTO the stats
+                    // strip converts back to the strip.
+                    // v0.2.2, item 26: the pinned row is gone, so
+                    // APP widgets have nowhere to convert back to —
+                    // they stay in the flow like every other type —
+                    // and the escape no longer fires 24dp above the
+                    // section (that yanked a STAT out of the flow
+                    // whenever a drag to row 0 overshot a little,
+                    // which is what made the top of the flow feel
+                    // locked). It fires only when the tile's top
+                    // edge rises above the strip's bottom edge
+                    // ([escapeAboveLocalYPx], the strip's bottom in
+                    // section-local coordinates), so a STAT can sit
+                    // at row 0 freely and only a deliberate drag
+                    // onto the strip returns it. Every other type
+                    // falls through to the snap below, where
+                    // targetRow is clamped to 0, so dragging one to
+                    // the very top lands it in the topmost grid cell
+                    // instead of snapping back.
+                    // v0.1.12: the effective drag includes the
+                    // auto-scroll compensation.
+                    val effDragY = dragOffsetY + dragScrollCompPx
+                    val escaped = widget.type == HomeWidgetType.STAT &&
+                        escapeAboveLocalYPx != null &&
+                        originYPx + effDragY < escapeAboveLocalYPx
+                    // Snap on drop (v0.1.10, item 4): the tile
+                    // follows the finger freely in 2D with NO live
+                    // reflow — the other tiles never shift while
+                    // dragging — and lands in the nearest grid cell.
+                    // An empty cell just stays empty; an occupied
+                    // cell swaps with its tile. Clamped so the whole
+                    // tile stays on the standard grid (v0.2.0).
+                    // v0.2.2, item 26: targetRow clamps to 0, so a
+                    // tile dragged above the section lands in the
+                    // topmost grid cell (row 0, directly under the
+                    // stats strip) instead of being discarded by an
+                    // escape — there is no pinned row to escape to
+                    // any more, and a STAT only escapes when dragged
+                    // onto the strip itself (see above).
+                    val targetCol = ((originXPx + dragOffsetX) / cellWidthPx)
+                        .roundToInt()
+                        .coerceIn(0, HOME_GRID_COLUMNS - size.spanCols())
+                    val targetRow = ((originYPx + effDragY) / rowHeightPx)
+                        .roundToInt()
+                        .coerceAtLeast(0)
+                    dragOffsetX = 0f
+                    dragOffsetY = 0f
+                    if (escaped) onEscapeAbove()
+                    else if (targetCol != widget.gridCol || targetRow != widget.gridRow) {
+                        onMoveTo(targetCol, targetRow)
+                    }
+                    onDrop()
+                },
+                onDragCancel = {
+                    dragOffsetX = 0f
+                    dragOffsetY = 0f
+                    onDrop()
+                }
+            )
+    ) {
+        // v0.2.3, bug 44: the tile renders 8dp inside its cell (4dp
+        // half-gap per side) so adjacent tiles never touch. Visual
+        // only — stored sizes and drop/resize math still use full
+        // cells, so the grid stays on whole boxes.
+        Box(
+            modifier = Modifier
+                .padding(4.dp)
+                .heightIn(max = (size.heightDp - 8f).coerceAtLeast(8f).dp)
+        ) {
+            content(size)
+        }
+        if (editing) {
+            RemoveBadge(
+                onClick = onRemove,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+            ResizeHandle(
+                size = size,
+                minSize = minSize,
+                maxSize = maxSize,
+                availableWidth = availableWidth,
+                onResizeLive = { dragSize = it },
+                onResizeEnd = {
+                    dragSize = null
+                    onResize(it)
+                },
+                modifier = Modifier.align(Alignment.BottomEnd)
+            )
+        }
+    }
+}
+
+/**
+ * A stat tile living in the widgets flow (v0.1.7, item 7): a stat
+ * dragged out of the strip becomes a STAT widget. Same card, same
+ * values, same tap behavior as in the strip — tap opens its detail
+ * sheet. The battery subtext (hours left / charging) mirrors the
+ * strip tile exactly.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StatWidgetCard(
+    statKey: String,
+    size: TileSize,
+    gamesCount: Int,
+    games: List<GameEntry> = emptyList(),
+    gameArtwork: Map<String, String> = emptyMap(),
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    gameArtworkFit: Map<String, ArtworkFit> = emptyMap(),
+    batterySamples: List<BatterySample>,
+    editing: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    // v0.3.3: the Games widget shows your library as box art / hero / collage.
+    val gamesStyle = LocalGamesWidgetStyle.current
+    if (statKey == "games" && games.isNotEmpty() &&
+        gamesStyle != com.overclocked.launcher.data.GamesWidgetStyle.OFF
+    ) {
+        GamesLibraryWidgetCard(
+            style = gamesStyle, games = games, gameArtwork = gameArtwork,
+            gameHeroArtwork = gameHeroArtwork, gameArtworkFit = gameArtworkFit,
+            size = size, editing = editing, onTap = onTap, onLongPress = onLongPress
+        )
+        return
+    }
+    val context = LocalContext.current
+    val batteryLevel = if (statKey == "battery") batteryPercent(context) else -1
+    val batteryCharging = statKey == "battery" && isBatteryCharging(context)
+    val batteryHoursLeft =
+        if (statKey == "battery" && !batteryCharging && batteryLevel >= 0) {
+            estimateBatteryHoursLeft(batterySamples, batteryLevel)
+        } else null
+    val subtext = if (statKey == "battery") {
+        when {
+            batteryCharging -> "Charging"
+            batteryHoursLeft != null -> "≈ %.1f h left".format(batteryHoursLeft)
+            else -> null
+        }
+    } else if (statKey == "games" && gamesCount == 0) "link a ROM folder" else null
+    StatCard(
+        kicker = when (statKey) {
+            "battery" -> "Battery"
+            "storage" -> "Storage"
+            else -> "Games"
+        },
+        value = when (statKey) {
+            "battery" -> "${batteryPercent(context)}%"
+            "storage" -> storageSummary()
+            else -> "$gamesCount in library"
+        },
+        subtext = subtext,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(
+                onClick = { if (!editing) onTap() },
+                onLongClick = onLongPress
+            )
+            .focusOutline()
+    )
+}
+
+/** Live-ticking clock widget — same 1-second tick as the Essential clock. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ClockWidgetCard(size: TileSize, onLongPress: () -> Unit = {}) {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            // Build 37: the card shows HH:mm and the date, so wake once a minute (was every second).
+            delay(millisToNextMinute(System.currentTimeMillis()))
+            now = LocalDateTime.now()
+        }
+    }
+    val timeText = now.format(DateTimeFormatter.ofPattern("HH:mm"))
+    val dateText = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))
+    // The time grows with the tile — about a third of the tile height.
+    // (TextUnit is not Comparable, so the float is clamped first.)
+    val timeSize = (size.heightDp * 0.34f).coerceIn(22f, 64f).sp
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        // v0.3.0: kicker, big time, muted date, stacked like the redesign.
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (size.heightDp >= 120f) Kicker("Clock")
+            Text(timeText, style = com.overclocked.launcher.controlcenter.sans(timeSize.value, 800, OverclockedColors.TextPrimary), maxLines = 1)
+            Text(dateText, style = com.overclocked.launcher.controlcenter.sans(11f, 700, OverclockedColors.TextMuted), maxLines = 1)
+        }
+    }
+}
+
+/** Photo widget — an image picked from storage (SAF, persisted permission). */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhotoWidgetCard(size: TileSize, widget: HomeWidget, onLongPress: () -> Unit = {}) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bitmap = rememberPhotoBitmap(context, widget.target)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = widget.label,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Photo unavailable. Pick it again from the add-widgets picker.",
+                    style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                    color = OverclockedColors.TextMuted,
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Playtime widget (v0.1.2): the most-played games/apps by accumulated
+ * playtime, with their totals. The row count follows the tile height.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PlaytimeWidgetCard(
+    size: TileSize,
+    widget: HomeWidget,
+    games: List<GameEntry>,
+    apps: List<InstalledApp>,
+    playtime: Map<String, PlaytimeEntry>,
+    onLongPress: () -> Unit = {}
+) {
+    val accent = LocalAccentColor.current
+    val rows = when {
+        size.heightDp < 100f -> 2
+        size.heightDp < 150f -> 3
+        size.heightDp < 200f -> 4
+        else -> 5
+    }
+    val top = playtime.entries
+        .filter { it.value.totalMinutes > 0 }
+        .sortedByDescending { it.value.totalMinutes }
+        .take(rows)
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Kicker("Playtime")
+            Spacer(modifier = Modifier.height(4.dp))
+            if (top.isEmpty()) {
+                Text(
+                    "No playtime yet. Launch a game or app and it shows up here.",
+                    style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                    color = OverclockedColors.TextMuted
+                )
+            } else {
+                top.forEach { (key, entry) ->
+                    val label = when {
+                        key.startsWith("game:") ->
+                            games.firstOrNull { "game:${it.id}" == key }?.title
+                                ?: key.removePrefix("game:")
+                        key.startsWith("app:") ->
+                            apps.firstOrNull { "app:${it.packageName}" == key }?.label
+                                ?: key.removePrefix("app:")
+                        else -> key
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            label,
+                            style = OverclockedTypography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                            color = OverclockedColors.TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            formatPlaytime(entry.totalMinutes),
+                            style = OverclockedTypography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                            color = accent
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Build 36: a pinned Android app on home. Same look options as a pinned game (box cover, hero
+ * image, logo) from the same art storage keyed per package; X opens the look menu.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PinnedAppTile(
+    widget: HomeWidget,
+    icon: androidx.compose.ui.graphics.ImageBitmap?,
+    heightDp: Float,
+    editing: Boolean,
+    onLaunchApp: (String) -> Unit,
+    onPickUp: () -> Unit,
+    onFocusedItem: (FocusedHomeItem?) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lookCfg = LocalGameLook.current
+    val pkg = widget.target
+    val look = com.overclocked.launcher.data.GameHomeLook.of(lookCfg.appLooks[pkg])
+    val tileMaxDim = (heightDp * androidx.compose.ui.platform.LocalDensity.current.density * 1.5f).toInt().coerceIn(320, 640)
+    val lookArt = rememberLookArt(context, look, LocalAppArtwork.current[pkg], lookCfg.appHero[pkg], lookCfg.appLogo[pkg], maxDim = tileMaxDim)
+    val art = lookArt.art
+    val logoArt = lookArt.logo
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .testTag("pinned-app-$pkg")
+            // Build 36: X is the style button on a pinned app too: it opens the look menu.
+            .onPreviewKeyEvent { e ->
+                if (e.key != androidx.compose.ui.input.key.Key.ButtonX || editing) return@onPreviewKeyEvent false
+                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) lookCfg.onStyleApp(widget.label, pkg)
+                true
+            }
+            .combinedClickable(
+                onClick = { if (!editing) onLaunchApp(pkg) },
+                onLongClick = onPickUp
+            )
+            // v0.2.3, bug 48: report focus for the Y menu.
+            .onFocusChanged {
+                if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, appPackage = pkg))
+            }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        if (lookArt.hold) {
+            Box(modifier = Modifier.fillMaxSize())
+        } else if (art != null || logoArt != null) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (art != null) ArtworkImage(bitmap = art, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
+                if (logoArt != null) {
+                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (art != null) 0.35f else 0f)))
+                    androidx.compose.foundation.Image(
+                        bitmap = logoArt, contentDescription = widget.label,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(14.dp)
+                    )
+                }
+            }
+        } else {
+            // v0.3.0: app icon (or a lettered tile) over its name.
+            Column(
+                modifier = Modifier.fillMaxSize().padding(10.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AppIconTile(widget.label, icon, (heightDp * 0.42f).coerceIn(28f, 64f).dp)
+                Spacer(Modifier.height(6.dp))
+                Text(widget.label, style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Build 35: package name -> custom icon art path. */
+val LocalAppArtwork = androidx.compose.runtime.staticCompositionLocalOf<Map<String, String>> { emptyMap() }
+
+/** v0.3.0: an app's real icon, or a lettered tile in a color derived from its name. */
+@Composable
+fun AppIconTile(label: String, icon: androidx.compose.ui.graphics.ImageBitmap?, size: Dp, modifier: Modifier = Modifier, packageName: String? = null) {
+    val shape = RoundedCornerShape(size * 0.28f)
+    // Build 35: a SteamGridDB picture chosen for this app replaces its icon.
+    val custom = rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, packageName?.let { LocalAppArtwork.current[it] }, maxDim = 384)
+    if (custom != null) {
+        Image(custom, label, modifier = modifier.size(size).clip(shape), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        return
+    }
+    if (icon != null) {
+        Image(icon, label, modifier = modifier.size(size).clip(shape))
+        return
+    }
+    val hues = listOf(0xFF2E4A6B, 0xFF8A2F3A, 0xFF1F5C66, 0xFF2F5B3A, 0xFF6B4A2E, 0xFF4A3A6B, 0xFF6B2E55, 0xFF3A4652)
+    val base = Color(hues[(label.hashCode() and 0x7fffffff) % hues.size])
+    Box(
+        modifier
+            .size(size)
+            .clip(shape)
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(base.copy(alpha = 1f), Color(0xFF16151B))))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label.take(1).uppercase(), style = com.overclocked.launcher.controlcenter.sans(size.value * 0.42f, 800, Color.White))
+    }
+}
