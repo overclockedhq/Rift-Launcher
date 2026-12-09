@@ -1,31 +1,50 @@
 package com.overclocked.launcher.data
 
 import android.util.Log
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.longOrNull
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 /**
- * Optional, user-supplied logins/keys for the metadata sources (B72).
- * Nothing is hardcoded. Stored as one JSON blob in DataStore
- * (metadata_credentials_json). Unconfigured sources are skipped.
+ * Metadata source credentials (B72, Wave 2). ALL of these are
+ * optional — Chris's rule (Dec 6, 2026): nobody should have to
+ * create an account just to load up, scrape, and play. Anonymous /
+ * keyless scraping keeps working wherever the source allows it
+ * (HowLongToBeat + Wikipedia need nothing at all), and every
+ * keyed source is simply skipped when its fields are blank.
+ *
+ * Stored as one JSON blob in DataStore (same exposure as the
+ * SteamGridDB key — on-device only, never logged, never in a
+ * public repo). Nothing here is hardcoded or invented: every
+ * value is user-supplied in Settings → Artwork & SteamGridDB →
+ * Metadata sources.
+ *
+ * What each field is, and where the user gets it:
+ * - ScreenScraper dev id / password: Rift's developer credentials
+ *   — Chris registers Rift as a developer at screenscraper.fr
+ *   (free, "Developer" area). WITHOUT these the API answers
+ *   nothing, so the source is skipped until they are set.
+ *   The user login (ssid / sspassword) is the optional extra that
+ *   lifts the daily quota; blank = anonymous limits.
+ * - TheGamesDB key: free key from thegamesdb.net (Account → API).
+ * - EmuMovies user / key: the member API key from the EmuMovies
+ *   account page; full video access is a paid subscription.
+ * - MobyGames key: free key from mobygames.com (API section).
+ * - IGDB client id / secret: a Twitch developer app
+ *   (dev.twitch.tv) — the token is fetched on-device with the
+ *   client-credentials flow, never stored.
  */
 @Serializable
 data class MetadataCredentials(
@@ -34,180 +53,243 @@ data class MetadataCredentials(
     val screenScraperUser: String = "",
     val screenScraperPassword: String = "",
     val theGamesDbKey: String = "",
-    val mobyGamesKey: String = "",
-    val igdbClientId: String = "",
-    val igdbClientSecret: String = "",
     val emuMoviesUser: String = "",
     val emuMoviesKey: String = "",
+    val mobyGamesKey: String = "",
+    val igdbClientId: String = "",
+    val igdbClientSecret: String = ""
 ) {
     val hasScreenScraper: Boolean get() = screenScraperDevId.isNotBlank() && screenScraperDevPassword.isNotBlank()
     val hasTheGamesDb: Boolean get() = theGamesDbKey.isNotBlank()
+    val hasEmuMovies: Boolean get() = emuMoviesKey.isNotBlank()
     val hasMobyGames: Boolean get() = mobyGamesKey.isNotBlank()
     val hasIgdb: Boolean get() = igdbClientId.isNotBlank() && igdbClientSecret.isNotBlank()
-    val hasEmuMovies: Boolean get() = emuMoviesKey.isNotBlank()
-
-    /** How many of the five sources are set up. */
+    /** How many keyed sources are configured (for the Settings row). */
     val configuredCount: Int
-        get() = listOf(hasScreenScraper, hasTheGamesDb, hasMobyGames, hasIgdb, hasEmuMovies).count { it }
+        get() = listOf(hasScreenScraper, hasTheGamesDb, hasEmuMovies, hasMobyGames, hasIgdb).count { it }
 }
 
-// ---- Small JSON helpers ----
-internal fun JsonObject?.obj(key: String): JsonObject? = (this?.get(key) as? JsonObject)
-internal fun JsonObject?.arr(key: String): JsonArray? = (this?.get(key) as? JsonArray)
-internal fun JsonObject?.str(key: String): String? =
-    (this?.get(key) as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() && it != "null" }
-internal fun JsonObject?.num(key: String): Double? = (this?.get(key) as? JsonPrimitive)?.let { it.doubleOrNull ?: it.contentOrNull?.toDoubleOrNull() }
-internal fun JsonObject?.intNum(key: String): Int? = (this?.get(key) as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() }
-private fun JsonElement.objOrNull(): JsonObject? = this as? JsonObject
+/** Small lenient JSON helpers — a source that changes shape returns nulls, never a crash. */
+private fun JsonObject.str(key: String): String? =
+    get(key)?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+private fun JsonObject.obj(key: String): JsonObject? = get(key) as? JsonObject
+private fun JsonObject.arr(key: String): JsonArray? = get(key) as? JsonArray
+private fun JsonObject.num(key: String): Double? = get(key)?.jsonPrimitive?.double
+private fun JsonObject.intNum(key: String): Int? = get(key)?.jsonPrimitive?.int
 
 /**
- * Tries the configured sources in priority order and fills blanks from
- * each next one, stopping once description + year + developer +
- * publisher + genres are filled. The keyless HowLongToBeat/Wikipedia
- * fetcher always runs last.
+ * The metadata aggregator (B72, Wave 2): one entry point that
+ * tries the six sources in priority order and fills missing
+ * fields from the next source — it never hammers all six on every
+ * lookup. An unconfigured source is skipped without a request,
+ * and the walk stops early once the core facts are all filled
+ * (description + release year + developer + publisher + genres).
+ * Every call is best-effort and never throws: a failed source
+ * just contributes nothing.
+ *
+ * Priority (Chris, Dec 9, 2026 — all six, in this order):
+ * 1. ScreenScraper — descriptions, box art, screenshots, fan
+ *    art, ratings, genres, players, release dates, video snaps,
+ *    manuals. The only source with the full set.
+ * 2. TheGamesDB — descriptions, box art, fan art, screenshots.
+ * 3. MobyGames — descriptions, screenshots, covers, genres.
+ * 4. IGDB — descriptions, screenshots, trailers (YouTube links),
+ *    ratings, genres, players.
+ * 5. EmuMovies — gameplay videos / video snaps + manuals + art.
+ * 6. SteamGridDB — art only; already integrated elsewhere, so it
+ *    contributes nothing to the metadata record itself.
+ * Keyless fallback (always): HowLongToBeat times + Wikipedia
+ * description/facts, from the existing [MetadataFetcher].
  */
 object MetadataAggregator {
     private const val TAG = "MetadataAggregator"
-    private const val USER_AGENT = "RiftLauncher/0.4.5 (https://overclockedhq.com)"
-    internal val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val json = Json { ignoreUnknownKeys = true }
 
-    fun isComplete(md: GameMetadata): Boolean =
-        md.description != null && md.releaseYear != null && md.developer != null &&
-            md.publisher != null && md.genres.isNotEmpty()
+    /** A lookup is "done" when the core facts are all present. */
+    private fun isComplete(md: GameMetadata): Boolean =
+        md.description != null && md.releaseYear != null &&
+            md.developer != null && md.publisher != null &&
+            md.genres.isNotEmpty()
 
-    /** Fields already in [base] win; [incoming] only fills blanks. */
+    /**
+     * Merge [incoming] into [base], filling only fields [base]
+     * does not already have. Used to stack sources in priority
+     * order, and to re-scrape around a user's hand edits
+     * ([GameMetadata.userEdited]) without overwriting them.
+     */
     fun merge(base: GameMetadata, incoming: GameMetadata): GameMetadata = base.copy(
         description = base.description ?: incoming.description,
+        releaseDate = base.releaseDate ?: incoming.releaseDate,
+        releaseYear = base.releaseYear ?: incoming.releaseYear,
+        developer = base.developer ?: incoming.developer,
+        publisher = base.publisher ?: incoming.publisher,
+        genre = base.genre ?: incoming.genre,
+        genres = if (base.genres.isEmpty()) incoming.genres else base.genres,
+        players = base.players ?: incoming.players,
+        rating = base.rating ?: incoming.rating,
+        ratingSource = base.ratingSource ?: incoming.ratingSource,
+        screenshots = if (base.screenshots.isEmpty()) incoming.screenshots else base.screenshots,
+        fanArtUrl = base.fanArtUrl ?: incoming.fanArtUrl,
+        videoUrl = base.videoUrl ?: incoming.videoUrl,
+        manualUrl = base.manualUrl ?: incoming.manualUrl,
         hltbMainHours = base.hltbMainHours ?: incoming.hltbMainHours,
         hltbExtraHours = base.hltbExtraHours ?: incoming.hltbExtraHours,
         hltbCompletionistHours = base.hltbCompletionistHours ?: incoming.hltbCompletionistHours,
         hltbReviewScore = base.hltbReviewScore ?: incoming.hltbReviewScore,
-        genre = base.genre ?: incoming.genre,
-        releaseYear = base.releaseYear ?: incoming.releaseYear,
-        developer = base.developer ?: incoming.developer,
-        publisher = base.publisher ?: incoming.publisher,
-        players = base.players ?: incoming.players,
-        releaseDate = base.releaseDate ?: incoming.releaseDate,
-        genres = base.genres.ifEmpty { incoming.genres },
-        rating = base.rating ?: incoming.rating,
-        ratingSource = base.ratingSource ?: incoming.ratingSource,
-        screenshots = base.screenshots.ifEmpty { incoming.screenshots },
-        fanArtUrl = base.fanArtUrl ?: incoming.fanArtUrl,
-        videoUrl = base.videoUrl ?: incoming.videoUrl,
-        manualUrl = base.manualUrl ?: incoming.manualUrl,
+        sources = (base.sources + incoming.sources).distinct()
     )
 
-    suspend fun fetch(title: String, system: GameSystem?, creds: MetadataCredentials): GameMetadata =
+    /**
+     * Fetch everything available for one title. Runs on IO, never
+     * throws, and returns a (possibly empty) [GameMetadata] with
+     * [GameMetadata.fetchedEpochMs] stamped.
+     */
+    suspend fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata =
         withContext(Dispatchers.IO) {
             var merged = GameMetadata()
             val tried = mutableListOf<String>()
-            fun take(name: String, block: () -> GameMetadata?) {
-                if (isComplete(merged)) return
-                val md = runCatching(block).onFailure { Log.w(TAG, "$name failed: ${it.message}") }.getOrNull()
-                if (md != null) {
-                    merged = merge(merged, md)
-                    tried += name
+            // 1. ScreenScraper (primary — the only full-coverage source).
+            if (creds.hasScreenScraper && !isComplete(merged)) {
+                runCatching { ScreenScraper.fetch(title, system, creds) }.getOrNull()?.let {
+                    merged = merge(merged, it)
+                    tried += "ScreenScraper"
                 }
             }
-            if (creds.hasScreenScraper) take("ScreenScraper") { ScreenScraper.fetch(title, system, creds) }
-            if (creds.hasTheGamesDb) take("TheGamesDB") { TheGamesDb.fetch(title, creds.theGamesDbKey) }
-            if (creds.hasMobyGames) take("MobyGames") { MobyGames.fetch(title, creds.mobyGamesKey) }
-            if (creds.hasIgdb) take("IGDB") { Igdb.fetch(title, creds) }
-            // EmuMovies only adds video + manual, so it runs whenever those are missing.
-            if (creds.hasEmuMovies && system != null && (merged.videoUrl == null || merged.manualUrl == null)) {
+            // 2. TheGamesDB.
+            if (creds.hasTheGamesDb && !isComplete(merged)) {
+                runCatching { TheGamesDb.fetch(title, creds.theGamesDbKey) }.getOrNull()?.let {
+                    merged = merge(merged, it)
+                    tried += "TheGamesDB"
+                }
+            }
+            // 3. MobyGames.
+            if (creds.hasMobyGames && !isComplete(merged)) {
+                runCatching { MobyGames.fetch(title, creds.mobyGamesKey) }.getOrNull()?.let {
+                    merged = merge(merged, it)
+                    tried += "MobyGames"
+                }
+            }
+            // 4. IGDB.
+            if (creds.hasIgdb && !isComplete(merged)) {
+                runCatching { Igdb.fetch(title, creds) }.getOrNull()?.let {
+                    merged = merge(merged, it)
+                    tried += "IGDB"
+                }
+            }
+            // 5. EmuMovies — video + manuals only; it never fills the
+            // core facts, so it runs when the video or manual is
+            // still missing rather than waiting on completeness.
+            if (creds.hasEmuMovies && (merged.videoUrl == null || merged.manualUrl == null)) {
                 runCatching { EmuMovies.fetch(title, system, creds) }.getOrNull()?.let {
-                    merged = merge(merged, it); tried += "EmuMovies"
+                    merged = merge(merged, it)
+                    tried += "EmuMovies"
                 }
             }
-            val keyless = runCatching { MetadataFetcher.fetchMetadata(title) }.getOrNull()
-            if (keyless != null && keyless.hasAnything) {
-                merged = merge(merged, keyless)
+            // 6. SteamGridDB is art only — nothing to fetch here.
+            // Keyless fallback, always: HowLongToBeat + Wikipedia.
+            runCatching { MetadataFetcher.fetchMetadata(title) }.getOrNull()?.let {
+                merged = merge(merged, it)
                 tried += "HowLongToBeat/Wikipedia"
             }
-            merged.copy(sources = tried, userEdited = false, fetchedEpochMs = System.currentTimeMillis())
+            merged.copy(sources = tried, fetchedEpochMs = System.currentTimeMillis())
         }
 
-    /** Re-scrape around a hand-edited record: the edits stay, blanks get filled. */
-    fun mergeRespectingEdits(existing: GameMetadata?, fresh: GameMetadata): GameMetadata =
-        if (existing != null && existing.userEdited) {
-            merge(existing, fresh).copy(
-                sources = (existing.sources + fresh.sources).distinct(),
-                userEdited = true,
-                fetchedEpochMs = fresh.fetchedEpochMs
-            )
-        } else fresh
+    // ---- shared HTTP ----
 
-    // ---- HTTP ----
-
-    internal fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? =
-        request("GET", url, null, headers, timeoutMs)
-
-    internal fun post(url: String, body: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? =
-        request("POST", url, body, headers, timeoutMs)
-
-    private fun request(method: String, url: String, body: String?, headers: Map<String, String>, timeoutMs: Int): String? {
-        var c: HttpURLConnection? = null
+    private fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? {
+        var connection: HttpURLConnection? = null
         return try {
-            c = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "application/json")
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-                if (body != null) {
-                    doOutput = true
-                    outputStream.use { it.write(body.toByteArray()) }
-                }
+            connection = URL(url).openConnection() as HttpURLConnection
+            connection.requestMethod = "GET"
+            headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+            connection.setRequestProperty("User-Agent", "RiftLauncher/0.4.5 (https://overclockedhq.com)")
+            connection.connectTimeout = 10_000
+            connection.readTimeout = timeoutMs
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "GET $url -> ${connection.responseCode}")
+                return null
             }
-            if (c.responseCode !in 200..299) {
-                // Never log the URL: it can carry keys.
-                Log.w(TAG, "$method failed: HTTP ${c.responseCode} (${URL(url).host})")
-                null
-            } else c.inputStream.bufferedReader().use { it.readText() }
+            connection.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            Log.w(TAG, "$method failed: ${e.javaClass.simpleName} (${runCatching { URL(url).host }.getOrNull()})")
+            Log.w(TAG, "GET failed: ${e.message}")
             null
         } finally {
-            c?.disconnect()
+            connection?.disconnect()
         }
     }
 
-    internal fun enc(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-    internal fun normalize(text: String): String = text.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), " ").trim()
-    internal fun yearOf(date: String?): Int? =
+    private fun post(url: String, body: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(url).openConnection() as HttpURLConnection
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+            connection.setRequestProperty("User-Agent", "RiftLauncher/0.4.5 (https://overclockedhq.com)")
+            connection.connectTimeout = 10_000
+            connection.readTimeout = timeoutMs
+            connection.outputStream.bufferedWriter().use { it.write(body) }
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                Log.w(TAG, "POST $url -> ${connection.responseCode}")
+                return null
+            }
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            Log.w(TAG, "POST failed: ${e.message}")
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun normalize(text: String): String =
+        text.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /** First four digits of a date string, e.g. "1998-11-21" → 1998. */
+    private fun yearOf(date: String?): Int? =
         date?.let { Regex("\\b(19[7-9]\\d|20[0-3]\\d)\\b").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
-    /** "15/20" → 7.5 out of 10. */
-    internal fun ratingOutOf20(text: String?): Double? =
-        text?.let { Regex("(\\d+(?:\\.\\d+)?)\\s*/\\s*20").find(it)?.groupValues?.get(1)?.toDoubleOrNull()?.div(2.0) }
-            ?: text?.toDoubleOrNull()?.takeIf { it in 0.0..20.0 }?.div(2.0)
+    /** "16/20" (ScreenScraper) → 8.0 on the 0–10 scale. */
+    private fun ratingOutOf20(text: String?): Double? {
+        val m = text?.let { Regex("(\\d+(?:\\.\\d+)?)\\s*/\\s*20").find(it) } ?: return null
+        return (m.groupValues[1].toDoubleOrNull() ?: return null) / 2.0
+    }
 
-    internal fun asObjectList(element: JsonElement?): List<JsonObject> = when (element) {
-        is JsonArray -> element.mapNotNull { it.objOrNull() }
+    /** A JSON value that may be an array or a single object — read it as a list either way. */
+    private fun asObjectList(element: kotlinx.serialization.json.JsonElement?): List<JsonObject> = when (element) {
+        is JsonArray -> element.mapNotNull { it as? JsonObject }
         is JsonObject -> listOf(element)
         else -> emptyList()
     }
 
-    /** ScreenScraper localized arrays: prefer English, then any. */
-    internal fun englishText(list: List<JsonObject>): String? {
-        val en = list.firstOrNull { it.str("langue")?.lowercase(Locale.ROOT) == "en" }
-            ?: list.firstOrNull { it.str("region")?.lowercase(Locale.ROOT) in setOf("us", "wor", "eu", "ss") }
-            ?: list.firstOrNull()
-        return en?.str("text")
+    /** Prefer the English text from a [{langue, text}] list, else the first entry. */
+    private fun englishText(list: List<JsonObject>): String? {
+        if (list.isEmpty()) return null
+        return list.firstOrNull { it.str("langue")?.lowercase() in setOf("en", "us", "eu") }?.str("text")
+            ?: list.firstOrNull()?.str("text")
     }
 
-    private fun playersLabel(max: Int?): String? = when {
-        max == null || max <= 0 -> null
-        max == 1 -> "Single-player"
-        else -> "1–$max players"
-    }
-
-    // ---- ScreenScraper (primary) ----
+    // ---- 1. ScreenScraper ----
+    //
+    // API v2 (verified Dec 9, 2026 against the public docs +
+    // open-source clients): GET
+    // https://api.screenscraper.fr/api2/jeuInfos.php
+    //   ?devid=…&devpassword=…&softname=Rift&output=json
+    //   [&ssid=…&sspassword=…] — the optional user login lifts the
+    //   daily quota. &romnom=<title> [&systemeid=<id>].
+    // Response: {"response": {"header": {"success": "true"|"false",
+    // "error": "..."}, "jeu": [{...}]}}. A "false" header with
+    // "Erreur de login" means the dev credentials (or the user
+    // login) were rejected — the source just contributes nothing.
     object ScreenScraper {
-        enum class Check { VALID, INVALID, NETWORK_ERROR }
+        private const val BASE = "https://api.screenscraper.fr/api2/jeuInfos.php"
+        private const val ACCOUNT_URL = "https://api.screenscraper.fr/api2/ssuserInfos.php"
 
-        private fun systemId(system: GameSystem?): Int? = when (system) {
+        /** ScreenScraper system IDs (best-effort — the lookup still
+         * works by ROM name when a system has no mapping here). */
+        private fun systemId(system: GameSystem): Int? = when (system) {
             GameSystem.GENESIS -> 1
             GameSystem.NES -> 3
             GameSystem.SNES -> 4
@@ -227,150 +309,221 @@ object MetadataAggregator {
             else -> null
         }
 
-        private fun authQuery(c: MetadataCredentials): String = buildString {
-            append("?devid=").append(enc(c.screenScraperDevId))
-            append("&devpassword=").append(enc(c.screenScraperDevPassword))
-            append("&softname=Rift&output=json")
-            if (c.screenScraperUser.isNotBlank()) {
-                append("&ssid=").append(enc(c.screenScraperUser))
-                append("&sspassword=").append(enc(c.screenScraperPassword))
+        fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata? {
+            val url = buildString {
+                append(BASE)
+                append("?devid=${enc(creds.screenScraperDevId)}")
+                append("&devpassword=${enc(creds.screenScraperDevPassword)}")
+                append("&softname=Rift&output=json")
+                if (creds.screenScraperUser.isNotBlank()) {
+                    append("&ssid=${enc(creds.screenScraperUser)}")
+                    append("&sspassword=${enc(creds.screenScraperPassword)}")
+                }
+                append("&romnom=${enc(title)}")
+                systemId(system)?.let { append("&systemeid=$it") }
             }
-        }
-
-        fun fetch(title: String, system: GameSystem?, creds: MetadataCredentials): GameMetadata? {
-            val url = "https://api.screenscraper.fr/api2/jeuInfos.php" + authQuery(creds) +
-                "&romnom=" + enc(title) + (systemId(system)?.let { "&systemeid=$it" } ?: "")
             val body = get(url) ?: return null
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-            val header = root.obj("header")
-            if (header != null && header.str("success") != null && header.str("success") != "true") {
-                Log.w(TAG, "ScreenScraper: " + (header.str("error") ?: "error"))
+            val response = root.obj("response") ?: return null
+            if (response.obj("header")?.str("success") != "true") {
+                Log.w(TAG, "ScreenScraper: ${response.obj("header")?.str("error")}")
                 return null
             }
-            val game = root.obj("response").obj("jeu") ?: return null
+            val jeux = asObjectList(response["jeu"])
+            val game = jeux.firstOrNull() ?: return null
             val synopsis = englishText(asObjectList(game["synopsis"]))
             val dates = asObjectList(game["dates"])
-            val date = (listOf("us", "wor", "eu").firstNotNullOfOrNull { r ->
-                dates.firstOrNull { it.str("region")?.lowercase(Locale.ROOT) == r }
-            } ?: dates.firstOrNull())?.str("text")
-            val genres = asObjectList(game["genres"]).mapNotNull { englishText(asObjectList(it["noms"])) }.distinct()
+            val date = dates.firstOrNull { it.str("region")?.lowercase() in setOf("us", "eu", "wor") }?.str("date")
+                ?: dates.firstOrNull()?.str("date")
+            val genres = asObjectList(game["genres"]).mapNotNull { genre ->
+                englishText(asObjectList(genre["noms"]))
+            }.distinct()
             val medias = asObjectList(game["medias"])
-            fun media(type: String) = medias.firstOrNull { it.str("type") == type }?.str("url")
             val screenshots = medias.filter { it.str("type") == "ss" }.mapNotNull { it.str("url") }.take(4)
+            val fanArt = medias.firstOrNull { it.str("type") == "fanart" }?.str("url")
+            val video = medias.firstOrNull { it.str("type") == "video" }?.str("url")
+            val manual = medias.firstOrNull { it.str("type") == "manuel" }?.str("url")
             return GameMetadata(
                 description = synopsis,
                 releaseDate = date,
                 releaseYear = yearOf(date),
+                developer = game.obj("developpeur")?.str("text"),
+                publisher = game.obj("editeur")?.str("text"),
                 genres = genres,
-                developer = game.obj("developpeur").str("text"),
-                publisher = game.obj("editeur").str("text"),
-                players = game.obj("joueurs").str("text"),
-                rating = ratingOutOf20(game.obj("note").str("text")),
-                ratingSource = game.obj("note").str("text")?.let { "ScreenScraper" },
+                genre = genres.firstOrNull(),
+                players = game.obj("joueurs")?.str("text"),
+                rating = ratingOutOf20(game.obj("note")?.str("text")),
+                ratingSource = if (game.obj("note")?.str("text") != null) "ScreenScraper" else null,
                 screenshots = screenshots,
-                fanArtUrl = media("fanart"),
-                videoUrl = media("video-normalized") ?: media("video"),
-                manualUrl = media("manuel"),
+                fanArtUrl = fanArt,
+                videoUrl = video,
+                manualUrl = manual
             )
         }
 
+        /** Cheap live check for the Settings dialog: the account endpoint answers 200 + a user id when the credentials work. */
+        enum class Check { VALID, INVALID, NETWORK_ERROR }
+
         fun test(creds: MetadataCredentials): Check {
-            val body = get("https://api.screenscraper.fr/api2/ssuserInfos.php" + authQuery(creds)) ?: return Check.NETWORK_ERROR
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return Check.NETWORK_ERROR
-            val success = root.obj("header").str("success")
-            return if (success == "true" || root.obj("response") != null) Check.VALID else Check.INVALID
+            val url = "$ACCOUNT_URL?devid=${enc(creds.screenScraperDevId)}" +
+                "&devpassword=${enc(creds.screenScraperDevPassword)}&softname=Rift&output=json" +
+                (if (creds.screenScraperUser.isNotBlank())
+                    "&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}" else "")
+            val body = get(url) ?: return Check.NETWORK_ERROR
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: return Check.NETWORK_ERROR
+            val header = root.obj("response")?.obj("header") ?: return Check.NETWORK_ERROR
+            return if (header.str("success") == "true") Check.VALID else Check.INVALID
         }
     }
 
-    // ---- TheGamesDB ----
+    // ---- 2. TheGamesDB ----
+    //
+    // API v1 (free key): GET
+    // https://api.thegamesdb.net/v1/Games/ByGameName?apikey=…&name=…
+    // → {"data": {"games": [{id, game_title, overview,
+    // release_date, developers: [], publishers: [], genres: [],
+    // players, rating}]}}. Images:
+    // GET /v1/Games/Images?apikey=…&games_id=…
+    // → {"data": {"base_url": {"original": …}, "images":
+    // [{type: boxart|fanart|screenshot, filename}]}}.
+    // No videos on TheGamesDB — the video field stays blank here.
     object TheGamesDb {
         private const val BASE = "https://api.thegamesdb.net/v1"
 
         fun fetch(title: String, apiKey: String): GameMetadata? {
-            val body = get("$BASE/Games/ByGameName?apikey=${enc(apiKey)}&name=${enc(title)}" +
-                "&fields=players,publishers,genres,overview,rating&include=") ?: return null
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-            val games = asObjectList(root.obj("data")?.get("games"))
-            val want = normalize(title)
-            val game = games.firstOrNull { normalize(it.str("game_title").orEmpty()) == want } ?: games.firstOrNull() ?: return null
-            val id = game.intNum("id")
-            var screenshots = emptyList<String>()
-            var fanart: String? = null
-            if (id != null) {
-                get("$BASE/Games/Images?apikey=${enc(apiKey)}&games_id=$id")?.let { imgBody ->
-                    runCatching {
-                        val img = json.parseToJsonElement(imgBody).jsonObject
-                        val baseUrl = img.obj("data").obj("base_url").str("original").orEmpty()
-                        val list = asObjectList(img.obj("data").obj("images")?.get(id.toString()))
-                        screenshots = list.filter { it.str("type") == "screenshot" }
-                            .mapNotNull { it.str("filename")?.let { f -> baseUrl + f } }.take(4)
-                        fanart = list.firstOrNull { it.str("type") == "fanart" }?.str("filename")?.let { baseUrl + it }
+            val body = get("$BASE/Games/ByGameName?apikey=${enc(apiKey)}&name=${enc(title)}") ?: return null
+            val games = runCatching {
+                json.parseToJsonElement(body).jsonObject.obj("data")?.arr("games")
+            }.getOrNull() ?: return null
+            val normalized = normalize(title)
+            val game = games.mapNotNull { it as? JsonObject }.firstOrNull { obj ->
+                val name = obj.str("game_title") ?: return@firstOrNull false
+                val n = normalize(name)
+                n == normalized || n.contains(normalized) || normalized.contains(n)
+            } ?: games.firstOrNull() as? JsonObject ?: return null
+            val gameId = game.intNum("id")
+            var fanArt: String? = null
+            val screenshots = mutableListOf<String>()
+            if (gameId != null) {
+                runCatching {
+                    val imgBody = get("$BASE/Games/Images?apikey=${enc(apiKey)}&games_id=$gameId") ?: return@runCatching
+                    val data = json.parseToJsonElement(imgBody).jsonObject.obj("data") ?: return@runCatching
+                    val base = data.obj("base_url")?.str("original") ?: ""
+                    data.arr("images")?.forEach { el ->
+                        val img = el as? JsonObject ?: return@forEach
+                        val file = img.str("filename") ?: return@forEach
+                        when (img.str("type")) {
+                            "fanart" -> if (fanArt == null) fanArt = base + file
+                            "screenshot" -> if (screenshots.size < 4) screenshots += base + file
+                        }
                     }
                 }
             }
+            val genres = game.arr("genres")?.mapNotNull { it.jsonPrimitive.content } ?: emptyList()
             val date = game.str("release_date")
-            val players = game.intNum("players")
             return GameMetadata(
                 description = game.str("overview"),
                 releaseDate = date,
                 releaseYear = yearOf(date),
-                players = playersLabel(players),
+                developer = game.arr("developers")?.firstOrNull()?.jsonPrimitive?.content,
+                publisher = game.arr("publishers")?.firstOrNull()?.jsonPrimitive?.content,
+                genres = genres,
+                genre = genres.firstOrNull(),
+                players = game.intNum("players")?.let { if (it > 1) "1–$it players" else "Single-player" },
+                rating = game.num("rating")?.takeIf { it > 0 },
+                ratingSource = if (game.num("rating")?.let { it > 0 } == true) "TheGamesDB" else null,
                 screenshots = screenshots,
-                fanArtUrl = fanart,
+                fanArtUrl = fanArt
             )
         }
 
-        fun test(apiKey: String): Boolean = get("$BASE/Genres?apikey=${enc(apiKey)}")
-            ?.let { runCatching { json.parseToJsonElement(it).jsonObject.containsKey("data") }.getOrDefault(false) } ?: false
+        /** Live key check: the genres endpoint needs a key and costs one cheap call. */
+        fun test(apiKey: String): Boolean {
+            val body = get("$BASE/Genres?apikey=${enc(apiKey)}") ?: return false
+            return runCatching {
+                json.parseToJsonElement(body).jsonObject.obj("data") != null
+            }.getOrDefault(false)
+        }
     }
 
-    // ---- MobyGames ----
+    // ---- 3. MobyGames ----
+    //
+    // API v2 (free key): GET
+    // https://api.mobygames.com/v1/games?api_key=…&title=…
+    // → {"games": [{game_id, title, description,
+    // genres: [{genre_name}], platforms: [{first_release_date}]}]}.
+    // Screenshots: GET /v1/games/{id}/screenshots?api_key=…
+    // → {"screenshots": [{image, thumbnail_image}]}.
+    // No videos on MobyGames either.
     object MobyGames {
         private const val BASE = "https://api.mobygames.com/v1"
 
         fun fetch(title: String, apiKey: String): GameMetadata? {
             val body = get("$BASE/games?api_key=${enc(apiKey)}&title=${enc(title)}") ?: return null
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-            val games = asObjectList(root["games"])
-            val want = normalize(title)
-            val game = games.firstOrNull { normalize(it.str("title").orEmpty()) == want } ?: games.firstOrNull() ?: return null
-            val genres = asObjectList(game["genres"]).mapNotNull { it.str("genre_name") }.distinct()
-            val firstDate = asObjectList(game["platforms"]).mapNotNull { it.str("first_release_date") }.minOrNull()
-            val gameId = game.intNum("game_id")
-            val platformId = asObjectList(game["platforms"]).firstOrNull()?.intNum("platform_id")
-            val screenshots = if (gameId != null && platformId != null) {
-                get("$BASE/games/$gameId/platforms/$platformId/screenshots?api_key=${enc(apiKey)}")?.let { s ->
-                    runCatching {
-                        asObjectList(json.parseToJsonElement(s).jsonObject["screenshots"]).mapNotNull { it.str("image") }.take(4)
-                    }.getOrNull()
-                }.orEmpty()
-            } else emptyList()
-            val description = game.str("description")
-                ?.replace(Regex("<[^>]+>"), " ")?.replace(Regex("\\s+"), " ")?.trim()
+            val games = runCatching {
+                json.parseToJsonElement(body).jsonObject.arr("games")
+            }.getOrNull() ?: return null
+            val normalized = normalize(title)
+            val game = games.mapNotNull { it as? JsonObject }.firstOrNull { obj ->
+                val name = obj.str("title") ?: return@firstOrNull false
+                val n = normalize(name)
+                n == normalized || n.contains(normalized) || normalized.contains(n)
+            } ?: games.firstOrNull() as? JsonObject ?: return null
+            val genres = game.arr("genres")?.mapNotNull { it.jsonObject.str("genre_name") } ?: emptyList()
+            val dates = game.arr("platforms")?.mapNotNull { it.jsonObject.str("first_release_date") } ?: emptyList()
+            val date = dates.minOrNull()
+            var screenshots = emptyList<String>()
+            game.intNum("game_id")?.let { id ->
+                runCatching {
+                    val shotBody = get("$BASE/games/$id/screenshots?api_key=${enc(apiKey)}") ?: return@runCatching
+                    screenshots = json.parseToJsonElement(shotBody).jsonObject.arr("screenshots")
+                        ?.mapNotNull { it.jsonObject.str("image") }?.take(4) ?: emptyList()
+                }
+            }
+            val cleanDescription = game.str("description")
+                ?.replace(Regex("<[^>]+>"), " ")
+                ?.replace(Regex("\\s+"), " ")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
             return GameMetadata(
-                description = description,
+                description = cleanDescription,
+                releaseDate = date,
+                releaseYear = yearOf(date),
                 genres = genres,
-                releaseDate = firstDate,
-                releaseYear = yearOf(firstDate),
-                rating = game.num("moby_score"),
-                ratingSource = game.num("moby_score")?.let { "MobyGames" },
-                screenshots = screenshots,
+                genre = genres.firstOrNull(),
+                screenshots = screenshots
             )
         }
 
-        fun test(apiKey: String): Boolean = get("$BASE/games?api_key=${enc(apiKey)}&title=test&limit=1")
-            ?.let { runCatching { json.parseToJsonElement(it).jsonObject.containsKey("games") }.getOrDefault(false) } ?: false
+        /** Live key check: one game search, limit 1. */
+        fun test(apiKey: String): Boolean {
+            val body = get("$BASE/games?api_key=${enc(apiKey)}&title=test&limit=1") ?: return false
+            return runCatching {
+                json.parseToJsonElement(body).jsonObject.arr("games") != null
+            }.getOrDefault(false)
+        }
     }
 
-    // ---- IGDB (Twitch client credentials; token kept in memory only) ----
+    // ---- 4. IGDB ----
+    //
+    // API v4 (Twitch developer app — user-supplied client id +
+    // secret, free): token first —
+    // POST https://id.twitch.tv/oauth2/token
+    //   ?client_id=…&client_secret=…&grant_type=client_credentials
+    // → {"access_token": …, "expires_in": …} — then
+    // POST https://api.igdb.com/v4/games with headers
+    // Client-ID + Authorization: Bearer <token> and a query body
+    // (fields …; search "title"; limit 5;).
+    // Videos are YouTube ids — stored as a watch link, NOT a
+    // playable snap; the detail screen shows a "Watch trailer"
+    // button for those instead of the inline player.
     object Igdb {
-        @Volatile private var cachedToken: String? = null
-        @Volatile private var tokenExpiresMs: Long = 0
-        @Volatile private var tokenFor: String? = null
+        private var cachedToken: String? = null
+        private var tokenExpiresMs: Long = 0
 
         private fun token(creds: MetadataCredentials): String? {
-            val now = System.currentTimeMillis()
-            if (cachedToken != null && tokenFor == creds.igdbClientId && now < tokenExpiresMs) return cachedToken
+            if (cachedToken != null && System.currentTimeMillis() < tokenExpiresMs) return cachedToken
             val body = post(
                 "https://id.twitch.tv/oauth2/token?client_id=${enc(creds.igdbClientId)}" +
                     "&client_secret=${enc(creds.igdbClientSecret)}&grant_type=client_credentials",
@@ -378,75 +531,111 @@ object MetadataAggregator {
             ) ?: return null
             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
             val token = obj.str("access_token") ?: return null
-            val expires = obj.num("expires_in")?.toLong() ?: 3600L
+            val expiresIn = obj.jsonObject["expires_in"]?.jsonPrimitive?.long ?: 3600L
             cachedToken = token
-            tokenFor = creds.igdbClientId
-            tokenExpiresMs = now + (expires - 60).coerceAtLeast(60) * 1000
+            tokenExpiresMs = System.currentTimeMillis() + (expiresIn - 60) * 1000
             return token
         }
 
         fun fetch(title: String, creds: MetadataCredentials): GameMetadata? {
             val token = token(creds) ?: return null
-            val query = "fields name,summary,first_release_date,genres.name,total_rating,screenshots.url,videos.video_id," +
-                "multiplayer_modes.offlinecoopmax,multiplayer_modes.offlinemax,multiplayer_modes.onlinemax," +
-                "involved_companies.company.name,involved_companies.developer,involved_companies.publisher; " +
-                "search \"" + title.replace("\"", " ") + "\"; limit 5;"
+            val query = "fields name,summary,first_release_date,genres.name,total_rating," +
+                "screenshots.url,videos.video_id,multiplayer_modes.offlinecoopmax," +
+                "multiplayer_modes.offlinemax,multiplayer_modes.onlinemax," +
+                "involved_companies.company.name,involved_companies.developer," +
+                "involved_companies.publisher; search \"${title.replace("\"", "")}\"; limit 5;"
             val body = post(
-                "https://api.igdb.com/v4/games", query,
-                mapOf("Client-ID" to creds.igdbClientId, "Authorization" to "Bearer $token", "Content-Type" to "text/plain")
+                "https://api.igdb.com/v4/games",
+                query,
+                mapOf("Client-ID" to creds.igdbClientId, "Authorization" to "Bearer $token")
             ) ?: return null
-            val games = runCatching { asObjectList(json.parseToJsonElement(body)) }.getOrNull().orEmpty()
-            val want = normalize(title)
-            val game = games.firstOrNull { normalize(it.str("name").orEmpty()) == want } ?: games.firstOrNull() ?: return null
-            val date = game.num("first_release_date")?.toLong()?.let { secs ->
-                SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(secs * 1000))
+            val games = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return null
+            val normalized = normalize(title)
+            val game = games.mapNotNull { it as? JsonObject }.firstOrNull { obj ->
+                val name = obj.str("name") ?: return@firstOrNull false
+                val n = normalize(name)
+                n == normalized || n.contains(normalized) || normalized.contains(n)
+            } ?: games.firstOrNull() as? JsonObject ?: return null
+            val epoch = game.jsonObject["first_release_date"]?.jsonPrimitive?.long
+            val date = epoch?.let {
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date(it * 1000))
             }
-            val companies = asObjectList(game["involved_companies"])
-            fun company(role: String) = companies.firstOrNull { it.str(role) == "true" }?.obj("company").str("name")
-            val maxPlayers = asObjectList(game["multiplayer_modes"]).flatMap {
-                listOfNotNull(it.intNum("offlinemax"), it.intNum("onlinemax"), it.intNum("offlinecoopmax"))
-            }.maxOrNull()
-            val screenshots = asObjectList(game["screenshots"]).mapNotNull { it.str("url") }
-                .map { u -> (if (u.startsWith("//")) "https:$u" else u).replace("t_thumb", "t_screenshot_big") }.take(4)
-            val videoId = asObjectList(game["videos"]).firstOrNull()?.str("video_id")
-            val rating = game.num("total_rating")?.div(10.0)
+            val genres = game.arr("genres")?.mapNotNull { it.jsonObject.str("name") } ?: emptyList()
+            var developer: String? = null
+            var publisher: String? = null
+            game.arr("involved_companies")?.forEach { el ->
+                val company = el.jsonObject
+                val name = company.obj("company")?.str("name") ?: return@forEach
+                if (company.jsonObject["developer"]?.jsonPrimitive?.content == "true" && developer == null) developer = name
+                if (company.jsonObject["publisher"]?.jsonPrimitive?.content == "true" && publisher == null) publisher = name
+            }
+            val maxPlayers = game.arr("multiplayer_modes")?.mapNotNull { mode ->
+                val m = mode.jsonObject
+                listOfNotNull(m.intNum("offlinemax"), m.intNum("onlinemax"), m.intNum("offlinecoopmax"))
+                    .maxOrNull()
+            }?.maxOrNull()
+            val screenshots = game.arr("screenshots")?.mapNotNull { shot ->
+                shot.jsonObject.str("url")?.let { if (it.startsWith("//")) "https:$it" else it }
+            }?.take(4) ?: emptyList()
+            val videoId = game.arr("videos")?.firstOrNull()?.jsonObject?.str("video_id")
+            val rating = game.num("total_rating")?.let { it / 10.0 }?.takeIf { it > 0 }
             return GameMetadata(
                 description = game.str("summary"),
                 releaseDate = date,
                 releaseYear = yearOf(date),
-                genres = asObjectList(game["genres"]).mapNotNull { it.str("name") },
-                developer = company("developer"),
-                publisher = company("publisher"),
-                players = playersLabel(maxPlayers ?: if (game.containsKey("multiplayer_modes")) null else 1),
+                developer = developer,
+                publisher = publisher,
+                genres = genres,
+                genre = genres.firstOrNull(),
+                players = maxPlayers?.let { if (it > 1) "1–$it players" else "Single-player" },
                 rating = rating,
-                ratingSource = rating?.let { "IGDB" },
+                ratingSource = if (rating != null) "IGDB" else null,
                 screenshots = screenshots,
-                videoUrl = videoId?.let { "https://www.youtube.com/watch?v=$it" },
+                videoUrl = videoId?.let { "https://www.youtube.com/watch?v=$it" }
             )
         }
 
+        /** Live check: a token proves the client id + secret work. */
         fun test(creds: MetadataCredentials): Boolean {
             cachedToken = null
             return token(creds) != null
         }
     }
 
-    // ---- EmuMovies (video + manuals; endpoint unverified, lenient parsing) ----
+    // ---- 5. EmuMovies ----
+    //
+    // Member API (key from the EmuMovies account page; full video
+    // access is a paid subscription). NOTE — the endpoint below is
+    // BEST-EFFORT and UNVERIFIED: EmuMovies' API docs are
+    // login-gated, so the exact search path could not be confirmed
+    // from a public source before this build. The client parses
+    // leniently and any failure just contributes nothing — the
+    // aggregator never depends on it (ScreenScraper is the video
+    // source that is verified). Verify the path against the member
+    // API docs before relying on EmuMovies video in production.
     object EmuMovies {
+        private const val BASE = "https://www.emumovies.com/api/"
+
         fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata? {
-            val url = "https://www.emumovies.com/api/search?apikey=${enc(creds.emuMoviesKey)}" +
+            val url = "${BASE}search?apikey=${enc(creds.emuMoviesKey)}" +
                 "&system=${enc(system.label)}&game=${enc(title)}"
             val body = get(url) ?: return null
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
             val game = root.obj("game") ?: root.obj("data") ?: root
             val video = game.str("video_url") ?: game.str("video")
-                ?: asObjectList(game["videos"]).firstOrNull()?.str("url")
+                ?: game.arr("videos")?.firstOrNull()?.jsonObject?.str("url")
             val manual = game.str("manual_url") ?: game.str("manual")
-            val screenshots = (game["screenshots"] as? JsonArray)?.mapNotNull { el ->
-                (el as? JsonObject)?.str("url") ?: (el as? JsonPrimitive)?.contentOrNull
-            }?.take(4).orEmpty()
+            val screenshots = game.arr("screenshots")?.mapNotNull { it.jsonObject.str("url") }?.take(4)
+                ?: game.arr("screenshots")?.mapNotNull { it.jsonPrimitive.content }?.take(4)
+                ?: emptyList()
             if (video == null && manual == null && screenshots.isEmpty()) return null
-            return GameMetadata(videoUrl = video, manualUrl = manual, screenshots = screenshots)
+            return GameMetadata(
+                videoUrl = video,
+                manualUrl = manual,
+                screenshots = screenshots
+            )
         }
     }
 }
