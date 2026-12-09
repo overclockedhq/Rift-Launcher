@@ -1,13 +1,9 @@
 package com.overclocked.launcher.ui.components
 
-import android.content.Context
-import android.graphics.BitmapFactory
+import android.content.Intent
 import android.net.Uri
 import android.widget.VideoView
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -35,19 +30,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
@@ -55,24 +46,38 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
-import com.overclocked.launcher.ui.theme.TileBorder
-import com.overclocked.launcher.ui.theme.focusOutline
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.overclocked.launcher.ui.theme.OverclockedTypography
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
-import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Full game detail screen (B72, Chris's Dec 6 design): big artwork on the
- * left with the gameplay video under it; facts, HowLongToBeat, the
- * RetroAchievements set, screenshots and sources on the right. Opened from
- * Cover Flow, the long-press "Game details" entry, and the Y sheet's
- * "Full details" button. It never launches on open; Play does.
+ * B72 (Wave 2): the FULL game detail screen — the fuller version
+ * of the Y detail sheet (v1, B43), and the design Chris picked on
+ * Dec 6, 2026: the game's box art / hero moves to the LEFT side
+ * and stays visible, with a details panel beside it.
+ *
+ * - Left: big artwork, with the scraped gameplay video playing
+ *   underneath (muted loop — ScreenScraper / EmuMovies mp4 snap;
+ *   an IGDB trailer is a YouTube link instead, shown as a button).
+ * - Right: description, release year, system, developer,
+ *   publisher, genres, players, rating, HowLongToBeat times, the
+ *   RetroAchievements set (where one exists), screenshots, and
+ *   the manual when a source provides one.
+ * - Actions: Play launches the game; Edit metadata opens the
+ *   hand-edit dialog (edits are flagged user-edited, so a
+ *   re-scrape never overwrites them).
+ *
+ * Reached from Cover Flow (tap a game), from the long-press
+ * "Game details" entry, and from the Y sheet's "Full details"
+ * button. Grid tap-to-launch is untouched — this screen never
+ * opens from a grid tap.
  */
 @Composable
 fun GameDetailScreen(
@@ -85,326 +90,475 @@ fun GameDetailScreen(
     onPlay: () -> Unit,
     onFetchMetadata: () -> Unit = {},
     onSaveMetadata: (GameMetadata) -> Unit = {},
-    /** RetroAchievements block (filled in by the RA integration); null shows the sign-in hint. */
-    retroAchievements: (@Composable () -> Unit)? = null,
-    onDismiss: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
+    val heroArt = rememberArtworkBitmap(context, heroArtworkPath, maxDim = 1024)
+    val displayArt = art ?: heroArt
     var editOpen by remember { mutableStateOf(false) }
-    val displayArt = artworkPath ?: heroArtworkPath
-    val art = rememberArtworkBitmap(context, displayArt, maxDim = 720)
-    val playFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { playFocus.requestFocus() } }
+
+    // RetroAchievements set for this game (B72): resolved live
+    // when the screen opens; the tab's in-memory caches make a
+    // re-open cheap. Not signed in → the sign-in hint, no set →
+    // an honest "no set", never a guessed game.
+    var raResult by remember { mutableStateOf<RetroAchievements.ResolveResult?>(null) }
+    LaunchedEffect(game.id) {
+        raResult = RetroAchievements.ResolveResult.Loading
+        raResult = RetroAchievements.resolveGame(context, game)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
-            Modifier
+            modifier = Modifier
                 .fillMaxSize()
-                .background(OverclockedColors.Background.copy(alpha = 0.97f))
-                .padding(horizontal = 28.dp, vertical = 22.dp)
+                .background(OverclockedColors.Background)
         ) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                // LEFT: artwork + video
-                Column(Modifier.weight(0.42f).fillMaxHeight().verticalScroll(rememberScrollState())) {
+            Row(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                // ---- Left: artwork + video ----
+                Column(
+                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Box(
-                        Modifier
+                        modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(18.dp))
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(OverclockedColors.Card)
-                            .border(TileBorder, RoundedCornerShape(18.dp)),
-                        contentAlignment = Alignment.Center
                     ) {
-                        if (art != null) {
-                            Image(art, contentDescription = game.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        if (displayArt != null) {
+                            ArtworkImage(
+                                bitmap = displayArt,
+                                // B73: show the WHOLE artwork,
+                                // letterboxed — the default FILL
+                                // cropped the box top/bottom in this
+                                // tall left panel, the same crop
+                                // Cover Flow had.
+                                fit = com.overclocked.launcher.data.ArtworkFit(
+                                    com.overclocked.launcher.data.ArtworkFitMode.FIT
+                                ),
+                                modifier = Modifier.fillMaxSize()
+                            )
                         } else {
-                            Text(game.title, style = sans(20f, 800, OverclockedColors.TextMuted), modifier = Modifier.padding(16.dp))
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(accent.copy(alpha = 0.30f), androidx.compose.ui.graphics.Color.Transparent)
+                                    )
+                                )
+                            )
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    SectionTitle("GAMEPLAY VIDEO")
-                    val video = metadata?.videoUrl
-                    val isYouTube = video != null && ("youtube.com" in video || "youtu.be" in video)
+                    // The scraped video, muted and looping.
+                    val videoUrl = metadata?.videoUrl
                     when {
-                        video == null -> Text(
-                            "No video yet. Add a ScreenScraper or EmuMovies login in Settings → Artwork & SteamGridDB → " +
-                                "Metadata sources to fetch gameplay video.",
-                            style = sans(12f, 600, OverclockedColors.TextMuted)
-                        )
-                        isYouTube -> PillButton("▶ Watch trailer on YouTube") { openExternalUrl(context, video) }
-                        else -> VideoSnap(
-                            url = video,
-                            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(14.dp))
-                        )
+                        videoUrl == null -> {
+                            Text(
+                                "No video yet — add a ScreenScraper or EmuMovies login in Settings → Artwork & SteamGridDB → Metadata sources to fetch gameplay video.",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                        }
+                        videoUrl.contains("youtube.com") || videoUrl.contains("youtu.be") -> {
+                            PillButton("▶ Watch trailer on YouTube", onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(videoUrl))
+                                    )
+                                }
+                            })
+                        }
+                        else -> {
+                            Column {
+                                Kicker("GAMEPLAY VIDEO")
+                                Spacer(modifier = Modifier.height(6.dp))
+                                VideoSnap(
+                                    url = videoUrl,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                            }
+                        }
                     }
                 }
+                Spacer(modifier = Modifier.width(20.dp))
+                // ---- Right: details ----
+                Column(
+                    modifier = Modifier
+                        .weight(0.58f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Kicker("GAME DETAILS")
+                            Text(
+                                game.title,
+                                style = sans(22f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (game.id.startsWith("app:")) "Android app"
+                                else "${game.system.label} · via $emulatorLabel",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                        }
+                        CloseButton(onClick = onDismiss)
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                // RIGHT: details
-                Column(Modifier.weight(0.58f).fillMaxHeight()) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        SectionTitle("GAME DETAILS")
-                        Text(game.title, style = sans(26f, 800, OverclockedColors.TextPrimary))
-                        val systemLabel = if (game.id.startsWith("app:")) "Android app" else game.system.label
+                    if (metadata?.description != null) {
                         Text(
-                            systemLabel + if (emulatorLabel.isNotBlank()) " · via $emulatorLabel" else "",
-                            style = sans(13f, 700, accent)
+                            metadata.description,
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextPrimary
                         )
-                        Spacer(Modifier.height(12.dp))
-                        if (metadata == null || !metadata.hasAnything) {
-                            Text("No metadata yet.", style = sans(13f, 700, OverclockedColors.TextMuted))
-                            Spacer(Modifier.height(6.dp))
-                            PillButton("Fetch metadata", onClick = onFetchMetadata)
-                        } else {
+                    } else if (metadata?.hasAnything == true) {
+                        Text(
+                            "No description yet for this game.",
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextMuted
+                        )
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                metadata.description ?: "No description yet for this game.",
-                                style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 19f)
+                                "No metadata yet.",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted,
+                                modifier = Modifier.weight(1f)
                             )
-                            Spacer(Modifier.height(12.dp))
-                            Fact("Released", metadata.releaseDate ?: metadata.releaseYear?.toString())
-                            Fact("Developer", metadata.developer)
-                            Fact("Publisher", metadata.publisher)
-                            Fact("Genres", metadata.displayGenres.joinToString(", ").ifBlank { null })
-                            Fact("Players", metadata.players)
-                            Fact(
-                                "Rating",
-                                metadata.rating?.let {
-                                    String.format(Locale.US, "%.1f / 10", it) + (metadata.ratingSource?.let { s -> " · $s" } ?: "")
-                                }
+                            PillButton("Fetch metadata", onClick = onFetchMetadata, small = true)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Facts.
+                    val facts = buildList {
+                        metadata?.releaseDate?.let { add("Released" to it) }
+                            ?: metadata?.releaseYear?.let { add("Released" to "$it") }
+                        metadata?.developer?.let { add("Developer" to it) }
+                        metadata?.publisher?.let { add("Publisher" to it) }
+                        metadata?.displayGenres?.takeIf { it.isNotEmpty() }?.let {
+                            add("Genres" to it.joinToString(", "))
+                        }
+                        metadata?.players?.let { add("Players" to it) }
+                        metadata?.rating?.let { rating ->
+                            val source = metadata.ratingSource?.let { " · $it" } ?: ""
+                            add("Rating" to "%.1f / 10$source".format(rating))
+                        }
+                        if ((playtime?.totalMinutes ?: 0) > 0) {
+                            add("Played" to formatPlaytime(playtime!!.totalMinutes))
+                        }
+                    }
+                    facts.forEach { (label, value) ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Text(
+                                label,
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted,
+                                modifier = Modifier.width(92.dp)
+                            )
+                            Text(
+                                value,
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextPrimary,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Fact("Played", playtime?.takeIf { it.totalMinutes > 0 }?.let { formatPlaytime(it.totalMinutes) })
+                    }
 
-                        if (metadata?.hltbMainHours != null || metadata?.hltbExtraHours != null || metadata?.hltbCompletionistHours != null) {
-                            Spacer(Modifier.height(14.dp))
-                            SectionTitle("HOWLONGTOBEAT")
-                            val parts = listOfNotNull(
-                                metadata.hltbMainHours?.let { "Main ~${fmtHours(it)}" },
-                                metadata.hltbExtraHours?.let { "+Extras ~${fmtHours(it)}" },
-                                metadata.hltbCompletionistHours?.let { "100% ~${fmtHours(it)}" },
-                            )
-                            Text(
-                                parts.joinToString(" · ") + (metadata.hltbReviewScore?.let { " · Score $it/100" } ?: ""),
-                                style = sans(13f, 700, OverclockedColors.TextPrimary)
-                            )
-                        }
+                    // HowLongToBeat.
+                    val hltb = buildList {
+                        metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
+                        metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
+                        metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
+                    }
+                    if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Kicker("HOWLONGTOBEAT")
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            hltb.joinToString(" · ") +
+                                (metadata?.hltbReviewScore?.let { " · Score $it/100" } ?: ""),
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextMuted
+                        )
+                    }
 
-                        Spacer(Modifier.height(14.dp))
-                        SectionTitle("RETROACHIEVEMENTS")
-                        if (retroAchievements != null) retroAchievements()
-                        else GameRetroAchievementsSection(game)
+                    // RetroAchievements set.
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Kicker("RETROACHIEVEMENTS")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        when (val result = raResult) {
+                            null, RetroAchievements.ResolveResult.Loading ->
+                                "Checking RetroAchievements…"
+                            is RetroAchievements.ResolveResult.Ok ->
+                                "${result.progress.title} — ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
+                            RetroAchievements.ResolveResult.NotSignedIn ->
+                                "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
+                            RetroAchievements.ResolveResult.NoSet ->
+                                "No RetroAchievements set for this ROM."
+                            RetroAchievements.ResolveResult.NotSupportedSystem ->
+                                "This system has no RetroAchievements sets."
+                            RetroAchievements.ResolveResult.NoFile ->
+                                "No ROM file to match against RetroAchievements."
+                            RetroAchievements.ResolveResult.HashFailed ->
+                                "Couldn't read the ROM to match it (e.g. CHD)."
+                            RetroAchievements.ResolveResult.NetworkError ->
+                                "Couldn't reach retroachievements.org."
+                        },
+                        style = OverclockedTypography.bodyMedium,
+                        color = OverclockedColors.TextMuted
+                    )
 
-                        val shots = metadata?.screenshots.orEmpty()
-                        if (shots.isNotEmpty()) {
-                            Spacer(Modifier.height(14.dp))
-                            SectionTitle("SCREENSHOTS")
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(shots) { url ->
-                                    val bmp = rememberRemoteBitmap(url)
-                                    Box(
-                                        Modifier
-                                            .height(110.dp)
-                                            .aspectRatio(16f / 10f)
+                    // Screenshots.
+                    val screenshots = metadata?.screenshots.orEmpty()
+                    if (screenshots.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Kicker("SCREENSHOTS")
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(screenshots) { url ->
+                                val shot = rememberRemoteBitmap(url)
+                                if (shot != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = shot,
+                                        contentDescription = "Screenshot",
+                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(180.dp)
+                                            .aspectRatio(16f / 9f)
                                             .clip(RoundedCornerShape(10.dp))
-                                            .background(OverclockedColors.Card)
-                                    ) {
-                                        if (bmp != null) Image(bmp, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                    }
+                                    )
                                 }
                             }
                         }
-                        metadata?.sources?.takeIf { it.isNotEmpty() }?.let {
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                "Sources: " + it.joinToString(", ") + if (metadata.userEdited) " · Hand-edited" else "",
-                                style = sans(11f, 600, OverclockedColors.TextMuted)
-                            )
-                        }
                     }
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PillButton("Play", filled = true, modifier = Modifier.focusRequester(playFocus), onClick = onPlay)
-                        PillButton("Edit metadata") { editOpen = true }
-                        metadata?.manualUrl?.let { url -> PillButton("Open manual") { openExternalUrl(context, url) } }
+
+                    // Sources, so the user can see where the facts came from.
+                    if (metadata?.sources?.isNotEmpty() == true) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            "Sources: ${metadata.sources.joinToString(", ")}",
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextMuted
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton("Play", onClick = onPlay, primary = true)
+                        PillButton("Edit metadata", onClick = { editOpen = true })
+                        if (metadata?.manualUrl != null) {
+                            PillButton("Open manual", onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(metadata.manualUrl))
+                                    )
+                                }
+                            })
+                        }
                         PillButton("Close", onClick = onDismiss)
                     }
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
         }
     }
 
+    // Hand-edit dialog (Dec 6 design: "Edit game / Edit metadata").
+    // Saves straight back to the stored metadata, flagged
+    // user-edited, so a later scrape fills blanks around the edits
+    // instead of overwriting them.
     if (editOpen) {
         EditMetadataDialog(
             metadata = metadata,
-            onSave = { onSaveMetadata(it); editOpen = false },
+            onSave = { edited ->
+                onSaveMetadata(edited)
+                editOpen = false
+            },
             onDismiss = { editOpen = false }
         )
     }
 }
 
-private fun fmtHours(h: Double): String =
-    if (h % 1.0 == 0.0) "${h.toInt()}h" else String.format(Locale.US, "%.1fh", h)
-
-@Composable
-private fun SectionTitle(text: String) {
-    Text(text, style = sans(11f, 800, OverclockedColors.TextMuted), modifier = Modifier.padding(bottom = 6.dp))
-}
-
-@Composable
-private fun Fact(label: String, value: String?) {
-    if (value.isNullOrBlank()) return
-    Row(Modifier.padding(vertical = 2.dp)) {
-        Text(label, style = sans(12.5f, 700, OverclockedColors.TextMuted), modifier = Modifier.width(96.dp))
-        Text(value, style = sans(12.5f, 700, OverclockedColors.TextPrimary))
-    }
-}
-
-@Composable
-private fun PillButton(label: String, filled: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val accent = LocalAccentColor.current
-    Box(
-        modifier
-            .clip(RoundedCornerShape(50))
-            .background(if (filled) accent else Color(0x14FFFFFF))
-            .border(1.dp, if (filled) accent else Color(0x22FFFFFF), RoundedCornerShape(50))
-            .clickable(onClick = onClick)
-            .focusOutline()
-            .padding(horizontal = 18.dp, vertical = 10.dp)
-    ) {
-        Text(label, style = sans(13f, 800, if (filled) Color.White else OverclockedColors.TextPrimary))
-    }
-}
-
-/** Muted, looping inline player for mp4 snaps. */
+/** A scraped gameplay video, muted and looping (B72). */
 @Composable
 private fun VideoSnap(url: String, modifier: Modifier = Modifier) {
     AndroidView(
-        modifier = modifier.background(Color.Black),
         factory = { ctx ->
             VideoView(ctx).apply {
-                setOnPreparedListener { mp ->
-                    mp.isLooping = true
-                    mp.setVolume(0f, 0f)
-                    start()
-                }
-                setOnErrorListener { _, _, _ -> true }
                 setVideoURI(Uri.parse(url))
+                setOnPreparedListener { mp ->
+                    mp.setVolume(0f, 0f)
+                    mp.isLooping = true
+                    mp.start()
+                }
             }
         },
+        modifier = modifier,
+        update = { view -> if (!view.isPlaying) view.start() },
         onRelease = { it.stopPlayback() }
     )
 }
 
-/** Downloads a remote image once into filesDir/metadata-cache and decodes it downsampled. */
+/**
+ * One remote screenshot / fan-art image, downloaded once into
+ * filesDir/metadata-cache and decoded at [maxDim]. A failed
+ * download just yields null — the strip skips it.
+ */
 @Composable
-private fun rememberRemoteBitmap(url: String, maxDim: Int = 480): ImageBitmap? {
+private fun rememberRemoteBitmap(url: String, maxDim: Int = 512): ImageBitmap? {
     val context = LocalContext.current
-    val bmp by produceState<ImageBitmap?>(initialValue = null, url) {
-        value = withContext(Dispatchers.IO) { loadRemoteBitmap(context, url, maxDim) }
+    var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(url) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = File(context.filesDir, "metadata-cache").apply { mkdirs() }
+                val file = File(dir, "${url.hashCode()}.jpg")
+                if (!file.exists() || file.length() == 0L) {
+                    val conn = URL(url).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 10_000
+                    conn.readTimeout = 20_000
+                    try {
+                        if (conn.responseCode == HttpURLConnection.HTTP_OK) {
+                            conn.inputStream.use { input ->
+                                FileOutputStream(file).use { out -> input.copyTo(out) }
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                if (file.exists() && file.length() > 0) {
+                    decodeArtwork(context, file.absolutePath, maxDim)?.asImageBitmap()
+                } else null
+            }.getOrNull()
+        }
     }
-    return bmp
+    return bitmap
 }
 
-private fun loadRemoteBitmap(context: Context, url: String, maxDim: Int): ImageBitmap? = runCatching {
-    val dir = File(context.filesDir, "metadata-cache").apply { mkdirs() }
-    val name = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
-    val file = File(dir, name)
-    if (!file.exists() || file.length() == 0L) {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000; readTimeout = 30_000
-            setRequestProperty("User-Agent", "RiftLauncher/0.4.5 (https://overclockedhq.com)")
-        }
-        try {
-            if (c.responseCode != 200) return null
-            val tmp = File(dir, "$name.part")
-            c.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-            tmp.renameTo(file)
-        } finally {
-            c.disconnect()
-        }
-    }
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(file.path, bounds)
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= maxDim && bounds.outHeight / (sample * 2) >= maxDim) sample *= 2
-    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
-}.getOrNull()
-
-/** Hand-edit dialog; saving flags the record userEdited so a re-scrape only fills blanks. */
+/** Hand-edit dialog for one game's metadata (B72). */
 @Composable
-private fun EditMetadataDialog(metadata: GameMetadata?, onSave: (GameMetadata) -> Unit, onDismiss: () -> Unit) {
+private fun EditMetadataDialog(
+    metadata: GameMetadata?,
+    onSave: (GameMetadata) -> Unit,
+    onDismiss: () -> Unit
+) {
     val accent = LocalAccentColor.current
-    val base = metadata ?: GameMetadata()
-    var description by remember { mutableStateOf(base.description.orEmpty()) }
-    var releaseYear by remember { mutableStateOf(base.releaseYear?.toString().orEmpty()) }
-    var developer by remember { mutableStateOf(base.developer.orEmpty()) }
-    var publisher by remember { mutableStateOf(base.publisher.orEmpty()) }
-    var genres by remember { mutableStateOf(base.displayGenres.joinToString(", ")) }
-    var players by remember { mutableStateOf(base.players.orEmpty()) }
-    var rating by remember { mutableStateOf(base.rating?.let { String.format(Locale.US, "%.1f", it) }.orEmpty()) }
-
+    var description by remember { mutableStateOf(metadata?.description ?: "") }
+    var releaseYear by remember { mutableStateOf(metadata?.releaseYear?.toString() ?: "") }
+    var developer by remember { mutableStateOf(metadata?.developer ?: "") }
+    var publisher by remember { mutableStateOf(metadata?.publisher ?: "") }
+    var genres by remember { mutableStateOf(metadata?.displayGenres?.joinToString(", ") ?: "") }
+    var players by remember { mutableStateOf(metadata?.players ?: "") }
+    var rating by remember { mutableStateOf(metadata?.rating?.toString() ?: "") }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = OverclockedColors.TextPrimary,
+        unfocusedTextColor = OverclockedColors.TextPrimary,
+        focusedBorderColor = accent,
+        unfocusedBorderColor = OverclockedColors.CardElevated,
+        cursorColor = accent
+    )
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = OverclockedColors.CardElevated,
-        title = { Text("Edit metadata", color = OverclockedColors.TextPrimary) },
+        title = { Text("Edit metadata", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
         text = {
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Your edits stick. A later scrape only fills in fields you left blank.",
-                    style = sans(11.5f, 600, OverclockedColors.TextMuted),
-                    modifier = Modifier.fillMaxWidth()
+                    "Your edits stick — a later scrape only fills in fields you left blank.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
                 )
-                EditField("Description", description, singleLine = false) { description = it }
-                EditField("Release year", releaseYear) { releaseYear = it.filter(Char::isDigit).take(4) }
-                EditField("Developer", developer) { developer = it }
-                EditField("Publisher", publisher) { publisher = it }
-                EditField("Genres (comma separated)", genres) { genres = it }
-                EditField("Players", players) { players = it }
-                EditField("Rating (0-10)", rating) { rating = it.filter { c -> c.isDigit() || c == '.' }.take(4) }
+                Spacer(modifier = Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = description, onValueChange = { description = it },
+                    label = { Text("Description", color = OverclockedColors.TextMuted) },
+                    minLines = 3, maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = releaseYear, onValueChange = { releaseYear = it },
+                    label = { Text("Release year", color = OverclockedColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = developer, onValueChange = { developer = it },
+                    label = { Text("Developer", color = OverclockedColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = publisher, onValueChange = { publisher = it },
+                    label = { Text("Publisher", color = OverclockedColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = genres, onValueChange = { genres = it },
+                    label = { Text("Genres (comma-separated)", color = OverclockedColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = players, onValueChange = { players = it },
+                    label = { Text("Players (e.g. Single-player)", color = OverclockedColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = rating, onValueChange = { rating = it },
+                    label = { Text("Rating, 0–10", color = OverclockedColors.TextMuted) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                )
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val genreList = genres.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val genreList = genres.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 onSave(
-                    base.copy(
+                    (metadata ?: GameMetadata()).copy(
                         description = description.trim().ifBlank { null },
-                        releaseYear = releaseYear.toIntOrNull(),
+                        releaseYear = releaseYear.trim().toIntOrNull(),
                         developer = developer.trim().ifBlank { null },
                         publisher = publisher.trim().ifBlank { null },
                         genres = genreList,
-                        genre = if (genreList.isEmpty()) null else base.genre,
+                        genre = genreList.firstOrNull() ?: metadata?.genre,
                         players = players.trim().ifBlank { null },
-                        rating = rating.toDoubleOrNull()?.coerceIn(0.0, 10.0),
-                        ratingSource = if (rating.toDoubleOrNull() != base.rating) "Hand-edited" else base.ratingSource,
+                        rating = rating.trim().toDoubleOrNull()?.coerceIn(0.0, 10.0),
+                        ratingSource = if (rating.trim().toDoubleOrNull() != null) "Hand-edited" else metadata?.ratingSource,
                         userEdited = true,
-                        fetchedEpochMs = if (base.fetchedEpochMs == 0L) System.currentTimeMillis() else base.fetchedEpochMs,
+                        fetchedEpochMs = System.currentTimeMillis()
                     )
                 )
-            }) { Text("Save", color = accent) }
+            }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = OverclockedColors.TextMuted) } }
-    )
-}
-
-@Composable
-private fun EditField(label: String, value: String, singleLine: Boolean = true, onChange: (String) -> Unit) {
-    val accent = LocalAccentColor.current
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label, color = OverclockedColors.TextMuted) },
-        singleLine = singleLine,
-        maxLines = if (singleLine) 1 else 6,
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = OverclockedColors.TextPrimary,
-            unfocusedTextColor = OverclockedColors.TextPrimary,
-            focusedBorderColor = accent,
-            cursorColor = accent,
-        )
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+            }
+        },
+        containerColor = SheetGlass,
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp
     )
 }
