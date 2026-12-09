@@ -186,16 +186,6 @@ enum class DrawerLayout(val label: String) {
 }
 
 /**
- * B73: how a console's games page is shown. Grid and List persist;
- * Cover Flow is session-only (the repository stores it as Grid).
- */
-enum class GamesViewMode(val label: String) {
-    GRID("Grid"),
-    LIST("List"),
-    COVER_FLOW("Cover Flow"),
-}
-
-/**
  * Where a console tile's label sits in the Games tab (v0.1.9,
  * item 5): underneath the tile box (the default — the name no longer
  * hovers centred over the middle of the box), or in a corner of the
@@ -290,20 +280,25 @@ data class HomeBackground(
      * Animated GIF background (v0.1.5): an SAF document URI for a GIF,
      * animated on the home screen. Takes priority over
      * [customImageUri] when set; both fall back to [builtIn].
+     * B69: a bundled stock live wallpaper is stored here too, as an
+     * `asset://` URI (see StockWallpaper.assetUri) decoded from the
+     * APK's assets instead of the content resolver.
      */
     val gifUri: String? = null
 )
 
 /**
- * Where a picked wallpaper applies (B70). [BOTH] puts it on the home and
- * Rift's own lock screen; [HOME_ONLY] freezes the lock screen on what it
- * shows now; [LOCK_ONLY] changes only the lock screen.
+ * Where a wallpaper applies (B70): the home screen, the lock
+ * screen, or both. The lock screen is Rift's own UI
+ * ([LockScreenActivity]) — it renders a background from the same
+ * [HomeBackground] model, so "lock" here never means the system
+ * lock screen or WallpaperManager.
  */
 @Serializable
 enum class BackgroundTarget(val label: String) {
     BOTH("Both"),
     HOME_ONLY("Home only"),
-    LOCK_ONLY("Lock only"),
+    LOCK_ONLY("Lock only")
 }
 
 /**
@@ -505,6 +500,26 @@ enum class ConsoleGridArtSize(val label: String, val columns: Int) {
     SMALL("Small", 5),
     MEDIUM("Medium", 4),
     LARGE("Large", 3)
+}
+
+/**
+ * How the games inside a console folder / collection show (B72,
+ * Wave 2): Grid is the original squares (tap launches straight
+ * into the emulator — that fast path is sacred and unchanged);
+ * List is the rows; Cover Flow is the old iTunes-style carousel —
+ * horizontal box art with the centre game enlarged, and selecting
+ * a game opens its detail screen instead of launching it.
+ * Persisted in DataStore under the old `console_games_layout` key
+ * (GRID / LIST read back from the pre-B72 DrawerLayout values).
+ * B73: Cover Flow is session-only on the console page — it is
+ * never persisted (a stored COVER_FLOW reads back as GRID); the
+ * menu always opens in Grid/List and the pill switches the open
+ * page into Cover Flow for that viewing session.
+ */
+enum class GamesViewMode(val label: String) {
+    GRID("Grid"),
+    LIST("List"),
+    COVER_FLOW("Cover Flow")
 }
 
 /**
