@@ -3,11 +3,23 @@ package com.overclocked.launcher.data
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.Closeable
+import java.io.FileInputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
+import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,37 +27,88 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
-import java.security.MessageDigest
-import java.util.Locale
 
 /**
- * RetroAchievements (B62+): sign-in, ROM hash to RA game, and the
- * user's progress on that set. Read-only; no live unlock detection.
+ * RetroAchievements — first slice (v0.4.5/B62, pulled forward from the
+ * planned 0.4.4 / Wave 2 work). What this slice does:
  *
- * - Credentials (username + web API key) live in EncryptedSharedPreferences
- *   "retro_achievements" (AES256-SIV keys, AES256-GCM values). Never
- *   plaintext, never logged. Sign-in validates against the user
- *   summary endpoint first and stores only on success.
- * - Matching is always by hash: the console ID only scopes which game
- *   list downloads, so a wrong ID can only miss, never mis-match.
- * - Hashing: libra_hash.so (rcheevos rc_hash) via [RaHashNative] for
- *   everything it can open; the Kotlin fallback below covers
- *   cartridge systems (iNES header strip, SNES copier header, N64
- *   byte order) when the native library is missing.
- * - Game lists, progress and hashes are cached in memory per run.
+ * - Account login: the user's RetroAchievements username + web API key
+ *   (from retroachievements.org → Settings → Keys), validated against
+ *   the Web API and stored encrypted on-device — never in plaintext,
+ *   never in a public repo, never logged.
+ * - Per-game achievement sets: a ROM file is identified by its MD5
+ *   hash (the RetroAchievements hash — see [md5ForGame] for the
+ *   per-system normalization), matched against the console's game
+ *   list, and the set loads with locked/unlocked state for the
+ *   signed-in user.
+ *
+ * Research (docs.retroachievements.org + the official client
+ * libraries, Dec 8, 2026): the Web API is plain HTTPS GETs on
+ * https://retroachievements.org/API/ — every call carries the web API
+ * key as the `y` query param. Endpoints used here:
+ * - API_GetUserSummary.php?z={user}&y={key}&u={user} — validates a
+ *   login (200 + a "User" field means the key works for that user).
+ * - API_GetGameList.php?y={key}&i={consoleId}&f=1&h=1 — every game
+ *   for a console that has achievements, WITH its supported hashes
+ *   (f=1 achievements only, h=1 include hashes). The docs warn to
+ *   cache this aggressively — responses can be huge — so each console
+ *   list is fetched once per process and kept in memory.
+ * - API_GetGameInfoAndUserProgress.php?y={key}&u={user}&g={gameId} —
+ *   the game's achievements plus this user's progress (DateEarned
+ *   set = unlocked, null = locked).
+ *
+ * Out of scope for this slice (later builds): live unlock detection
+ * / dual-toast when an emulator unlocks an achievement, hardcore /
+ * softcore tracking, and anything that needs emulator-side hooks
+ * (those go through the private Connect API, not this Web API).
+ * Rift-native Milestones tracking stays as-is — RA is additive, not
+ * a replacement. Switch / PS4 / PS5 / Xbox / non-Steam PC have no RA
+ * sets and never appear here.
+ *
+ * Disc systems (v0.4.5/B65): PS1, PS2, PSP, GameCube, Wii,
+ * Dreamcast, Saturn and Sega CD now resolve through disc-image
+ * hashing — see the disc-hashing section at the bottom of this file
+ * for the per-system methods and which containers each one reads
+ * (plain ISO, raw BIN/IMG/MDF, BIN/CUE, Dreamcast .gdi, PSP .cso
+ * and GameCube/Wii .ciso; a .pbp hashes whole-file). Still out:
+ * CHD (needs a CHD decoder), RVZ/WBFS (own container readers),
+ * Dreamcast .cdi, and anything needing decryption keys — those
+ * files report HashFailed, and DS / 3DS stay NotSupportedSystem.
+ *
+ * Native hashing (v0.4.5): [md5ForGame] now hashes through the
+ * official rcheevos module ([RaHashNative], JNI) instead of the
+ * hand-rolled hashers below — the hand-rolled code diverged from
+ * rcheevos on PC Engine headers, the SNES strip rule, NES FDS
+ * headers and PS1 .pbp, so those games computed hashes RA had
+ * never seen and reported "no set for this ROM". The manual code
+ * stays as the fallback when the native library is unavailable,
+ * and for .cso/.ciso (rcheevos cannot open compressed ISOs).
+ * .chd still cannot hash anywhere (no CHD decoder in rcheevos);
+ * PS1 .pbp now honestly reports HashFailed instead of a wrong
+ * "no set" — PS1 needs cue/bin.
+ *
+ * Safety properties, by design: nothing here is ever invented. A
+ * hash that matches nothing reports "no set" — it never guesses a
+ * game. The console ID only scopes WHICH game list is downloaded,
+ * so a wrong console ID can only cause a miss, never a false
+ * positive: the match itself is always the ROM's MD5.
  */
 object RetroAchievements {
     private const val TAG = "RetroAchievements"
     private const val BASE = "https://retroachievements.org/API"
-    private const val PREFS_NAME = "retro_achievements"
-    private const val KEY_USERNAME = "username"
-    private const val KEY_API_KEY = "api_key"
 
-    /** RA console IDs for systems Rift can match (RAWeb numbering). */
+    // ---- console IDs (RetroAchievements numbering) ----
+    //
+    // Genesis = 1, Game Boy = 4 and 32X = 10 are confirmed in the
+    // official docs / client-library examples; the rest follow the
+    // same published numbering (rcheevos `include/rc_consoles.h`).
+    // Cartridge systems hash the ROM file directly; the disc systems
+    // below hash per the disc methods in [md5ForGame] — see the
+    // disc-hashing section at the bottom of this file for which
+    // containers each one reads. The Milestones-only systems
+    // (Switch, PS4/PS5, Xbox, PC) have no RA sets at all. See the
+    // safety note above: a wrong ID here can only miss, never
+    // misidentify a game.
     val RA_CONSOLE_IDS: Map<GameSystem, Int> = mapOf(
         GameSystem.GENESIS to 1,
         GameSystem.N64 to 2,
@@ -59,6 +122,11 @@ object RetroAchievements {
         GameSystem.NGPC to 14,
         GameSystem.GAME_GEAR to 15,
         GameSystem.SEGA32X to 10,
+        // Disc systems (v0.4.5/B65) — IDs confirmed against rcheevos
+        // `include/rc_consoles.h` (master). Two of these contradict
+        // the numbers first guessed for this slice: Dreamcast is 40,
+        // not 23 (23 is Magnavox Odyssey 2), and Wii is 19, not 18
+        // (18 is Nintendo DS).
         GameSystem.SEGACD to 9,
         GameSystem.PS1 to 12,
         GameSystem.GAMECUBE to 16,
@@ -69,55 +137,109 @@ object RetroAchievements {
         GameSystem.PSP to 41,
     )
 
-    private val DISC_SYSTEMS = setOf(
-        GameSystem.PS1, GameSystem.PS2, GameSystem.PSP, GameSystem.GAMECUBE,
-        GameSystem.WII, GameSystem.DREAMCAST, GameSystem.SATURN, GameSystem.SEGACD,
-    )
+    // ---- credentials (encrypted, never plain) ----
 
+    private const val PREFS_NAME = "retro_achievements"
+    private const val KEY_USERNAME = "username"
+    private const val KEY_API_KEY = "api_key"
+
+    /** The signed-in RA username, or null. Drives the Settings row
+     * and the Achievements tab; loaded by [init] at startup. */
     private val _username = MutableStateFlow<String?>(null)
-    /** Signed-in RA username, or null. */
     val username: StateFlow<String?> = _username.asStateFlow()
 
-    private val gameListCache = mutableMapOf<Int, Map<String, Int>>()
-    private val progressCache = mutableMapOf<Int, RaGameProgress>()
-    private val md5Cache = mutableMapOf<String, String>()
-    @Volatile private var initialized = false
+    @Volatile
+    private var initialized = false
 
-    data class RaAchievement(
-        val id: Int,
-        val title: String,
-        val description: String,
-        val points: Int,
-        val unlocked: Boolean,
-        val earnedDate: String?,
-    )
+    private fun encryptedPrefs(context: Context): SharedPreferences? = runCatching {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context, PREFS_NAME, masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }.onFailure {
+        Log.w(TAG, "encrypted RA store unavailable: ${it.message}")
+    }.getOrNull()
 
-    data class RaGameProgress(
-        val gameId: Int,
-        val title: String,
-        val achievements: List<RaAchievement>,
-    ) {
-        val earnedCount: Int get() = achievements.count { it.unlocked }
-        val earnedPoints: Int get() = achievements.filter { it.unlocked }.sumOf { it.points }
-        val totalPoints: Int get() = achievements.sumOf { it.points }
+    /** Call once at app start (e.g. from MainActivity) with the
+     * application context. Loads the stored username into [username];
+     * safe to call repeatedly — later calls are no-ops. Never touches
+     * the network. */
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
+        val prefs = encryptedPrefs(context.applicationContext) ?: return
+        _username.value = prefs.getString(KEY_USERNAME, null)?.takeIf { it.isNotBlank() }
     }
+
+    private fun loadCredentials(context: Context): Pair<String, String>? {
+        val prefs = encryptedPrefs(context.applicationContext) ?: return null
+        val user = prefs.getString(KEY_USERNAME, null).orEmpty()
+        val key = prefs.getString(KEY_API_KEY, null).orEmpty()
+        if (user.isBlank() || key.isBlank()) return null
+        return user to key
+    }
+
+    /** The stored credentials, if the user is signed in. */
+    fun isSignedIn(context: Context): Boolean = loadCredentials(context) != null
 
     sealed interface SignInResult {
         data object Ok : SignInResult
+        /** Wrong username / key (or the key has no access). */
         data object Invalid : SignInResult
+        /** The request never reached retroachievements.org. */
         data object NetworkError : SignInResult
     }
 
-    sealed interface ResolveResult {
-        data object Loading : ResolveResult
-        data class Ok(val progress: RaGameProgress) : ResolveResult
-        data object NotSupportedSystem : ResolveResult
-        data object NoFile : ResolveResult
-        data object HashFailed : ResolveResult
-        data object NoSet : ResolveResult
-        data object NetworkError : ResolveResult
-        data object NotSignedIn : ResolveResult
+    /**
+     * Validates a username + web API key against the Web API and, on
+     * success, stores them encrypted. The key is the one from the
+     * user's control panel (retroachievements.org → Settings → Keys).
+     * Never logs the key — it travels in the query string.
+     */
+    suspend fun signIn(context: Context, username: String, apiKey: String): SignInResult =
+        withContext(Dispatchers.IO) {
+            val user = username.trim()
+            val key = apiKey.trim()
+            if (user.isBlank() || key.isBlank()) return@withContext SignInResult.Invalid
+            when (val result = get("$BASE/API_GetUserSummary.php?z=${encode(user)}&y=${encode(key)}&u=${encode(user)}")) {
+                is GetResult.Ok -> {
+                    // A valid login answers 200 with the user echoed
+                    // back ("User": "<name>"). Anything else — an
+                    // error object, an empty body — is not a login.
+                    val ok = runCatching {
+                        JSONObject(result.body).optString("User").equals(user, ignoreCase = true)
+                    }.getOrDefault(false)
+                    if (!ok) return@withContext SignInResult.Invalid
+                    runCatching {
+                        encryptedPrefs(context.applicationContext)?.edit()
+                            ?.putString(KEY_USERNAME, user)
+                            ?.putString(KEY_API_KEY, key)
+                            ?.apply()
+                    }.onFailure { Log.w(TAG, "could not save RA credentials: ${it.message}") }
+                    _username.value = user
+                    SignInResult.Ok
+                }
+                is GetResult.AuthFailed -> SignInResult.Invalid
+                is GetResult.NetworkError -> SignInResult.NetworkError
+                is GetResult.HttpError -> SignInResult.Invalid
+            }
+        }
+
+    /** Clears the stored RA login (username + key). Does not change
+     * the RetroAchievements account itself. */
+    fun signOut(context: Context) {
+        runCatching { encryptedPrefs(context.applicationContext)?.edit()?.clear()?.apply() }
+        _username.value = null
+        progressCache.clear()
+        gameListCache.clear()
+        md5Cache.clear()
     }
+
+    // ---- HTTP (plain HttpURLConnection, same shape as SteamApi) ----
 
     private sealed interface GetResult {
         data class Ok(val body: String) : GetResult
@@ -125,66 +247,6 @@ object RetroAchievements {
         data object NetworkError : GetResult
         data class HttpError(val code: Int) : GetResult
     }
-
-    // ---- Credentials ----
-
-    private fun encryptedPrefs(context: Context): SharedPreferences? = runCatching {
-        val masterKey = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        EncryptedSharedPreferences.create(
-            context, PREFS_NAME, masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }.onFailure { Log.w(TAG, "encrypted RA store unavailable: ${it.javaClass.simpleName}") }.getOrNull()
-
-    fun init(context: Context) {
-        if (initialized) return
-        initialized = true
-        _username.value = loadCredentials(context.applicationContext)?.first
-    }
-
-    fun loadCredentials(context: Context): Pair<String, String>? {
-        val prefs = encryptedPrefs(context.applicationContext) ?: return null
-        val user = prefs.getString(KEY_USERNAME, null)?.takeIf { it.isNotBlank() } ?: return null
-        val key = prefs.getString(KEY_API_KEY, null)?.takeIf { it.isNotBlank() } ?: return null
-        return user to key
-    }
-
-    fun isSignedIn(context: Context): Boolean = loadCredentials(context) != null
-
-    /** Validates [username]+[apiKey] with RA, then stores them (encrypted). */
-    suspend fun signIn(context: Context, username: String, apiKey: String): SignInResult =
-        withContext(Dispatchers.IO) {
-            val user = username.trim()
-            val key = apiKey.trim()
-            if (user.isEmpty() || key.isEmpty()) return@withContext SignInResult.Invalid
-            val result = get("$BASE/API_GetUserSummary.php?z=${encode(user)}&y=${encode(key)}&u=${encode(user)}")
-            when (result) {
-                is GetResult.Ok -> Unit
-                GetResult.AuthFailed, is GetResult.HttpError -> return@withContext SignInResult.Invalid
-                GetResult.NetworkError -> return@withContext SignInResult.NetworkError
-            }
-            val ok = runCatching { JSONObject(result.body).optString("User").equals(user, ignoreCase = true) }
-                .getOrDefault(false)
-            if (!ok) return@withContext SignInResult.Invalid
-            runCatching {
-                encryptedPrefs(context.applicationContext)?.edit()
-                    ?.putString(KEY_USERNAME, user)
-                    ?.putString(KEY_API_KEY, key)
-                    ?.apply()
-            }.onFailure { Log.w(TAG, "could not save RA credentials: ${it.javaClass.simpleName}") }
-            progressCache.clear()
-            _username.value = user
-            SignInResult.Ok
-        }
-
-    fun signOut(context: Context) {
-        runCatching { encryptedPrefs(context.applicationContext)?.edit()?.clear()?.apply() }
-        progressCache.clear()
-        _username.value = null
-    }
-
-    // ---- HTTP ----
 
     private fun get(url: String, readTimeoutMs: Int = 30_000): GetResult {
         var connection: HttpURLConnection? = null
@@ -194,18 +256,20 @@ object RetroAchievements {
             connection.connectTimeout = 15_000
             connection.readTimeout = readTimeoutMs
             when (val code = connection.responseCode) {
-                HttpURLConnection.HTTP_OK -> GetResult.Ok(connection.inputStream.bufferedReader().use { it.readText() })
+                HttpURLConnection.HTTP_OK ->
+                    GetResult.Ok(connection.inputStream.bufferedReader().use { it.readText() })
                 HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN -> {
-                    // Never log the URL: the key is in the query string.
-                    Log.w(TAG, "RA API $code (auth rejected)")
+                    // Never log the URL: the key travels in the query string.
+                    Log.w(TAG, "RA $code (auth rejected)")
                     GetResult.AuthFailed
                 }
                 else -> {
-                    Log.w(TAG, "RA API $code"); GetResult.HttpError(code)
+                    Log.w(TAG, "RA $code")
+                    GetResult.HttpError(code)
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "RA request failed: ${e.javaClass.simpleName}")
+            Log.w(TAG, "RA request failed: ${e.message}")
             GetResult.NetworkError
         } finally {
             connection?.disconnect()
@@ -214,111 +278,253 @@ object RetroAchievements {
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    // ---- Resolve ----
+    // ---- achievement data ----
 
-    /** Credentials, console ID, hash, RA game, then the user's progress. */
-    suspend fun resolveGame(context: Context, game: GameEntry): ResolveResult = withContext(Dispatchers.IO) {
-        val (user, key) = loadCredentials(context) ?: return@withContext ResolveResult.NotSignedIn
-        val consoleId = RA_CONSOLE_IDS[game.system] ?: return@withContext ResolveResult.NotSupportedSystem
-        if (game.fileUri == null) return@withContext ResolveResult.NoFile
-        val md5 = md5Cache[game.id] ?: md5ForGame(context, game)?.also { md5Cache[game.id] = it }
-            ?: return@withContext ResolveResult.HashFailed
-        val byHash = gameListCache[consoleId] ?: fetchGameList(key, consoleId)?.also { gameListCache[consoleId] = it }
-            ?: return@withContext ResolveResult.NetworkError
-        val gameId = byHash[md5.lowercase(Locale.ROOT)] ?: return@withContext ResolveResult.NoSet
-        progressCache[gameId]?.let { return@withContext ResolveResult.Ok(it) }
-        val progress = fetchGameProgress(key, user, gameId) ?: return@withContext ResolveResult.NetworkError
-        progressCache[gameId] = progress
-        ResolveResult.Ok(progress)
+    /** One achievement in a set, with this user's state on it. */
+    data class RaAchievement(
+        val id: Int,
+        val title: String,
+        val description: String,
+        val points: Int,
+        val unlocked: Boolean,
+        /** Date earned ("2024-01-02T…"), or null while locked. */
+        val earnedDate: String? = null,
+    )
+
+    /** A game's set, with the signed-in user's progress on it. */
+    data class RaGameProgress(
+        val gameId: Int,
+        val title: String,
+        val achievements: List<RaAchievement>,
+    ) {
+        val unlockedCount: Int get() = achievements.count { it.unlocked }
+        val totalPoints: Int get() = achievements.sumOf { it.points }
+        val earnedPoints: Int get() = achievements.filter { it.unlocked }.sumOf { it.points }
     }
 
-    /** md5 (lowercase) to RA game ID for one console. */
+    /** What resolving one game can come back with. */
+    sealed interface ResolveResult {
+        /** A real set, loaded from RA with this user's progress. */
+        data class Ok(val progress: RaGameProgress) : ResolveResult
+        /** Still resolving (hashing / downloading). */
+        data object Loading : ResolveResult
+        /** This system has no RA support here — no RA sets exist
+         * for it at all (Switch, PS4/PS5, Xbox, PC, DS/3DS), or its
+         * disc format cannot be hashed (CHD, RVZ/WBFS, .cdi). */
+        data object NotSupportedSystem : ResolveResult
+        /** The game has no ROM file to hash (e.g. a manual PC entry). */
+        data object NoFile : ResolveResult
+        /** The ROM file could not be read for hashing. */
+        data object HashFailed : ResolveResult
+        /** The ROM hashed fine, but no RA game carries that hash —
+         * homebrew, a hack, a bad dump, or a set that does not exist
+         * yet. Not an error, and never a guessed game. */
+        data object NoSet : ResolveResult
+        /** retroachievements.org could not be reached. */
+        data object NetworkError : ResolveResult
+        /** No RA login stored — the tab guards on this, so this
+         * should not normally surface. */
+        data object NotSignedIn : ResolveResult
+    }
+
+    // In-memory caches, per process: the console game lists (the
+    // docs warn to cache these aggressively), resolved sets, and ROM
+    // hashes (so re-entering the tab does not re-hash every ROM).
+    private val gameListCache = mutableMapOf<Int, Map<String, Int>>()
+    private val progressCache = mutableMapOf<Int, RaGameProgress>()
+    private val md5Cache = mutableMapOf<String, String>()
+
+    /**
+     * Resolves one game to its RA set: hash the ROM, match the hash
+     * against the console's game list, load the set with the user's
+     * progress. Runs on IO; safe to call from a LaunchedEffect.
+     */
+    suspend fun resolveGame(context: Context, game: GameEntry): ResolveResult =
+        withContext(Dispatchers.IO) {
+            val creds = loadCredentials(context) ?: return@withContext ResolveResult.NotSignedIn
+            val (user, key) = creds
+            val consoleId = RA_CONSOLE_IDS[game.system]
+                ?: return@withContext ResolveResult.NotSupportedSystem
+            val uriString = game.fileUri ?: return@withContext ResolveResult.NoFile
+            val md5 = md5Cache[game.id] ?: md5ForGame(context, game)
+                ?.also { md5Cache[game.id] = it }
+                ?: return@withContext ResolveResult.HashFailed
+            val byHash = gameListCache[consoleId] ?: fetchGameList(key, consoleId)
+                ?.also { gameListCache[consoleId] = it }
+                ?: return@withContext ResolveResult.NetworkError
+            val gameId = byHash[md5.lowercase()] ?: return@withContext ResolveResult.NoSet
+            progressCache[gameId]?.let { return@withContext ResolveResult.Ok(it) }
+            val progress = fetchGameProgress(key, user, gameId)
+                ?: return@withContext ResolveResult.NetworkError
+            progressCache[gameId] = progress
+            ResolveResult.Ok(progress)
+        }
+
+    /**
+     * The console's game list as hash → RA game ID. Fetched once per
+     * process per console (the docs warn these responses can be huge,
+     * so they are never re-fetched in a session). Returns null when
+     * the list could not be loaded at all.
+     */
     private fun fetchGameList(apiKey: String, consoleId: Int): Map<String, Int>? {
-        val body = (get("$BASE/API_GetGameList.php?y=${encode(apiKey)}&i=$consoleId&f=1&h=1", 60_000) as? GetResult.Ok)?.body
-            ?: return null
+        val result = get(
+            "$BASE/API_GetGameList.php?y=${encode(apiKey)}&i=$consoleId&f=1&h=1",
+            readTimeoutMs = 60_000,
+        )
+        val body = (result as? GetResult.Ok)?.body ?: return null
         return runCatching {
-            val map = LinkedHashMap<String, Int>()
+            val map = mutableMapOf<String, Int>()
+            // RAWeb answers a JSON array of games; tolerate an object
+            // keyed by game ID too (same fields either way).
             val games: List<JSONObject> = if (body.trimStart().startsWith("[")) {
                 val arr = JSONArray(body)
-                (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                List(arr.length()) { arr.optJSONObject(it) }.filterNotNull()
             } else {
                 val obj = JSONObject(body)
                 obj.keys().asSequence().mapNotNull { obj.optJSONObject(it) }.toList()
             }
-            for (g in games) {
-                val id = g.optInt("ID", -1)
-                val hashes = g.optJSONArray("Hashes") ?: continue
+            for (game in games) {
+                val id = game.optInt("ID", -1)
                 if (id < 0) continue
+                val hashes = game.optJSONArray("Hashes") ?: continue
                 for (i in 0 until hashes.length()) {
-                    val h = hashes.optJSONObject(i)?.optString("MD5").orEmpty()
-                        .ifBlank { hashes.optString(i).orEmpty() }
-                    if (h.isNotBlank()) map[h.lowercase(Locale.ROOT)] = id
+                    val md5 = hashes.optJSONObject(i)?.optString("MD5").orEmpty()
+                    if (md5.isNotBlank()) map[md5.lowercase()] = id
                 }
             }
-            map as Map<String, Int>
-        }.onFailure { Log.w(TAG, "could not parse RA game list: ${it.javaClass.simpleName}") }.getOrNull()
+            map
+        }.onFailure { Log.w(TAG, "could not parse RA game list: ${it.message}") }.getOrNull()
     }
 
+    /** One game's set + the signed-in user's progress on it. */
     private fun fetchGameProgress(apiKey: String, user: String, gameId: Int): RaGameProgress? {
-        val body = (get("$BASE/API_GetGameInfoAndUserProgress.php?y=${encode(apiKey)}&u=${encode(user)}&g=$gameId") as? GetResult.Ok)?.body
-            ?: return null
+        val result = get("$BASE/API_GetGameInfoAndUserProgress.php?y=${encode(apiKey)}&u=${encode(user)}&g=$gameId")
+        val body = (result as? GetResult.Ok)?.body ?: return null
         return runCatching {
-            val root = JSONObject(body)
-            val achievementsObj = root.optJSONObject("Achievements")
+            val obj = JSONObject(body)
+            val title = obj.optString("Title")
+            val achievementsObj = obj.optJSONObject("Achievements")
             val list = mutableListOf<RaAchievement>()
-            achievementsObj?.keys()?.asSequence()?.toList()?.forEach { k ->
-                val a = achievementsObj.optJSONObject(k) ?: return@forEach
-                val earned = if (a.has("DateEarned") && !a.isNull("DateEarned")) a.optString("DateEarned").takeIf { it.isNotBlank() } else null
-                list += RaAchievement(
-                    id = a.optInt("ID", k.toIntOrNull() ?: 0),
-                    title = a.optString("Title"),
-                    description = a.optString("Description"),
-                    points = a.optInt("Points", 0),
-                    unlocked = earned != null,
-                    earnedDate = earned,
-                )
+            if (achievementsObj != null) {
+                val keys = achievementsObj.keys().asSequence().toList()
+                for (key in keys) {
+                    val a = achievementsObj.optJSONObject(key) ?: continue
+                    val earned = a.optString("DateEarned").takeIf { a.has("DateEarned") && !a.isNull("DateEarned") }
+                    list += RaAchievement(
+                        id = a.optInt("ID", key.toIntOrNull() ?: 0),
+                        title = a.optString("Title"),
+                        description = a.optString("Description"),
+                        points = a.optInt("Points", 0),
+                        unlocked = !earned.isNullOrBlank(),
+                        earnedDate = earned?.takeIf { it.isNotBlank() },
+                    )
+                }
             }
-            RaGameProgress(gameId, root.optString("Title"), list.sortedBy { it.id })
-        }.onFailure { Log.w(TAG, "could not parse RA game progress: ${it.javaClass.simpleName}") }.getOrNull()
+            // DisplayOrder is the site's order; fall back to ID.
+            // (DateEarned is a plain string here — no parsing needed.)
+            RaGameProgress(gameId = gameId, title = title, achievements = list.sortedBy { it.id })
+        }.onFailure { Log.w(TAG, "could not parse RA game progress: ${it.message}") }.getOrNull()
     }
 
-    // ---- Hashing ----
+    // ---- ROM hashing (the RetroAchievements hash) ----
 
-    /** RA hash for [game]: native rc_hash first, else the Kotlin cartridge hash. */
+    /**
+     * The MD5 RetroAchievements files a ROM under — computed by the
+     * official rcheevos hash module ([RaHashNative]) whenever it is
+     * available. A hash that matches nothing is a miss, never a
+     * wrong game — so an unhandled format simply reports "no set".
+     *
+     * Two cases stay on the manual path ([md5ForGameLegacy]):
+     * - .cso / .ciso images: rcheevos cannot open compressed ISOs;
+     *   the manual path decompresses them to exactly the bytes an
+     *   ISO would hash, so its result is correct.
+     * - The native library failed to load: the manual hashers are
+     *   the fallback (with their known divergences — see
+     *   [md5ForGameLegacy]).
+     *
+     * Deliberate: when the native module was tried and returned
+     * null, there is NO fall-through to the manual path. A null from
+     * rcheevos means the file is not hashable by RA's rules (not a
+     * disc of this system, a container it cannot open, a missing
+     * sibling); a manual hash in that case could only produce a hash
+     * RA has never seen — the misleading "no set for this ROM" this
+     * change fixes. Such files report HashFailed ("Couldn't read
+     * ROM") instead. That covers PS1 .pbp (rcheevos has no PBP path
+     * for PS1 — PS1 needs cue/bin) and .chd (no CHD decoder in
+     * rcheevos; needs libchdr, a separate job).
+     */
     fun md5ForGame(context: Context, game: GameEntry): String? {
         val uriString = game.fileUri ?: return null
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
         val consoleId = RA_CONSOLE_IDS[game.system] ?: return null
         if (RaHashNative.isAvailable) {
             val displayName = queryDisplayName(context, uri)
-                ?: runCatching { Uri.decode(uri.lastPathSegment.orEmpty()) }.getOrNull()
+                ?: runCatching { Uri.decode(uri.lastPathSegment ?: "") }.getOrNull()
                     ?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
-            val ext = displayName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
-            val displayPath = displayPathForNative(uriString, displayName, ext)
-            // Compressed ISOs go to the Kotlin path; rc_hash can't read them via an fd.
-            if (ext != "cso" && ext != "ciso" && displayPath != null) {
-                val nativeHash = runCatching { RaHashNative.generateHash(context, uri, consoleId, displayPath) }
-                    .onFailure { Log.w(TAG, "native RA hash failed for ${game.title}: ${it.javaClass.simpleName}") }
-                    .getOrNull()
-                if (nativeHash == null) Log.i(TAG, "native RA hash returned no hash for ${game.title} (${game.system})")
-                return nativeHash
+            val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
+            // .cso/.ciso bypass the native module (see doc above).
+            if (ext != "cso" && ext != "ciso") {
+                val displayPath = displayPathForNative(uriString, displayName, ext)
+                if (displayPath != null) {
+                    val nativeHash = runCatching {
+                        RaHashNative.generateHash(context, uri, consoleId, displayPath)
+                    }.onFailure {
+                        Log.w(TAG, "native RA hash failed for ${game.title}: ${it.message}")
+                    }.getOrNull()
+                    if (nativeHash != null) return nativeHash
+                    // Native tried and said no — do not guess with
+                    // the manual path (see doc above).
+                    Log.i(TAG, "native RA hash returned no hash for ${game.title} (${game.system})")
+                    return null
+                }
             }
         }
-        return md5ForGameLegacy(context, game, uri)
+        return md5ForGameLegacy(context, game)
     }
 
-    /** rc_hash picks its reader by extension, so give it a path ending in the real file name. */
+    /**
+     * The display path rcheevos sees: the game's document URI,
+     * guaranteed to end with the game's real extension. rcheevos
+     * checks extensions for disc images and builds sibling paths
+     * from this string's directory, so the extension must be
+     * visible. SAF tree URIs usually end with the percent-encoded
+     * file name (…%2Fgame.cue); when the URI ends in an opaque
+     * document id instead, the display name is appended as an extra
+     * segment — sibling paths are resolved by file name, so the
+     * extra segment is harmless.
+     */
     private fun displayPathForNative(uriString: String, displayName: String?, ext: String): String? {
         if (displayName.isNullOrBlank() || ext.isEmpty()) return null
-        return if (uriString.endsWith(".$ext", ignoreCase = true)) uriString else "$uriString/$displayName"
+        return if (uriString.endsWith(".$ext", ignoreCase = true)) uriString
+        else "$uriString/$displayName"
     }
 
-    private fun md5ForGameLegacy(context: Context, game: GameEntry, uri: Uri): String? {
+    /**
+     * Legacy hand-rolled hashing (B62 cartridge hashers, B65 disc
+     * hashers). Kept ONLY as the fallback when the native rcheevos
+     * library is unavailable, and for .cso/.ciso images (see
+     * [md5ForGame]). Known divergences from the official module —
+     * the reason the native path exists:
+     * - PC Engine: hashes raw; rcheevos strips a 512-byte header
+     *   when size & 512, so headered .pce ROMs hash wrong.
+     * - SNES: strips on size % 1024 == 512; rcheevos strips on
+     *   size % 8192 == 512, so some headerless ROMs are stripped
+     *   wrongly here.
+     * - NES: strips only the iNES header, not the 16-byte FDS
+     *   header rcheevos also strips.
+     * - PS1 .pbp: hashes the whole file; rcheevos has no PBP path
+     *   for PS1, so that hash can never match a set.
+     * Disc systems do not hash the file at all — they delegate to
+     * [md5ForDiscGame], which hashes the identifying parts of the
+     * disc image per rcheevos (see the disc-hashing section below).
+     */
+    private fun md5ForGameLegacy(context: Context, game: GameEntry): String? {
+        val uriString = game.fileUri ?: return null
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
         if (game.system in DISC_SYSTEMS) {
-            // The Kotlin disc readers (cue/gdi/iso/cso) were not carried
-            // into this rebuild; discs hash through libra_hash.so only.
-            Log.i(TAG, "no Kotlin disc hasher for ${game.system}; ${game.title} needs libra_hash.so")
-            return null
+            return runCatching { md5ForDiscGame(context, uri, game.system) }
+                .onFailure { Log.w(TAG, "could not hash ${game.system} disc ${game.title}: ${it.message}") }
+                .getOrNull()
         }
         val size = querySize(context, uri)
         return runCatching {
@@ -332,71 +538,75 @@ object RetroAchievements {
                 }
                 digest.digest().joinToString("") { "%02x".format(it) }
             }
-        }.onFailure { Log.w(TAG, "could not hash ROM ${game.title}: ${it.javaClass.simpleName}") }.getOrNull()
+        }.onFailure { Log.w(TAG, "could not hash ROM ${game.title}: ${it.message}") }.getOrNull()
     }
 
     private fun querySize(context: Context, uri: Uri): Long? = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getLong(0) else null
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getLong(0).takeIf { it >= 0 } else null
         }
     }.getOrNull()
 
-    private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull()?.takeIf { it.isNotBlank() }
-
-    internal fun digestRaw(input: InputStream, digest: MessageDigest) {
+    private fun digestRaw(input: InputStream, digest: MessageDigest) {
         val buf = ByteArray(8192)
         while (true) {
             val n = input.read(buf)
-            if (n < 0) return
+            if (n < 0) break
             digest.update(buf, 0, n)
         }
     }
 
-    private fun skipFully(input: InputStream, count: Long) {
-        var skipped = 0L
-        while (skipped < count) {
-            val n = input.skip(count - skipped)
-            if (n <= 0) break
-            skipped += n
-        }
-    }
-
-    /** NES: drop the 16-byte iNES header when present. */
-    internal fun digestNes(input: InputStream, digest: MessageDigest) {
+    /** NES: skip the 16-byte iNES header when the file has one. */
+    private fun digestNes(input: InputStream, digest: MessageDigest) {
         val head = ByteArray(4)
-        val read = input.readNBytesCompat(head)
+        val read = input.read(head)
         if (read == 4 && head[0] == 'N'.code.toByte() && head[1] == 'E'.code.toByte() &&
             head[2] == 'S'.code.toByte() && head[3] == 0x1A.toByte()
         ) {
-            skipFully(input, 12)
+            // iNES header: 16 bytes total, 4 already read.
+            var skipped = 0L
+            while (skipped < 12) {
+                val n = input.skip(12 - skipped)
+                if (n <= 0) break
+                skipped += n
+            }
         } else if (read > 0) {
             digest.update(head, 0, read)
         }
         digestRaw(input, digest)
     }
 
-    /** SNES: drop a 512-byte copier header when size % 1024 == 512. */
-    internal fun digestSnes(input: InputStream, digest: MessageDigest, size: Long?) {
-        if (size != null && size % 1024 == 512L) skipFully(input, 512)
+    /** SNES: skip a 512-byte copier header when size % 1024 == 512. */
+    private fun digestSnes(input: InputStream, digest: MessageDigest, size: Long?) {
+        if (size != null && size % 1024L == 512L) {
+            var skipped = 0L
+            while (skipped < 512) {
+                val n = input.skip(512 - skipped)
+                if (n <= 0) break
+                skipped += n
+            }
+        }
         digestRaw(input, digest)
     }
 
-    /** N64: hash in big-endian (.z64) order whatever the dump's byte order. */
-    internal fun digestN64(input: InputStream, digest: MessageDigest) {
+    /**
+     * N64: convert to big-endian. The first 4 bytes say the layout:
+     * 80 37 12 40 is .z64 (already big-endian), 37 80 40 12 is .v64
+     * (swap each 16-bit pair), 40 12 37 80 is .n64 (reverse each
+     * 4-byte word). The transform streams in 4-byte units so large
+     * ROMs never sit in memory whole.
+     */
+    private fun digestN64(input: InputStream, digest: MessageDigest) {
         val head = ByteArray(4)
-        val read = input.readNBytesCompat(head)
+        val read = input.read(head)
         if (read < 4) {
             if (read > 0) digest.update(head, 0, read)
             return
         }
         val mode = when {
-            head[0] == 0x80.toByte() && head[1] == 0x37.toByte() -> 0 // .z64
-            head[0] == 0x37.toByte() && head[1] == 0x80.toByte() -> 1 // .v64 (byte-swapped)
-            head[0] == 0x40.toByte() && head[1] == 0x12.toByte() -> 2 // .n64 (little-endian)
+            head[0] == 0x80.toByte() && head[1] == 0x37.toByte() -> 0 // .z64, as-is
+            head[0] == 0x37.toByte() && head[1] == 0x80.toByte() -> 1 // .v64, swap pairs
+            head[0] == 0x40.toByte() && head[1] == 0x12.toByte() -> 2 // .n64, reverse words
             else -> 0
         }
         val out = ByteArray(4)
@@ -415,28 +625,520 @@ object RetroAchievements {
             val n = input.read(buf)
             if (n < 0) break
             val combined = carry + buf.copyOf(n)
-            val whole = combined.size / 4 * 4
+            val whole = (combined.size / 4) * 4
             var i = 0
             while (i < whole) {
-                emit(combined[i], combined[i + 1], combined[i + 2], combined[i + 3]); i += 4
+                emit(combined[i], combined[i + 1], combined[i + 2], combined[i + 3])
+                i += 4
             }
             carry = if (whole < combined.size) combined.copyOfRange(whole, combined.size) else ByteArray(0)
         }
+        // A trailing partial word (should not happen for a valid N64
+        // ROM) hashes as-is rather than being dropped.
         if (carry.isNotEmpty()) digest.update(carry)
     }
 
-    private fun InputStream.readNBytesCompat(dst: ByteArray): Int {
-        var total = 0
-        while (total < dst.size) {
-            val n = read(dst, total, dst.size - total)
-            if (n < 0) break
-            total += n
-        }
-        return total
+    // ---- disc-image hashing (v0.4.5/B65) ----
+    //
+    // RetroAchievements identifies disc games by hashing the parts of
+    // the disc that identify the game — never the whole image
+    // (rcheevos `src/rhash/hash_disc.c`: `rc_hash_psx`, `rc_hash_ps2`,
+    // `rc_hash_psp`, `rc_hash_gamecube`, `rc_hash_wii`,
+    // `rc_hash_dreamcast`, `rc_hash_sega_cd`; the default CD reader
+    // `src/rhash/cdreader.c`; method summaries also on
+    // docs.retroachievements.org/developer-docs/game-identification.html).
+    //
+    // How each system hashes (all MD5, all streamed — a disc image
+    // can be gigabytes, so nothing here ever holds more than a few
+    // kilobytes plus one decompressed CSO block):
+    // - PS1 / PS2: the boot executable named by BOOT= / BOOT2= in
+    //   SYSTEM.CNF, with the executable name hashed first (PS1 falls
+    //   back to PSX.EXE; a PS-X EXE's size comes from its header).
+    // - PSP: PSP_GAME/PARAM.SFO + PSP_GAME/SYSDIR/EBOOT.BIN from the
+    //   ISO9660 filesystem; a .pbp hashes whole-file (first 64 MiB).
+    // - GameCube / Wii: the disc header + apploader + the 18 main.dol
+    //   segments (Wii: per game partition, TMD + encrypted clusters
+    //   or the decrypted partition's DOL segments; Update partitions
+    //   are skipped).
+    // - Dreamcast: the 256-byte IP.BIN header + the boot executable
+    //   it names (track 3 of a .gdi, first data track as fallback).
+    // - Saturn / Sega CD: the first 512 bytes of sector 0
+    //   (magic-checked for "SEGADISCSYSTEM  " / "SEGA SEGASATURN ").
+    //
+    // Containers: plain ISO (2048-byte sectors) and raw BIN/IMG/MDF
+    // (2352/2336/2048-byte sectors, layout probed the way rcheevos
+    // probes it) work, as do BIN/CUE (the .cue names the .bin; the
+    // scanner lists the .cue as the game) and Dreamcast .gdi (track
+    // .bins are siblings). CSO/CISO (PSP .cso, GameCube/Wii .ciso)
+    // decompresses block-by-block with java.util.zip.Inflater — a
+    // CSO is a lossless packing of the ISO, so it hashes exactly like
+    // the ISO. CHD needs a CHD decoder (Huffman/LZMA/zlib/FLAC) that
+    // cannot live in this codebase, RVZ/WBFS need their own container
+    // readers, Wii partitions are AES-encrypted (only the ciphertext
+    // is hashed — no keys are ever handled), and Dreamcast .cdi is
+    // not a format rcheevos reads: all of those come back HashFailed,
+    // never a guessed hash. A hash that matches nothing is still
+    // NoSet, never a wrong game.
+    //
+    // Random access goes through openFileDescriptor + FileChannel
+    // (SAF document URIs have no usable file path). Sibling files
+    // (.bin next to a .cue, track .bins next to a .gdi) are resolved
+    // by listing the parent folder through DocumentsContract and
+    // matching the display name — never by guessing a path.
+
+    /** rcheevos MAX_BUFFER_SIZE: no single hashed file contributes more than 64 MiB. */
+    private const val MAX_HASH_BYTES = 64L * 1024 * 1024
+
+    /** The disc systems this slice hashes. */
+    private val DISC_SYSTEMS = setOf(
+        GameSystem.PS1, GameSystem.PS2, GameSystem.PSP,
+        GameSystem.GAMECUBE, GameSystem.WII, GameSystem.DREAMCAST,
+        GameSystem.SATURN, GameSystem.SEGACD,
+    )
+
+    /**
+     * The RA hash of a disc game, or null when it cannot be hashed
+     * (unsupported container, unreadable file, not a disc of this
+     * system). Every failure here is a miss, never a guessed game.
+     */
+    private fun md5ForDiscGame(context: Context, uri: Uri, system: GameSystem): String? {
+        val displayName = queryDisplayName(context, uri)
+            ?: runCatching { Uri.decode(uri.lastPathSegment ?: "") }.getOrNull()
+                ?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: return null
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return null
+        val digest = MessageDigest.getInstance("MD5")
+        val ok = runCatching {
+            when (system) {
+                GameSystem.PS1 -> digestPsxDisc(context, uri, ext, digest)
+                GameSystem.PS2 -> digestPs2Disc(context, uri, ext, digest)
+                GameSystem.PSP -> digestPspDisc(context, uri, ext, digest)
+                GameSystem.GAMECUBE -> digestGamecubeDisc(context, uri, ext, digest)
+                GameSystem.WII -> digestWiiDisc(context, uri, ext, digest)
+                GameSystem.DREAMCAST -> digestDreamcastDisc(context, uri, ext, digest)
+                GameSystem.SATURN, GameSystem.SEGACD -> digestSegaCdDisc(context, uri, ext, digest)
+                else -> false
+            }
+        }.onFailure { Log.w(TAG, "could not hash $system disc ($ext): ${it.message}") }.getOrDefault(false)
+        if (!ok) return null
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    // ---- Sibling files (cue/bin, gdi tracks) for the native hasher ----
+    private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+        }
+    }.getOrNull()
 
+    /**
+     * Minimal random-access view over a file: read [len] bytes at
+     * absolute offset [offset]. Returns bytes read, or -1 at EOF.
+     */
+    private interface RandomAccess : Closeable {
+        val size: Long
+        fun readAt(offset: Long, dst: ByteArray, dstOff: Int, len: Int): Int
+    }
+
+    /** A [RandomAccess] over a seekable FileChannel. */
+    private class ChannelAccess(pfd: ParcelFileDescriptor) : RandomAccess {
+        private val pfd = pfd
+        private val channel = FileInputStream(pfd.fileDescriptor).channel
+
+        override val size: Long
+            get() = runCatching { channel.size() }.getOrDefault(-1L)
+
+        override fun readAt(offset: Long, dst: ByteArray, dstOff: Int, len: Int): Int {
+            if (offset < 0 || len <= 0) return -1
+            val buf = ByteBuffer.wrap(dst, dstOff, len)
+            var total = 0
+            var pos = offset
+            while (buf.hasRemaining()) {
+                val n = runCatching { channel.read(buf, pos) }.getOrNull() ?: break
+                if (n <= 0) break
+                total += n
+                pos += n
+            }
+            return if (total == 0) -1 else total
+        }
+
+        override fun close() {
+            runCatching { channel.close() }
+            runCatching { pfd.close() }
+        }
+    }
+
+    /**
+     * Random-access view over a CISO/CSO file (PPSSPP's
+     * `CISOFileBlockDevice`: 0x18-byte little-endian header, a u32
+     * index table, raw-deflate blocks of 2048 bytes). Decompressing
+     * reproduces the plain ISO byte-for-byte, so a hash computed
+     * through this view is the same as for the uncompressed image.
+     * ZSO ("ZISO", LZ4 blocks) is not supported. Blocks decompress
+     * on demand with a one-block cache and the index is read on
+     * demand too, so a multi-gigabyte image never sits in memory.
+     */
+    private class CsoAccess(private val inner: RandomAccess) : RandomAccess {
+        private var blockSize = 0L
+        private var totalBytes = 0L
+        private var indexShift = 0
+        private var numBlocks = 0L
+        private var opened = false
+
+        private var cachedBlock = -1L
+        private var cachedData: ByteArray? = null
+
+        override val size: Long get() = totalBytes
+
+        /** Parses the CISO header; false when this is not a CSO this reader handles. */
+        fun open(): Boolean {
+            val hdr = ByteArray(0x18)
+            if (!readFully(inner, 0, hdr)) return false
+            if (!isCisoMagic(hdr)) return false
+            if ((hdr[0x14].toInt() and 0xFF) > 1) return false // PPSSPP refuses version > 1
+            val bs = le32(hdr, 0x10)
+            if (bs != 2048L) return false // PPSSPP requires 0x800 blocks
+            val total = le64(hdr, 0x08)
+            if (total <= 0) return false
+            blockSize = bs
+            totalBytes = total
+            indexShift = hdr[0x15].toInt() and 0xFF
+            numBlocks = (total + bs - 1) / bs
+            opened = true
+            return true
+        }
+
+        override fun readAt(offset: Long, dst: ByteArray, dstOff: Int, len: Int): Int {
+            if (!opened || offset < 0 || len <= 0 || offset >= totalBytes) return -1
+            var total = 0
+            var pos = offset
+            var out = dstOff
+            var remaining = min(len.toLong(), totalBytes - offset).toInt()
+            while (remaining > 0) {
+                val block = pos / blockSize
+                val blockOff = (pos % blockSize).toInt()
+                val data = readBlock(block) ?: break
+                val avail = data.size - blockOff
+                if (avail <= 0) break
+                val take = min(remaining, avail)
+                data.copyInto(dst, out, blockOff, blockOff + take)
+                total += take
+                pos += take
+                out += take
+                remaining -= take
+            }
+            return if (total == 0) -1 else total
+        }
+
+        override fun close() = inner.close()
+
+        private fun readBlock(block: Long): ByteArray? {
+            if (block == cachedBlock) return cachedData
+            if (block < 0 || block >= numBlocks) return null
+            val idx = ByteArray(8)
+            if (!readFully(inner, 0x18 + block * 4, idx)) return null
+            val raw0 = le32(idx, 0)
+            val raw1 = le32(idx, 4)
+            val plain = (raw0 and 0x80000000L) != 0L
+            val start = (raw0 and 0x7FFFFFFFL) shl indexShift
+            val end = (raw1 and 0x7FFFFFFFL) shl indexShift
+            if (end < start) return null
+            val out = ByteArray(blockSize.toInt())
+            if (plain) {
+                val want = min((end - start).toInt(), blockSize.toInt())
+                if (want <= 0) return null
+                if (!readFully(inner, start, out, want)) return null
+            } else {
+                val compLen = (end - start).toInt()
+                if (compLen <= 0) return null
+                val comp = ByteArray(compLen)
+                if (!readFully(inner, start, comp)) return null
+                // CSO blocks are raw deflate (no zlib header).
+                val inflater = Inflater(true)
+                try {
+                    inflater.setInput(comp)
+                    var filled = 0
+                    while (filled < out.size && !inflater.finished()) {
+                        val n = inflater.inflate(out, filled, out.size - filled)
+                        if (n <= 0) break
+                        filled += n
+                    }
+                    if (filled == 0) return null
+                } catch (e: DataFormatException) {
+                    Log.w(TAG, "CSO block failed to inflate: ${e.message}")
+                    return null
+                } finally {
+                    inflater.end()
+                }
+            }
+            cachedBlock = block
+            cachedData = out
+            return out
+        }
+
+        private fun readFully(access: RandomAccess, offset: Long, dst: ByteArray): Boolean =
+            readFully(access, offset, dst, dst.size)
+
+        private fun readFully(access: RandomAccess, offset: Long, dst: ByteArray, len: Int): Boolean {
+            var total = 0
+            while (total < len) {
+                val n = access.readAt(offset + total, dst, total, len - total)
+                if (n <= 0) return false
+                total += n
+            }
+            return true
+        }
+
+        private fun le32(b: ByteArray, off: Int): Long =
+            (b[off].toInt() and 0xFF).toLong() or
+                ((b[off + 1].toInt() and 0xFF).toLong() shl 8) or
+                ((b[off + 2].toInt() and 0xFF).toLong() shl 16) or
+                ((b[off + 3].toInt() and 0xFF).toLong() shl 24)
+
+        private fun le64(b: ByteArray, off: Int): Long = le32(b, off) or (le32(b, off + 4) shl 32)
+
+        private fun isCisoMagic(hdr: ByteArray): Boolean =
+            hdr[0] == 'C'.code.toByte() && hdr[1] == 'I'.code.toByte() &&
+                hdr[2] == 'S'.code.toByte() && hdr[3] == 'O'.code.toByte()
+    }
+
+    /** Fills [dst] with [len] bytes at [offset]; false when the file is short. */
+    private fun readExact(access: RandomAccess, offset: Long, len: Int, dst: ByteArray): Boolean {
+        var total = 0
+        while (total < len) {
+            val n = access.readAt(offset + total, dst, total, len - total)
+            if (n <= 0) return false
+            total += n
+        }
+        return true
+    }
+
+    /**
+     * Streams [length] bytes starting at [offset] into [digest] in
+     * 8 KiB chunks. A short read (truncated file) hashes what is
+     * there and stops — callers that need an exact length check it
+     * themselves. Returns the bytes hashed.
+     */
+    private fun streamRange(access: RandomAccess, offset: Long, length: Long, digest: MessageDigest): Long {
+        val buf = ByteArray(8192)
+        var remaining = length
+        var pos = offset
+        var hashed = 0L
+        while (remaining > 0) {
+            val want = min(remaining, buf.size.toLong()).toInt()
+            val n = access.readAt(pos, buf, 0, want)
+            if (n <= 0) break
+            digest.update(buf, 0, n)
+            hashed += n
+            pos += n
+            remaining -= n
+        }
+        return hashed
+    }
+
+    private fun u16le(b: ByteArray, off: Int): Int =
+        (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
+
+    private fun u24le(b: ByteArray, off: Int): Long =
+        (b[off].toInt() and 0xFF).toLong() or
+            ((b[off + 1].toInt() and 0xFF).toLong() shl 8) or
+            ((b[off + 2].toInt() and 0xFF).toLong() shl 16)
+
+    private fun u32le(b: ByteArray, off: Int): Long =
+        (b[off].toInt() and 0xFF).toLong() or
+            ((b[off + 1].toInt() and 0xFF).toLong() shl 8) or
+            ((b[off + 2].toInt() and 0xFF).toLong() shl 16) or
+            ((b[off + 3].toInt() and 0xFF).toLong() shl 24)
+
+    private fun u32be(b: ByteArray, off: Int): Long =
+        ((b[off].toInt() and 0xFF).toLong() shl 24) or
+            ((b[off + 1].toInt() and 0xFF).toLong() shl 16) or
+            ((b[off + 2].toInt() and 0xFF).toLong() shl 8) or
+            (b[off + 3].toInt() and 0xFF).toLong()
+
+    private fun u64le(b: ByteArray, off: Int): Long =
+        u32le(b, off) or (u32le(b, off + 4) shl 32)
+
+    private fun ByteArray.startsWithAscii(text: String): Boolean {
+        if (size < text.length) return false
+        for (i in text.indices) if (this[i] != text[i].code.toByte()) return false
+        return true
+    }
+
+    /**
+     * One data track of a CD image, as rcheevos's default CD reader
+     * (`cdreader.c`) sees it: logical sectors of 2048 payload bytes,
+     * read out of raw [sectorSize]-byte sectors whose payload starts
+     * [headerSize] bytes in. [trackFirstSector] is the reader's
+     * correction for the track's pregap / MSF addressing — logical
+     * sector N lives at file offset
+     * `(N - trackFirstSector) * sectorSize + headerSize +
+     * fileTrackOffset`. Mirrors `cdreader_read_sector`.
+     */
+    private class DiscImage(
+        private val access: RandomAccess,
+        private val sectorSize: Int,
+        private val headerSize: Int,
+        private val trackFirstSector: Long,
+        private val fileTrackOffset: Long,
+        private val pregapSectors: Long,
+    ) : Closeable {
+        /** Logical sector of the track's first data sector (LBA 0). */
+        fun firstSector(): Long = trackFirstSector + pregapSectors
+
+        /** Reads up to [len] payload bytes of logical sector [lba]. Returns bytes read (0 on a miss). */
+        fun readSector(lba: Long, dst: ByteArray, len: Int): Int {
+            val want = min(len, 2048)
+            if (want <= 0) return 0
+            val fileOff = (lba - trackFirstSector) * sectorSize + headerSize + fileTrackOffset
+            if (fileOff < 0) return 0
+            return access.readAt(fileOff, dst, 0, want).takeIf { it > 0 } ?: 0
+        }
+
+        override fun close() = access.close()
+    }
+
+    private data class SectorLayout(
+        val sectorSize: Int,
+        val headerSize: Int,
+        /** MSF-derived first-sector correction, or null to keep the .cue's value. */
+        val trackFirstSector: Long?,
+    )
+
+    private val SYNC_PATTERN = byteArrayOf(
+        0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+        0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x00,
+    )
+
+    private fun isSyncPattern(header: ByteArray): Boolean {
+        if (header.size < 12) return false
+        for (i in 0 until 12) if (header[i] != SYNC_PATTERN[i]) return false
+        return true
+    }
+
+    private fun headerHasCd001At(header: ByteArray, off: Int): Boolean {
+        if (header.size < off + 5) return false
+        return header[off] == 'C'.code.toByte() && header[off + 1] == 'D'.code.toByte() &&
+            header[off + 2] == '0'.code.toByte() && header[off + 3] == '0'.code.toByte() &&
+            header[off + 4] == '1'.code.toByte()
+    }
+
+    /** MSF address (BCD) in a sector header → LBA, per ISO/IEC 10149 (LBA 0 = 00:02:00). */
+    private fun msfToLba(header: ByteArray): Long {
+        fun bcd(b: Byte): Int {
+            val v = b.toInt() and 0xFF
+            return (v shr 4) * 10 + (v and 0x0F)
+        }
+        return ((bcd(header[12]) * 60) + bcd(header[13])) * 75L + bcd(header[14]) - 150
+    }
+
+    /**
+     * Works out a raw track's sector layout the way
+     * `cdreader_determine_sector_size` does: look for the sync pattern
+     * + "CD001" at sector 16, trying 2352-, then 2336-, then
+     * 2048-byte sectors. [pregapSectors] and [fileTrackOffset] come
+     * from the .cue (0 when there is none). Returns null when the
+     * layout cannot be determined from the disc itself.
+     */
+    private fun probeSectorLayout(access: RandomAccess, fileTrackOffset: Long, pregapSectors: Long): SectorLayout? {
+        val tocSector = 16 + pregapSectors
+        val header = ByteArray(32)
+        // 2352-byte sectors (MODE1/2352: 16-byte header, MODE2/2352: 24-byte header)
+        if (readExact(access, tocSector * 2352 + fileTrackOffset, 32, header) && isSyncPattern(header)) {
+            val headerSize = if (headerHasCd001At(header, 25)) 24 else 16
+            return SectorLayout(2352, headerSize, msfToLba(header) - tocSector)
+        }
+        // 2336-byte sectors (MODE2/2336, no sync block)
+        if (readExact(access, tocSector * 2336 + fileTrackOffset, 32, header) && isSyncPattern(header)) {
+            val headerSize = if (headerHasCd001At(header, 25)) 24 else 16
+            return SectorLayout(2336, headerSize, msfToLba(header) - tocSector)
+        }
+        // 2048-byte sectors (cooked ISO)
+        if (readExact(access, tocSector * 2048 + fileTrackOffset, 32, header) &&
+            headerHasCd001At(header, 1)
+        ) {
+            return SectorLayout(2048, 0, null)
+        }
+        return null
+    }
+
+    /**
+     * The layout fallbacks from `cdreader_open_bin` (cue mode) and
+     * `cdreader_open_bin_track` (file size): used only when the
+     * sector-16 probe finds no sync pattern and no CD001.
+     */
+    private fun fallbackSectorLayout(access: RandomAccess, mode: String?): SectorLayout? {
+        if (mode != null) {
+            when (mode) {
+                "MODE2/2352" -> return SectorLayout(2352, 24, null)
+                "MODE1/2048" -> return SectorLayout(2048, 0, null)
+                "MODE2/2336" -> return SectorLayout(2336, 8, null)
+                "MODE1/2352" -> return SectorLayout(2352, 16, null)
+                // AUDIO tracks carry no filesystem; not a game disc.
+            }
+        }
+        val size = access.size
+        if (size < 0) return null
+        return when {
+            size % 2352 == 0L -> SectorLayout(2352, 24, null)
+            size % 2048 == 0L -> SectorLayout(2048, 0, null)
+            size % 2336 == 0L -> SectorLayout(2336, 8, null)
+            else -> null
+        }
+    }
+
+    /**
+     * Opens [access] as one data track: probes the sector layout,
+     * falling back to the .cue's declared mode and then to the file
+     * size, exactly like `cdreader_open_bin` / `cdreader_open_bin_track`.
+     * [baseFirstSector] is the .cue's track-1 first-sector value (0
+     * without a cue); [forceFirstSector] overrides the probed
+     * correction (a .gdi's track LBA). Takes ownership of [access]
+     * and closes it when the image cannot be opened.
+     */
+    private fun openDiscImage(
+        access: RandomAccess,
+        fileTrackOffset: Long,
+        pregapSectors: Long,
+        baseFirstSector: Long,
+        mode: String?,
+        forceFirstSector: Long? = null,
+    ): DiscImage? {
+        val layout = probeSectorLayout(access, fileTrackOffset, pregapSectors)
+            ?: fallbackSectorLayout(access, mode)
+            ?: run { access.close(); return null }
+        val firstSector = forceFirstSector ?: layout.trackFirstSector ?: baseFirstSector
+        return DiscImage(access, layout.sectorSize, layout.headerSize, firstSector, fileTrackOffset, pregapSectors)
+    }
+
+    private fun openRandomAccess(context: Context, uri: Uri): RandomAccess? {
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return null
+        return runCatching { ChannelAccess(pfd) }.onFailure { runCatching { pfd.close() } }.getOrNull()
+    }
+
+    /** Reads a small text file (a .cue or .gdi sheet) fully; null when unreadable or over 1 MiB. */
+    private fun readTextFile(context: Context, uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(1024 * 1024 + 1)
+                var total = 0
+                while (total <= 1024 * 1024) {
+                    val n = input.read(buf, total, buf.size - total)
+                    if (n < 0) break
+                    total += n
+                }
+                if (total > 1024 * 1024) null else String(buf, 0, total, Charsets.UTF_8)
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Finds a file sitting next to [gameUri] in the same SAF folder,
+     * matched by display name. The game URI is a tree document URI
+     * (see RomScanner), so the parent folder is listed through
+     * DocumentsContract and the sibling is matched by name — no path
+     * is ever guessed from the document id.
+     */
     private fun findSiblingUri(context: Context, gameUri: Uri, fileName: String): Uri? {
         val docId = runCatching { DocumentsContract.getDocumentId(gameUri) }.getOrNull() ?: return null
         val parentId = docId.substringBeforeLast('/', "").ifEmpty { return null }
@@ -447,30 +1149,667 @@ object RetroAchievements {
         val cursor = runCatching {
             context.contentResolver.query(
                 childrenUri,
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                ),
                 null, null, null,
             )
         }.getOrNull() ?: return null
-        cursor.use { c ->
-            val idIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            while (c.moveToNext()) {
-                val name = c.getString(nameIdx) ?: continue
-                if (name.equals(fileName, ignoreCase = true)) {
-                    val id = c.getString(idIdx) ?: continue
-                    return DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                }
+        cursor.use {
+            val idIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (it.moveToNext()) {
+                val name = it.getString(nameIdx) ?: continue
+                if (!name.equals(fileName, ignoreCase = true)) continue
+                val siblingDocId = it.getString(idIdx) ?: continue
+                return DocumentsContract.buildDocumentUriUsingTree(treeUri, siblingDocId)
             }
         }
         return null
     }
 
-    /** A detached fd for [fileName] in the same folder as [gameUri], or -1. */
-    fun openSiblingFd(context: Context, gameUri: Uri, fileName: String): Int {
-        val uri = findSiblingUri(context, gameUri, fileName) ?: return -1
-        val pfd = runCatching { context.contentResolver.openFileDescriptor(uri, "r") }.getOrNull() ?: return -1
+    /**
+     * Opens a file sitting next to [gameUri] in the same SAF folder,
+     * matched by display name — see [findSiblingUri].
+     */
+    private fun openSibling(context: Context, gameUri: Uri, fileName: String): RandomAccess? {
+        val siblingUri = findSiblingUri(context, gameUri, fileName) ?: return null
+        return openRandomAccess(context, siblingUri)
+    }
+
+    /**
+     * Opens a sibling file and returns its raw fd (the caller owns
+     * and closes it), or -1. Same lookup as [openSibling]; used by
+     * the native rcheevos hasher ([RaHashNative]), which needs fds
+     * rather than streams.
+     */
+    internal fun openSiblingFd(context: Context, gameUri: Uri, fileName: String): Int {
+        val siblingUri = findSiblingUri(context, gameUri, fileName) ?: return -1
+        val pfd = runCatching { context.contentResolver.openFileDescriptor(siblingUri, "r") }
+            .getOrNull() ?: return -1
+        // detachFd: the raw fd leaves the ParcelFileDescriptor's
+        // ownership — the caller closes it.
         val fd = pfd.detachFd()
         pfd.close()
         return fd
+    }
+
+    private data class CueTrack1(
+        val binFileName: String,
+        /** First INDEX position of track 1, in frames (INDEX 00 when present, else INDEX 01). */
+        val firstSector: Long,
+        /** INDEX 01 minus first INDEX, in frames (the track's pregap). */
+        val pregapSectors: Long,
+        val mode: String,
+    )
+
+    /**
+     * The track-1 entry of a .cue sheet (rcheevos opens track 1 for
+     * PS1/PS2/Saturn/Sega CD). Only FILE / TRACK / INDEX lines matter;
+     * everything else (REM, PREGAP, FLAGS, …) is ignored.
+     */
+    private fun parseCueTrack1(cueText: String): CueTrack1? {
+        var currentFile: String? = null
+        var currentTrack = -1
+        var currentMode: String? = null
+        var track1File: String? = null
+        var track1Mode: String? = null
+        var firstIndex: Long? = null
+        var index01: Long? = null
+        for (rawLine in cueText.lineSequence()) {
+            val line = rawLine.trim()
+            when {
+                line.startsWith("FILE", ignoreCase = true) -> {
+                    val rest = line.substring(4).trim()
+                    currentFile = parseCueQuotedName(rest)
+                        ?: rest.substringBefore(' ').takeIf { it.isNotEmpty() }
+                    currentTrack = -1
+                }
+                line.startsWith("TRACK", ignoreCase = true) -> {
+                    val rest = line.substring(5).trim()
+                    currentTrack = rest.substringBefore(' ').toIntOrNull() ?: -1
+                    currentMode = rest.substringAfter(' ', "").trim().substringBefore(' ').takeIf { it.isNotEmpty() }
+                    if (currentTrack == 1) {
+                        track1File = currentFile
+                        track1Mode = currentMode
+                    }
+                }
+                line.startsWith("INDEX", ignoreCase = true) && currentTrack == 1 -> {
+                    val rest = line.substring(5).trim()
+                    val number = rest.substringBefore(' ').toIntOrNull() ?: continue
+                    val frames = parseMsf(rest.substringAfter(' ', "").trim()) ?: continue
+                    if (firstIndex == null) firstIndex = frames
+                    if (number == 1) index01 = frames
+                }
+            }
+        }
+        val file = track1File ?: return null
+        val mode = track1Mode ?: return null
+        val first = firstIndex ?: return null
+        val idx01 = index01 ?: return null
+        return CueTrack1(file, first, idx01 - first, mode)
+    }
+
+    private fun parseCueQuotedName(rest: String): String? {
+        if (!rest.startsWith('"')) return null
+        val end = rest.indexOf('"', 1)
+        if (end < 0) return null
+        return rest.substring(1, end).takeIf { it.isNotEmpty() }
+    }
+
+    /** "mm:ss:ff" → frames, or null. */
+    private fun parseMsf(msf: String): Long? {
+        val parts = msf.split(':')
+        if (parts.size != 3) return null
+        val m = parts[0].toIntOrNull() ?: return null
+        val s = parts[1].toIntOrNull() ?: return null
+        val f = parts[2].toIntOrNull() ?: return null
+        if (m < 0 || s < 0 || s >= 60 || f < 0 || f >= 75) return null
+        return ((m * 60) + s) * 75L + f
+    }
+
+    private data class GdiTrack(val number: Int, val lba: Long, val type: Int, val sectorSize: Int, val fileName: String)
+
+    /**
+     * A .gdi sheet: first line is the track count, then one line per
+     * track — `number lba type sectorsize "file" [offset]`.
+     * Type 4 is a data track.
+     */
+    private fun parseGdi(gdiText: String): List<GdiTrack> {
+        val tracks = mutableListOf<GdiTrack>()
+        var firstLine = true
+        for (rawLine in gdiText.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (firstLine) {
+                firstLine = false
+                continue
+            } // track count
+            val parts = splitGdiLine(line) ?: continue
+            if (parts.size < 5) continue
+            val number = parts[0].toIntOrNull() ?: continue
+            val lba = parts[1].toLongOrNull() ?: continue
+            val type = parts[2].toIntOrNull() ?: continue
+            val sectorSize = parts[3].toIntOrNull() ?: continue
+            tracks += GdiTrack(number, lba, type, sectorSize, parts[4])
+        }
+        return tracks
+    }
+
+    /** Splits a .gdi track line on whitespace, keeping a quoted filename whole. */
+    private fun splitGdiLine(line: String): List<String>? {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < line.length) {
+            while (i < line.length && line[i].isWhitespace()) i++
+            if (i >= line.length) break
+            if (line[i] == '"') {
+                val end = line.indexOf('"', i + 1)
+                if (end < 0) return null
+                out += line.substring(i + 1, end)
+                i = end + 1
+            } else {
+                var j = i
+                while (j < line.length && !line[j].isWhitespace()) j++
+                out += line.substring(i, j)
+                i = j
+            }
+        }
+        return out
+    }
+
+    /** One file in an ISO9660 filesystem: its first sector and byte size. */
+    private data class IsoFile(val sector: Long, val size: Long)
+
+    /**
+     * Finds [path] ("SYSTEM.CNF", "PSP_GAME\\SYSDIR\\EBOOT.BIN") in
+     * the ISO9660 filesystem of [disc] — the `rc_cd_find_file_sector`
+     * walk: the primary volume descriptor at sector 16 gives the root
+     * directory; each path component is matched case-insensitively
+     * against directory records ("NAME;1" version suffixes ignored);
+     * subdirectories are scanned as a single sector, exactly like
+     * rcheevos. Returns null when the file is not there.
+     */
+    private fun findIsoFile(disc: DiscImage, path: String): IsoFile? {
+        val slash = path.lastIndexOf('\\')
+        if (slash >= 0) {
+            val dir = findIsoFile(disc, path.substring(0, slash)) ?: return null
+            return findInDirectory(disc, dir.sector, 1, path.substring(slash + 1))
+        }
+        val pvd = ByteArray(256)
+        if (disc.readSector(disc.firstSector() + 16, pvd, 256) < 256) return null
+        val rootSector = u24le(pvd, 156 + 2)
+        val rootLength = u32le(pvd, 156 + 10)
+        val blockSize = u16le(pvd, 128)
+        val numSectors = if (blockSize == 0) 1L else rootLength / blockSize
+        return findInDirectory(disc, rootSector, numSectors, path)
+    }
+
+    private fun findInDirectory(disc: DiscImage, sector: Long, numSectors: Long, name: String): IsoFile? {
+        val buf = ByteArray(2048)
+        var remaining = numSectors
+        var cur = sector
+        while (true) {
+            if (disc.readSector(cur, buf, 2048) < 2048) return null
+            var off = 0
+            while (off + 33 <= 2048) {
+                val recLen = buf[off].toInt() and 0xFF
+                if (recLen == 0) break
+                val nameLen = buf[off + 32].toInt() and 0xFF
+                val versionAt = off + 33 + name.length
+                val matches = (nameLen == name.length ||
+                    (versionAt < 2048 && buf[versionAt] == ';'.code.toByte())) &&
+                    isoNameEquals(buf, off + 33, name)
+                if (matches) return IsoFile(u24le(buf, off + 2), u32le(buf, off + 10))
+                off += recLen
+            }
+            if (remaining > 1) {
+                remaining--
+                cur++
+                continue
+            }
+            return null
+        }
+    }
+
+    /** Case-insensitive compare of [name] against bytes at [off] (ISO9660 names are ASCII). */
+    private fun isoNameEquals(buf: ByteArray, off: Int, name: String): Boolean {
+        if (off + name.length > buf.size) return false
+        for (i in name.indices) {
+            val a = buf[off + i].toInt() and 0xFF
+            val b = name[i].code and 0xFF
+            if (a == b) continue
+            // ASCII case fold only (rcheevos uses strncasecmp).
+            if (a in 0x41..0x5A && a + 0x20 == b) continue
+            if (b in 0x41..0x5A && b + 0x20 == a) continue
+            return false
+        }
+        return true
+    }
+
+    /**
+     * Hashes a file out of a disc track into [digest], starting at
+     * [sector] for [size] bytes — `rc_hash_cd_file`: the first sector
+     * must read in full (a short first read fails the hash), the size
+     * caps at 64 MiB, and a truncated tail just ends the hash.
+     */
+    private fun hashCdFile(digest: MessageDigest, disc: DiscImage, sector: Long, size: Long): Boolean {
+        var remaining = min(size, MAX_HASH_BYTES)
+        if (remaining <= 0) return false
+        val buf = ByteArray(2048)
+        var cur = sector
+        var numRead = disc.readSector(cur, buf, 2048)
+        if (numRead < 2048) return false
+        while (true) {
+            val take = min(remaining, numRead.toLong()).toInt()
+            digest.update(buf, 0, take)
+            remaining -= take
+            if (remaining <= 0) break
+            cur++
+            numRead = disc.readSector(cur, buf, if (remaining >= 2048) 2048 else remaining.toInt())
+            if (numRead <= 0) break
+        }
+        return true
+    }
+
+    /**
+     * The boot executable named by [bootKey] ("BOOT" / "BOOT2") in
+     * SYSTEM.CNF — `rc_hash_find_playstation_executable`: scan line
+     * starts for the key, skip spaces, expect '=', strip the
+     * "cdrom:" / "cdrom0:" prefix and backslashes, take the name up
+     * to whitespace or ';'. Returns the name with its ISO9660 file.
+     * Only the first BOOT line is ever tried.
+     */
+    private fun findPlaystationExe(disc: DiscImage, bootKey: String, cdromPrefix: String): Pair<String, IsoFile>? {
+        val cnf = findIsoFile(disc, "SYSTEM.CNF") ?: return null
+        val buf = ByteArray(2048)
+        val n = disc.readSector(cnf.sector, buf, 2048)
+        if (n <= 0) return null
+        val text = String(buf, 0, min(n, 2047), Charsets.US_ASCII)
+        var i = 0
+        while (i < text.length) {
+            if (text.startsWith(bootKey, i)) {
+                var p = i + bootKey.length
+                while (p < text.length && text[p].isWhitespace()) p++
+                if (p < text.length && text[p] == '=') {
+                    p++
+                    while (p < text.length && text[p].isWhitespace()) p++
+                    if (text.startsWith(cdromPrefix, p)) p += cdromPrefix.length
+                    while (p < text.length && text[p] == '\\') p++
+                    val start = p
+                    while (p < text.length && !text[p].isWhitespace() && text[p] != ';') p++
+                    val exeName = text.substring(start, p).take(63)
+                    if (exeName.isEmpty()) return null
+                    val file = findIsoFile(disc, exeName) ?: return null
+                    return exeName to file
+                }
+            }
+            while (i < text.length && text[i] != '\n') i++
+            if (i < text.length) i++
+        }
+        return null
+    }
+
+    /**
+     * The first data track of a CD image for PS1/PS2/PSP/Saturn/Sega
+     * CD: a plain .iso/.bin/.img/.mdf opens directly; a .cue opens
+     * the .bin its track 1 names; anything else (CHD, PBP for PS1,
+     * .mds, .cdi) has no reader here and returns null.
+     */
+    private fun openCdTrack(context: Context, uri: Uri, ext: String): DiscImage? {
+        return when (ext) {
+            "cue" -> {
+                val cueText = readTextFile(context, uri) ?: return null
+                val track1 = parseCueTrack1(cueText) ?: return null
+                val bin = openSibling(context, uri, track1.binFileName) ?: return null
+                openDiscImage(bin, 0, track1.pregapSectors, track1.firstSector, track1.mode)
+            }
+            "iso", "bin", "img", "mdf" -> {
+                val access = openRandomAccess(context, uri) ?: return null
+                openDiscImage(access, 0, 0, 0, null)
+            }
+            else -> null
+        }
+    }
+
+    /** A CSO as a CD track: decompressing view, then the usual ISO probe. */
+    private fun openCsoCdTrack(context: Context, uri: Uri): DiscImage? {
+        val raw = openRandomAccess(context, uri) ?: return null
+        val cso = CsoAccess(raw)
+        if (!cso.open()) {
+            cso.close()
+            return null
+        }
+        return openDiscImage(cso, 0, 0, 0, null)
+    }
+
+    /** MD5 of the first 64 MiB of a file (`rc_hash_whole_file`). */
+    private fun digestWholeFileCapped(context: Context, uri: Uri, digest: MessageDigest): Boolean {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buf = ByteArray(8192)
+                var remaining = MAX_HASH_BYTES
+                while (remaining > 0) {
+                    val want = min(remaining, buf.size.toLong()).toInt()
+                    val n = input.read(buf, 0, want)
+                    if (n < 0) break
+                    digest.update(buf, 0, n)
+                    remaining -= n
+                }
+                true
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    /**
+     * PS1 (`rc_hash_psx`): MD5(exe name + exe bytes). The name comes
+     * from BOOT= in SYSTEM.CNF (PSX.EXE fallback); when the exe
+     * starts with "PS-X EXE", its size is the header's size field +
+     * 2048 (header included in the hash).
+     */
+    private fun digestPsxDisc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        val disc = openCdTrack(context, uri, ext) ?: return false
+        return disc.use {
+            val (exeName, file) = findPlaystationExe(it, "BOOT", "cdrom:")
+                ?: run {
+                    val fallback = findIsoFile(it, "PSX.EXE") ?: return@use false
+                    "PSX.EXE" to fallback
+                }
+            val head = ByteArray(32)
+            if (it.readSector(file.sector, head, 32) < 32) return@use false
+            var size = file.size
+            if (head.startsWithAscii("PS-X EXE")) {
+                size = u32le(head, 28) + 2048
+            }
+            digest.update(exeName.toByteArray(Charsets.US_ASCII))
+            hashCdFile(digest, it, file.sector, size)
+        }
+    }
+
+    /**
+     * PS2 (`rc_hash_ps2`): MD5(exe name + ELF bytes), the ELF named
+     * by BOOT2= in SYSTEM.CNF. (The ELF magic is only a log line in
+     * rcheevos — it hashes whatever the file holds.)
+     */
+    private fun digestPs2Disc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        val disc = openCdTrack(context, uri, ext) ?: return false
+        return disc.use {
+            val (exeName, file) = findPlaystationExe(it, "BOOT2", "cdrom0:") ?: return@use false
+            digest.update(exeName.toByteArray(Charsets.US_ASCII))
+            hashCdFile(digest, it, file.sector, file.size)
+        }
+    }
+
+    /**
+     * PSP (`rc_hash_psp`): MD5(PSP_GAME/PARAM.SFO +
+     * PSP_GAME/SYSDIR/EBOOT.BIN) for .iso/.cso; a .pbp hashes
+     * whole-file (first 64 MiB).
+     */
+    private fun digestPspDisc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        if (ext == "pbp") return digestWholeFileCapped(context, uri, digest)
+        val disc = when (ext) {
+            "iso" -> openCdTrack(context, uri, ext)
+            "cso" -> openCsoCdTrack(context, uri)
+            else -> null
+        } ?: return false
+        return disc.use {
+            val sfo = findIsoFile(it, "PSP_GAME\\PARAM.SFO") ?: return@use false
+            if (!hashCdFile(digest, it, sfo.sector, sfo.size)) return@use false
+            val eboot = findIsoFile(it, "PSP_GAME\\SYSDIR\\EBOOT.BIN") ?: return@use false
+            hashCdFile(digest, it, eboot.sector, eboot.size)
+        }
+    }
+
+    /**
+     * Saturn / Sega CD (`rc_hash_sega_cd`, shared by both consoles):
+     * MD5 of the first 512 bytes of sector 0, magic-checked for
+     * "SEGADISCSYSTEM  " (Sega CD) or "SEGA SEGASATURN " (Saturn).
+     */
+    private fun digestSegaCdDisc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        val disc = openCdTrack(context, uri, ext) ?: return false
+        return disc.use {
+            val buf = ByteArray(512)
+            if (it.readSector(0, buf, 512) < 512) return@use false
+            if (!buf.startsWithAscii("SEGADISCSYSTEM  ") && !buf.startsWithAscii("SEGA SEGASATURN ")) return@use false
+            digest.update(buf, 0, 512)
+            true
+        }
+    }
+
+    /**
+     * Dreamcast (`rc_hash_dreamcast`): MD5(256-byte IP.BIN + boot
+     * executable). The .gdi names the track .bins; track 3 holds the
+     * GD-ROM data track (first data track as the MIL-CD fallback).
+     */
+    private fun digestDreamcastDisc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        if (ext != "gdi") return false // .cdi / .chd have no reader here
+        val gdiText = readTextFile(context, uri) ?: return false
+        val tracks = parseGdi(gdiText)
+        if (tracks.isEmpty()) return false
+        val primary = tracks.find { it.number == 3 } ?: tracks.firstOrNull { it.type == 4 } ?: return false
+        var disc = openGdiTrack(context, uri, primary)
+        var track = primary
+        if (disc == null) {
+            // Track 3's .bin is unreadable — try the first data track instead (MIL-CD layout).
+            val firstData = tracks.firstOrNull { t -> t.type == 4 && t != primary } ?: return false
+            disc = openGdiTrack(context, uri, firstData) ?: return false
+            track = firstData
+        }
+        val ipbin = ByteArray(256)
+        if (!readIpBin(disc, ipbin)) {
+            disc.close()
+            val firstData = tracks.firstOrNull { t -> t.type == 4 && t != primary } ?: return false
+            disc = openGdiTrack(context, uri, firstData) ?: return false
+            track = firstData
+            if (!readIpBin(disc, ipbin)) {
+                disc.close()
+                return false
+            }
+        }
+        return disc.use { finishDreamcastHash(context, uri, tracks, track, it, ipbin, digest) }
+    }
+
+    /** One .gdi track as a disc image: the track's .bin sibling, with the .gdi's LBA as its first sector. */
+    private fun openGdiTrack(context: Context, uri: Uri, track: GdiTrack): DiscImage? {
+        val bin = openSibling(context, uri, track.fileName) ?: return null
+        val mode = "MODE1/${track.sectorSize}"
+        return openDiscImage(bin, 0, 0, track.lba, mode, forceFirstSector = track.lba)
+    }
+
+    /** Reads a track's first sector and checks the "SEGA SEGAKATANA " IP.BIN marker. */
+    private fun readIpBin(disc: DiscImage, ipbin: ByteArray): Boolean {
+        return disc.readSector(disc.firstSector(), ipbin, 256) == 256 &&
+            ipbin.startsWithAscii("SEGA SEGAKATANA ")
+    }
+
+    /**
+     * The second half of `rc_hash_dreamcast`: the 256 IP.BIN bytes
+     * go in first, then the boot executable named at IP.BIN+96
+     * (whitespace-terminated, 16 chars max) from this track's
+     * ISO9660 filesystem — or from the last track when its first
+     * sector does not read there.
+     */
+    private fun finishDreamcastHash(
+        context: Context,
+        uri: Uri,
+        tracks: List<GdiTrack>,
+        track: GdiTrack,
+        disc: DiscImage,
+        ipbin: ByteArray,
+        digest: MessageDigest,
+    ): Boolean {
+        digest.update(ipbin, 0, 256)
+        var end = 96
+        while (end < 112 && !isSpaceByte(ipbin[end])) end++
+        val nameLen = end - 96
+        if (nameLen == 0) return false
+        val exeName = String(ipbin, 96, nameLen, Charsets.US_ASCII)
+        val exe = findIsoFile(disc, exeName) ?: return false
+        // The executable is normally in this track; when its first
+        // sector does not read, rcheevos retries the last track.
+        if (disc.readSector(exe.sector, ByteArray(1), 1) < 1) {
+            val last = tracks.maxByOrNull { it.number } ?: return false
+            if (last == track) return false
+            val lastDisc = openGdiTrack(context, uri, last) ?: return false
+            return lastDisc.use { hashCdFile(digest, it, exe.sector, exe.size) }
+        }
+        return hashCdFile(digest, disc, exe.sector, exe.size)
+    }
+
+    private fun isSpaceByte(b: Byte): Boolean {
+        return b == ' '.code.toByte() || b == '\t'.code.toByte() || b == '\n'.code.toByte() ||
+            b == 0x0B.toByte() || b == 0x0C.toByte() || b == '\r'.code.toByte()
+    }
+
+    /** A GameCube .iso/.gcm, or a .ciso as its decompressed view. */
+    private fun openNintendoDisc(context: Context, uri: Uri, ext: String): RandomAccess? {
+        return when (ext) {
+            "iso", "gcm" -> openRandomAccess(context, uri)
+            "ciso" -> {
+                val raw = openRandomAccess(context, uri) ?: return null
+                val cso = CsoAccess(raw)
+                if (!cso.open()) {
+                    cso.close()
+                    return null
+                }
+                cso
+            }
+            else -> null // .rvz needs an RVZ reader; .wbfs a WBFS reader; not here
+        }
+    }
+
+    /**
+     * GameCube (`rc_hash_gamecube` + `rc_hash_nintendo_disc_partition`):
+     * MD5(disc header + apploader + the 18 main.dol segments). The
+     * header is 0x2440 + apploader sizes, capped at 1 MiB; the DOL
+     * offset lives at 0x420 in it. The 0xC2339F3D magic at 0x1C
+     * confirms the file is a GameCube disc.
+     */
+    private fun digestGamecubeDisc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        val access = openNintendoDisc(context, uri, ext) ?: return false
+        return access.use {
+            val magic = ByteArray(4)
+            if (it.readAt(0x1C, magic, 0, 4) < 4) return@use false
+            if (!(magic[0] == 0xC2.toByte() && magic[1] == 0x33.toByte() &&
+                    magic[2] == 0x9F.toByte() && magic[3] == 0x3D.toByte())
+            ) return@use false
+            hashNintendoPartition(digest, it, 0, 0)
+        }
+    }
+
+    /**
+     * One GameCube / Wii disc partition (`rc_hash_nintendo_disc_partition`):
+     * the partition header (base 0x2440 + apploader header/body/trailer,
+     * capped at 1 MiB) followed by the 18 main.dol segments (7 code + 11
+     * data) the DOL header at 0x420 points at. [wiiShift] is 0 for
+     * GameCube, 2 for Wii (Wii DOL offsets are word-addressed).
+     */
+    private fun hashNintendoPartition(digest: MessageDigest, access: RandomAccess, partOffset: Long, wiiShift: Int): Boolean {
+        val baseHeaderSize = 0x2440L
+        val maxHeaderSize = 1024L * 1024L
+        val quad = ByteArray(8)
+        if (!readExact(access, partOffset + baseHeaderSize + 0x14, 8, quad)) return false
+        val bodySize = u32be(quad, 0)
+        val trailerSize = u32be(quad, 4)
+        var headerSize = baseHeaderSize + 0x20 + bodySize + trailerSize
+        if (headerSize > maxHeaderSize) headerSize = maxHeaderSize
+        // Stream the header; the DOL offset at 0x420 is inside the first chunk.
+        val first = ByteArray(8192)
+        val firstRead = access.readAt(partOffset, first, 0, min(headerSize, 8192L).toInt())
+        if (firstRead < 0x424) return false
+        val dolOffset = u32be(first, 0x420) shl wiiShift
+        digest.update(first, 0, firstRead)
+        var hashed = firstRead.toLong()
+        while (hashed < headerSize) {
+            val want = min(headerSize - hashed, 8192L).toInt()
+            val n = access.readAt(partOffset + hashed, first, 0, want)
+            if (n <= 0) return false
+            digest.update(first, 0, n)
+            hashed += n
+        }
+        // The 18 DOL segment offsets/sizes (0xD8 header at the DOL offset).
+        val dolHeader = ByteArray(0xD8)
+        if (!readExact(access, partOffset + dolOffset, 0xD8, dolHeader)) return false
+        for (ix in 0 until 18) {
+            val segOffset = u32be(dolHeader, ix * 4) shl wiiShift
+            val segSize = u32be(dolHeader, 0x90 + ix * 4) shl wiiShift
+            if (segSize == 0L) continue
+            if (streamRange(access, partOffset + segOffset, segSize, digest) < segSize) return false
+        }
+        return true
+    }
+
+    /**
+     * Wii (`rc_hash_wii`): the 0x80-byte main header + the 4-byte
+     * region code + every game partition except Update partitions.
+     * Encrypted partitions (byte 0x61 == 0) contribute their first
+     * 1024 clusters' 0x7C00-byte data areas — the ciphertext, so no
+     * keys are involved; decrypted partitions hash like a GameCube
+     * partition with word-shifted DOL offsets. WiiWare (.wad) is not
+     * a scanned format and is not handled.
+     */
+    private fun digestWiiDisc(context: Context, uri: Uri, ext: String, digest: MessageDigest): Boolean {
+        val access = openNintendoDisc(context, uri, ext) ?: return false
+        return access.use {
+            val magic = ByteArray(4)
+            if (it.readAt(0x18, magic, 0, 4) < 4) return@use false
+            if (!(magic[0] == 0x5D.toByte() && magic[1] == 0x1C.toByte() &&
+                    magic[2] == 0x9E.toByte() && magic[3] == 0xA3.toByte())
+            ) return@use false
+            hashWiiDisc(digest, it)
+        }
+    }
+
+    private fun hashWiiDisc(digest: MessageDigest, access: RandomAccess): Boolean {
+        val one = ByteArray(1)
+        if (access.readAt(0x61, one, 0, 1) < 1) return false
+        val encrypted = one[0] == 0.toByte()
+        if (streamRange(access, 0, 0x80, digest) < 0x80) return false
+        if (streamRange(access, 0x4E000, 4, digest) < 4) return false
+        val info = ByteArray(32)
+        if (!readExact(access, 0x40000, 32, info)) return false
+        val counts = LongArray(4)
+        val offsets = LongArray(4)
+        var total = 0L
+        for (i in 0 until 4) {
+            counts[i] = u32be(info, i * 8)
+            offsets[i] = u32be(info, i * 8 + 4)
+            total += counts[i]
+        }
+        if (total == 0L) return false
+        // The partition table: (offset, type) pairs.
+        val table = ArrayList<Pair<Long, Long>>()
+        for (j in 0 until 4) {
+            val base = offsets[j] shl 2
+            for (ix in 0 until counts[j]) {
+                val pair = ByteArray(8)
+                if (!readExact(access, base + ix * 8, 8, pair)) return false
+                table += u32be(pair, 0) to u32be(pair, 4)
+            }
+        }
+        for ((partOffsetWords, partType) in table) {
+            if (partType == 1L) continue // Update partition
+            val partBase = partOffsetWords shl 2
+            val header = ByteArray(16)
+            if (!readExact(access, partBase + 0x2A4, 16, header)) return false
+            val tmdSize = u32be(header, 0)
+            val tmdOffset = u32be(header, 4) shl 2
+            if (!readExact(access, partBase + 0x2B8, 16, header)) return false
+            val partOffset = u32be(header, 0) shl 2
+            val partSize = u32be(header, 4) shl 2
+            val cappedTmd = min(tmdSize, 0x7C00L)
+            if (streamRange(access, partBase + tmdOffset, cappedTmd, digest) < cappedTmd) return false
+            if (encrypted) {
+                val clusterCount = min(partSize / 0x8000, 1024L)
+                for (ix in 0 until clusterCount) {
+                    if (streamRange(access, partOffset + ix * 0x8000 + 0x400, 0x7C00, digest) < 0x7C00) return false
+                }
+            } else {
+                // rcheevos truncates the partition offset to 32 bits here.
+                if (!hashNintendoPartition(digest, access, partOffset and 0xFFFFFFFFL, 2)) return false
+            }
+        }
+        return true
     }
 }
