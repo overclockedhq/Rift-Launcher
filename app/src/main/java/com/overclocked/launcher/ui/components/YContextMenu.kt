@@ -50,12 +50,18 @@ data class FocusedHomeItem(
     val appPackage: String? = null
 )
 
-/** One row of the Y menu: icon + label, optional button badge (Y / R1). */
+/** One row of the Y menu: icon + label, optional button badge (Y / R1).
+ * B59: [enabled] false renders the row dimmed and ignores taps —
+ * for "coming soon" entries (the friend menu's Call row) that must
+ * stay visible so the menu doesn't change shape later. [enabled]
+ * sits BEFORE [onClick] so existing call sites' trailing-lambda
+ * syntax (`YMenuRow("Open", icon) { ... }`) still binds to onClick. */
 data class YMenuRow(
     val label: String,
     val icon: ImageVector,
     val badge: String? = null,
-    val onClick: () -> Unit
+    val enabled: Boolean = true,
+    val onClick: () -> Unit,
 )
 
 /**
@@ -118,8 +124,10 @@ fun YContextMenuContent(
                     .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
                     .then(if (index == 0) Modifier.focusRequester(firstRow) else Modifier)
                     .clickable {
-                        row.onClick()
-                        onDismiss()
+                        if (row.enabled) {
+                            row.onClick()
+                            onDismiss()
+                        }
                     }
                     .focusOutline()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -127,13 +135,13 @@ fun YContextMenuContent(
                 Icon(
                     imageVector = row.icon,
                     contentDescription = null,
-                    tint = accent,
+                    tint = if (row.enabled) accent else com.overclocked.launcher.controlcenter.Cc.Muted,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
                     row.label,
-                    style = com.overclocked.launcher.controlcenter.sans(13f, 700, OverclockedColors.TextPrimary),
+                    style = com.overclocked.launcher.controlcenter.sans(13f, 700, if (row.enabled) OverclockedColors.TextPrimary else com.overclocked.launcher.controlcenter.Cc.Muted),
                     modifier = Modifier.weight(1f)
                 )
                 row.badge?.let { badge -> HintGlyph(badge, if (badge == "Y") com.overclocked.launcher.controlcenter.Cc.Warn else null) }
