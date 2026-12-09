@@ -1773,7 +1773,15 @@ fun LauncherApp(
      * only fills fields the user left blank. */
     fun fetchMetadataFor(game: GameEntry, force: Boolean = false) {
         scope.launch {
-            val existing = repository.gameMetadata.first()[game.id]
+            var existing = repository.gameMetadata.first()[game.id]
+            if (existing == null) {
+                // 0.5.0: restore from the on-disk metadata cache before going online.
+                val restored = withContext(Dispatchers.IO) { com.overclocked.launcher.data.MetadataDiskCache.read(context, game.id) }
+                if (restored != null) {
+                    repository.setGameMetadata(game.id, restored)
+                    existing = restored
+                }
+            }
             val freshEnough = existing != null &&
                 System.currentTimeMillis() - existing.fetchedEpochMs < 7L * 24 * 60 * 60 * 1000
             if (existing != null && freshEnough && !force) return@launch

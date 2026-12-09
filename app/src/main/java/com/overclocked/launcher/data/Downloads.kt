@@ -916,19 +916,19 @@ object DownloadsHub {
     }
 
     /**
-     * Downloads the entry's APK to cacheDir/emulators/<id>-<tag>.apk.
-     * Uses the cached live state when one exists; fetches the latest
-     * release live only when there is no cached state (or it has no
-     * usable URL). An already-downloaded file is reused when its size
-     * matches the known APK size. Returns the file, or null when the
-     * entry has no GitHub repo, the release cannot be resolved, or
-     * the download fails (a partial file is deleted).
+     * Downloads the entry's APK into Rift Launcher/Emulators as
+     * <id>-<tag>.apk (0.5.0; was cacheDir/emulators). Staging file
+     * first, then moved into the folder. Uses the cached live state
+     * when one exists; fetches the latest release live only when there
+     * is no cached state. An already-downloaded file is reused when
+     * its size matches the known APK size. Returns the stored location
+     * (content URI or path), or null on failure.
      */
     suspend fun downloadEmulatorApk(
         context: Context,
         entry: EmulatorEntry,
         onProgress: ((Long, Long) -> Unit)? = null
-    ): File? = withContext(Dispatchers.IO) {
+    ): String? = withContext(Dispatchers.IO) {
         if (entry.githubRepo == null) return@withContext null
         var state = readEmulatorStates(context)[entry.id]?.takeIf { it.apkUrl.isNotBlank() }
         if (state == null) {
@@ -940,33 +940,35 @@ object DownloadsHub {
             state = fresh
         }
         val safeTag = state.tag.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "latest" }
-        val target = File(File(context.cacheDir, EMULATOR_DIR), "${entry.id}-$safeTag.apk")
-        if (state.apkSize > 0 && target.exists() && target.length() == state.apkSize) {
-            return@withContext target
+        val name = "${entry.id}-$safeTag.apk"
+        RiftStorage.find(context, RiftStorage.Folder.EMULATORS, name)?.let { existing ->
+            if (state.apkSize > 0 && RiftStorage.size(context, existing) == state.apkSize) return@withContext existing
         }
-        val ok = downloadToFile(state.apkUrl, target, onProgress)
+        // Pre-0.5.0 copies in cacheDir/emulators are dropped (re-downloadable).
+        runCatching { File(context.cacheDir, EMULATOR_DIR).deleteRecursively() }
+        val staged = RiftStorage.stagingFile(context, name)
+        val ok = downloadToFile(state.apkUrl, staged, onProgress)
         if (!ok) {
-            runCatching { target.delete() }
+            runCatching { staged.delete() }
             return@withContext null
         }
-        target
+        RiftStorage.commit(context, RiftStorage.Folder.EMULATORS, name, staged)
     }
 
     /**
-     * Opens the system installer for a downloaded APK. Delegates to
-     * [AppUpdate.installUpdate] — Android still makes the user
-     * confirm the install; there is no silent install.
+     * Opens the system installer for a downloaded APK (a stored
+     * location: content URI in the Rift Launcher folder, or a private
+     * path). Android still makes the user confirm the install.
      */
-    fun installApk(context: Context, apkFile: File): AppUpdate.InstallResult =
-        AppUpdate.installUpdate(context, apkFile)
+    fun installApk(context: Context, location: String): AppUpdate.InstallResult =
+        AppUpdate.installLocation(context, location)
 
     /**
-     * Downloads a driver asset to shared Downloads via MediaStore
-     * (Download/Rift, MIME application/zip). No new permissions on
-     * minSdk 33. The URL always comes from drivers.json — the
-     * maintainer's own release asset; drivers are NEVER rehosted.
-     * Returns true only when bytes were actually written; a failed
-     * or empty download deletes its MediaStore row.
+     * Downloads a driver asset into Rift Launcher/Drivers (0.5.0; was
+     * Download/Rift via MediaStore). The URL always comes from
+     * drivers.json, the maintainer's own release asset; drivers are
+     * NEVER rehosted. Staging file first, then moved into the folder.
+     * Returns true only when bytes were actually written.
      */
     suspend fun downloadDriverAsset(
         context: Context,
@@ -975,57 +977,16 @@ object DownloadsHub {
     ): Boolean = withContext(Dispatchers.IO) {
         if (asset.url.isBlank()) return@withContext false
         val fileName = asset.name.ifBlank { "driver.zip" }
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, "application/zip")
-            put(MediaStore.Downloads.RELATIVE_PATH, "Download/Rift")
-            put(MediaStore.Downloads.IS_PENDING, 1)
+        val staged = RiftStorage.stagingFile(context, fileName)
+        val ok = RiftDownload.toFile(asset.url, staged) { done, total ->
+            onProgress?.invoke(done, if (total > 0) total else asset.size?.takeIf { it > 0 } ?: -1L)
         }
-        val uri = runCatching {
-            context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        }.getOrNull() ?: return@withContext false
-        var connection: HttpURLConnection? = null
-        try {
-            connection = URL(asset.url).openConnection() as HttpURLConnection
-            connection.setRequestProperty("User-Agent", "Rift-Launcher")
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 60_000
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "Driver asset download HTTP ${connection.responseCode} for $fileName")
-                context.contentResolver.delete(uri, null, null)
-                return@withContext false
-            }
-            val total = connection.contentLengthLong.takeIf { it > 0 }
-                ?: asset.size?.takeIf { it > 0 } ?: -1L
-            var downloaded = 0L
-            val buffer = ByteArray(8192)
-            val opened = context.contentResolver.openOutputStream(uri)?.use { output ->
-                connection.inputStream.use { input ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        onProgress?.invoke(downloaded, total)
-                    }
-                }
-                true
-            } ?: false
-            if (!opened || downloaded <= 0) {
-                context.contentResolver.delete(uri, null, null)
-                return@withContext false
-            }
-            ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }.let { done ->
-                context.contentResolver.update(uri, done, null, null)
-            }
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "Driver asset download failed for $fileName: ${e.message}")
-            runCatching { context.contentResolver.delete(uri, null, null) }
-            false
-        } finally {
-            connection?.disconnect()
+        if (!ok) {
+            Log.w(TAG, "Driver asset download failed for $fileName")
+            staged.delete()
+            return@withContext false
         }
+        RiftStorage.commit(context, RiftStorage.Folder.DRIVERS, fileName, staged) != null
     }
 
     /**
@@ -1038,6 +999,8 @@ object DownloadsHub {
      */
     fun isDriverAssetDownloaded(context: Context, assetName: String): Boolean {
         if (assetName.isBlank()) return false
+        // 0.5.0: Rift Launcher/Drivers; pre-0.5.0 downloads in Download/Rift still count.
+        if (RiftStorage.exists(context, RiftStorage.Folder.DRIVERS, assetName)) return true
         return runCatching {
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,

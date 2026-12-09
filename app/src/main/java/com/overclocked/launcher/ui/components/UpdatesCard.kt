@@ -99,7 +99,7 @@ fun UpdatesCard(
         scope.launch {
             val file = runCatching {
                 if (state.apkCached && latestTag != null) {
-                    AppUpdate.cachedApkFile(context, latestTag).takeIf { it.exists() }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppUpdate.cachedApkLocation(context, latestTag) }
                 } else {
                     AppUpdate.downloadUpdateApk(context, repository) { downloaded, total ->
                         downloadProgress = if (total > 0) {
@@ -116,7 +116,7 @@ fun UpdatesCard(
                 error = true
                 return@launch
             }
-            when (AppUpdate.installUpdate(context, file)) {
+            when (AppUpdate.installLocation(context, file)) {
                 AppUpdate.InstallResult.Started -> Unit
                 AppUpdate.InstallResult.NeedsUnknownSources -> Toast.makeText(
                     context,

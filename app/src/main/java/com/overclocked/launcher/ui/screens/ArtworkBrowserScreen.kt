@@ -1060,24 +1060,18 @@ private object ThumbCache {
 /** A SteamGridDB thumbnail, downsampled — null while it loads or on failure. */
 @Composable
 private fun rememberRemoteBitmap(url: String): ImageBitmap? {
+    val context = androidx.compose.ui.platform.LocalContext.current
     // Render-test hook: a canned image instead of the network.
     com.overclocked.launcher.ui.components.LocalPreviewArtwork.current.values.firstOrNull()?.let { return it }
     var bitmap by remember(url) { mutableStateOf(ThumbCache.bitmaps[url]) }
     LaunchedEffect(url) {
         if (bitmap != null) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
+            // 0.5.0: disk-cached in Rift Launcher/SteamGridDB (memory cache unchanged).
             runCatching {
-                val connection = URL(url).openConnection() as HttpURLConnection
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 30_000
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-                val bytes = connection.inputStream.use { it.readBytes() }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                val sample = (maxDim / 400).coerceAtLeast(1)
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                com.overclocked.launcher.data.RemoteImageCache.bitmap(
+                    context, url, 400, com.overclocked.launcher.data.RiftStorage.Folder.STEAMGRIDDB
+                )?.asImageBitmap()
             }.getOrNull()?.also {
                 if (ThumbCache.bitmaps.size > 60) ThumbCache.bitmaps.clear()
                 ThumbCache.bitmaps[url] = it
@@ -1094,21 +1088,15 @@ private fun rememberRemoteBitmap(url: String): ImageBitmap? {
  */
 @Composable
 private fun rememberFullRemoteBitmap(url: String): ImageBitmap? {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
         bitmap = withContext(Dispatchers.IO) {
+            // 0.5.0: disk-cached in Rift Launcher/SteamGridDB (memory cache unchanged).
             runCatching {
-                val connection = URL(url).openConnection() as HttpURLConnection
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 30_000
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@runCatching null
-                val bytes = connection.inputStream.use { it.readBytes() }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
-                val sample = (maxDim / 1600).coerceAtLeast(1)
-                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                com.overclocked.launcher.data.RemoteImageCache.bitmap(
+                    context, url, 1600, com.overclocked.launcher.data.RiftStorage.Folder.STEAMGRIDDB
+                )?.asImageBitmap()
             }.getOrNull()
         }
     }

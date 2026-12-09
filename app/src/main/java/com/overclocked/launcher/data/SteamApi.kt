@@ -52,7 +52,6 @@ object SteamApi {
     )
 
     /** Avatar cache lifetime: reuse a cached avatar for up to 7 days. */
-    private const val AVATAR_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
     /** One friend, as shown in the Steam tab. */
     data class SteamFriend(
@@ -291,51 +290,21 @@ object SteamApi {
             }
         }
 
-    /** Local cache file for one friend's avatar. */
-    private fun avatarFile(context: Context, steamId: String): File {
-        val dir = File(context.filesDir, "avatars").apply { mkdirs() }
-        val safe = steamId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return File(dir, "$safe.jpg")
-    }
-
     /**
      * Download a friend's avatar (avatarmedium) and return it as an
-     * [ImageBitmap], cached under filesDir/avatars/<steamId>.jpg and
-     * reused while it is under 7 days old. Null on any failure (blank
-     * URL, download or decode failure) — the caller shows a letter
-     * placeholder circle instead. No image-loading library is used:
-     * plain HttpURLConnection + BitmapFactory.
+     * [ImageBitmap]. 0.5.0: cached in Rift Launcher/Steam as
+     * avatar-<steamId>-<hash of the URL>.jpg. Steam puts the avatar's
+     * own hash in its URL, so a changed avatar is a new file and an
+     * unchanged one is never downloaded twice. Null on any failure;
+     * the caller shows a letter placeholder circle instead.
      */
     suspend fun avatarBitmap(context: Context, url: String, steamId: String): ImageBitmap? =
         withContext(Dispatchers.IO) {
             if (url.isBlank() || steamId.isBlank()) return@withContext null
-            val file = avatarFile(context, steamId)
-            val fresh = file.exists() && file.length() > 0 &&
-                (System.currentTimeMillis() - file.lastModified() < AVATAR_CACHE_MAX_AGE_MS)
-            if (!fresh) {
-                var connection: HttpURLConnection? = null
-                val downloaded = try {
-                    connection = URL(url).openConnection() as HttpURLConnection
-                    connection.connectTimeout = 15_000
-                    connection.readTimeout = 30_000
-                    if (connection.responseCode != HttpURLConnection.HTTP_OK) false
-                    else {
-                        connection.inputStream.use { input ->
-                            FileOutputStream(file).use { output -> input.copyTo(output) }
-                        }
-                        file.length() > 0
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Avatar download failed: ${e.message}")
-                    false
-                } finally {
-                    connection?.disconnect()
-                }
-                if (!downloaded) {
-                    runCatching { if (file.exists() && file.length() == 0L) file.delete() }
-                    return@withContext null
-                }
-            }
-            runCatching { BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap() }.getOrNull()
+            val safe = steamId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            RemoteImageCache.bitmap(
+                context, url, 184, RiftStorage.Folder.STEAM,
+                name = "avatar-$safe-${RiftStorage.hashName(url).take(10)}.jpg"
+            )?.asImageBitmap()
         }
 }

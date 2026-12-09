@@ -110,3 +110,63 @@ object PreviewVideoCache {
         if (location.startsWith("http://") || location.startsWith("https://")) android.net.Uri.parse(location)
         else RiftStorage.uriOf(location)
 }
+
+/**
+ * 0.5.0: the per-game metadata cache on disk, next to the source it
+ * came from: Rift Launcher/ScreenScraperDB/metadata-<hash>.json when
+ * ScreenScraper contributed (the description paragraph and facts),
+ * else Rift Launcher/Metadata. DataStore stays the fast in-app copy;
+ * this one survives a reinstall or a data clear and is read back
+ * before going to the network.
+ */
+object MetadataDiskCache {
+    private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
+    private fun name(gameId: String) = "metadata-${RiftStorage.hashName(gameId)}.json"
+
+    fun write(context: Context, gameId: String, metadata: GameMetadata) {
+        runCatching {
+            val folder = if (metadata.sources.any { it.equals("ScreenScraper", ignoreCase = true) })
+                RiftStorage.Folder.SCREENSCRAPER else RiftStorage.Folder.METADATA
+            val staged = RiftStorage.stagingFile(context, name(gameId))
+            staged.writeText(json.encodeToString(GameMetadata.serializer(), metadata))
+            RiftStorage.commit(context, folder, name(gameId), staged)
+            // One copy only: a game that moved source drops the other file.
+            val other = if (folder == RiftStorage.Folder.SCREENSCRAPER) RiftStorage.Folder.METADATA else RiftStorage.Folder.SCREENSCRAPER
+            if (RiftStorage.exists(context, other, name(gameId))) RiftStorage.delete(context, other, name(gameId))
+        }
+    }
+
+    fun read(context: Context, gameId: String): GameMetadata? = runCatching {
+        val loc = RiftStorage.find(context, RiftStorage.Folder.SCREENSCRAPER, name(gameId))
+            ?: RiftStorage.find(context, RiftStorage.Folder.METADATA, name(gameId))
+            ?: return null
+        RiftStorage.openInput(context, loc)?.bufferedReader()?.use { json.decodeFromString(GameMetadata.serializer(), it.readText()) }
+    }.getOrNull()
+}
+
+/**
+ * 0.5.0: remote images (ScreenScraper screenshots / fan art,
+ * SteamGridDB browser images, Steam avatars, ...) cached on disk in
+ * the Rift Launcher subfolder of the source they came from
+ * ([RiftStorage.folderForUrl]), as img-<hash>.<ext>. The in-memory
+ * caches in the screens stay as they were; this is the disk layer.
+ */
+object RemoteImageCache {
+    /** The stored location for [url], downloading it once. IO; null on failure. */
+    fun location(context: Context, url: String, folder: RiftStorage.Folder = RiftStorage.folderForUrl(url), name: String? = null): String? {
+        val ext = url.substringBefore('?').substringAfterLast('.', "jpg").lowercase().takeIf { it.length in 3..4 } ?: "jpg"
+        val fileName = name ?: "img-${RiftStorage.hashName(url)}.$ext"
+        RiftStorage.find(context, folder, fileName)?.let { return it }
+        val staged = RiftStorage.stagingFile(context, fileName)
+        if (!RiftDownload.toFile(url, staged)) { staged.delete(); return null }
+        return RiftStorage.commit(context, folder, fileName, staged)
+    }
+
+    /** Decode [url] (cached on disk) to at most [maxDim] on the long edge. IO. */
+    fun bitmap(context: Context, url: String, maxDim: Int, folder: RiftStorage.Folder = RiftStorage.folderForUrl(url), name: String? = null): android.graphics.Bitmap? =
+        runCatching {
+            val loc = location(context, url, folder, name) ?: return null
+            com.overclocked.launcher.ui.components.decodeArtwork(context, loc, maxDim)
+        }.getOrNull()
+}

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -742,9 +743,9 @@ class LauncherRepository(private val context: Context) {
             latestTag = prefs.lastSeenTag,
             latestVersionCode = prefs.lastSeenVersionCode,
             apkCached = prefs.lastSeenTag
-                ?.let { AppUpdate.cachedApkFile(context, it).exists() } ?: false
+                ?.let { AppUpdate.cachedApkLocation(context, it) != null } ?: false
         )
-    }
+    }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     /** True once the POST_NOTIFICATIONS prompt has been shown (asked only once). */
     val notificationPermissionAsked: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
@@ -2439,6 +2440,8 @@ class LauncherRepository(private val context: Context) {
         val current = gameMetadata.first().toMutableMap()
         current[gameId] = metadata
         context.launcherDataStore.edit { it[gameMetadataKey] = json.encodeToString(current) }
+        // 0.5.0: write-through to Rift Launcher/ScreenScraperDB (or Metadata).
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MetadataDiskCache.write(context, gameId, metadata) }
     }
 
     /** Games-tab grid columns (3–8). */

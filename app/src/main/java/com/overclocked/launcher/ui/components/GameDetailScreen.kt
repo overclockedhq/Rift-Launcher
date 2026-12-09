@@ -414,7 +414,7 @@ private fun VideoSnap(url: String, modifier: Modifier = Modifier) {
 
 /**
  * One remote screenshot / fan-art image, downloaded once into
- * filesDir/metadata-cache and decoded at [maxDim]. A failed
+ * Rift Launcher/ScreenScraperDB (0.5.0) and decoded at [maxDim]. A failed
  * download just yields null — the strip skips it.
  */
 @Composable
@@ -423,26 +423,10 @@ private fun rememberRemoteBitmap(url: String, maxDim: Int = 512): ImageBitmap? {
     var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
         bitmap = withContext(Dispatchers.IO) {
+            // 0.5.0: cached in Rift Launcher/ScreenScraperDB (or the folder of
+            // whichever source the URL belongs to), not filesDir/metadata-cache.
             runCatching {
-                val dir = File(context.filesDir, "metadata-cache").apply { mkdirs() }
-                val file = File(dir, "${url.hashCode()}.jpg")
-                if (!file.exists() || file.length() == 0L) {
-                    val conn = URL(url).openConnection() as HttpURLConnection
-                    conn.connectTimeout = 10_000
-                    conn.readTimeout = 20_000
-                    try {
-                        if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                            conn.inputStream.use { input ->
-                                FileOutputStream(file).use { out -> input.copyTo(out) }
-                            }
-                        }
-                    } finally {
-                        conn.disconnect()
-                    }
-                }
-                if (file.exists() && file.length() > 0) {
-                    decodeArtwork(context, file.absolutePath, maxDim)?.asImageBitmap()
-                } else null
+                com.overclocked.launcher.data.RemoteImageCache.bitmap(context, url, maxDim)?.asImageBitmap()
             }.getOrNull()
         }
     }

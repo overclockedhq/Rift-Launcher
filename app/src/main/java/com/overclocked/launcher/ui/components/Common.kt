@@ -1457,7 +1457,12 @@ suspend fun decodeGifDrawable(
 @Composable
 fun StockWallpaperStill(id: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val bitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, id) {
+    // Previews / render tests decode inline (no IO dispatcher there).
+    val inline = if (androidx.compose.ui.platform.LocalInspectionMode.current) remember(id) {
+        runCatching { context.assets.open("wallpaper_previews/$id.webp").use { android.graphics.BitmapFactory.decodeStream(it)?.asImageBitmap() } }.getOrNull()
+    } else null
+    val bitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(inline, id) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
                 context.assets.open("wallpaper_previews/$id.webp").use {

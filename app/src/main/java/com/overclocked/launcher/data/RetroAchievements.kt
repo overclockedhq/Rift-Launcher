@@ -346,11 +346,16 @@ object RetroAchievements {
             val consoleId = RA_CONSOLE_IDS[game.system]
                 ?: return@withContext ResolveResult.NotSupportedSystem
             val uriString = game.fileUri ?: return@withContext ResolveResult.NoFile
-            val md5 = md5Cache[game.id] ?: md5ForGame(context, game)
-                ?.also { md5Cache[game.id] = it }
+            // 0.5.0: memory first, then Rift Launcher/RetroAchievements on disk, then the work itself.
+            val md5 = md5Cache[game.id]
+                ?: RaDiskCache.romHash(context, game.id, uriString)?.also { md5Cache[game.id] = it }
+                ?: md5ForGame(context, game)
+                    ?.also { md5Cache[game.id] = it; RaDiskCache.putRomHash(context, game.id, uriString, it) }
                 ?: return@withContext ResolveResult.HashFailed
-            val byHash = gameListCache[consoleId] ?: fetchGameList(key, consoleId)
-                ?.also { gameListCache[consoleId] = it }
+            val byHash = gameListCache[consoleId]
+                ?: RaDiskCache.gameList(context, consoleId)?.also { gameListCache[consoleId] = it }
+                ?: fetchGameList(key, consoleId)
+                    ?.also { gameListCache[consoleId] = it; RaDiskCache.putGameList(context, consoleId, it) }
                 ?: return@withContext ResolveResult.NetworkError
             val gameId = byHash[md5.lowercase()] ?: return@withContext ResolveResult.NoSet
             progressCache[gameId]?.let { return@withContext ResolveResult.Ok(it) }
@@ -1811,5 +1816,66 @@ object RetroAchievements {
             }
         }
         return true
+    }
+}
+
+/**
+ * 0.5.0: RetroAchievements data on disk, in Rift Launcher/RetroAchievements:
+ * - rom-hashes.json: ROM hash (MD5, from the native rcheevos hasher) per
+ *   game id + file URI, so a ROM is hashed once, not once per process.
+ * - gamelist-<consoleId>.json: the console's hash -> RA game id list
+ *   (huge responses the RA docs say to cache), refreshed after 7 days.
+ * The RA login (user + web API key) is a credential and stays private.
+ */
+internal object RaDiskCache {
+    private const val HASHES = "rom-hashes.json"
+    private const val LIST_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
+    private val lock = Any()
+    @Volatile private var hashes: MutableMap<String, String>? = null
+
+    private fun readJson(context: Context, name: String): JSONObject? = runCatching {
+        val loc = RiftStorage.find(context, RiftStorage.Folder.RETROACHIEVEMENTS, name) ?: return null
+        RiftStorage.openInput(context, loc)?.bufferedReader()?.use { JSONObject(it.readText()) }
+    }.getOrNull()
+
+    private fun writeJson(context: Context, name: String, obj: JSONObject) {
+        runCatching {
+            val staged = RiftStorage.stagingFile(context, name)
+            staged.writeText(obj.toString())
+            RiftStorage.commit(context, RiftStorage.Folder.RETROACHIEVEMENTS, name, staged)
+        }
+    }
+
+    private fun hashMap(context: Context): MutableMap<String, String> = synchronized(lock) {
+        hashes ?: mutableMapOf<String, String>().also { map ->
+            readJson(context, HASHES)?.let { o -> o.keys().forEach { k -> map[k] = o.optString(k) } }
+            hashes = map
+        }
+    }
+
+    fun romHash(context: Context, gameId: String, fileUri: String): String? =
+        hashMap(context)["$gameId|$fileUri"]?.takeIf { it.isNotBlank() }
+
+    fun putRomHash(context: Context, gameId: String, fileUri: String, md5: String) {
+        val snapshot = synchronized(lock) {
+            val map = hashMap(context)
+            map["$gameId|$fileUri"] = md5
+            JSONObject(map as Map<*, *>)
+        }
+        writeJson(context, HASHES, snapshot)
+    }
+
+    fun gameList(context: Context, consoleId: Int): Map<String, Int>? {
+        val o = readJson(context, "gamelist-$consoleId.json") ?: return null
+        if (System.currentTimeMillis() - o.optLong("fetched") > LIST_MAX_AGE_MS) return null
+        val m = o.optJSONObject("map") ?: return null
+        return buildMap { m.keys().forEach { k -> put(k, m.optInt(k)) } }
+    }
+
+    fun putGameList(context: Context, consoleId: Int, map: Map<String, Int>) {
+        writeJson(context, "gamelist-$consoleId.json", JSONObject().apply {
+            put("fetched", System.currentTimeMillis())
+            put("map", JSONObject(map as Map<*, *>))
+        })
     }
 }

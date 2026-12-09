@@ -51,7 +51,6 @@ object RiftStorage {
         METADATA("Metadata"),
         RETROACHIEVEMENTS("RetroAchievements"),
         STEAM("Steam"),
-        DISCORD("Discord"),
         UPDATES("Updates"),
     }
 
@@ -250,6 +249,34 @@ object RiftStorage {
         if (location.startsWith("content://")) context.contentResolver.openInputStream(Uri.parse(location))
         else File(location).takeIf { it.exists() }?.inputStream()
     }.getOrNull()
+
+    /** File names stored in [folder] (shared and private). IO. */
+    fun list(context: Context, folder: Folder): List<String> {
+        val names = mutableSetOf<String>()
+        if (treeUri != null) listing(context, folder)?.keys?.let { names += it }
+        privateDir(context, folder).list()?.let { names += it }
+        return names.filterNot { it.endsWith(".part") }
+    }
+
+    /** Size in bytes of a stored location, or -1. */
+    fun size(context: Context, location: String): Long = runCatching {
+        if (location.startsWith("content://")) {
+            context.contentResolver.query(Uri.parse(location), arrayOf(android.provider.OpenableColumns.SIZE), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getLong(0) else -1L } ?: -1L
+        } else File(location).length()
+    }.getOrDefault(-1L)
+
+    /** Which folder a remote URL's content belongs in (by host). */
+    fun folderForUrl(url: String): Folder {
+        val host = runCatching { Uri.parse(url).host.orEmpty().lowercase() }.getOrDefault("")
+        return when {
+            "screenscraper" in host -> Folder.SCREENSCRAPER
+            "steamgriddb" in host -> Folder.STEAMGRIDDB
+            "steamstatic" in host || "steampowered" in host || "steamcommunity" in host || "steamusercontent" in host -> Folder.STEAM
+            "retroachievements" in host -> Folder.RETROACHIEVEMENTS
+            else -> Folder.METADATA
+        }
+    }
 
     /** A Uri for a stored location, for players and intents. */
     fun uriOf(location: String): Uri =

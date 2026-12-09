@@ -92,7 +92,8 @@ object AppUpdate {
         val available: Boolean,
         val latestTag: String?,
         val latestVersionCode: Int?,
-        val apkFile: File?,
+        /** 0.5.0: stored location (Rift Launcher/Updates), content URI or path. */
+        val apkFile: String?,
         val checkedAt: Long,
         val error: Boolean
     )
@@ -187,17 +188,19 @@ object AppUpdate {
 
     // ---- Cached APK ----
 
-    /** Where the downloaded APK for a tag lives (cacheDir/updates/). */
-    fun cachedApkFile(context: Context, tag: String): File =
-        File(File(context.cacheDir, UPDATE_DIR), "Rift-$tag.apk")
+    /** 0.5.0: the update APK for a tag, as stored in Rift Launcher/Updates. */
+    fun apkName(tag: String) = "Rift-${RiftStorage.safeName(tag)}.apk"
 
-    private fun deleteStaleCachedApks(context: Context, keep: File) {
-        val dir = File(context.cacheDir, UPDATE_DIR)
-        dir.listFiles()?.forEach { file ->
-            if (file != keep && file.name.endsWith(".apk", ignoreCase = true)) {
-                runCatching { file.delete() }
-            }
-        }
+    /** Where the downloaded APK for a tag lives, or null when not downloaded. IO. */
+    fun cachedApkLocation(context: Context, tag: String): String? =
+        RiftStorage.find(context, RiftStorage.Folder.UPDATES, apkName(tag))
+
+    /** Keep only [keepName] among the stored update APKs; drop pre-0.5.0 cacheDir/updates. */
+    private fun deleteStaleCachedApks(context: Context, keepName: String) {
+        runCatching { File(context.cacheDir, UPDATE_DIR).deleteRecursively() }
+        RiftStorage.list(context, RiftStorage.Folder.UPDATES)
+            .filter { it != keepName && it.startsWith("Rift-") && it.endsWith(".apk", ignoreCase = true) }
+            .forEach { RiftStorage.delete(context, RiftStorage.Folder.UPDATES, it) }
     }
 
     /** versionCode of a downloaded APK, or null if it can't be read. */
@@ -234,8 +237,8 @@ object AppUpdate {
                     latestTag = prefs.lastSeenTag,
                     latestVersionCode = prefs.lastSeenVersionCode,
                     apkFile = prefs.lastSeenTag
-                        ?.let { cachedApkFile(context, it) }
-                        ?.takeIf { it.exists() && storedAvailable },
+                        ?.let { cachedApkLocation(context, it) }
+                        ?.takeIf { storedAvailable },
                     checkedAt = now,
                     error = true
                 )
@@ -245,20 +248,21 @@ object AppUpdate {
             var newTag = prefs.lastSeenTag
             var newAssetUpdatedAt = prefs.lastSeenAssetUpdatedAt
             var newVersionCode = prefs.lastSeenVersionCode
-            var apkFile: File? = cachedApkFile(context, release.tag).takeIf { it.exists() }
+            var apkFile: String? = cachedApkLocation(context, release.tag)
             var error = false
             if (changed) {
                 // New tag or a rebuilt asset: download the APK once so
-                // its versionCode can be read.
-                val target = cachedApkFile(context, release.tag)
-                deleteStaleCachedApks(context, keep = target)
+                // its versionCode can be read (from the staging file),
+                // then move it into Rift Launcher/Updates.
+                val target = RiftStorage.stagingFile(context, apkName(release.tag))
+                deleteStaleCachedApks(context, keepName = apkName(release.tag))
                 val ok = downloadToFile(release.apkUrl, target)
                 val parsed = if (ok) readApkVersionCode(context, target) else null
                 if (parsed != null) {
                     newTag = release.tag
                     newAssetUpdatedAt = release.apkUpdatedAt
                     newVersionCode = parsed
-                    apkFile = target
+                    apkFile = RiftStorage.commit(context, RiftStorage.Folder.UPDATES, apkName(release.tag), target)
                 } else {
                     // Download or parse failed: keep the old record so
                     // the next check retries instead of forgetting it.
@@ -283,14 +287,17 @@ object AppUpdate {
         context: Context,
         repository: LauncherRepository,
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
-    ): File? =
+    ): String? =
         withContext(Dispatchers.IO) {
             val release = fetchLatestRelease() ?: return@withContext null
-            val target = cachedApkFile(context, release.tag)
-            if (!target.exists()) {
-                deleteStaleCachedApks(context, keep = target)
-                if (!downloadToFile(release.apkUrl, target, onProgress)) return@withContext null
+            val name = apkName(release.tag)
+            cachedApkLocation(context, release.tag)?.let { existing ->
+                // Already downloaded: re-read nothing, just hand it back.
+                return@withContext existing
             }
+            deleteStaleCachedApks(context, keepName = name)
+            val target = RiftStorage.stagingFile(context, name)
+            if (!downloadToFile(release.apkUrl, target, onProgress)) { target.delete(); return@withContext null }
             val versionCode = readApkVersionCode(context, target) ?: run {
                 target.delete()
                 return@withContext null
@@ -298,7 +305,7 @@ object AppUpdate {
             repository.recordUpdateCheck(
                 release.tag, release.apkUpdatedAt, versionCode, System.currentTimeMillis()
             )
-            target
+            RiftStorage.commit(context, RiftStorage.Folder.UPDATES, name, target)
         }
 
     /**
@@ -427,6 +434,32 @@ object AppUpdate {
      * Opens the system installer for a downloaded APK. Android still
      * makes the user confirm the install — this only gets them there.
      */
+    /**
+     * 0.5.0: install from a stored location. A private path goes
+     * through the FileProvider (files-path "Rift Launcher/"); a
+     * document in the shared Rift Launcher folder is handed to the
+     * installer as its own content URI with a read grant.
+     */
+    fun installLocation(context: Context, location: String): InstallResult {
+        if (!location.startsWith("content://")) return installUpdate(context, File(location))
+        if (!context.packageManager.canRequestPackageInstalls()) {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            return if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+                InstallResult.NeedsUnknownSources
+            } else InstallResult.Failed
+        }
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(location), "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+            InstallResult.Started
+        } else InstallResult.Failed
+    }
+
     fun installUpdate(context: Context, apkFile: File): InstallResult {
         if (!context.packageManager.canRequestPackageInstalls()) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {

@@ -347,38 +347,20 @@ object SteamGridDb {
         key: String,
         dataFolderUri: String? = null
     ): String? = withContext(Dispatchers.IO) {
+        // 0.5.0: every SteamGridDB image goes to Rift Launcher/SteamGridDB
+        // (the shared folder when granted, else private storage), via a
+        // staging file. [dataFolderUri] is kept for callers; the folder
+        // itself comes from RiftStorage. Art saved by earlier builds
+        // (data folder "artwork", filesDir/artwork) keeps working
+        // where it is: stored paths are not rewritten.
         val safe = key.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val fileName = "$safe.jpg"
-        if (dataFolderUri != null) {
-            val dirUri = LauncherDataFolder.artworkDirUri(context, dataFolderUri)
-            if (dirUri != null) {
-                val docUri = LauncherDataFolder.createImageFile(
-                    context, dataFolderUri, dirUri, fileName
-                )
-                if (docUri != null) {
-                    if (downloadToDocument(context, imageUrl, docUri)) {
-                        // Build 37: the same file name is reused, so drop any cached decode of it.
-                        com.overclocked.launcher.ui.components.ArtworkCache.evict(docUri.toString())
-                        return@withContext docUri.toString()
-                    }
-                    // Download failed: drop the empty document so a
-                    // retry doesn't trip over a 0-byte file, then
-                    // fall through to the legacy cache below.
-                    runCatching {
-                        DocumentsContract.deleteDocument(context.contentResolver, docUri)
-                    }
-                }
-            }
-            // v0.2.0, bug 2: a picked folder that cannot be written
-            // must be visible in logcat — the old silent fallback is
-            // exactly how the folder stayed empty unnoticed.
-            Log.w(TAG, "Picked data folder unusable for $fileName. Falling back to internal cache")
-        }
-        val file = artworkFile(context, key)
-        if (downloadToFile(imageUrl, file)) {
-            com.overclocked.launcher.ui.components.ArtworkCache.evict(file.absolutePath)
-            file.absolutePath
-        } else null
+        val staged = RiftStorage.stagingFile(context, fileName)
+        if (!downloadToFile(imageUrl, staged)) { staged.delete(); return@withContext null }
+        val stored = RiftStorage.commit(context, RiftStorage.Folder.STEAMGRIDDB, fileName, staged)
+        // The same file name is reused, so drop any cached decode of it.
+        stored?.let { com.overclocked.launcher.ui.components.ArtworkCache.evict(it) }
+        stored
     }
 
     /** An artwork path that came from a scrape / browser pick (v0.1.8, item 8). */

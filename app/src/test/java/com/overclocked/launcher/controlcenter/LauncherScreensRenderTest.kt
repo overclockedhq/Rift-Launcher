@@ -187,6 +187,29 @@ class LauncherScreensRenderTest {
         }
     }
 
+    // 0.5.0: wallpaper tiles, not downloaded / downloading / downloaded (check badge + X), and the delete confirmation.
+    private val wpA = StockWallpaper("night-city", "Night City", "night-city.gif", 1_394_787, "")
+    private val wpB = StockWallpaper("space-city", "Space City", "space-city.gif", 754_736, "")
+    private val wpC = StockWallpaper("travel-mars", "Travel Mars", "travel-mars.gif", 172_797, "")
+
+    @Test fun v050WallpaperTiles() = shoot("50d-wallpaper-tiles") {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF121116)).padding(40.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.widthIn(max = 900.dp)) {
+                StockWallpaperTile(wpA, downloaded = false, progress = null, isApplied = false, isPreviewing = false,
+                    onPreview = {}, onDownload = {}, onSet = {}, onDelete = {}, modifier = Modifier.weight(1f))
+                StockWallpaperTile(wpB, downloaded = false, progress = 0.42f, isApplied = false, isPreviewing = true,
+                    onPreview = {}, onDownload = {}, onSet = {}, onDelete = {}, modifier = Modifier.weight(1f))
+                StockWallpaperTile(wpC, downloaded = true, progress = null, isApplied = true, isPreviewing = false,
+                    onPreview = {}, onDownload = {}, onSet = {}, onDelete = {}, modifier = Modifier.weight(1f))
+            }
+        }
+    }
+
+    @Test fun v050WallpaperDeleteDialog() = shoot("50e-wallpaper-delete") {
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF121116)))
+        DeleteWallpaperDialog(label = "Travel Mars", onConfirm = {}, onDismiss = {})
+    }
+
     @Test fun v050CoverFlowDetail() = shoot("50c-coverflow-detail") {
         Frame(1) {
             CoverFlowLibrary(

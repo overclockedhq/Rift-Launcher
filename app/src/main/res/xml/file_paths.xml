@@ -8,4 +8,8 @@
          FileProvider must cover it or installApk throws
          IllegalArgumentException instead of opening the installer. -->
     <cache-path name="emulators" path="emulators/" />
+    <!-- 0.5.0: downloads in private storage live under
+         filesDir/Rift Launcher/<Folder> when no shared Rift Launcher
+         folder is granted (Emulators, Updates). -->
+    <files-path name="rift" path="Rift Launcher/" />
 </paths>
