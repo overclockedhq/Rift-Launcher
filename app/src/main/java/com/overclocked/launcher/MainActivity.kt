@@ -565,8 +565,8 @@ fun LauncherApp(
     val steamGridDbKey by repository.steamGridDbKey.collectAsState(initial = "")
     // v0.4.3: social panel credentials (Steam Web API key + SteamID64,
     // Discord app client ID). Collected here so Settings can edit them.
-    val steamApiKey by repository.steamApiKeyFlow.collectAsState(initial = "")
-    val steamId64 by repository.steamId64Flow.collectAsState(initial = "")
+    val steamDisplayName by repository.steamDisplayNameFlow.collectAsState(initial = "")
+    LaunchedEffect(Unit) { com.overclocked.launcher.data.SteamAuth.init(context) }
     val discordClientId by repository.discordClientIdFlow.collectAsState(initial = "")
     val savedGameArtwork by repository.gameArtwork.collectAsState(initial = emptyMap())
     val appArtwork by repository.appArtwork.collectAsState(initial = emptyMap())
@@ -1680,29 +1680,24 @@ fun LauncherApp(
         }
     }
 
-    /**
-     * v0.4.3 (social panel): save the Steam Web API key. Validation
-     * is left to the Steam tab's Test button / first load — the key
-     * is only judged when Steam is actually called, so typing it
-     * never fires a network request.
-     */
-    fun onSteamApiKeyChanged(key: String) {
-        scope.launch { repository.setSteamApiKey(key) }
+    /** B47+: Steam QR sign-in finished; cache a name until the persona loads. */
+    fun onSteamSignedIn(accountName: String?) {
+        scope.launch {
+            val t = com.overclocked.launcher.data.SteamAuth.tokens.value
+            val persona = t?.let { com.overclocked.launcher.data.SteamApi.getPersonaNameWithToken(it.accessToken, it.steamId) }
+            repository.setSteamDisplayName(persona ?: accountName.orEmpty())
+        }
     }
 
-    /** v0.4.3 (social panel): save the SteamID64 (or vanity name). */
-    fun onSteamId64Changed(id: String) {
-        scope.launch { repository.setSteamId64(id) }
+    /** B47+: forget the Steam tokens and the cached name. */
+    fun onSteamSignOut() {
+        com.overclocked.launcher.data.SteamAuth.clearTokens(context)
+        scope.launch { repository.setSteamDisplayName("") }
     }
 
     /** v0.4.3 (social panel): save the Discord app client ID. */
     fun onDiscordClientIdChanged(id: String) {
         scope.launch { repository.setDiscordClientId(id) }
-    }
-
-    /** v0.4.3 (social panel): ping Steam with a key and report the result. */
-    fun testSteamApiKey(key: String, onResult: (SteamGridDb.KeyCheck) -> Unit) {
-        scope.launch { onResult(com.overclocked.launcher.data.SteamApi.testApiKey(key)) }
     }
 
     /** Fetch richer metadata for one game (HowLongToBeat times +
@@ -3081,13 +3076,11 @@ fun LauncherApp(
                             keyValid = steamGridDbKeyValid,
                             onTestApiKey = ::testApiKey,
                             // v0.4.3: social panel credentials.
-                            steamApiKey = steamApiKey,
-                            onSteamApiKeyChanged = ::onSteamApiKeyChanged,
-                            steamId64 = steamId64,
-                            onSteamId64Changed = ::onSteamId64Changed,
+                            steamDisplayName = steamDisplayName,
+                            onSteamSignedIn = ::onSteamSignedIn,
+                            onSteamSignOut = ::onSteamSignOut,
                             discordClientId = discordClientId,
                             onDiscordClientIdChanged = ::onDiscordClientIdChanged,
-                            onTestSteamApiKey = ::testSteamApiKey,
                             onOpenSetup = { setupOpen = true },
                             onOpenArtwork = {
                                 artworkReturnTo = Screen.SETTINGS
@@ -3511,8 +3504,7 @@ fun LauncherApp(
                             onClose = { socialPanelOpen = false },
                             visible = socialPanelOpen,
                             onClosed = { socialPanelShown = false },
-                            steamApiKey = steamApiKey,
-                            steamId64 = steamId64,
+                            onSteamSelfName = { name -> scope.launch { repository.setSteamDisplayName(name) } },
                             onLaunchSteamGame = { appId ->
                                 // A friend's game goes straight into
                                 // DroidDeck (v0.4.0 launch path): the

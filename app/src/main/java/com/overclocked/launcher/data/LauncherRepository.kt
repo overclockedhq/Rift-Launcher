@@ -166,8 +166,10 @@ class LauncherRepository(private val context: Context) {
     private val steamGridDbApiKey = stringPreferencesKey("steamgriddb_api_key")
     // v0.4.3: Steam friends (Web API key + the user's own SteamID64) and
     // the Discord app's client ID (OAuth2 linking for the Social SDK).
-    private val steamApiKey = stringPreferencesKey("steam_api_key")
-    private val steamId64Key = stringPreferencesKey("steam_id64")
+    private val steamDisplayNameKey = stringPreferencesKey("steam_display_name")
+    // B47+: the old Web API key / SteamID64 prefs, wiped on Steam sign-out.
+    private val legacySteamApiKey = stringPreferencesKey("steam_api_key")
+    private val legacySteamId64Key = stringPreferencesKey("steam_id64")
     private val discordClientIdKey = stringPreferencesKey("discord_client_id")
     private val gameArtworkKey = stringPreferencesKey("game_artwork_json")
     private val appArtworkKey = stringPreferencesKey("app_artwork_json")
@@ -802,31 +804,21 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
-     * Steam Web API key (v0.4.3, social panel): the user's own free key
-     * from steamcommunity.com/dev/apikey. Stored in DataStore, never
-     * logged and never hardcoded — same rule as the SteamGridDB key.
-     * Empty = no key set; the Steam tab prompts for it instead of
-     * failing silently.
+     * The signed-in Steam persona name (B47+), cached so Settings can
+     * show who is signed in without a network call. Never the raw
+     * SteamID64. Empty = unknown or signed out. Tokens themselves live
+     * encrypted in [SteamAuth], not here.
      */
-    val steamApiKeyFlow: Flow<String> = context.launcherDataStore.data.map { prefs ->
-        prefs[steamApiKey] ?: ""
+    val steamDisplayNameFlow: Flow<String> = context.launcherDataStore.data.map { prefs ->
+        prefs[steamDisplayNameKey] ?: ""
     }
 
-    suspend fun setSteamApiKey(key: String) {
-        context.launcherDataStore.edit { it[steamApiKey] = key.trim() }
-    }
-
-    /**
-     * The user's own SteamID64 (v0.4.3, social panel): a 17-digit id,
-     * or a vanity/profile name that [SteamApi.resolveVanity] turns
-     * into one. Stored trimmed; empty = not set.
-     */
-    val steamId64Flow: Flow<String> = context.launcherDataStore.data.map { prefs ->
-        prefs[steamId64Key] ?: ""
-    }
-
-    suspend fun setSteamId64(id: String) {
-        context.launcherDataStore.edit { it[steamId64Key] = id.trim() }
+    suspend fun setSteamDisplayName(name: String) {
+        context.launcherDataStore.edit {
+            if (name.isBlank()) it.remove(steamDisplayNameKey) else it[steamDisplayNameKey] = name.trim()
+            it.remove(legacySteamApiKey)
+            it.remove(legacySteamId64Key)
+        }
     }
 
     /**

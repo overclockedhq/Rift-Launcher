@@ -97,6 +97,9 @@ dependencies {
     // launcher checks the Rift-Launcher GitHub releases once a day
     // and notifies when a newer build is out).
     implementation("androidx.work:work-runtime-ktx:2.9.0")
+    // B47+: Steam QR token login (QR rendering + encrypted token store).
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation("androidx.test:core:1.6.1")

@@ -86,8 +86,8 @@ fun SocialPanel(
      */
     visible: Boolean = true,
     onClosed: () -> Unit = {},
-    steamApiKey: String = "",
-    steamId64: String = "",
+    /** Caches the Steam persona name (Settings shows it, never the SteamID64). */
+    onSteamSelfName: (String) -> Unit = {},
     onLaunchSteamGame: (appId: String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
 ) {
@@ -108,15 +108,6 @@ fun SocialPanel(
             slide.animateTo(1f, tween(220))
             onClosed()
         }
-    }
-
-    // Steam: resolve a vanity/profile name to a SteamID64 once per
-    // key+id change, so the tab always gets a numeric id. A 17-digit
-    // input passes through untouched (resolveVanity returns it as-is).
-    var resolvedSteamId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(steamApiKey, steamId64) {
-        resolvedSteamId = if (steamApiKey.isBlank() || steamId64.isBlank()) null
-        else SteamApi.resolveVanity(steamApiKey, steamId64)
     }
 
     // Discord: drive the tab from DiscordSocial's flows. Loading is
@@ -205,10 +196,8 @@ fun SocialPanel(
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (tab) {
                     SocialTab.STEAM -> SteamFriendsTab(
-                        apiKey = steamApiKey,
-                        steamId = resolvedSteamId ?: steamId64,
                         onLaunchSteamGame = onLaunchSteamGame,
-                        onOpenSettings = onOpenSettings,
+                        onSelfName = onSteamSelfName,
                     )
                     SocialTab.DISCORD -> DiscordFriendsTab(
                         linkState = discordLinkState,

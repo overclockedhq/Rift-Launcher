@@ -163,7 +163,7 @@ private enum class SettingsPage(
     DOWNLOADS("Downloads", "Emulators & GPU drivers", Icons.Filled.ExitToApp),
     ARTWORK("Artwork & SteamGridDB", "API key & game artwork", Icons.Filled.Star),
     // v0.4.3: Steam friends + Discord (L2 social panel).
-    SOCIAL("Steam & Discord", "Friends & Rich Presence", Icons.Filled.Person),
+    SOCIAL("Accounts", "Steam · Discord · RetroAchievements", Icons.Filled.Person),
     CONTROLS("Controls & panels", "Controller, quick settings & lock screen", Icons.Filled.Build),
     // v0.4.0 (31): every control center option, in one place.
     CONTROL_PANEL("Control Panel", "Control center, edge handle & visibility", Icons.Filled.Menu),
@@ -253,13 +253,12 @@ fun SettingsScreen(
     keyValid: Boolean? = null,
     onTestApiKey: (String, (SteamGridDb.KeyCheck) -> Unit) -> Unit = { _, _ -> },
     // v0.4.3: social panel credentials (L2 Steam + Discord tabs).
-    steamApiKey: String = "",
-    onSteamApiKeyChanged: (String) -> Unit = {},
-    steamId64: String = "",
-    onSteamId64Changed: (String) -> Unit = {},
+    /** Cached Steam persona name ("" when unknown or signed out). */
+    steamDisplayName: String = "",
+    onSteamSignedIn: (accountName: String?) -> Unit = {},
+    onSteamSignOut: () -> Unit = {},
     discordClientId: String = "",
     onDiscordClientIdChanged: (String) -> Unit = {},
-    onTestSteamApiKey: (String, (SteamGridDb.KeyCheck) -> Unit) -> Unit = { _, _ -> },
     onOpenSetup: () -> Unit = {},
     onOpenArtwork: () -> Unit = {},
     onOpenPlatforms: () -> Unit = {},
@@ -346,8 +345,7 @@ fun SettingsScreen(
     }
     var apiKeyDialogOpen by remember { mutableStateOf(false) }
     // v0.4.3: social panel credential dialogs.
-    var steamApiKeyDialogOpen by remember { mutableStateOf(false) }
-    var steamIdDialogOpen by remember { mutableStateOf(false) }
+    var steamSignInDialogOpen by remember { mutableStateOf(false) }
     var discordClientIdDialogOpen by remember { mutableStateOf(false) }
     // Launcher data folder picker (v0.1.8, item 8): any folder, internal
     // or SD — the launcher creates its subfolders inside it.
@@ -733,19 +731,17 @@ fun SettingsScreen(
                         }
                     }
                     SettingsPage.SOCIAL -> {
-                        SettingValueRow(
-                            icon = Icons.Filled.Create,
-                            title = "Steam Web API key",
-                            description = "Free key from steamcommunity.com/dev/apikey",
-                            value = if (steamApiKey.isBlank()) "Not set" else "Set",
-                            onClick = { steamApiKeyDialogOpen = true }
-                        )
+                        val steamTokens by com.overclocked.launcher.data.SteamAuth.tokens.collectAsState()
                         SettingValueRow(
                             icon = Icons.Filled.Person,
-                            title = "SteamID64",
-                            description = "Your 17-digit Steam id, or your profile / vanity name",
-                            value = if (steamId64.isBlank()) "Not set" else steamId64,
-                            onClick = { steamIdDialogOpen = true }
+                            title = "Steam sign-in",
+                            description = "Sign in with the Steam app. Scan the QR code",
+                            value = when {
+                                steamTokens == null -> "Not signed in"
+                                steamDisplayName.isNotBlank() -> steamDisplayName
+                                else -> "Signed in"
+                            },
+                            onClick = { steamSignInDialogOpen = true }
                         )
                         SettingValueRow(
                             icon = Icons.Filled.Person,
@@ -1672,129 +1668,49 @@ fun SettingsScreen(
         )
     }
 
-    // v0.4.3: Steam Web API key dialog (mirrors the SteamGridDB one).
-    if (steamApiKeyDialogOpen) {
-        var draft by remember { mutableStateOf(steamApiKey) }
-        var testingKey by remember { mutableStateOf(false) }
-        var keyTestResult by remember { mutableStateOf<String?>(null) }
+    // B47+: Steam sign-in. Signed out: the QR. Signed in: who, plus Sign out.
+    if (steamSignInDialogOpen) {
+        val steamTokens by com.overclocked.launcher.data.SteamAuth.tokens.collectAsState()
+        val signedIn = steamTokens != null
         AlertDialog(
-            onDismissRequest = { steamApiKeyDialogOpen = false },
-            title = { Text("Steam Web API key", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            onDismissRequest = { steamSignInDialogOpen = false },
+            title = { Text("Steam", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Get a free key at steamcommunity.com/dev/apikey (sign in with Steam, pick any domain name), then paste it here. It is shown in plain text. It is stored on this device only and is only used to read your friends list. The key is never logged or shared. Your profile and friends list must both be Public for the friends list to load.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it; keyTestResult = null },
-                        label = { Text("API key", color = OverclockedColors.TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = OverclockedColors.TextPrimary,
-                            unfocusedTextColor = OverclockedColors.TextPrimary,
-                            focusedBorderColor = accent,
-                            unfocusedBorderColor = OverclockedColors.CardElevated,
-                            cursorColor = accent
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                if (draft.isBlank() || testingKey) return@Button
-                                testingKey = true
-                                keyTestResult = null
-                                onTestSteamApiKey(draft) { result ->
-                                    testingKey = false
-                                    keyTestResult = when (result) {
-                                        SteamGridDb.KeyCheck.VALID -> "Key is valid ✓"
-                                        SteamGridDb.KeyCheck.INVALID -> "Key was rejected (401). Check the key"
-                                        SteamGridDb.KeyCheck.NETWORK_ERROR -> "Couldn't reach Steam. Check the connection and try again"
-                                    }
-                                }
-                            },
-                            enabled = draft.isNotBlank() && !testingKey,
-                            colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                        ) {
-                            Text(if (testingKey) "Testing…" else "Test key", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge)
-                        }
-                    }
-                    keyTestResult?.let { result ->
-                        Spacer(modifier = Modifier.height(8.dp))
+                    if (signedIn) {
+                        val name = steamDisplayName.ifBlank { steamTokens?.accountName ?: "Steam" }
                         Text(
-                            result,
+                            "Signed in as $name. Your friends list in the L2 panel uses this sign-in. No API key needed.",
                             style = OverclockedTypography.bodyMedium,
-                            color = if (result.startsWith("Key is valid")) accent else OverclockedColors.TextMuted
+                            color = OverclockedColors.TextMuted
+                        )
+                    } else {
+                        com.overclocked.launcher.ui.components.SteamQrSignIn(
+                            onSignedIn = { t ->
+                                onSteamSignedIn(t.accountName)
+                                steamSignInDialogOpen = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    onSteamApiKeyChanged(draft)
-                    steamApiKeyDialogOpen = false
-                }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
+                if (signedIn) {
+                    TextButton(onClick = {
+                        onSteamSignOut()
+                        steamSignInDialogOpen = false
+                    }) { Text("Sign out", color = accent, style = OverclockedTypography.labelLarge) }
+                }
             },
             dismissButton = {
-                TextButton(onClick = { steamApiKeyDialogOpen = false }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+                TextButton(onClick = { steamSignInDialogOpen = false }) {
+                    Text("Close", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
                 }
             },
             containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-        )
-    }
-
-    // v0.4.3: SteamID64 / vanity name dialog.
-    if (steamIdDialogOpen) {
-        var draft by remember { mutableStateOf(steamId64) }
-        AlertDialog(
-            onDismissRequest = { steamIdDialogOpen = false },
-            title = { Text("SteamID64", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Your 17-digit Steam id (find it at steamid.io or in your profile URL), or your profile / vanity name — the launcher resolves a name to the id when it loads friends. Your profile and friends list must both be Public.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        label = { Text("SteamID64 or profile name", color = OverclockedColors.TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = OverclockedColors.TextPrimary,
-                            unfocusedTextColor = OverclockedColors.TextPrimary,
-                            focusedBorderColor = accent,
-                            unfocusedBorderColor = OverclockedColors.CardElevated,
-                            cursorColor = accent
-                        )
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onSteamId64Changed(draft)
-                    steamIdDialogOpen = false
-                }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            dismissButton = {
-                TextButton(onClick = { steamIdDialogOpen = false }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
-                }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            tonalElevation = 0.dp
         )
     }
 

@@ -14,13 +14,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -42,37 +45,45 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.SteamApi
 import com.overclocked.launcher.data.SteamApi.SteamFriendsResult
+import com.overclocked.launcher.data.SteamAuth
+import com.overclocked.launcher.ui.theme.LocalAccentColor
 
 /**
- * Steam tab for the L2 social panel (v0.4.3).
+ * Steam tab for the L2 social panel (B47+).
  *
- * Loads the user's Steam friends with presence and current game via
- * [SteamApi.getFriends] on first composition and on Refresh. Tapping a
- * friend who is in a game calls [onLaunchSteamGame] with the game's
- * Steam App ID (DroidDeck launches it — wired by the coordinator);
- * friends who are not in a game are not launchable (tap is a no-op,
- * the row stays focusable). [onOpenSettings] opens Settings so the
- * user can enter their Steam Web API key and SteamID.
- *
- * D-pad: every row and button uses [ccClick], so the standard focus
- * ring and A-to-activate behaviour apply; B closes the panel (handled
- * by the parent panel, like [NotificationsPanel]).
+ * Signed out, it shows the Steam QR sign-in directly. Signed in, it
+ * loads friends over Steam's OAuth endpoints (refreshing the access
+ * token once if needed) on first composition and on Refresh. Tapping
+ * a friend who is in a game calls [onLaunchSteamGame] with the Steam
+ * App ID. [onSelfName] receives the user's persona name so callers can
+ * cache it (Settings shows the name, never the raw SteamID64).
  */
 @Composable
 fun SteamFriendsTab(
-    apiKey: String,
-    steamId: String,
     onLaunchSteamGame: (appId: String) -> Unit,
-    onOpenSettings: () -> Unit,
+    onSignedIn: (accountName: String?) -> Unit = {},
+    onSelfName: (String) -> Unit = {},
+    firstRowFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { SteamAuth.init(context) }
+    val tokens by SteamAuth.tokens.collectAsState()
     var result by remember { mutableStateOf<SteamFriendsResult?>(null) }
     var loading by remember { mutableStateOf(true) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    val accent = LocalAccentColor.current
 
-    LaunchedEffect(apiKey, steamId, refreshTick) {
+    LaunchedEffect(tokens?.steamId, refreshTick) {
+        if (tokens == null) {
+            result = SteamFriendsResult.NotSignedIn
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
-        result = SteamApi.getFriends(apiKey, steamId)
+        val r = SteamApi.getFriendsForSignedInUser(context)
+        result = r
+        if (r is SteamFriendsResult.Ok) r.selfName?.let(onSelfName)
         loading = false
     }
 
@@ -88,42 +99,41 @@ fun SteamFriendsTab(
                 Text("$online online", style = mono(11f, 600, Cc.Muted, 0.08f))
                 Spacer(Modifier.width(12.dp))
             }
-            Text(
-                "Refresh", style = sans(12.5f, 700, Cc.Bad),
-                modifier = Modifier.ccClick(8.dp) { refreshTick++ }.padding(4.dp),
-            )
+            if (tokens != null) {
+                Text(
+                    "Refresh", style = sans(12.5f, 700, accent),
+                    modifier = Modifier.ccClick(8.dp) { refreshTick++ }.padding(4.dp),
+                )
+            }
         }
 
         when {
+            result is SteamFriendsResult.NotSignedIn || (tokens == null && !loading) -> {
+                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    SteamQrSignIn(onSignedIn = { onSignedIn(it.accountName) })
+                }
+            }
             loading -> {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator(color = Cc.Bad, modifier = Modifier.size(32.dp))
+                        CircularProgressIndicator(color = accent, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.height(12.dp))
                         Text("Loading Steam friends…", style = sans(13f, 600, Cc.Muted))
                     }
                 }
             }
-            result is SteamFriendsResult.NoApiKey -> {
+            result is SteamFriendsResult.SessionExpired -> {
                 SteamEmptyState(
-                    title = "Steam not set up",
-                    body = "Add your Steam Web API key and SteamID in Settings",
-                    buttonText = "Open Settings",
-                    onButton = onOpenSettings,
-                )
-            }
-            result is SteamFriendsResult.InvalidKey -> {
-                SteamEmptyState(
-                    title = "Steam rejected the API key",
-                    body = "Steam rejected the API key — check it in Settings",
-                    buttonText = "Open Settings",
-                    onButton = onOpenSettings,
+                    title = "Steam session expired",
+                    body = "Your Steam sign-in expired. Scan the code to sign in again",
+                    buttonText = "Sign in again",
+                    onButton = { SteamAuth.clearTokens(context) },
                 )
             }
             result is SteamFriendsResult.ProfileNotPublic -> {
                 SteamEmptyState(
-                    title = "Profile isn't public",
-                    body = "Your Steam profile or friends list isn't public — set both to Public in Steam > Privacy, then refresh",
+                    title = "Friends list isn't readable",
+                    body = "Steam won't share this friends list. Set your profile and friends list to Public in Steam > Privacy, then refresh",
                     buttonText = "Refresh",
                     onButton = { refreshTick++ },
                 )
@@ -131,7 +141,7 @@ fun SteamFriendsTab(
             result is SteamFriendsResult.NetworkError -> {
                 SteamEmptyState(
                     title = "Couldn't reach Steam",
-                    body = "Couldn't reach Steam — check the connection",
+                    body = "Couldn't reach Steam. Check the connection",
                     buttonText = "Retry",
                     onButton = { refreshTick++ },
                 )
@@ -159,9 +169,10 @@ fun SteamFriendsTab(
                         Modifier.fillMaxWidth().weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(friends, key = { it.steamId }) { friend ->
+                        itemsIndexed(friends, key = { _, f -> f.steamId }) { index, friend ->
                             SteamFriendRow(
                                 friend = friend,
+                                modifier = if (index == 0 && firstRowFocus != null) Modifier.focusRequester(firstRowFocus) else Modifier,
                                 onLaunchSteamGame = onLaunchSteamGame,
                             )
                         }
@@ -191,7 +202,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
             Spacer(Modifier.height(16.dp))
             Text(
                 buttonText, style = sans(13f, 800, Color.White),
-                modifier = Modifier.background(Cc.Bad, Pill).ccClick(onClick = onButton)
+                modifier = Modifier.background(LocalAccentColor.current, Pill).ccClick(onClick = onButton)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
@@ -202,11 +213,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
 @Composable
 private fun SteamFriendRow(
     friend: SteamApi.SteamFriend,
+    modifier: Modifier = Modifier,
     onLaunchSteamGame: (appId: String) -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .background(Cc.Card2.copy(alpha = 0.55f), shape)
             .border(1.dp, Cc.Line, shape)
             .ccClick(14.dp) {
@@ -232,7 +244,7 @@ private fun SteamFriendRow(
                     Text(" · Playing ", style = sans(12.5f, 600, Cc.Muted))
                     Text(
                         friend.gameName ?: "a game",
-                        style = sans(12.5f, 700, Cc.Bad),
+                        style = sans(12.5f, 700, LocalAccentColor.current),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
