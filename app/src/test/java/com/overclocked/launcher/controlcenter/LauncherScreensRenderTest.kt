@@ -144,9 +144,9 @@ class LauncherScreensRenderTest {
     @Composable
     fun GamesTab() {
             LibraryScreen(
-                games = Fake.games, romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", scanning = false,
+                games = Fake.games, romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs",
                 emulatorChoices = emptyMap(), gridColumns = 5, playtime = Fake.playtime, hiddenGames = emptyList(),
-                onPickFolder = {}, onUnlinkFolder = { _, _ -> }, onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {},
+                onPickFolder = {}, onUnlinkFolder = { _, _ -> }, onPickParentFolder = {}, onUnlinkParentFolder = {},
                 onLaunchGame = {}, onChangeEmulator = {}, onPinGame = {}, onHideGame = {}, onUnhideGame = {},
                 onOpenEmulatorInfo = {}, onOpenFileLocation = {}, onOpenSettings = {}, gameArtwork = Fake.art,
                 bottomClearance = 72.dp,
@@ -161,7 +161,7 @@ class LauncherScreensRenderTest {
             com.overclocked.launcher.ui.screens.ConsoleGamesMenu(
                 system = GameSystem.SWITCH, anchor = null, games = Fake.games.filter { it.system == GameSystem.SWITCH } + Fake.games.drop(2).map { it.copy(system = GameSystem.SWITCH) },
                 emulatorLabelFor = { "Eden" }, playtime = Fake.playtime, gameArtwork = Fake.art, gameArtworkFit = emptyMap(),
-                consoleDefaultEmulator = "Eden", layout = DrawerLayout.GRID, onLayoutSelected = {},
+                consoleDefaultEmulator = "Eden", layout = com.overclocked.launcher.data.GamesViewMode.GRID, onLayoutSelected = {},
                 onPickFolder = {}, onLaunchGame = {}, onLongPressGame = {}, onClose = {}, initiallyOpen = true,
             )
         }
@@ -512,9 +512,9 @@ class LauncherScreensRenderTest {
     @Test fun v034GamesSteam() = shoot("34f-games-steam-folder") {
         Frame(1) {
             LibraryScreen(
-                games = Fake.games + pcGames, romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", scanning = false,
+                games = Fake.games + pcGames, romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs",
                 emulatorChoices = emptyMap(), gridColumns = 5, playtime = Fake.playtime, hiddenGames = emptyList(),
-                onPickFolder = {}, onUnlinkFolder = { _, _ -> }, onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {},
+                onPickFolder = {}, onUnlinkFolder = { _, _ -> }, onPickParentFolder = {}, onUnlinkParentFolder = {},
                 onLaunchGame = {}, onChangeEmulator = {}, onPinGame = {}, onHideGame = {}, onUnhideGame = {},
                 onOpenEmulatorInfo = {}, onOpenFileLocation = {}, onOpenSettings = {}, gameArtwork = Fake.art,
                 bottomClearance = 72.dp,
@@ -528,7 +528,7 @@ class LauncherScreensRenderTest {
             ConsoleGamesMenu(
                 system = GameSystem.PC, anchor = null, games = pcGames,
                 emulatorLabelFor = { "GameNative" }, playtime = Fake.playtime, gameArtwork = Fake.art, gameArtworkFit = emptyMap(),
-                consoleDefaultEmulator = "GameNative", layout = DrawerLayout.GRID, onLayoutSelected = {},
+                consoleDefaultEmulator = "GameNative", layout = com.overclocked.launcher.data.GamesViewMode.GRID, onLayoutSelected = {},
                 onPickFolder = {}, onLaunchGame = {}, onLongPressGame = {}, onClose = {}, initiallyOpen = true,
             )
         }
@@ -657,7 +657,7 @@ class LauncherScreensRenderTest {
                 system = GameSystem.PC, anchor = null, games = all,
                 emulatorLabelFor = { g -> if (g.launchSpec?.startsWith("droiddeck:") == true) "DroidDeck" else "GameNative" },
                 playtime = Fake.playtime, gameArtwork = art, gameArtworkFit = emptyMap(),
-                consoleDefaultEmulator = "GameNative", layout = DrawerLayout.LIST, onLayoutSelected = {},
+                consoleDefaultEmulator = "GameNative", layout = com.overclocked.launcher.data.GamesViewMode.LIST, onLayoutSelected = {},
                 onPickFolder = {}, onLaunchGame = {}, onLongPressGame = {}, onClose = {}, initiallyOpen = true,
             )
         }
