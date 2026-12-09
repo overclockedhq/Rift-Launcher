@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.overclocked.launcher.controlcenter.Cc
@@ -82,6 +83,13 @@ import java.util.Locale
  * else"). Glass panel in the control center's design language, docked right.
  * Notifications are grouped by app; A opens one, X dismisses it, Y clears
  * all, B / R2 closes. Without notification access it shows a grant card.
+ *
+ * B62: the panel is a Dialog now — the same treatment as the B61 social
+ * panel (house wrapper from StickNav.kt): separate window / focus owner,
+ * so D-pad focus CANNOT escape to the home / library content behind it
+ * by construction. The grow-open morph, custom scrim and
+ * click-outside-to-close are re-expressed inside it; the animation
+ * itself is unchanged.
  */
 @Composable
 fun NotificationsPanel(
@@ -96,6 +104,10 @@ fun NotificationsPanel(
      */
     visible: Boolean = true,
     onClosed: () -> Unit = {},
+    // B63: kept for call-site compatibility — the panel no longer
+    // draws the status pill inside itself (Chris, Dec 8: it doubled
+    // the home status bar), so these are currently unused. The home
+    // status bar itself is untouched.
     use24Hour: Boolean = false,
     batteryDisplay: com.overclocked.launcher.data.BatteryDisplayMode = com.overclocked.launcher.data.BatteryDisplayMode.ICON_AND_PERCENT,
     /** Renders only: pin the morph at this progress (0 = pill, 1 = open). */
@@ -118,13 +130,17 @@ fun NotificationsPanel(
 
     // v0.3.4/0.3.5: shared element morph out of the status pill. The panel
     // is laid out at its final size; a rounded clip grows from the pill's
-    // bounds to the panel's, and the body staggers in. The status pill
-    // itself stays full size on top (never hidden).
+    // bounds to the panel's, and the body staggers in. B63: the pill
+    // itself is no longer drawn inside the panel (Chris, Dec 8 — it
+    // doubled the home status bar); only the morph still grows out of
+    // the pill's corner, via the anchor.
     val anim = remember { androidx.compose.animation.core.Animatable(if (previewProgress != null) previewProgress else 0f) }
     LaunchedEffect(visible, previewProgress) {
         if (previewProgress != null) { anim.snapTo(previewProgress); return@LaunchedEffect }
         if (visible) {
-            // The dialog window needs a beat to attach before focus lands.
+            // B62: the panel is a Dialog now — give its window a beat
+            // to attach before placing focus (same 50ms pattern as
+            // YContextMenu's first-row focus and the B61 social panel).
             kotlinx.coroutines.delay(50)
             runCatching { firstFocus.requestFocus() }
             anim.animateTo(1f, androidx.compose.animation.core.tween(360, easing = EmphasizedDecelerate))
@@ -151,19 +167,25 @@ fun NotificationsPanel(
     }
     fun stage(t: Float, from: Float, to: Float) = ((t - from) / (to - from)).coerceIn(0f, 1f)
 
-    // B62: the panel IS a Dialog (house wrapper, so sticks work in the
-    // dialog window): its own window/focus owner, focus cannot escape.
-    // B/Back/Escape/R2 close and Y clears all are handled in the panel's
-    // own key handler (Activity onKeyDown never fires while a dialog has
-    // focus); L1/R1 are swallowed so tabs behind don't cycle.
+    // B62: the panel is a Dialog now (house wrapper from StickNav.kt
+    // — it installs StickNavEffect so the sticks work in this window).
+    // Separate window / focus owner: focus search stays inside the
+    // panel by construction. usePlatformDefaultWidth=false lets the
+    // content measure to the full display (the scrim is fillMaxSize,
+    // so the window sizes to the screen); the Dialog's own dismiss
+    // paths are all off — the custom scrim handles click-outside, and
+    // Back/B/R2 go through the panel's key handler below (a system
+    // Back dismiss would close the panel from anywhere). The grow-open
+    // morph, custom scrim and click-outside-to-close are re-expressed
+    // inside the Dialog; the animation itself is unchanged.
+    // onDismissRequest is only a safety net for a system-driven dismiss.
     Dialog(
         onDismissRequest = onClose,
-        properties = androidx.compose.ui.window.DialogProperties(
+        properties = DialogProperties(
             usePlatformDefaultWidth = false,
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
-            decorFitsSystemWindows = false
-        )
+        ),
     ) {
     androidx.compose.runtime.CompositionLocalProvider(
         com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled
@@ -177,8 +199,9 @@ fun NotificationsPanel(
     var containerBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { containerBounds = it.boundsInRoot() }) {
         // v0.4.0: the panel's top-right corner IS the status pill's top-right
-        // corner, so the pill stretches straight down into the panel and its
-        // content stays in place as the panel header.
+        // corner, so the panel docks to the pill and grows out of it.
+        // B63: the pill itself is not drawn inside any more — the
+        // panel just pops out by itself from that corner.
         val cb = containerBounds
         val pillNow = anchor?.bounds?.takeIf { cb != null }?.translate(-cb!!.left, -cb.top)
         val rootW = constraints.maxWidth.toFloat()
@@ -221,10 +244,18 @@ fun NotificationsPanel(
                 .focusable()
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    // B62: the panel is a Dialog now, so Activity-level
+                    // onKeyDown never fires while it has focus — Y
+                    // (clear all) and R2 (close) live HERE, on the
+                    // panel's own key handler, so no key goes dead.
+                    // L1/R1 have no job on this panel (no tabs), so
+                    // they simply do nothing while it is open instead
+                    // of cycling the home tabs behind it. B / Back /
+                    // Escape close; the friend-menu Dialog rule does
+                    // not apply here (no nested dialog).
                     when (e.key) {
                         Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
                         Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
-                        Key.ButtonL1, Key.ButtonR1 -> true
                         else -> false
                     }
                 }
@@ -241,7 +272,10 @@ fun NotificationsPanel(
                     Spacer(Modifier.height(4.dp))
                     Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(12.5f, 600, Cc.Muted))
                 }
-                // B63: the status bar no longer sits in the panel header.
+                // B63: the status pill is gone from this header (see
+                // the note at the bottom of the dialog) — the title
+                // takes the full width now, and the panel still docks
+                // to the pill's corner (topPad / endPad above).
             }
             Column(
                 Modifier.fillMaxWidth().weight(1f).graphicsLayer {
@@ -309,6 +343,17 @@ fun NotificationsPanel(
             }
             }
         }
+        // B63: the status pill (battery %, Wi-Fi, Bluetooth, DND,
+        // time) is GONE from inside this panel — Chris, Dec 8: the
+        // panel no longer grows out of the same pill, so the copy
+        // inside it was a redundant double of the home status bar.
+        // The panel still opens the same way (Dialog, grow-open
+        // morph out of the pill's corner via the anchor, custom
+        // scrim, R2/B/Back close, Y clear all) — it just pops out
+        // by itself now. The home status bar is untouched. (B62 had
+        // drawn the pill here, inside the dialog window, because a
+        // main-window pill can never draw above a dialog window —
+        // that reason is gone with the pill itself.)
     }
     }
     } // Dialog
