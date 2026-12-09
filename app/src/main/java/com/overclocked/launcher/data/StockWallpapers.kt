@@ -1,20 +1,32 @@
 package com.overclocked.launcher.data
 
 /**
- * Stock live wallpapers (B69): animated GIFs by Bao Vu, bundled under
- * `assets/bao_backgrounds/`. A selection is stored in [HomeBackground.gifUri]
- * as an `asset://` URI so it flows through the normal GIF rendering path.
+ * Stock live wallpapers (B69): Bao Vu's GIF artworks, bundled as APK
+ * assets under `assets/bao_backgrounds/`. Bao agreed (Dec 7, 2026)
+ * that selected pieces may ship in Rift as selectable background art,
+ * with credit — Chris picked these 17 pieces himself.
+ *
+ * A stock wallpaper is stored in [HomeBackground.gifUri] as an
+ * `asset://` URI (see [StockWallpaper.assetUri]), so it flows through
+ * the same rendering path as a user-picked GIF — no model migration,
+ * and it persists across restarts in DataStore like every other
+ * background choice. No website link is shown yet: Chris will ask
+ * Bao whether he wants a different display name and a link.
  */
-data class StockWallpaper(val assetPath: String, val label: String) {
-    val assetUri: String get() = STOCK_WALLPAPER_URI_PREFIX + assetPath
+data class StockWallpaper(
+    /** Path relative to `assets/`, e.g. `bao_backgrounds/night-camp.gif`. */
+    val assetPath: String,
+    /** Display name, e.g. `Night Camp`. */
+    val label: String,
+) {
+    /** The URI stored in [HomeBackground.gifUri] for this wallpaper. */
+    val assetUri: String get() = "$STOCK_WALLPAPER_URI_PREFIX$assetPath"
 }
 
+/** URI scheme marking a bundled-asset GIF (vs an SAF document URI). */
 const val STOCK_WALLPAPER_URI_PREFIX = "asset://"
 
-/** Credit line shown under the stock wallpaper picker. */
-const val STOCK_WALLPAPER_CREDIT = "Provided by Bao Vu"
-
-val STOCK_WALLPAPERS: List<StockWallpaper> = listOf(
+val STOCK_WALLPAPERS = listOf(
     StockWallpaper("bao_backgrounds/night-camp.gif", "Night Camp"),
     StockWallpaper("bao_backgrounds/hong-kong-recipe.gif", "Hong Kong Recipe"),
     StockWallpaper("bao_backgrounds/live-your-life.gif", "Live Your Life"),
@@ -34,6 +46,6 @@ val STOCK_WALLPAPERS: List<StockWallpaper> = listOf(
     StockWallpaper("bao_backgrounds/travel-mars.gif", "Travel Mars"),
 )
 
-/** The stock wallpaper's display name for a stored GIF URI, or null if it isn't a stock one. */
+/** Display name of the stock wallpaper for a stored [HomeBackground.gifUri], or null. */
 fun stockWallpaperLabelFor(gifUri: String?): String? =
     STOCK_WALLPAPERS.firstOrNull { it.assetUri == gifUri }?.label
