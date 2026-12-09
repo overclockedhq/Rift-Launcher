@@ -54,13 +54,10 @@ fun PlaylistsSection(
     games: List<GameEntry>,
     playtime: Map<String, PlaytimeEntry>,
     gameFirstSeen: Map<String, Long>,
-    /** Favorited games plus favorited apps (as "app:<package>" entries). */
-    favoriteGames: List<GameEntry> = emptyList(),
     playlists: List<Playlist>,
-    emulatorLabelFor: (GameEntry) -> String,
-    gameArtwork: Map<String, String> = emptyMap(),
+    /** B63: installed apps, so favorited apps join Favorites as "app:<package>" entries. */
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
     onLaunchGame: (GameEntry) -> Unit,
-    onLongPressGame: (GameEntry) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Playlist, String) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
@@ -73,6 +70,15 @@ fun PlaylistsSection(
     var playlistMenuTarget by remember { mutableStateOf<Playlist?>(null) }
     var renameTarget by remember { mutableStateOf<Playlist?>(null) }
 
+    val favoriteIds = LocalFavoriteGameIds.current
+    val favoriteAppPackages = LocalFavoriteAppPackages.current
+    val favoriteGames = remember(games, favoriteIds, installedApps, favoriteAppPackages) {
+        val favGames = games.filter { it.id in favoriteIds }
+        val favAppEntries = installedApps
+            .filter { it.packageName in favoriteAppPackages }
+            .map { GameEntry("app:${it.packageName}", it.label, com.overclocked.launcher.data.GameSystem.ARCADE, emptyList()) }
+        favGames + favAppEntries
+    }
     val byId = remember(games, favoriteGames) { (games + favoriteGames).associateBy { it.id } }
     fun entry(game: GameEntry): PlaytimeEntry? = playtime["game:${game.id}"]
     val played = remember(games, playtime) {

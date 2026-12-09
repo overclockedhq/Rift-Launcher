@@ -186,6 +186,16 @@ enum class DrawerLayout(val label: String) {
 }
 
 /**
+ * B73: how a console's games page is shown. Grid and List persist;
+ * Cover Flow is session-only (the repository stores it as Grid).
+ */
+enum class GamesViewMode(val label: String) {
+    GRID("Grid"),
+    LIST("List"),
+    COVER_FLOW("Cover Flow"),
+}
+
+/**
  * Where a console tile's label sits in the Games tab (v0.1.9,
  * item 5): underneath the tile box (the default — the name no longer
  * hovers centred over the middle of the box), or in a corner of the

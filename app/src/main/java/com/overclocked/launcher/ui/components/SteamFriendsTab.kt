@@ -61,14 +61,14 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 @Composable
 fun SteamFriendsTab(
     onLaunchSteamGame: (appId: String) -> Unit,
-    onSignedIn: (accountName: String?) -> Unit = {},
+    onSteamSignedIn: (steamId: String) -> Unit = {},
     onSelfName: (String) -> Unit = {},
     firstRowFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) { SteamAuth.init(context) }
-    val tokens by SteamAuth.tokens.collectAsState()
+    // Tokens live encrypted on disk; read them once per opening.
+    var tokens by remember { mutableStateOf(SteamAuth.loadTokens(context)) }
     var result by remember { mutableStateOf<SteamFriendsResult?>(null) }
     var loading by remember { mutableStateOf(true) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -81,7 +81,21 @@ fun SteamFriendsTab(
             return@LaunchedEffect
         }
         loading = true
-        val r = SteamApi.getFriendsForSignedInUser(context)
+        val t = tokens!!
+        var r = SteamApi.getFriendsWithToken(t.accessToken, t.steamId)
+        if (r is SteamFriendsResult.SessionExpired) {
+            // One refresh with the stored refresh token, then retry once.
+            val fresh = SteamAuth.refreshAccessToken(t.refreshToken, t.steamId)
+            if (fresh != null) {
+                SteamAuth.updateAccessToken(context, fresh)
+                r = SteamApi.getFriendsWithToken(fresh, t.steamId)
+            } else {
+                // Refresh token revoked or expired: sign in again.
+                SteamAuth.clearTokens(context)
+                tokens = null
+                r = SteamFriendsResult.NotSignedIn
+            }
+        }
         result = r
         if (r is SteamFriendsResult.Ok) r.selfName?.let(onSelfName)
         loading = false
@@ -110,7 +124,11 @@ fun SteamFriendsTab(
         when {
             result is SteamFriendsResult.NotSignedIn || (tokens == null && !loading) -> {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    SteamQrSignIn(onSignedIn = { onSignedIn(it.accountName) })
+                    SteamQrSignIn(onSignedIn = { steamId, displayName ->
+                        tokens = SteamAuth.loadTokens(context)
+                        onSteamSignedIn(steamId)
+                        displayName?.let(onSelfName)
+                    })
                 }
             }
             loading -> {

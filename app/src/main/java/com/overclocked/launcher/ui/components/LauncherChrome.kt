@@ -286,6 +286,10 @@ fun LauncherTopBar(
     modifier: Modifier = Modifier,
     /** Fade behind the bar (tabs whose tiles scroll under it); off on Settings. */
     scrim: Boolean = true,
+    /** B65: a page title in the left slot (Game Library), where the greeting sits on Home. */
+    title: String? = null,
+    /** Muted line beside [title]. */
+    subtitle: String? = null,
 ) {
     Row(
         modifier
@@ -311,6 +315,24 @@ fun LauncherTopBar(
                     maxLines = 1,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
+            }
+        } else if (title != null) {
+            Row(
+                Modifier
+                    .weight(1f, fill = false)
+                    .focusProperties { canFocus = false },
+                verticalAlignment = Alignment.Bottom
+            ) {
+                Text(title, style = sans(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                if (subtitle != null) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        subtitle,
+                        style = sans(11f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
             }
         } else {
             Spacer(Modifier.weight(1f))

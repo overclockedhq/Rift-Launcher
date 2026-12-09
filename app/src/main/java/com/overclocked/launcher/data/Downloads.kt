@@ -88,9 +88,9 @@ data class EmulatorEntry(
 /** Latest GitHub release state of an emulator (cached in DataStore). */
 @Serializable
 data class EmulatorLiveState(
-    val tag: String? = null,
-    val apkUrl: String? = null,
-    val apkName: String? = null,
+    val tag: String = "",
+    val apkUrl: String = "",
+    val apkName: String = "",
     val apkSize: Long = 0,
     val fetchedAt: Long = 0,
     val error: Boolean = false,
@@ -103,8 +103,8 @@ data class DriverAsset(val name: String = "", val url: String = "", val size: Lo
 data class DriverRelease(
     val tag: String = "",
     val name: String = "",
-    val date: String? = null,
-    val url: String? = null,
+    val date: String = "",
+    val url: String = "",
     val zips: List<DriverAsset> = emptyList(),
 )
 
@@ -132,13 +132,15 @@ data class DriversFile(val checked: String? = null, val drivers: List<DriverEntr
 
 /** The cached driver list plus where it came from. */
 data class DriversCache(
-    val drivers: List<DriverEntry>,
+    /** Null until a list has been fetched once (Settings shows "loading" / the error). */
+    val drivers: List<DriverEntry>?,
     val checked: String?,
     val fetchedAt: Long,
     val error: Boolean,
+) {
     /** True when the list came from the GitHub fallback, not the site. */
-    val fromGitHub: Boolean = false,
-)
+    val fromGitHub: Boolean get() = checked == "github"
+}
 
 /** A per-console driver pick (one or two per console; never invented). */
 data class RecommendedDriver(
@@ -304,11 +306,10 @@ object DownloadsHub {
                 .getOrNull()
         }
         DriversCache(
-            drivers = parsed?.drivers.orEmpty(),
+            drivers = parsed?.drivers,
             checked = parsed?.checked,
             fetchedAt = prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L,
             error = prefs[DRIVERS_ERROR_KEY] ?: false,
-            fromGitHub = parsed?.checked == "github",
         )
     }
 
@@ -425,8 +426,8 @@ object DownloadsHub {
             DriverRelease(
                 tag = r.tag_name,
                 name = r.name?.ifBlank { null } ?: r.tag_name,
-                date = r.published_at?.take(10),
-                url = r.html_url,
+                date = r.published_at?.take(10).orEmpty(),
+                url = r.html_url.orEmpty(),
                 zips = r.assets.filter { it.name.endsWith(".zip", true) || it.name.endsWith(".adpkg", true) }
                     .map { DriverAsset(it.name, it.browser_download_url, it.size) },
             )
@@ -531,8 +532,8 @@ object DownloadsHub {
     ): File? = withContext(Dispatchers.IO) {
         val state = emulatorStates(context).first()[entry.id]
             ?: fetchEmulatorLive(entry, System.currentTimeMillis())
-        val url = state?.apkUrl ?: return@withContext null
-        val name = state.apkName ?: "${entry.id}.apk"
+        val url = state?.apkUrl?.takeIf { it.isNotBlank() } ?: return@withContext null
+        val name = state.apkName.ifBlank { "${entry.id}.apk" }
         val dir = File(context.cacheDir, EMULATOR_DIR).apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, name)
@@ -540,7 +541,7 @@ object DownloadsHub {
     }
 
     /** Hands a downloaded emulator APK to the system installer. */
-    fun installEmulatorApk(context: Context, apk: File): AppUpdate.InstallResult =
+    fun installApk(context: Context, apk: File): AppUpdate.InstallResult =
         AppUpdate.installUpdate(context, apk)
 
     /** Downloads a driver zip to Downloads/Rift through MediaStore. */
