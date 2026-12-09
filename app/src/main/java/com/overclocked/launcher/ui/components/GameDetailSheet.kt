@@ -15,13 +15,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,8 +92,11 @@ fun GameDetailSheet(
     onAddToPlaylist: (String) -> Unit = {},
     onCreatePlaylist: (String) -> Unit = {},
     onFetchMetadata: () -> Unit = {},
-    // B72: opens the full detail screen.
-    onOpenFullDetails: (() -> Unit)? = null,
+    // B63: the favorite star next to the title — the caller toggles
+    // this game's (or app's, for "app:" entries) favorite flag.
+    onToggleFavorite: () -> Unit = {},
+    // B72: open the fuller detail screen (Cover Flow's target).
+    onOpenFullDetails: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -105,6 +110,13 @@ fun GameDetailSheet(
     var playlistMenuOpen by remember { mutableStateOf(false) }
     var newPlaylistOpen by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
+    // B63: the star next to the title — this game's (or app's, for
+    // "app:" entries) favorite flag, from the DataStore sets.
+    val favorite = if (game.id.startsWith("app:")) {
+        game.id.removePrefix("app:") in LocalFavoriteAppPackages.current
+    } else {
+        game.id in LocalFavoriteGameIds.current
+    }
 
     CenteredMenu(onDismiss = onDismiss, maxWidth = 720.dp) {
         Card(
@@ -115,7 +127,10 @@ fun GameDetailSheet(
             Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp, vertical = 16.dp)
-                    .verticalScroll(rememberScrollState())
+                // v0.4.6: NO verticalScroll here — CenteredMenu already
+                // scrolls its content, and a second vertical scroll
+                // nested inside it is measured with infinite height
+                // and crashes (same bug class as the old playlist menu).
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (art != null) {
@@ -137,11 +152,35 @@ fun GameDetailSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${game.system.label} · via $emulatorLabel",
+                            // B63: "app:" entries are Android apps, not ROMs.
+                            if (game.id.startsWith("app:")) "Android app"
+                            else "${game.system.label} · via $emulatorLabel",
                             style = OverclockedTypography.bodyMedium,
                             color = OverclockedColors.TextMuted
                         )
                     }
+                    // B63: the favorite star, immediately right of the
+                    // title — filled gold when favorited, muted outline
+                    // when not. A real focusable target (clickable +
+                    // focus ring), so the stick / D-pad reaches it as
+                    // well as touch; tapping toggles the flag.
+                    Box(
+                        Modifier.size(44.dp)
+                            .clip(CircleShape)
+                            .background(if (favorite) accent.copy(alpha = 0.15f) else Color.Transparent)
+                            .border(1.dp, if (favorite) accent else Color.White.copy(alpha = 0.15f), CircleShape)
+                            .clickable { onToggleFavorite() }
+                            .focusOutline(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = if (favorite) "Favorited — activate to unfavorite" else "Not favorited — activate to favorite",
+                            tint = if (favorite) OverclockedColors.Warn else OverclockedColors.TextMuted,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
                     CloseButton(onClick = onDismiss)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -320,7 +359,7 @@ fun GameDetailSheet(
                 // Actions.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("Play", onClick = { onDismiss(); onPlay() }, primary = true)
-                    if (onOpenFullDetails != null) PillButton("Full details", onClick = onOpenFullDetails)
+                    PillButton("Full details", onClick = onOpenFullDetails)
                     PillButton("Change emulator", onClick = onChangeEmulator)
                     PillButton("Pin to home", onClick = onPinGame)
                 }
