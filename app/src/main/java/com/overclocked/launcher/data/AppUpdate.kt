@@ -437,9 +437,15 @@ object AppUpdate {
                 InstallResult.NeedsUnknownSources
             } else InstallResult.Failed
         }
-        val uri = FileProvider.getUriForFile(
-            context, "${context.packageName}.fileprovider", apkFile
-        )
+        // B67: a file outside the FileProvider's configured roots
+        // throws here (that was the emulator-APK install failure:
+        // cacheDir/emulators/ wasn't covered) — fail cleanly instead
+        // of crashing the calling coroutine.
+        val uri = runCatching {
+            FileProvider.getUriForFile(
+                context, "${context.packageName}.fileprovider", apkFile
+            )
+        }.getOrNull() ?: return InstallResult.Failed
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/vnd.android.package-archive")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
