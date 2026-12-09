@@ -4,4 +4,5 @@
      system installer as a content URI (no world-readable files). -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="emulators" path="emulators/" />
 </paths>

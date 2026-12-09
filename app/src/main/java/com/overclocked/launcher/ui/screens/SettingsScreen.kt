@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -156,6 +157,8 @@ private enum class SettingsPage(
 ) {
     CUSTOMIZATION("Customization", "Device, colors, dock & layout", Icons.Filled.Settings),
     GAMES("Games & ROM folders", "ROM folders, platforms & per-console", Icons.Filled.PlayArrow),
+    // B64-B68: Downloads hub (emulators + GPU drivers).
+    DOWNLOADS("Downloads", "Emulators & GPU drivers", Icons.Filled.ExitToApp),
     ARTWORK("Artwork & SteamGridDB", "API key & game artwork", Icons.Filled.Star),
     // v0.4.3: Steam friends + Discord (L2 social panel).
     SOCIAL("Steam & Discord", "Friends & Rich Presence", Icons.Filled.Person),
@@ -1054,6 +1057,9 @@ fun SettingsScreen(
                             value = LauncherDataFolder.displayName(dataFolderUri) ?: "Internal storage",
                             onClick = { dataFolderPicker.launch(null) }
                         )
+                    }
+                    SettingsPage.DOWNLOADS -> {
+                        com.overclocked.launcher.ui.components.DownloadsSection()
                     }
                     SettingsPage.ABOUT -> {
                         com.overclocked.launcher.ui.components.AboutCard()
