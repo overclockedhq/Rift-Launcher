@@ -532,6 +532,7 @@ fun LauncherApp(
     val gamesWidgetStyle by repository.gamesWidgetStyle.collectAsState(
         initial = com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART
     )
+    val lockBackgroundOverride by repository.lockBackgroundOverride.collectAsState(initial = null)
     val homeBackground by repository.homeBackground.collectAsState(
         initial = com.overclocked.launcher.data.HomeBackground()
     )
@@ -2998,6 +2999,7 @@ fun LauncherApp(
                                 scope.launch { repository.setShowGameCounts(shown) }
                             },
                             homeBackground = homeBackground,
+                            lockBackground = lockBackgroundOverride,
                             onBuiltInBackgroundSelected = { bg ->
                                 scope.launch { repository.setBuiltInBackground(bg) }
                             },

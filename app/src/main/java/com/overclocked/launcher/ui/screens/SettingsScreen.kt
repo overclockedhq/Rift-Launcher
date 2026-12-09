@@ -217,6 +217,8 @@ fun SettingsScreen(
     showGameCounts: Boolean = true,
     onShowGameCountsChanged: (Boolean) -> Unit = {},
     homeBackground: HomeBackground,
+    /** B70: what Rift's lock screen shows (null = follows home). */
+    lockBackground: HomeBackground? = null,
     onBuiltInBackgroundSelected: (BuiltInBackground) -> Unit,
     onPickBackgroundImage: () -> Unit,
     onRemoveCustomBackground: () -> Unit,
@@ -349,6 +351,7 @@ fun SettingsScreen(
         homeBackground.gifUri != null ->
             com.overclocked.launcher.data.stockWallpaperLabelFor(homeBackground.gifUri)
                 ?.let { "Live wallpaper · $it" } ?: "Animated GIF"
+        lockBackground != null && lockBackground != homeBackground -> "Lock screen has its own background"
         homeBackground.customImageUri != null -> "Custom image"
         else -> homeBackground.builtIn.label
     }
@@ -1405,120 +1408,19 @@ fun SettingsScreen(
     }
 
     if (backgroundDialogOpen) {
-        AlertDialog(
-            onDismissRequest = { backgroundDialogOpen = false },
-            title = { Text("Home background", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Applies to the home screen and the Games tab. Other screens keep the default dark background.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    StockWallpaperPicker(
-                        currentGifUri = homeBackground.gifUri,
-                        onApply = { uri, target ->
-                            onStockBackgroundSelected(uri, target)
-                            backgroundDialogOpen = false
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    // v0.2.2 settings polish: one row of swatches —
-                    // the old rows of 3 had the same overflow as the
-                    // accent swatches (v0.1.10, item 5).
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        BuiltInBackground.entries.forEach { bg ->
-                            val color = Color(bg.argb)
-                            val selected = homeBackground.customImageUri == null &&
-                                homeBackground.gifUri == null && homeBackground.builtIn == bg
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(color)
-                                        .then(
-                                            if (selected) Modifier.border(2.dp, Color.White, CircleShape)
-                                            else Modifier
-                                        )
-                                        .clickable { onBuiltInBackgroundSelected(bg) }.focusOutline(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Text("✓", color = Color.White, style = OverclockedTypography.labelMedium)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(bg.label, style = OverclockedTypography.labelSmall, color = OverclockedColors.TextMuted)
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onPickBackgroundImage(); backgroundDialogOpen = false },
-                            colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                        ) {
-                            Text(
-                                if (homeBackground.customImageUri != null) "Change custom image" else "Use a custom image",
-                                color = OverclockedColors.TextPrimary,
-                                style = OverclockedTypography.labelLarge
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onPickBackgroundGif(); backgroundDialogOpen = false },
-                            colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                        ) {
-                            Text(
-                                if (homeBackground.gifUri != null) "Change live wallpaper (GIF)" else "Live wallpaper (animated GIF)",
-                                color = OverclockedColors.TextPrimary,
-                                style = OverclockedTypography.labelLarge
-                            )
-                        }
-                        if (homeBackground.gifUri != null) {
-                            Button(
-                                onClick = { onRemoveBackgroundGif() },
-                                colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                            ) { Text("Remove GIF", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
-                        }
-                        if (homeBackground.customImageUri != null) {
-                            Button(
-                                onClick = { onRemoveCustomBackground() },
-                                colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                            ) { Text("Remove image", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
-                        }
-                    }
-                    if (homeBackground.gifUri != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "Live wallpaper active. The GIF plays behind the home screen and the Games tab.",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    }
-                    if (homeBackground.customImageUri != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            "A custom image is set. It shows behind the home screen and the Games tab.",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    }
-                }
+        com.overclocked.launcher.ui.components.BackgroundPickerDialog(
+            homeBackground = homeBackground,
+            lockBackground = lockBackground ?: homeBackground,
+            onDismiss = { backgroundDialogOpen = false },
+            onApplyStock = { uri, target ->
+                onStockBackgroundSelected(uri, target)
+                backgroundDialogOpen = false
             },
-            confirmButton = {
-                TextButton(onClick = { backgroundDialogOpen = false }) { Text("Done", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
+            onBuiltInSelected = onBuiltInBackgroundSelected,
+            onPickImage = { onPickBackgroundImage(); backgroundDialogOpen = false },
+            onPickGif = { onPickBackgroundGif(); backgroundDialogOpen = false },
+            onRemoveImage = onRemoveCustomBackground,
+            onRemoveGif = onRemoveBackgroundGif,
         )
     }
 
@@ -2475,93 +2377,3 @@ private fun GamesAppsDialog(
 }
 
 
-/**
- * B69/B70: the "Stock live wallpapers" section of the background picker.
- * Rows of two animated thumbnails (plain Rows, no nested scrolling), a
- * live preview of the picked wallpaper, the Both / Home only / Lock only
- * target pill and an Accept button. Picking a tile only updates the
- * preview; nothing is applied until "Use this wallpaper".
- */
-@Composable
-private fun StockWallpaperPicker(
-    currentGifUri: String?,
-    onApply: (String, com.overclocked.launcher.data.BackgroundTarget) -> Unit,
-) {
-    val accent = LocalAccentColor.current
-    var picked by remember { mutableStateOf<String?>(null) }
-    var target by remember { mutableStateOf(com.overclocked.launcher.data.BackgroundTarget.BOTH) }
-    Text("Stock live wallpapers", color = OverclockedColors.TextPrimary, style = OverclockedTypography.titleSmall)
-    Text(
-        com.overclocked.launcher.data.STOCK_WALLPAPER_CREDIT,
-        color = OverclockedColors.TextMuted,
-        style = OverclockedTypography.labelSmall
-    )
-    Spacer(modifier = Modifier.height(8.dp))
-    com.overclocked.launcher.data.STOCK_WALLPAPERS.chunked(2).forEach { row ->
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            row.forEach { wp ->
-                val selected = (picked ?: currentGifUri) == wp.assetUri
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                        .then(
-                            if (selected) Modifier.border(2.dp, accent, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
-                            else Modifier
-                        )
-                        .clickable { picked = wp.assetUri }
-                        .focusOutline()
-                ) {
-                    com.overclocked.launcher.ui.components.AnimatedGifView(
-                        uriString = wp.assetUri,
-                        modifier = Modifier.fillMaxWidth().height(72.dp)
-                    )
-                    Text(
-                        wp.label,
-                        color = if (selected) accent else OverclockedColors.TextMuted,
-                        style = OverclockedTypography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                    )
-                }
-            }
-            if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-    }
-    val previewUri = picked
-    if (previewUri != null) {
-        com.overclocked.launcher.ui.components.AnimatedGifView(
-            uriString = previewUri,
-            maxDim = 720,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(140.dp)
-                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            com.overclocked.launcher.data.BackgroundTarget.entries.forEach { t ->
-                val on = t == target
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(if (on) accent else OverclockedColors.CardElevated)
-                        .clickable { target = t }
-                        .focusOutline()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        t.label,
-                        color = if (on) Color.White else OverclockedColors.TextPrimary,
-                        style = OverclockedTypography.labelMedium
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Button(
-            onClick = { onApply(previewUri, target) },
-            colors = ButtonDefaults.buttonColors(containerColor = accent)
-        ) { Text("Use this wallpaper", color = Color.White, style = OverclockedTypography.labelLarge) }
-    }
-}
