@@ -53,16 +53,11 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
-    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
-    <!-- B73: Discord Social SDK (voice-capable client + its foreground
-         service). Declared here as well as in the SDK's own manifest so
-         the prebuilt-JAR build path (no AAR manifest merge) matches. -->
+    <!-- v0.4.5/B54: Discord voice lobbies (Social SDK) — declared for
+         a future lobby join; no runtime request until a voice
+         feature actually uses it. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
 
     <!-- Package visibility: ClusterTune API provider (see research/clustertune.md).
          Required to call content://com.aure.clustertune.api once the API v1
@@ -80,14 +75,6 @@
         <package android:name="emu.x360.mobile" />
         <package android:name="app.gamenative" />
         <package android:name="com.xiaoji.egggame" />
-        <!-- B73: Discord sign-in (Custom Tabs) and the Discord app handoff. -->
-        <intent>
-            <action android:name="android.support.customtabs.action.CustomTabsService" />
-        </intent>
-        <intent>
-            <action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" />
-        </intent>
-        <package android:name="com.discord" />
     </queries>
 
     <application
@@ -111,7 +98,18 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- B73: Discord OAuth (PKCE) redirect, rift://discord-callback -->
+            <!-- v0.4.5/B48: the OpenID return filters are gone with the
+                 OpenID flow — sign-in is the in-app QR token login
+                 (SteamAuth) now, so nothing deep-links back in. The
+                 assetlinks.json + /steam-signin redirect page on the
+                 site are orphaned (harmless); remove them in a cleanup. -->
+            <!-- v0.4.5/B51: Discord lite OAuth2 return — after approval
+                 the browser redirects to rift://discord-callback?code=...
+                 &state=..., and MainActivity hands the code to
+                 DiscordSocial (PKCE exchange, no secret). Static
+                 scheme because the client ID is entered in Settings at
+                 runtime; this exact URI is registered in the Discord
+                 portal's OAuth2 redirects. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -120,12 +118,19 @@
             </intent-filter>
         </activity>
 
-        <!-- B73: Discord Social SDK sign-in return (discord-<app id>). -->
+        <!-- v0.4.5/B54: Discord Social SDK auth return. The SDK's
+             AuthenticationActivity (declared in the AAR, exported,
+             singleTask) receives the discord-<appId>:/authorize/callback
+             redirect after the user approves Rift in the browser — the
+             AAR declares the activity with NO intent-filter, so the
+             app adds it here (manifest merger merges this into the
+             library's activity). The SDK hands the code to the
+             Authorize callback itself; MainActivity never sees it.
+             Do NOT also filter this scheme on MainActivity — two
+             matching activities would force a disambiguation dialog. -->
         <activity
             android:name="com.discord.socialsdk.AuthenticationActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -133,12 +138,6 @@
                 <data android:scheme="discord-1579909283917734060" />
             </intent-filter>
         </activity>
-
-        <service
-            android:name="com.discord.socialsdk.ForegroundService"
-            android:enabled="true"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback|microphone" />
 
         <!-- Notification listener (v0.1.5, item 22): feeds the
              quick-settings panel's notification list. The user must grant
