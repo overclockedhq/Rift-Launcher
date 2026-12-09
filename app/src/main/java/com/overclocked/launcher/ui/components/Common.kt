@@ -1408,6 +1408,71 @@ fun rememberPhotoBitmap(context: Context, uriString: String): androidx.compose.u
     rememberArtworkLoad(context, uriString, ARTWORK_MAX_DIM).bitmap
 
 /**
+ * Decodes a GIF (or still image) into a Drawable, scaled so its longest
+ * side is at most [maxDim]. Accepts SAF/content URIs and B69 stock
+ * `asset://bao_backgrounds/...` URIs. Call off the main thread.
+ */
+fun decodeGifDrawable(context: Context, uriString: String, maxDim: Int): android.graphics.drawable.Drawable {
+    val source = if (uriString.startsWith(com.overclocked.launcher.data.STOCK_WALLPAPER_URI_PREFIX)) {
+        ImageDecoder.createSource(
+            context.assets,
+            uriString.removePrefix(com.overclocked.launcher.data.STOCK_WALLPAPER_URI_PREFIX)
+        )
+    } else {
+        ImageDecoder.createSource(context.contentResolver, Uri.parse(uriString))
+    }
+    return ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
+        decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+        val longest = maxOf(info.size.width, info.size.height)
+        if (longest > maxDim) {
+            val scale = maxDim.toFloat() / longest
+            decoder.setTargetSize(
+                (info.size.width * scale).toInt().coerceAtLeast(1),
+                (info.size.height * scale).toInt().coerceAtLeast(1),
+            )
+        }
+    }
+}
+
+/**
+ * An animated GIF in an ImageView (B69). Used for stock wallpaper
+ * thumbnails (320px cap) and previews; starts the animation once the
+ * view is attached and stops it on release.
+ */
+@Composable
+fun AnimatedGifView(
+    uriString: String,
+    modifier: Modifier = Modifier,
+    maxDim: Int = 320,
+) {
+    val context = LocalContext.current
+    var drawable by remember(uriString) { mutableStateOf<android.graphics.drawable.Drawable?>(null) }
+    LaunchedEffect(uriString, maxDim) {
+        drawable = withContext(Dispatchers.IO) {
+            runCatching { decodeGifDrawable(context, uriString, maxDim) }.getOrNull()
+        }
+    }
+    Box(modifier = modifier.background(OverclockedColors.CardElevated)) {
+        val d = drawable
+        if (d != null) {
+            AndroidView(
+                factory = { ctx ->
+                    ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                },
+                update = { view ->
+                    view.setImageDrawable(d)
+                    (d as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+                },
+                onRelease = { view ->
+                    (view.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+/**
  * The home background layer (v0.1.2): the built-in color, or the user's
  * custom image on top of it. A custom image gets a dark scrim so text
  * stays readable over it; if the image cannot be read, the built-in
@@ -1438,19 +1503,7 @@ fun HomeBackgroundLayer(
         gifDrawable = background.gifUri?.let { uriString ->
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val uri = Uri.parse(uriString)
-                    val source = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                        decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
-                        val maxDim = maxOf(info.size.width, info.size.height)
-                        if (maxDim > 720) {
-                            val scale = 720f / maxDim
-                            decoder.setTargetSize(
-                                (info.size.width * scale).toInt().coerceAtLeast(1),
-                                (info.size.height * scale).toInt().coerceAtLeast(1),
-                            )
-                        }
-                    }
+                    decodeGifDrawable(context, uriString, maxDim = 720)
                 }.getOrNull()
             }
         }

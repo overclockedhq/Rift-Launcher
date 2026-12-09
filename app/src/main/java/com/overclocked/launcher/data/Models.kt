@@ -285,6 +285,18 @@ data class HomeBackground(
 )
 
 /**
+ * Where a picked wallpaper applies (B70). [BOTH] puts it on the home and
+ * Rift's own lock screen; [HOME_ONLY] freezes the lock screen on what it
+ * shows now; [LOCK_ONLY] changes only the lock screen.
+ */
+@Serializable
+enum class BackgroundTarget(val label: String) {
+    BOTH("Both"),
+    HOME_ONLY("Home only"),
+    LOCK_ONLY("Lock only"),
+}
+
+/**
  * The size of a home-screen tile (v0.1.4): a continuous, freely
  * draggable size — NOT the old stepped S / M / L presets.
  *

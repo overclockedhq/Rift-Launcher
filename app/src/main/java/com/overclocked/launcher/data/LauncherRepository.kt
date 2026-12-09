@@ -131,6 +131,8 @@ class LauncherRepository(private val context: Context) {
     private val playtimeKey = stringPreferencesKey("playtime_json")
     private val activeSessionKey = stringPreferencesKey("active_play_session_json")
     private val homeBackgroundKey = stringPreferencesKey("home_background_json")
+    /** B70: lock screen background override. Absent = the lock screen follows home. */
+    private val lockBackgroundKey = stringPreferencesKey("lock_background_override_json")
     private val gameDriveModesKey = stringPreferencesKey("game_drive_modes_json")
     /** v0.4.5 (wave 1): per-game fan mode (GameFanMode name), absent = follow global. */
     private val gameFanModesKey = stringPreferencesKey("game_fan_modes_json")
@@ -588,6 +590,23 @@ class LauncherRepository(private val context: Context) {
         prefs[homeBackgroundKey]?.let {
             runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
         } ?: HomeBackground()
+    }
+
+    /** B70: the lock screen's own background, or null when it follows home. */
+    val lockBackgroundOverride: Flow<HomeBackground?> = context.launcherDataStore.data.map { prefs ->
+        prefs[lockBackgroundKey]?.let {
+            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
+        }
+    }
+
+    /** What Rift's lock screen actually shows: the override, else the home background. */
+    val lockBackground: Flow<HomeBackground> = context.launcherDataStore.data.map { prefs ->
+        val home = prefs[homeBackgroundKey]?.let {
+            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
+        } ?: HomeBackground()
+        prefs[lockBackgroundKey]?.let {
+            runCatching { json.decodeFromString<HomeBackground>(it) }.getOrNull()
+        } ?: home
     }
 
     /** Per-game drive mode: game id → DriveMode name. Absent = follow the global mode. */
@@ -2753,15 +2772,50 @@ class LauncherRepository(private val context: Context) {
         context.launcherDataStore.edit { it[homeBackgroundKey] = json.encodeToString(background) }
     }
 
+    /** B70: set or clear (null) the lock screen override. */
+    suspend fun setLockBackgroundOverride(background: HomeBackground?) {
+        context.launcherDataStore.edit {
+            if (background == null) it.remove(lockBackgroundKey)
+            else it[lockBackgroundKey] = json.encodeToString(background)
+        }
+    }
+
+    /**
+     * Apply a stock live wallpaper (B69/B70) to [target].
+     * BOTH: home gets it and the lock override is cleared so lock follows home.
+     * HOME_ONLY: the lock screen is frozen on what it shows right now.
+     * LOCK_ONLY: only the lock screen changes.
+     */
+    suspend fun setStockBackground(assetUri: String, target: BackgroundTarget) {
+        val home = homeBackground.first()
+        val stock = home.copy(customImageUri = null, gifUri = assetUri)
+        when (target) {
+            BackgroundTarget.BOTH -> {
+                setHomeBackground(stock)
+                setLockBackgroundOverride(null)
+            }
+            BackgroundTarget.HOME_ONLY -> {
+                val lockNow = lockBackground.first()
+                setLockBackgroundOverride(lockNow)
+                setHomeBackground(stock)
+            }
+            BackgroundTarget.LOCK_ONLY -> setLockBackgroundOverride(stock)
+        }
+    }
+
     /** Use a custom image as the home background (persisted SAF document URI). */
     suspend fun setCustomBackgroundImage(imageUriString: String) {
         val current = homeBackground.first()
-        setHomeBackground(current.copy(customImageUri = imageUriString))
+        // B69: a custom image clears any GIF (the GIF used to keep priority
+        // and the pick silently did nothing). B70: lock follows home again.
+        setHomeBackground(current.copy(customImageUri = imageUriString, gifUri = null))
+        setLockBackgroundOverride(null)
     }
 
-    /** Pick a built-in background (clears any custom image and any GIF). */
+    /** Pick a built-in background (clears any custom image, any GIF and the lock override). */
     suspend fun setBuiltInBackground(builtIn: BuiltInBackground) {
         setHomeBackground(HomeBackground(builtIn = builtIn, customImageUri = null, gifUri = null))
+        setLockBackgroundOverride(null)
     }
 
     /** Remove the custom background image, back to the built-in color. */
@@ -2773,7 +2827,8 @@ class LauncherRepository(private val context: Context) {
     /** Use an animated GIF as the home background (v0.1.5, persisted SAF document URI). */
     suspend fun setBackgroundGif(gifUriString: String) {
         val current = homeBackground.first()
-        setHomeBackground(current.copy(gifUri = gifUriString))
+        setHomeBackground(current.copy(gifUri = gifUriString, customImageUri = null))
+        setLockBackgroundOverride(null)
     }
 
     /** Remove the animated GIF background (falls back to the static image / built-in color). */

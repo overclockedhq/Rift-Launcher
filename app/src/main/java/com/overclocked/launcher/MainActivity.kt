@@ -3009,6 +3009,9 @@ fun LauncherApp(
                             onRemoveBackgroundGif = {
                                 scope.launch { repository.clearBackgroundGif() }
                             },
+                            onStockBackgroundSelected = { uri, target ->
+                                scope.launch { repository.setStockBackground(uri, target) }
+                            },
                             quickSettingsToggles = quickSettingsToggles,
                             onQuickSettingsTogglesChanged = { toggles ->
                                 scope.launch { repository.setQuickSettingsToggles(toggles) }

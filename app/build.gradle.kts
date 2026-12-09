@@ -30,7 +30,7 @@ android {
         applicationId = "com.overclocked.launcher"
         minSdk = 33
         targetSdk = 34
-        versionCode = 43
+        versionCode = 74
         versionName = "0.4.5"
     }
 

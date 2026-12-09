@@ -222,6 +222,8 @@ fun SettingsScreen(
     onRemoveCustomBackground: () -> Unit,
     onPickBackgroundGif: () -> Unit = {},
     onRemoveBackgroundGif: () -> Unit = {},
+    /** B69/B70: apply a stock live wallpaper (asset:// URI) to home, lock or both. */
+    onStockBackgroundSelected: (String, com.overclocked.launcher.data.BackgroundTarget) -> Unit = { _, _ -> },
     // Ordered toggle list (v0.1.8, item 16): the panel order is saved.
     quickSettingsToggles: List<String> = QuickSettingsToggleDefaults.ALL.toList(),
     onQuickSettingsTogglesChanged: (List<String>) -> Unit = {},
@@ -344,7 +346,9 @@ fun SettingsScreen(
     var tileOpacityDialogOpen by remember { mutableStateOf(false) }
 
     val backgroundValue = when {
-        homeBackground.gifUri != null -> "Animated GIF"
+        homeBackground.gifUri != null ->
+            com.overclocked.launcher.data.stockWallpaperLabelFor(homeBackground.gifUri)
+                ?.let { "Live wallpaper · $it" } ?: "Animated GIF"
         homeBackground.customImageUri != null -> "Custom image"
         else -> homeBackground.builtIn.label
     }
@@ -1412,6 +1416,14 @@ fun SettingsScreen(
                         color = OverclockedColors.TextMuted
                     )
                     Spacer(modifier = Modifier.height(12.dp))
+                    StockWallpaperPicker(
+                        currentGifUri = homeBackground.gifUri,
+                        onApply = { uri, target ->
+                            onStockBackgroundSelected(uri, target)
+                            backgroundDialogOpen = false
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                     // v0.2.2 settings polish: one row of swatches —
                     // the old rows of 3 had the same overflow as the
                     // accent swatches (v0.1.10, item 5).
@@ -2460,4 +2472,96 @@ private fun GamesAppsDialog(
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp
     )
+}
+
+
+/**
+ * B69/B70: the "Stock live wallpapers" section of the background picker.
+ * Rows of two animated thumbnails (plain Rows, no nested scrolling), a
+ * live preview of the picked wallpaper, the Both / Home only / Lock only
+ * target pill and an Accept button. Picking a tile only updates the
+ * preview; nothing is applied until "Use this wallpaper".
+ */
+@Composable
+private fun StockWallpaperPicker(
+    currentGifUri: String?,
+    onApply: (String, com.overclocked.launcher.data.BackgroundTarget) -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    var picked by remember { mutableStateOf<String?>(null) }
+    var target by remember { mutableStateOf(com.overclocked.launcher.data.BackgroundTarget.BOTH) }
+    Text("Stock live wallpapers", color = OverclockedColors.TextPrimary, style = OverclockedTypography.titleSmall)
+    Text(
+        com.overclocked.launcher.data.STOCK_WALLPAPER_CREDIT,
+        color = OverclockedColors.TextMuted,
+        style = OverclockedTypography.labelSmall
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+    com.overclocked.launcher.data.STOCK_WALLPAPERS.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            row.forEach { wp ->
+                val selected = (picked ?: currentGifUri) == wp.assetUri
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .then(
+                            if (selected) Modifier.border(2.dp, accent, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            else Modifier
+                        )
+                        .clickable { picked = wp.assetUri }
+                        .focusOutline()
+                ) {
+                    com.overclocked.launcher.ui.components.AnimatedGifView(
+                        uriString = wp.assetUri,
+                        modifier = Modifier.fillMaxWidth().height(72.dp)
+                    )
+                    Text(
+                        wp.label,
+                        color = if (selected) accent else OverclockedColors.TextMuted,
+                        style = OverclockedTypography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            if (row.size == 1) Spacer(modifier = Modifier.weight(1f))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+    val previewUri = picked
+    if (previewUri != null) {
+        com.overclocked.launcher.ui.components.AnimatedGifView(
+            uriString = previewUri,
+            maxDim = 720,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            com.overclocked.launcher.data.BackgroundTarget.entries.forEach { t ->
+                val on = t == target
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (on) accent else OverclockedColors.CardElevated)
+                        .clickable { target = t }
+                        .focusOutline()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        t.label,
+                        color = if (on) Color.White else OverclockedColors.TextPrimary,
+                        style = OverclockedTypography.labelMedium
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Button(
+            onClick = { onApply(previewUri, target) },
+            colors = ButtonDefaults.buttonColors(containerColor = accent)
+        ) { Text("Use this wallpaper", color = Color.White, style = OverclockedTypography.labelLarge) }
+    }
 }

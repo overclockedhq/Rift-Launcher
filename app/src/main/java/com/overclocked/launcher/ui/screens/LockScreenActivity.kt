@@ -177,7 +177,8 @@ private fun LockScreenActivity.LockScreen() {
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }
 
-    val homeBackground by repository.homeBackground.collectAsState(
+    // B70: the lock screen has its own optional background slot.
+    val homeBackground by repository.lockBackground.collectAsState(
         initial = com.overclocked.launcher.data.HomeBackground()
     )
     val clock24Hour by repository.clock24Hour.collectAsState(initial = false)
