@@ -43,8 +43,8 @@ android {
         applicationId = "com.overclocked.launcher"
         minSdk = 33
         targetSdk = 34
-        versionCode = 74
-        versionName = "0.4.5"
+        versionCode = 75
+        versionName = "0.5.0"
         // v0.4.5/B54: NDK for the Discord Social SDK native glue (r27c).
         ndkVersion = "27.2.12479018"
     }
@@ -139,6 +139,11 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     // androidx.browser for the Discord OAuth link (Custom Tabs).
     implementation("androidx.browser:browser:1.8.0")
+    // 0.5.0: Cover Flow detail panel plays the ScreenScraper video
+    // snap muted and looping. 1.4.x is the last line that builds
+    // against compileSdk 34.
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
     // Discord Social SDK 1.11.24259. No client secret anywhere: the app ID
     // is baked in as DiscordSocial.DEFAULT_CLIENT_ID.
     if (discordNativeBuild) {

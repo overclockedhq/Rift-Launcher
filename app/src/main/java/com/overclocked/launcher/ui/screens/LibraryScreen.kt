@@ -281,6 +281,10 @@ fun LibraryScreen(
     // B72 (Wave 2): hand edits from the full detail screen save
     // back to the stored metadata (flagged user-edited).
     onSaveGameMetadata: (GameEntry, GameMetadata) -> Unit = { _, _ -> },
+    // 0.5.0: the Games tab's view, Console (the console tiles, GRID)
+    // or Cover Flow (the whole library as a flip carousel). Persisted.
+    libraryViewMode: GamesViewMode = GamesViewMode.GRID,
+    onLibraryViewModeSelected: (GamesViewMode) -> Unit = {},
     bottomClearance: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -345,6 +349,11 @@ fun LibraryScreen(
     // tile bounds arrive in root coordinates, and the menu is placed
     // inside this Box — subtracting the origin lines the two up.
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
+    // 0.5.0: Cover Flow replaces the console tiles on the Games page.
+    val coverFlowActive = subTab == LibrarySubTab.GAMES && libraryViewMode == GamesViewMode.COVER_FLOW && games.isNotEmpty()
+    val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
+    val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
+    val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
 
     Box(
         modifier = modifier
@@ -355,7 +364,9 @@ fun LibraryScreen(
             // The grid only scrolls vertically, so horizontal drags
             // reach this detector; the segmented control above is the
             // always-reliable switch.
-            .pointerInput(subTab) {
+            .pointerInput(subTab, coverFlowActive) {
+                // 0.5.0: Cover Flow owns horizontal drags.
+                if (coverFlowActive) return@pointerInput
                 var totalDx = 0f
                 detectHorizontalDragGestures(
                     onDragStart = { totalDx = 0f },
@@ -376,6 +387,24 @@ fun LibraryScreen(
                 )
             }
     ) {
+        if (coverFlowActive) {
+            com.overclocked.launcher.ui.components.CoverFlowLibrary(
+                games = coverFlowGames,
+                gameArtwork = gameArtwork,
+                gameMetadata = gameMetadata,
+                emulatorLabelFor = ::emulatorLabelFor,
+                isFavorite = { g ->
+                    g.id in favGameIds || (g.id.startsWith("app:") && g.id.removePrefix("app:") in favAppPkgs)
+                },
+                onLaunchGame = onLaunchGame,
+                onToggleFavorite = onToggleFavorite,
+                onFetchMetadata = onFetchGameMetadata,
+                onYPressGame = { detailGame = it },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = 146.dp, bottom = bottomClearance)
+            )
+        } else {
         LazyVerticalGrid(
             columns = GridCells.Fixed(gridColumns.coerceIn(3, 8)),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -722,6 +751,7 @@ fun LibraryScreen(
             }
             } // end of the Games page (v0.4.5)
         }
+        }
 
         // B65: the header row is FIXED now, not a scrolling grid
         // item — the "Game Library" title lives in the top bar
@@ -780,6 +810,20 @@ fun LibraryScreen(
                     "Achievements", subTab == LibrarySubTab.ACHIEVEMENTS,
                     onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
                 )
+            }
+            if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) {
+                // 0.5.0: Console / Cover Flow view toggle.
+                Spacer(modifier = Modifier.width(10.dp))
+                com.overclocked.launcher.ui.components.SegTrack {
+                    com.overclocked.launcher.ui.components.SegPill(
+                        "Console", libraryViewMode != GamesViewMode.COVER_FLOW,
+                        onClick = { onLibraryViewModeSelected(GamesViewMode.GRID) }
+                    )
+                    com.overclocked.launcher.ui.components.SegPill(
+                        "Cover Flow", libraryViewMode == GamesViewMode.COVER_FLOW,
+                        onClick = { onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
+                    )
+                }
             }
             if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) {
                 Spacer(modifier = Modifier.width(16.dp))

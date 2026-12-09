@@ -155,6 +155,49 @@ class LauncherScreensRenderTest {
 
     @Test fun games() = shoot("06-games") { Frame(1) { GamesTab() } }
 
+    // 0.5.0: Cover Flow (Games tab toggle) + the flip carousel + the detail panel.
+    private val cfGames = (Fake.games + Fake.games.map { it.copy(id = it.id + "b", title = it.title + " II") })
+    private val cfArt = cfGames.associate { it.id to Fake.keyart }
+    private val cfMeta = mapOf("g1" to GameMetadata(
+        description = "A futuristic action game from PlatinumGames. You are a rookie in a special police task force, fighting alongside a Legion: a living weapon bound to you by a chain. Solve cases, fight chimeras and keep the Ark safe.",
+        releaseYear = 2019, developer = "PlatinumGames", genres = listOf("Action", "Adventure"), players = "Single-player"))
+
+    @Test fun v050GamesCoverFlowToggle() = shoot("50a-games-coverflow") {
+        Frame(1) {
+            LibraryScreen(
+                games = cfGames, romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs",
+                emulatorChoices = emptyMap(), gridColumns = 5, playtime = Fake.playtime, hiddenGames = emptyList(),
+                onPickFolder = {}, onUnlinkFolder = { _, _ -> }, onPickParentFolder = {}, onUnlinkParentFolder = {},
+                onLaunchGame = {}, onChangeEmulator = {}, onPinGame = {}, onHideGame = {}, onUnhideGame = {},
+                onOpenEmulatorInfo = {}, onOpenFileLocation = {}, onOpenSettings = {}, gameArtwork = cfArt,
+                libraryViewMode = GamesViewMode.COVER_FLOW,
+                bottomClearance = 72.dp,
+            )
+        }
+    }
+
+    @Test fun v050CoverFlowMidFlip() = shoot("50b-coverflow-midflip") {
+        Frame(1) {
+            CoverFlowLibrary(
+                games = cfGames, gameArtwork = cfArt, gameMetadata = cfMeta, emulatorLabelFor = { "Eden" },
+                isFavorite = { it.id == "g3" }, onLaunchGame = {}, onToggleFavorite = {}, onFetchMetadata = {},
+                initialPosition = 4.4f,
+                modifier = Modifier.fillMaxSize().padding(top = 146.dp, bottom = 72.dp)
+            )
+        }
+    }
+
+    @Test fun v050CoverFlowDetail() = shoot("50c-coverflow-detail") {
+        Frame(1) {
+            CoverFlowLibrary(
+                games = cfGames, gameArtwork = cfArt, gameMetadata = cfMeta, emulatorLabelFor = { "Eden" },
+                isFavorite = { it.id == "g1" }, onLaunchGame = {}, onToggleFavorite = {}, onFetchMetadata = {},
+                initialIndex = 0, initiallySelected = true,
+                modifier = Modifier.fillMaxSize().padding(top = 146.dp, bottom = 72.dp)
+            )
+        }
+    }
+
     @Test fun consoleOverlay() = shoot("07-console") {
         Frame(1) {
             GamesTab()

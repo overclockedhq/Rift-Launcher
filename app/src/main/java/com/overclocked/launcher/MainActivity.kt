@@ -561,6 +561,7 @@ fun LauncherApp(
     val statGridCols by repository.statGridCols.collectAsState(initial = emptyMap())
     val consoleTileSpans by repository.consoleTileSpans.collectAsState(initial = emptyMap())
     val consoleGamesLayout by repository.consoleGamesLayout.collectAsState(initial = GamesViewMode.GRID)
+    val libraryViewMode by repository.libraryViewMode.collectAsState(initial = GamesViewMode.GRID)
     val appCategoryOverrides by repository.appCategoryOverrides.collectAsState(initial = emptyMap())
     val romGames by repository.scannedGames.collectAsState(initial = emptyList())
     // v0.3.4: the Steam / PC folder's games: front-end shortcuts + manual entries.
@@ -2938,6 +2939,10 @@ fun LauncherApp(
                             consoleGamesLayout = consoleGamesLayout,
                             onConsoleGamesLayoutSelected = { layout ->
                                 scope.launch { repository.setConsoleGamesLayout(layout) }
+                            },
+                            libraryViewMode = libraryViewMode,
+                            onLibraryViewModeSelected = { mode ->
+                                scope.launch { repository.setLibraryViewMode(mode) }
                             },
                             consoleGamesArtSize = consoleGamesArtSize,
                             onConsoleGamesArtSizeSelected = { size ->

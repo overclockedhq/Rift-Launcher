@@ -224,6 +224,7 @@ class LauncherRepository(private val context: Context) {
     private val homeStyleWidgetsMigratedKey = booleanPreferencesKey("home_style_widgets_migrated")
     private val consoleTileSpansKey = stringPreferencesKey("console_tile_spans_json")
     private val consoleGamesLayoutKey = stringPreferencesKey("console_games_layout")
+    private val libraryViewModeKey = stringPreferencesKey("library_view_mode")
     // B72 (Wave 2): the six metadata sources' optional logins/keys,
     // one JSON blob (see MetadataCredentials). All optional — the
     // aggregator skips any source whose fields are blank.
@@ -1994,6 +1995,24 @@ class LauncherRepository(private val context: Context) {
                 else -> GamesViewMode.GRID
             }
         }
+
+    /**
+     * 0.5.0: the Games tab's top-level view. GRID is the console
+     * tiles ("Console" in the toggle, the view every build before
+     * 0.5.0 had); COVER_FLOW is the whole library as an iPod-style
+     * flip carousel. Unlike the per-console Cover Flow pill (B73,
+     * session-only), this choice IS persisted.
+     */
+    val libraryViewMode: Flow<GamesViewMode> =
+        context.launcherDataStore.data.map { prefs ->
+            if (prefs[libraryViewModeKey] == GamesViewMode.COVER_FLOW.name) GamesViewMode.COVER_FLOW
+            else GamesViewMode.GRID
+        }
+
+    suspend fun setLibraryViewMode(mode: GamesViewMode) {
+        val stored = if (mode == GamesViewMode.COVER_FLOW) GamesViewMode.COVER_FLOW else GamesViewMode.GRID
+        context.launcherDataStore.edit { it[libraryViewModeKey] = stored.name }
+    }
 
     suspend fun setConsoleGamesLayout(layout: GamesViewMode) {
         // B73: Cover Flow is never persisted — only Grid/List are
