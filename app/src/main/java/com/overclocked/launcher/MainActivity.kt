@@ -127,6 +127,9 @@ import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.GamesViewMode
+import com.overclocked.launcher.data.MetadataAggregator
+import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.offeredOrNull
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
@@ -216,6 +219,24 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(EXTRA_LAUNCH_GAME_ID)
         pendingLockGameId.value = gameId
     }
+
+    /**
+     * Discord lite OAuth2 return (v0.4.5/B51): after the user approves
+     * Rift in the browser, Discord redirects to
+     * rift://discord-callback?code=...&state=... — the manifest
+     * filter routes it here (onNewIntent when running, onCreate when
+     * cold-started). A denied approval arrives as ?error=... and is
+     * ignored; a code with a mismatched/missing state is rejected
+     * inside [DiscordSocial.onLinkCodeReceived].
+     */
+    private fun handleDiscordIntent(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "rift" || uri.host != "discord-callback") return
+        if (uri.getQueryParameter("error") != null) return
+        val code = uri.getQueryParameter("code") ?: return
+        val state = uri.getQueryParameter("state") ?: return
+        com.overclocked.launcher.data.DiscordSocial.onLinkCodeReceived(this, code, state)
+    }
     /**
      * Incremented whenever the system re-delivers the HOME intent to this
      * already-running launcher (launchMode=singleTask). The composable
@@ -299,6 +320,8 @@ class MainActivity : ComponentActivity() {
         // screen arrives here; the composable launches it once the
         // user has unlocked.
         handleLockIntent(intent)
+        // Discord lite OAuth2 return (v0.4.5/B51).
+        handleDiscordIntent(intent)
         // Update deep link (v0.4.2): the update notification opens the
         // launcher straight into Settings > About (the Updates section).
         handleUpdateIntent(intent)
@@ -308,6 +331,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Build 37: the mode set can change (external display, power saver), so ask again on every return.
         com.overclocked.launcher.perf.RefreshRate.requestHighest(this)
+        // v0.4.5/B54: returning to the launcher means the game is
+        // over (or backgrounded) — clear Rich Presence. Idempotent;
+        // the UsageStats watcher re-publishes if a game is still
+        // in the foreground.
+        com.overclocked.launcher.data.DiscordSocial.clearOwnActivity()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -318,7 +346,21 @@ class MainActivity : ComponentActivity() {
             )
         }
         super.onCreate(savedInstanceState)
+        // v0.4.5/B60: Discord Social SDK requires its engine Activity
+        // before any native Client use — it stores the Activity,
+        // initializes WebRTC's ContextUtils, and calls
+        // nativeSetContext(appContext). Without this, the SDK's
+        // DiscordRpcClient crashes with an NPE in resolveServiceIntent
+        // (getPackageManager on a null Context) when Client::Connect
+        // tries the RPC connection (~30 s after the browser returns
+        // from Authorize). B59 was the first fresh SDK link to reach
+        // Connect; B58 never got there (lite-linked). One call, in
+        // onCreate, covers every path that can reach Connect.
+        runCatching {
+            com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(this)
+        }
         handleLockIntent(intent)
+        handleDiscordIntent(intent)
         handleUpdateIntent(intent)
         com.overclocked.launcher.perf.RefreshRate.requestHighest(this)
         setContent {
@@ -327,7 +369,7 @@ class MainActivity : ComponentActivity() {
                 quickSettingsRequests, socialPanelRequests, pendingLockGameId, xPressRequests,
                 openUpdatesRequests = openUpdatesRequests,
                 autoDownloadUpdateRequests = autoDownloadUpdateRequests,
-                onNotificationsOpenChanged = { notificationsPanelOpen = it }
+                onNotificationsOpenChanged = { notificationsPanelOpen = it },
             )
         }
     }
@@ -461,9 +503,14 @@ fun LauncherApp(
     com.overclocked.launcher.ui.components.StickNavEffect()
     // v0.4.3: start the Discord client layer once (idempotent) — it
     // observes the stored Discord client ID and drives the tab's
-    // link state. No-op until a client ID exists.
+    // link state. B55-strict: init is link-state only; the native
+    // Discord client starts only on Link tap, or to restore an
+    // existing SDK-linked session when the Discord tab opens —
+    // never on the startup path.
     androidx.compose.runtime.LaunchedEffect(Unit) {
         com.overclocked.launcher.data.DiscordSocial.init(context)
+        // B62: RetroAchievements — loads the stored username (if any)
+        // into the sign-in state; never touches the network.
         com.overclocked.launcher.data.RetroAchievements.init(context)
     }
     val scope = rememberCoroutineScope()
@@ -513,7 +560,7 @@ fun LauncherApp(
     val consoleGamesArtSize by repository.consoleGamesArtSize.collectAsState(initial = ConsoleGridArtSize.LARGE)
     val statGridCols by repository.statGridCols.collectAsState(initial = emptyMap())
     val consoleTileSpans by repository.consoleTileSpans.collectAsState(initial = emptyMap())
-    val consoleGamesLayout by repository.consoleGamesLayout.collectAsState(initial = DrawerLayout.GRID)
+    val consoleGamesLayout by repository.consoleGamesLayout.collectAsState(initial = GamesViewMode.GRID)
     val appCategoryOverrides by repository.appCategoryOverrides.collectAsState(initial = emptyMap())
     val romGames by repository.scannedGames.collectAsState(initial = emptyList())
     // v0.3.4: the Steam / PC folder's games: front-end shortcuts + manual entries.
@@ -533,8 +580,11 @@ fun LauncherApp(
     val gamesWidgetStyle by repository.gamesWidgetStyle.collectAsState(
         initial = com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART
     )
-    val lockBackgroundOverride by repository.lockBackgroundOverride.collectAsState(initial = null)
     val homeBackground by repository.homeBackground.collectAsState(
+        initial = com.overclocked.launcher.data.HomeBackground()
+    )
+    // B70: the lock screen's background (override, or home when unset).
+    val lockBackground by repository.lockBackground.collectAsState(
         initial = com.overclocked.launcher.data.HomeBackground()
     )
     val gameDriveModes by repository.gameDriveModes.collectAsState(initial = emptyMap())
@@ -566,8 +616,8 @@ fun LauncherApp(
     val steamGridDbKey by repository.steamGridDbKey.collectAsState(initial = "")
     // v0.4.3: social panel credentials (Steam Web API key + SteamID64,
     // Discord app client ID). Collected here so Settings can edit them.
+    val steamId64 by repository.steamId64Flow.collectAsState(initial = "")
     val steamDisplayName by repository.steamDisplayNameFlow.collectAsState(initial = "")
-    LaunchedEffect(Unit) { com.overclocked.launcher.data.SteamAuth.init(context) }
     val discordClientId by repository.discordClientIdFlow.collectAsState(initial = "")
     val savedGameArtwork by repository.gameArtwork.collectAsState(initial = emptyMap())
     val appArtwork by repository.appArtwork.collectAsState(initial = emptyMap())
@@ -663,6 +713,8 @@ fun LauncherApp(
     val scrapeRegion by repository.scrapeRegion.collectAsState(initial = SteamGridDb.ArtworkRegion.US)
     val scrapePlatforms by repository.scrapePlatforms.collectAsState(initial = emptySet())
     val gameMetadata by repository.gameMetadata.collectAsState(initial = emptyMap())
+    // B72 (Wave 2): the six metadata sources' optional logins/keys.
+    val metadataCreds by repository.metadataCredentials.collectAsState(initial = MetadataCredentials())
     val parentMatchedFolders by repository.parentMatchedFolders.collectAsState(initial = emptyMap())
     val dockOpacity by repository.dockOpacity.collectAsState(initial = 1f)
     // Tile transparency (v0.1.7, item 9): provided to the home and
@@ -717,6 +769,11 @@ fun LauncherApp(
     var scrapingArtwork by remember { mutableStateOf(false) }
     var scrapeStatus by remember { mutableStateOf<String?>(null) }
     var scrapeProgress by remember { mutableStateOf<String?>(null) }
+    // B72 (Wave 2): metadata-only scrape-all (no SteamGridDB key
+    // needed — the keyless sources always run).
+    var metadataScraping by remember { mutableStateOf(false) }
+    var metadataScrapeStatus by remember { mutableStateOf<String?>(null) }
+    var metadataScrapeProgress by remember { mutableStateOf<String?>(null) }
     var scrapeOutcomes by remember {
         mutableStateOf<Map<String, SteamGridDb.ScrapeOutcome>>(emptyMap())
     }
@@ -1681,31 +1738,21 @@ fun LauncherApp(
         }
     }
 
-    /** B47+: Steam QR sign-in finished; cache a name until the persona loads. */
-    fun onSteamSignedIn(accountName: String?) {
-        scope.launch {
-            val t = com.overclocked.launcher.data.SteamAuth.tokens.value
-            val persona = t?.let { com.overclocked.launcher.data.SteamApi.getPersonaNameWithToken(it.accessToken, it.steamId) }
-            repository.setSteamDisplayName(persona ?: accountName.orEmpty())
-        }
-    }
-
-    /** B47+: forget the Steam tokens and the cached name. */
-    fun onSteamSignOut() {
-        com.overclocked.launcher.data.SteamAuth.clearTokens(context)
-        scope.launch { repository.setSteamDisplayName("") }
-    }
-
     /** v0.4.3 (social panel): save the Discord app client ID. */
     fun onDiscordClientIdChanged(id: String) {
         scope.launch { repository.setDiscordClientId(id) }
     }
 
-    /** Fetch richer metadata for one game (HowLongToBeat times +
-     * review score, Wikipedia description and facts). Never throws;
-     * empty results are stored too (with a timestamp) so scrape-all
+    /** Fetch richer metadata for one game (B72, Wave 2: the
+     * six-source aggregator — ScreenScraper primary, then
+     * TheGamesDB, MobyGames, IGDB, EmuMovies, with HowLongToBeat
+     * + Wikipedia as the keyless fallback). Never throws; empty
+     * results are stored too (with a timestamp) so scrape-all
      * doesn't re-hammer the sources — re-fetch only after 7 days,
-     * or when forced from the game's detail sheet. */
+     * or when forced from the game's detail sheet.
+     *
+     * A game the user edited by hand keeps its edits: a re-scrape
+     * only fills fields the user left blank. */
     fun fetchMetadataFor(game: GameEntry, force: Boolean = false) {
         scope.launch {
             val existing = repository.gameMetadata.first()[game.id]
@@ -1713,43 +1760,56 @@ fun LauncherApp(
                 System.currentTimeMillis() - existing.fetchedEpochMs < 7L * 24 * 60 * 60 * 1000
             if (existing != null && freshEnough && !force) return@launch
             val creds = repository.metadataCredentials.first()
-            val fresh = com.overclocked.launcher.data.MetadataAggregator.fetch(game.title, game.system, creds)
-            repository.setGameMetadata(
-                game.id,
-                com.overclocked.launcher.data.MetadataAggregator.mergeRespectingEdits(existing, fresh)
-            )
+            val fresh = MetadataAggregator.fetch(game.title, game.system, creds)
+            val merged = if (existing?.userEdited == true) {
+                // Keep the user's hand edits; fill only the blanks.
+                MetadataAggregator.merge(existing, fresh)
+                    .copy(fetchedEpochMs = fresh.fetchedEpochMs, userEdited = true)
+            } else fresh
+            repository.setGameMetadata(game.id, merged)
         }
     }
 
-    /** B72: metadata-only scrape of every game (sequential; no SteamGridDB key
-     * needed; skips games fetched within 7 days). */
-    var metadataScraping by remember { mutableStateOf(false) }
-    var metadataScrapeStatus by remember { mutableStateOf<String?>(null) }
-
+    /**
+     * B72 (Wave 2): metadata-only scrape-all — the same loop shape
+     * as [scrapeAllArtwork] but it needs no SteamGridDB key (the
+     * keyless sources always run) and only visits games whose
+     * metadata is missing or older than 7 days. Runs sequentially
+     * so ScreenScraper's free tier is never hammered in parallel.
+     */
     fun scrapeAllMetadata() {
-        if (metadataScraping) return
         scope.launch {
             metadataScraping = true
-            val games = (repository.scannedGames.first() + scannedGames.filter { it.system == GameSystem.PC })
-                .distinctBy { it.id }
+            metadataScrapeStatus = null
+            metadataScrapeProgress = null
             val creds = repository.metadataCredentials.first()
-            val week = 7L * 24 * 60 * 60 * 1000
-            var done = 0
-            var fetched = 0
-            for (game in games) {
-                done++
-                metadataScrapeStatus = "Fetching $done of ${games.size}…"
-                val existing = repository.gameMetadata.first()[game.id]
-                if (existing != null && System.currentTimeMillis() - existing.fetchedEpochMs < week) continue
-                val fresh = com.overclocked.launcher.data.MetadataAggregator.fetch(game.title, game.system, creds)
-                repository.setGameMetadata(
-                    game.id,
-                    com.overclocked.launcher.data.MetadataAggregator.mergeRespectingEdits(existing, fresh)
-                )
-                if (fresh.hasAnything) fetched++
+            val games = repository.scannedGames.first() + scannedGames.filter { it.system == GameSystem.PC }
+            val current = repository.gameMetadata.first()
+            val now = System.currentTimeMillis()
+            val targets = games.filter { game ->
+                val existing = current[game.id]
+                existing == null || now - existing.fetchedEpochMs >= 7L * 24 * 60 * 60 * 1000
             }
-            metadataScrapeStatus = "Done. Metadata found for $fetched of ${games.size} games"
+            var enriched = 0
+            var blank = 0
+            for ((index, game) in targets.withIndex()) {
+                metadataScrapeProgress = "Fetching metadata ${index + 1}/${targets.size}…"
+                val existing = current[game.id]
+                val fresh = runCatching {
+                    MetadataAggregator.fetch(game.title, game.system, creds)
+                }.getOrNull()
+                if (fresh == null) { blank++; continue }
+                val merged = if (existing?.userEdited == true) {
+                    MetadataAggregator.merge(existing, fresh)
+                        .copy(fetchedEpochMs = fresh.fetchedEpochMs, userEdited = true)
+                } else fresh
+                repository.setGameMetadata(game.id, merged)
+                if (merged.hasAnything) enriched++ else blank++
+            }
             metadataScraping = false
+            metadataScrapeProgress = null
+            metadataScrapeStatus = "Metadata for $enriched games" +
+                if (blank > 0) " · $blank with nothing found" else ""
         }
     }
 
@@ -2178,6 +2238,12 @@ fun LauncherApp(
      * emulator. No picker sheet, no extra Launch tap.
      */
     fun launchGame(game: GameEntry) {
+        // v0.4.5/B54: Rich Presence — publish the game the moment it
+        // launches (the UsageStats watcher reconciles it afterwards,
+        // and onResume clears it on return).
+        com.overclocked.launcher.data.DiscordSocial.setOwnActivity(
+            game.title, game.system.label,
+        )
         // v0.4.5 (wave 1): the game's performance profile — its own
         // drive mode (else the console's) and its own fan mode.
         // Both are put back when the launcher returns.
@@ -2677,6 +2743,9 @@ fun LauncherApp(
                         // the overlays, sheets and dialogs in this Box
                         // never see it, so it cannot leak into a full
                         // screen (the Setup screen stays opaque).
+                        // B62 exception: the L2 social panel gets it
+                        // too (provided around the SocialPanel call
+                        // below) — its friend rows are tiles.
                         Screen.HOME -> CompositionLocalProvider(
                             LocalTileAlpha provides tileOpacity,
                             com.overclocked.launcher.ui.components.LocalHomeAnimationsPaused provides
@@ -2785,7 +2854,6 @@ fun LauncherApp(
                             romFolders = romFolders,
                             parentRomFolder = parentRomFolder,
                             parentMatchedSystems = parentMatchedSystems,
-                            scanning = scanning,
                             emulatorChoices = emulatorChoices,
                             consoleDefaultEmulators = consoleDefaultEmulators,
                             consoleDriveModes = consoleDriveModes,
@@ -2806,7 +2874,6 @@ fun LauncherApp(
                                     doRescan()
                                 }
                             },
-                            onRescan = ::doRescan,
                             onLaunchGame = ::launchGame,
                             onChangeEmulator = { game -> emulatorPickerGame = game },
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
@@ -2878,6 +2945,21 @@ fun LauncherApp(
                             },
                             // v0.4.5 (wave 1): Y detail menu, Milestones tab, playlists.
                             gameMetadata = gameMetadata,
+                            installedApps = installedApps,
+                            // B63: the Y detail menu's favorite star —
+                            // games toggle the game flag, "app:" entries
+                            // toggle the app flag (same DataStore sets
+                            // the drawer and the Favorites widget use).
+                            onToggleFavorite = { game ->
+                                scope.launch {
+                                    if (game.id.startsWith("app:")) {
+                                        val pkg = game.id.removePrefix("app:")
+                                        repository.setAppFavorite(pkg, pkg !in favoriteAppPackages)
+                                    } else {
+                                        repository.setGameFavorite(game.id, game.id !in favoriteGameIds)
+                                    }
+                                }
+                            },
                             gameDriveModes = gameDriveModes,
                             gameFanModes = gameFanModes,
                             beatenGameIds = beatenGameIds,
@@ -2910,13 +2992,22 @@ fun LauncherApp(
                             onAddGameToPlaylist = { playlistId, game ->
                                 scope.launch { repository.addGameToPlaylist(playlistId, game.id) }
                             },
-                            // B63: favorited apps ride as synthetic "app:<package>" entries
-                            // (system ARCADE as carrier only; never PC, see launchGame).
-                            favoriteAppEntries = installedApps
-                                .filter { it.packageName in favoriteAppPackages }
-                                .map { GameEntry("app:${it.packageName}", it.label, GameSystem.ARCADE, emptyList()) },
+                            onRemoveGameFromPlaylist = { playlistId, game ->
+                                scope.launch { repository.removeGameFromPlaylist(playlistId, game.id) }
+                            },
                             onFetchGameMetadata = { game -> fetchMetadataFor(game, force = true) },
-                            onSaveGameMetadata = { game, md -> scope.launch { repository.setGameMetadata(game.id, md) } },
+                            // B72 (Wave 2): hand edits from the full
+                            // detail screen save straight back to the
+                            // stored metadata (flagged user-edited, so
+                            // a re-scrape never overwrites them).
+                            onSaveGameMetadata = { game, metadata ->
+                                scope.launch {
+                                    repository.setGameMetadata(
+                                        game.id,
+                                        metadata.copy(userEdited = true)
+                                    )
+                                }
+                            },
                             bottomClearance = dockClearance
                             )
                         }
@@ -3034,7 +3125,7 @@ fun LauncherApp(
                                 scope.launch { repository.setShowGameCounts(shown) }
                             },
                             homeBackground = homeBackground,
-                            lockBackground = lockBackgroundOverride,
+                            lockBackground = lockBackground,
                             onBuiltInBackgroundSelected = { bg ->
                                 scope.launch { repository.setBuiltInBackground(bg) }
                             },
@@ -3046,8 +3137,8 @@ fun LauncherApp(
                             onRemoveBackgroundGif = {
                                 scope.launch { repository.clearBackgroundGif() }
                             },
-                            onStockBackgroundSelected = { uri, target ->
-                                scope.launch { repository.setStockBackground(uri, target) }
+                            onStockBackgroundSelected = { assetUri, target ->
+                                scope.launch { repository.setStockBackgroundGif(assetUri, target) }
                             },
                             quickSettingsToggles = quickSettingsToggles,
                             onQuickSettingsTogglesChanged = { toggles ->
@@ -3076,10 +3167,37 @@ fun LauncherApp(
                             onSteamGridDbKeyChanged = ::onSteamGridDbKeyChanged,
                             keyValid = steamGridDbKeyValid,
                             onTestApiKey = ::testApiKey,
-                            // v0.4.3: social panel credentials.
+                            // B72 (Wave 2): the six metadata sources'
+                            // optional logins/keys + metadata-only
+                            // scrape-all (no SteamGridDB key needed).
+                            metadataCreds = metadataCreds,
+                            onMetadataCredsChanged = { creds ->
+                                scope.launch { repository.setMetadataCredentials(creds) }
+                            },
+                            metadataScrapeStatus = metadataScrapeStatus,
+                            metadataScraping = metadataScraping,
+                            onScrapeAllMetadata = ::scrapeAllMetadata,
+                            // v0.4.5/B48: token login — the QR lives in
+                            // the L2 Steam tab and in the Settings Steam
+                            // row's own dialog; the tab/dialog report
+                            // the id + name, and sign-out clears the
+                            // encrypted tokens plus the saved id/name.
+                            steamId64 = steamId64,
+                            // v0.4.5: show the Steam persona name, never the raw id.
                             steamDisplayName = steamDisplayName,
-                            onSteamSignedIn = ::onSteamSignedIn,
-                            onSteamSignOut = ::onSteamSignOut,
+                            onSteamSignedIn = { id ->
+                                scope.launch { repository.setSteamId64(id) }
+                            },
+                            onSteamSelfName = { name ->
+                                scope.launch { repository.setSteamDisplayName(name) }
+                            },
+                            onSteamSignOut = {
+                                com.overclocked.launcher.data.SteamAuth.clearTokens(context)
+                                scope.launch {
+                                    repository.setSteamId64("")
+                                    repository.setSteamDisplayName("")
+                                }
+                            },
                             discordClientId = discordClientId,
                             onDiscordClientIdChanged = ::onDiscordClientIdChanged,
                             onOpenSetup = { setupOpen = true },
@@ -3148,9 +3266,6 @@ fun LauncherApp(
                             scanning = scanning,
                             bottomClearance = dockClearance,
                             repository = repository,
-                            onScrapeAllMetadata = ::scrapeAllMetadata,
-                            metadataScraping = metadataScraping,
-                            metadataScrapeStatus = metadataScrapeStatus,
                             initialPage = settingsInitialPage,
                             requestedPage = settingsInitialPage,
                             pageRequestCount = updatePageRequest,
@@ -3382,6 +3497,12 @@ fun LauncherApp(
                         batteryDisplay = batteryDisplay,
                         onLongPressGreeting = { addWidgetPickerOpen = true },
                         scrim = screen != Screen.SETTINGS,
+                        // B65: the Games Library title lives in the
+                        // top bar now (left slot, where the greeting
+                        // sits on Home) — the status pill keeps the
+                        // right side, nothing overlaps it.
+                        title = if (screen == Screen.LIBRARY) "Game Library" else null,
+                        subtitle = if (screen == Screen.LIBRARY) "Tap a console · hold for its settings" else null,
                     )
                 }
 
@@ -3483,8 +3604,15 @@ fun LauncherApp(
                             batteryDisplay = batteryDisplay,
                         )
                     }
-                    // B62: the overlay status pill is gone; it could never draw above
-                    // the panel's dialog window.
+                    // B62: the overlay copy of the status pill is gone —
+                    // the Notifications panel is a Dialog now, and a
+                    // main-window pill can never draw above a dialog
+                    // window (it would sit dimmed behind the scrim and
+                    // double-render against the copy inside the dialog).
+                    // The pill is drawn inside the dialog instead
+                    // (NotificationsPanel), at the same anchor corner,
+                    // and it covers the open AND close animations
+                    // because the dialog stays mounted until onClosed.
                 }
 
                 // Social panel (v0.4.3): Steam + Discord friends, opened
@@ -3496,7 +3624,11 @@ fun LauncherApp(
                     // of the long screen edge), scaled 1.2x as in 0.2.5.
                     val dm = context.resources.displayMetrics
                     androidx.compose.runtime.CompositionLocalProvider(
-                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f)
+                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f),
+                        // B62: the social tiles follow the tile
+                        // transparency setting — the one setting drives
+                        // home tiles and social tiles (see Theme.kt).
+                        LocalTileAlpha provides tileOpacity
                     ) {
                         com.overclocked.launcher.ui.components.SocialPanel(
                             accent = accent,
@@ -3505,7 +3637,12 @@ fun LauncherApp(
                             onClose = { socialPanelOpen = false },
                             visible = socialPanelOpen,
                             onClosed = { socialPanelShown = false },
-                            onSteamSelfName = { name -> scope.launch { repository.setSteamDisplayName(name) } },
+                            onSteamSelfName = { name ->
+                                scope.launch { repository.setSteamDisplayName(name) }
+                            },
+                            onSteamSignedIn = { id ->
+                                scope.launch { repository.setSteamId64(id) }
+                            },
                             onLaunchSteamGame = { appId ->
                                 // A friend's game goes straight into
                                 // DroidDeck (v0.4.0 launch path): the
