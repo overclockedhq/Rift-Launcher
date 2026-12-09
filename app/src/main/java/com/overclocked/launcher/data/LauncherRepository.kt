@@ -196,6 +196,8 @@ class LauncherRepository(private val context: Context) {
     private val scrapeRegionKey = stringPreferencesKey("scrape_region")
     private val scrapePlatformsKey = stringPreferencesKey("scrape_platforms_json")
     private val gameMetadataKey = stringPreferencesKey("game_metadata_json")
+    // B72: optional metadata-source logins/keys (one JSON blob).
+    private val metadataCredentialsKey = stringPreferencesKey("metadata_credentials_json")
     private val parentUnlinkedSystemsKey = stringPreferencesKey("parent_unlinked_systems_json")
     private val parentMatchedFoldersKey = stringPreferencesKey("parent_matched_folders_json")
     // v0.1.8 keys.
@@ -2352,6 +2354,18 @@ class LauncherRepository(private val context: Context) {
                 runCatching { json.decodeFromString<Map<String, GameMetadata>>(it) }.getOrNull()
             } ?: emptyMap()
         }
+
+    /** B72: optional logins/keys for the metadata sources. */
+    val metadataCredentials: Flow<MetadataCredentials> =
+        context.launcherDataStore.data.map { prefs ->
+            prefs[metadataCredentialsKey]?.let {
+                runCatching { json.decodeFromString<MetadataCredentials>(it) }.getOrNull()
+            } ?: MetadataCredentials()
+        }
+
+    suspend fun setMetadataCredentials(creds: MetadataCredentials) {
+        context.launcherDataStore.edit { it[metadataCredentialsKey] = json.encodeToString(creds) }
+    }
 
     suspend fun setGameMetadata(gameId: String, metadata: GameMetadata) {
         val current = gameMetadata.first().toMutableMap()

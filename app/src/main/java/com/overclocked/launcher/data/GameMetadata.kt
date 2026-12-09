@@ -44,6 +44,25 @@ data class GameMetadata(
     val publisher: String? = null,
     /** "Single-player", "Multiplayer", or "Single-player & multiplayer". */
     val players: String? = null,
+    // ---- B72: metadata aggregator fields ----
+    /** Full release date, yyyy-MM-dd when known. */
+    val releaseDate: String? = null,
+    /** Genre names from the scraped sources. */
+    val genres: List<String> = emptyList(),
+    /** Rating normalized to 0-10. */
+    val rating: Double? = null,
+    /** Which source the rating came from. */
+    val ratingSource: String? = null,
+    /** Screenshot URLs (up to 4). */
+    val screenshots: List<String> = emptyList(),
+    val fanArtUrl: String? = null,
+    /** Gameplay video: an mp4 snap (ScreenScraper/EmuMovies) or a YouTube link (IGDB). */
+    val videoUrl: String? = null,
+    val manualUrl: String? = null,
+    /** Sources that contributed, in order. */
+    val sources: List<String> = emptyList(),
+    /** True after a hand edit; a later scrape only fills blanks. */
+    val userEdited: Boolean = false,
     /** When this metadata was fetched (epoch millis). */
     val fetchedEpochMs: Long = 0
 ) {
@@ -51,5 +70,11 @@ data class GameMetadata(
     val hasAnything: Boolean
         get() = description != null || hltbMainHours != null || hltbExtraHours != null ||
             hltbCompletionistHours != null || hltbReviewScore != null || genre != null ||
-            releaseYear != null || developer != null || publisher != null || players != null
+            releaseYear != null || developer != null || publisher != null || players != null ||
+            releaseDate != null || genres.isNotEmpty() || rating != null || screenshots.isNotEmpty() ||
+            fanArtUrl != null || videoUrl != null || manualUrl != null
+
+    /** Genres for display: the list when present, else the single Wikipedia phrase. */
+    val displayGenres: List<String>
+        get() = genres.ifEmpty { listOfNotNull(genre) }
 }

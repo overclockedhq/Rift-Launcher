@@ -90,6 +90,8 @@ fun GameDetailSheet(
     onAddToPlaylist: (String) -> Unit = {},
     onCreatePlaylist: (String) -> Unit = {},
     onFetchMetadata: () -> Unit = {},
+    // B72: opens the full detail screen.
+    onOpenFullDetails: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -318,6 +320,7 @@ fun GameDetailSheet(
                 // Actions.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PillButton("Play", onClick = { onDismiss(); onPlay() }, primary = true)
+                    if (onOpenFullDetails != null) PillButton("Full details", onClick = onOpenFullDetails)
                     PillButton("Change emulator", onClick = onChangeEmulator)
                     PillButton("Pin to home", onClick = onPinGame)
                 }

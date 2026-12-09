@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
@@ -113,6 +114,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
@@ -301,6 +303,10 @@ fun SettingsScreen(
     // v0.4.2: Updates section (About page). Null in render tests — the
     // card is hidden there; MainActivity always passes the repository.
     repository: LauncherRepository? = null,
+    // B72: metadata scrape-all (runs in MainActivity, status shown here).
+    onScrapeAllMetadata: () -> Unit = {},
+    metadataScraping: Boolean = false,
+    metadataScrapeStatus: String? = null,
     /** Deep link target (v0.4.2): a page the launcher should jump to. */
     requestedPage: String? = null,
     /** Bumps on every deep link so the jump re-fires (v0.4.2). */
@@ -315,6 +321,8 @@ fun SettingsScreen(
     var romFoldersExpanded by remember { mutableStateOf(false) }
     var perConsoleExpanded by remember { mutableStateOf(false) }
     var profileDialogOpen by remember { mutableStateOf(false) }
+    var metadataDialogOpen by remember { mutableStateOf(false) }
+    val settingsScope = rememberCoroutineScope()
     var uiSizeDialogOpen by remember { mutableStateOf(false) }
     var accentCustomDialogOpen by remember { mutableStateOf(false) }
     var backgroundDialogOpen by remember { mutableStateOf(false) }
@@ -696,6 +704,33 @@ fun SettingsScreen(
                             value = "Open",
                             onClick = onOpenArtwork
                         )
+                        // B72: metadata aggregator sources + scrape-all.
+                        if (repository != null) {
+                            val metadataCreds by repository.metadataCredentials
+                                .collectAsState(initial = com.overclocked.launcher.data.MetadataCredentials())
+                            SettingValueRow(
+                                icon = Icons.Filled.Info,
+                                title = "Metadata sources",
+                                description = "Descriptions, facts & video. ScreenScraper, TheGamesDB, MobyGames, IGDB, EmuMovies. All optional",
+                                value = com.overclocked.launcher.ui.components.metadataSourcesSummary(metadataCreds),
+                                onClick = { metadataDialogOpen = true }
+                            )
+                            SettingValueRow(
+                                icon = Icons.Filled.Refresh,
+                                title = "Scrape all metadata",
+                                description = metadataScrapeStatus
+                                    ?: "Fetch descriptions, facts & videos for every game. No SteamGridDB key needed",
+                                value = if (metadataScraping) "Working…" else "Start",
+                                onClick = { if (!metadataScraping) onScrapeAllMetadata() }
+                            )
+                            if (metadataDialogOpen) {
+                                com.overclocked.launcher.ui.components.MetadataSourcesDialog(
+                                    initial = metadataCreds,
+                                    onSave = { c -> settingsScope.launch { repository.setMetadataCredentials(c) } },
+                                    onDismiss = { metadataDialogOpen = false }
+                                )
+                            }
+                        }
                     }
                     SettingsPage.SOCIAL -> {
                         SettingValueRow(

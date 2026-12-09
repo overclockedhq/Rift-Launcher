@@ -245,6 +245,10 @@ fun LibraryScreen(
     onAddGameToPlaylist: (String, GameEntry) -> Unit = { _, _ -> },
     onRemoveGameFromPlaylist: (String, GameEntry) -> Unit = { _, _ -> },
     onFetchGameMetadata: (GameEntry) -> Unit = {},
+    // B72: hand edits from the full detail screen.
+    onSaveGameMetadata: (GameEntry, GameMetadata) -> Unit = { _, _ -> },
+    // B71/B72: RetroAchievements block for the detail screen (null = sign-in hint).
+    retroAchievementsFor: (@Composable (GameEntry) -> Unit)? = null,
     bottomClearance: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -264,6 +268,8 @@ fun LibraryScreen(
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
     // v0.4.5 (wave 1): the game the Y detail menu is open over.
     var detailGame by remember { mutableStateOf<GameEntry?>(null) }
+    // B72: the full detail screen (long-press "Game details", Y sheet "Full details", Cover Flow).
+    var fullDetailGame by remember { mutableStateOf<GameEntry?>(null) }
     // Where each console tile sits on screen (v0.1.9, item 7): the
     // games menu grows out of the tapped tile, so it needs the tile's
     // bounds in root coordinates at tap time.
@@ -799,7 +805,7 @@ fun LibraryScreen(
             options = gameMenuOptions(
                 game = game,
                 onPlay = { menuGame = null; onLaunchGame(game) },
-                onDetails = { menuGame = null; detailGame = game },
+                onDetails = { menuGame = null; fullDetailGame = game },
                 onChangeEmulator = { menuGame = null; onChangeEmulator(game) },
                 onPin = { menuGame = null; onPinGame(game) },
                 onEmulatorInfo = { menuGame = null; onOpenEmulatorInfo(game) },
@@ -845,7 +851,24 @@ fun LibraryScreen(
             onAddToPlaylist = { playlistId -> onAddGameToPlaylist(playlistId, game) },
             onCreatePlaylist = { name -> onCreatePlaylistWithGame(name, game) },
             onFetchMetadata = { onFetchGameMetadata(game) },
+            onOpenFullDetails = { detailGame = null; fullDetailGame = game },
             onDismiss = { detailGame = null }
+        )
+    }
+
+    fullDetailGame?.let { game ->
+        com.overclocked.launcher.ui.components.GameDetailScreen(
+            game = game,
+            metadata = gameMetadata[game.id],
+            emulatorLabel = emulatorLabelFor(game),
+            playtime = playtime["game:${game.id}"],
+            artworkPath = gameArtwork[game.id],
+            heroArtworkPath = gameHeroArtwork[game.id],
+            onPlay = { fullDetailGame = null; onLaunchGame(game) },
+            onFetchMetadata = { onFetchGameMetadata(game) },
+            onSaveMetadata = { md -> onSaveGameMetadata(game, md) },
+            retroAchievements = retroAchievementsFor?.let { f -> { f(game) } },
+            onDismiss = { fullDetailGame = null }
         )
     }
 }

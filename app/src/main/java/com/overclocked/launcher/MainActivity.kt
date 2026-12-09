@@ -1716,8 +1716,44 @@ fun LauncherApp(
             val freshEnough = existing != null &&
                 System.currentTimeMillis() - existing.fetchedEpochMs < 7L * 24 * 60 * 60 * 1000
             if (existing != null && freshEnough && !force) return@launch
-            val metadata = MetadataFetcher.fetchMetadata(game.title)
-            repository.setGameMetadata(game.id, metadata)
+            val creds = repository.metadataCredentials.first()
+            val fresh = com.overclocked.launcher.data.MetadataAggregator.fetch(game.title, game.system, creds)
+            repository.setGameMetadata(
+                game.id,
+                com.overclocked.launcher.data.MetadataAggregator.mergeRespectingEdits(existing, fresh)
+            )
+        }
+    }
+
+    /** B72: metadata-only scrape of every game (sequential; no SteamGridDB key
+     * needed; skips games fetched within 7 days). */
+    var metadataScraping by remember { mutableStateOf(false) }
+    var metadataScrapeStatus by remember { mutableStateOf<String?>(null) }
+
+    fun scrapeAllMetadata() {
+        if (metadataScraping) return
+        scope.launch {
+            metadataScraping = true
+            val games = (repository.scannedGames.first() + scannedGames.filter { it.system == GameSystem.PC })
+                .distinctBy { it.id }
+            val creds = repository.metadataCredentials.first()
+            val week = 7L * 24 * 60 * 60 * 1000
+            var done = 0
+            var fetched = 0
+            for (game in games) {
+                done++
+                metadataScrapeStatus = "Fetching $done of ${games.size}…"
+                val existing = repository.gameMetadata.first()[game.id]
+                if (existing != null && System.currentTimeMillis() - existing.fetchedEpochMs < week) continue
+                val fresh = com.overclocked.launcher.data.MetadataAggregator.fetch(game.title, game.system, creds)
+                repository.setGameMetadata(
+                    game.id,
+                    com.overclocked.launcher.data.MetadataAggregator.mergeRespectingEdits(existing, fresh)
+                )
+                if (fresh.hasAnything) fetched++
+            }
+            metadataScrapeStatus = "Done. Metadata found for $fetched of ${games.size} games"
+            metadataScraping = false
         }
     }
 
@@ -2882,6 +2918,7 @@ fun LauncherApp(
                                 scope.launch { repository.removeGameFromPlaylist(playlistId, game.id) }
                             },
                             onFetchGameMetadata = { game -> fetchMetadataFor(game, force = true) },
+                            onSaveGameMetadata = { game, md -> scope.launch { repository.setGameMetadata(game.id, md) } },
                             bottomClearance = dockClearance
                             )
                         }
@@ -3115,6 +3152,9 @@ fun LauncherApp(
                             scanning = scanning,
                             bottomClearance = dockClearance,
                             repository = repository,
+                            onScrapeAllMetadata = ::scrapeAllMetadata,
+                            metadataScraping = metadataScraping,
+                            metadataScrapeStatus = metadataScrapeStatus,
                             initialPage = settingsInitialPage,
                             requestedPage = settingsInitialPage,
                             pageRequestCount = updatePageRequest,
