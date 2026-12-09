@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -64,6 +65,7 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
+import com.overclocked.launcher.data.SpineArt
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
@@ -123,6 +125,8 @@ fun CoverFlowLibrary(
     games: List<GameEntry>,
     gameArtwork: Map<String, String>,
     gameMetadata: Map<String, GameMetadata>,
+    /** B76: a spine the user picked in Browse artwork wins over the scraped one. */
+    gameSpineArtwork: Map<String, String> = emptyMap(),
     emulatorLabelFor: (GameEntry) -> String,
     isFavorite: (GameEntry) -> Boolean,
     onLaunchGame: (GameEntry) -> Unit,
@@ -195,19 +199,20 @@ fun CoverFlowLibrary(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
-        val captionPx = with(density) { 78.dp.toPx() }
+        // B76: a tighter caption and a shorter reflection leave the art most of the height.
+        val captionPx = with(density) { 64.dp.toPx() }
         val areaH = (hPx - captionPx).coerceAtLeast(with(density) { 160.dp.toPx() })
-        // Cover + its reflection fit the area; the cover never takes more than ~34% of the width.
-        val coverH = min(areaH / 1.24f, wPx * 0.34f / 0.72f)
+        // Cover + its reflection fit the area; the cover never takes more than ~44% of the width.
+        val coverH = min(areaH / 1.11f, wPx * 0.44f / 0.72f)
         val coverW = coverH * 0.72f
-        val spineW = (coverW * 0.13f).coerceIn(with(density) { 16.dp.toPx() }, with(density) { 28.dp.toPx() })
+        val spineW = (coverW * 0.12f).coerceIn(with(density) { 16.dp.toPx() }, with(density) { 30.dp.toPx() })
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = (areaH - coverH * 1.2f).coerceAtLeast(0f) / 2f,
+            top = (areaH - coverH * 1.09f).coerceAtLeast(0f) / 2f,
             coverW = coverW, coverH = coverH, spineW = spineW,
             step = spineW + with(density) { 3.dp.toPx() },
             gap = with(density) { 10.dp.toPx() },
-            reflH = coverH * 0.22f
+            reflH = coverH * 0.09f
         )
         // Pixels of drag per game: about one spine, so the stack moves under the finger.
         val dragPerGame = geo.step * 1.6f
@@ -228,8 +233,7 @@ fun CoverFlowLibrary(
                         when (e.key) {
                             Key.DirectionLeft -> { if (down) goTo(target - 1, fast = e.nativeKeyEvent.repeatCount > 0); true }
                             Key.DirectionRight -> { if (down) goTo(target + 1, fast = e.nativeKeyEvent.repeatCount > 0); true }
-                            Key.ButtonL1 -> { if (down) goTo(target - 10, fast = true); true }
-                            Key.ButtonR1 -> { if (down) goTo(target + 10, fast = true); true }
+                            // LB / RB are deliberately NOT handled here: they fall through to the activity and switch the top-level tabs.
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.ButtonA -> {
                                 if (down && e.nativeKeyEvent.repeatCount == 0) select(target); true
                             }
@@ -308,6 +312,8 @@ fun CoverFlowLibrary(
                             index = i,
                             game = game,
                             artworkPath = gameArtwork[game.id],
+                            spineUrl = gameMetadata[game.id]?.spineUrl,
+                            spinePath = gameSpineArtwork[game.id],
                             position = { position.value },
                             geo = geo,
                             favorite = isFavorite(game),
@@ -332,7 +338,7 @@ fun CoverFlowLibrary(
                     style = mono(10.5f, 500, OverclockedColors.TextMuted, spacingEm = 0.08f),
                     maxLines = 1
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Canvas(Modifier.fillMaxWidth(0.42f).height(4.dp)) {
                     val r = size.height / 2f
                     drawRoundRect(Color.White.copy(alpha = 0.10f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(r))
@@ -345,9 +351,9 @@ fun CoverFlowLibrary(
                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(r)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    "A details   Y options   LB / RB jump 10",
+                    "A details   Y options",
                     style = mono(9.5f, 500, OverclockedColors.TextMuted.copy(alpha = 0.75f), spacingEm = 0.06f)
                 )
             }
@@ -407,12 +413,21 @@ private fun CoverFlowBox(
     index: Int,
     game: GameEntry,
     artworkPath: String?,
+    spineUrl: String?,
+    spinePath: String?,
     position: () -> Float,
     geo: CfGeo,
     favorite: Boolean,
 ) {
     val context = LocalContext.current
     val art = rememberArtworkLoad(context, artworkPath, 512).bitmap
+    val chosenSpine = rememberArtworkLoad(context, spinePath, 512).bitmap
+    // B76: the real ScreenScraper box spine (ScreenScraperDB/Spines) when there is one.
+    val spineArt by produceState<ImageBitmap?>(null, spineUrl) {
+        value = if (spineUrl == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            SpineArt.bitmap(context, spineUrl, 512)?.asImageBitmap()
+        }
+    }
     val showFront by remember(index) { derivedStateOf { abs(index - position()) < 0.985f } }
     val showSpine by remember(index) { derivedStateOf { abs(index - position()) > 0.015f } }
     val density = LocalDensity.current
@@ -444,7 +459,7 @@ private fun CoverFlowBox(
                     alpha = if (t < 0.02f) 0f else 1f
                 }
         ) {
-            CoverSpine(art = art, title = game.title, favorite = favorite, rightSide = { index - position() >= 0f }, height = coverHDp)
+            CoverSpine(art = art, spine = chosenSpine ?: spineArt, title = game.title, favorite = favorite, rightSide = { index - position() >= 0f }, height = coverHDp)
         }
     }
     if (showFront) {
@@ -533,11 +548,38 @@ private fun CoverFace(art: ImageBitmap?, title: String, modifier: Modifier = Mod
  * title running down it (IBM Plex Mono, like a label).
  */
 @Composable
-private fun CoverSpine(art: ImageBitmap?, title: String, favorite: Boolean, rightSide: () -> Boolean, height: Dp) {
+internal fun CoverSpine(art: ImageBitmap?, spine: ImageBitmap?, title: String, favorite: Boolean, rightSide: () -> Boolean, height: Dp) {
     val accent = LocalAccentColor.current
     Box(Modifier.fillMaxSize().clip(RoundedCornerShape(2.dp)), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
-            if (art != null) {
+            val dw = size.width.roundToInt()
+            val dh = size.height.roundToInt()
+            if (spine != null) {
+                // B76: the real box spine. A landscape spine scan is turned upright; the image is
+                // fitted to the tall-narrow face (full height, width centre-cropped when wider).
+                val upright = spine.width <= spine.height
+                val sw = if (upright) spine.width else spine.height
+                val sh = if (upright) spine.height else spine.width
+                val target = dw.toFloat() / dh
+                val srcAspect = sw.toFloat() / sh
+                // Only crop when the scan is wider than the face; a narrower one is stretched to fill.
+                val cropW = if (srcAspect > target) (sh * target).roundToInt().coerceIn(1, sw) else sw
+                val cropX = (sw - cropW) / 2
+                if (upright) {
+                    drawImage(spine, srcOffset = IntOffset(cropX, 0), srcSize = IntSize(cropW, sh), dstSize = IntSize(dw, dh))
+                } else {
+                    // Rotate the landscape scan 90 degrees to stand it up.
+                    drawContext.canvas.save()
+                    drawContext.canvas.translate(size.width, 0f)
+                    drawContext.canvas.rotate(90f)
+                    drawImage(
+                        spine,
+                        srcOffset = IntOffset(0, cropX), srcSize = IntSize(sh, cropW),
+                        dstSize = IntSize(dh, dw)
+                    )
+                    drawContext.canvas.restore()
+                }
+            } else if (art != null) {
                 val sliceW = max(1, (art.width * SPINE_SLICE).roundToInt())
                 val onRight = rightSide()
                 // Right-hand games show their left edge (the edge facing the centre), and vice versa.
@@ -547,22 +589,23 @@ private fun CoverSpine(art: ImageBitmap?, title: String, favorite: Boolean, righ
                     srcOffset = IntOffset(srcX, 0),
                     srcSize = IntSize(sliceW, art.height),
                     dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                    dstSize = IntSize(dw, dh)
                 )
             } else {
                 drawRect(Color(0xFF24232B))
             }
-            // Darken + a soft cylinder shade across the spine.
+            // Darken + a soft cylinder shade across the spine (lighter over a real spine, which has its own print).
+            val shade = if (spine != null) listOf(0.30f, 0.06f, 0.34f) else listOf(0.62f, 0.38f, 0.66f)
             drawRect(
                 Brush.horizontalGradient(
-                    listOf(Color.Black.copy(alpha = 0.62f), Color.Black.copy(alpha = 0.38f), Color.Black.copy(alpha = 0.66f))
+                    listOf(Color.Black.copy(alpha = shade[0]), Color.Black.copy(alpha = shade[1]), Color.Black.copy(alpha = shade[2]))
                 )
             )
             // Hairline edge highlight on the side facing the centre.
             val hx = if (rightSide()) 0.5f else size.width - 0.5f
             drawLine(Color.White.copy(alpha = 0.28f), Offset(hx, 0f), Offset(hx, size.height), strokeWidth = 1f)
         }
-        Text(
+        if (spine == null) Text(
             title,
             style = mono(9f, 600, Color.White.copy(alpha = 0.82f), spacingEm = 0.06f),
             maxLines = 1,

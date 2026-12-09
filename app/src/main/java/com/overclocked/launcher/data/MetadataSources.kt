@@ -132,6 +132,8 @@ object MetadataAggregator {
         fanArtUrl = base.fanArtUrl ?: incoming.fanArtUrl,
         videoUrl = base.videoUrl ?: incoming.videoUrl,
         manualUrl = base.manualUrl ?: incoming.manualUrl,
+        spineUrl = base.spineUrl ?: incoming.spineUrl,
+        scrapeVersion = maxOf(base.scrapeVersion, incoming.scrapeVersion),
         hltbMainHours = base.hltbMainHours ?: incoming.hltbMainHours,
         hltbExtraHours = base.hltbExtraHours ?: incoming.hltbExtraHours,
         hltbCompletionistHours = base.hltbCompletionistHours ?: incoming.hltbCompletionistHours,
@@ -191,8 +193,134 @@ object MetadataAggregator {
                 merged = merge(merged, it)
                 tried += "HowLongToBeat/Wikipedia"
             }
-            merged.copy(sources = tried, fetchedEpochMs = System.currentTimeMillis())
+            merged.copy(sources = tried, fetchedEpochMs = System.currentTimeMillis(), scrapeVersion = METADATA_SCRAPE_VERSION)
         }
+
+    // ---- B76: artwork image search for the Browse artwork screen ----
+    //
+    // Same shape as SteamGridDb.searchArtwork (GridSearchResult) so the browser
+    // treats every source alike. Credentials come from the per-source settings.
+
+    /** ScreenScraper media types per slot. */
+    private fun ssTypesFor(slot: ArtworkSlot): List<String> = when (slot) {
+        ArtworkSlot.BOX -> listOf("box-2D")
+        ArtworkSlot.SPINE -> listOf("box-2D-side")
+        ArtworkSlot.HERO -> listOf("fanart", "ss", "screenmarquee")
+        ArtworkSlot.LOGO -> listOf("wheel-hd", "wheel", "logo")
+        ArtworkSlot.ICON -> listOf("icon")
+    }
+
+    /** Region order shared by spine and box picking. */
+    private fun regionRank(region: String?): Int {
+        val i = ScreenScraper.regionOrder().indexOf(region?.lowercase())
+        return if (i < 0) Int.MAX_VALUE else i
+    }
+
+    fun searchImages(
+        source: String, creds: MetadataCredentials, query: String, slot: ArtworkSlot, system: GameSystem? = null
+    ): SteamGridDb.GridSearchResult = runCatching {
+        when (source) {
+            "ss" -> searchScreenScraper(creds, query, slot, system)
+            "tgdb" -> searchTheGamesDb(creds, query, slot)
+            "igdb" -> searchIgdb(creds, query, slot)
+            else -> SteamGridDb.GridSearchResult.NoMatch
+        }
+    }.getOrDefault(SteamGridDb.GridSearchResult.NetworkError)
+
+    private fun searchScreenScraper(creds: MetadataCredentials, query: String, slot: ArtworkSlot, system: GameSystem?): SteamGridDb.GridSearchResult {
+        if (!creds.hasScreenScraper) return SteamGridDb.GridSearchResult.AuthFailed
+        val url = buildString {
+            append("https://api.screenscraper.fr/api2/jeuInfos.php")
+            append("?devid=${enc(creds.screenScraperDevId)}&devpassword=${enc(creds.screenScraperDevPassword)}")
+            append("&softname=Rift&output=json")
+            if (creds.screenScraperUser.isNotBlank()) append("&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}")
+            append("&romnom=${enc(query)}")
+            system?.let { ScreenScraper.systemId(it) }?.let { append("&systemeid=$it") }
+        }
+        val body = get(url) ?: return SteamGridDb.GridSearchResult.NetworkError
+        val response = runCatching { json.parseToJsonElement(body).jsonObject.obj("response") }.getOrNull()
+            ?: return SteamGridDb.GridSearchResult.NoMatch
+        if (response.obj("header")?.str("success") != "true") return SteamGridDb.GridSearchResult.NoMatch
+        val game = asObjectList(response["jeu"]).firstOrNull() ?: return SteamGridDb.GridSearchResult.NoMatch
+        val name = englishText(asObjectList(game["noms"])) ?: query
+        val types = ssTypesFor(slot)
+        val images = asObjectList(game["medias"])
+            .filter { it.str("type") in types && !it.str("url").isNullOrBlank() }
+            .sortedWith(compareBy({ types.indexOf(it.str("type")) }, { regionRank(it.str("region")) }))
+            .map { SteamGridDb.GridImage(it.str("url")!!, it.str("url"), it.str("region")?.uppercase() ?: "") }
+        return if (images.isEmpty()) SteamGridDb.GridSearchResult.NoImage else SteamGridDb.GridSearchResult.Found(name, images)
+    }
+
+    private fun searchTheGamesDb(creds: MetadataCredentials, query: String, slot: ArtworkSlot): SteamGridDb.GridSearchResult {
+        if (!creds.hasTheGamesDb) return SteamGridDb.GridSearchResult.AuthFailed
+        val base = "https://api.thegamesdb.net/v1"
+        val key = creds.theGamesDbKey
+        val body = get("$base/Games/ByGameName?apikey=${enc(key)}&name=${enc(query)}") ?: return SteamGridDb.GridSearchResult.NetworkError
+        val games = runCatching { json.parseToJsonElement(body).jsonObject.obj("data")?.arr("games") }.getOrNull()
+            ?: return SteamGridDb.GridSearchResult.NoMatch
+        val normalized = normalize(query)
+        val game = games.mapNotNull { it as? JsonObject }.firstOrNull { obj ->
+            val n = normalize(obj.str("game_title") ?: return@firstOrNull false)
+            n == normalized || n.contains(normalized) || normalized.contains(n)
+        } ?: games.firstOrNull() as? JsonObject ?: return SteamGridDb.GridSearchResult.NoMatch
+        val gameId = game.intNum("id") ?: return SteamGridDb.GridSearchResult.NoMatch
+        val wanted = when (slot) {
+            ArtworkSlot.BOX -> setOf("boxart")
+            ArtworkSlot.HERO -> setOf("fanart", "banner")
+            ArtworkSlot.LOGO -> setOf("clearlogo")
+            else -> return SteamGridDb.GridSearchResult.NoImage // TheGamesDB has no icons or spines
+        }
+        val imgBody = get("$base/Games/Images?apikey=${enc(key)}&games_id=$gameId") ?: return SteamGridDb.GridSearchResult.NetworkError
+        val data = runCatching { json.parseToJsonElement(imgBody).jsonObject.obj("data") }.getOrNull()
+            ?: return SteamGridDb.GridSearchResult.NoImage
+        val baseUrl = data.obj("base_url")
+        val full = baseUrl?.str("original") ?: ""
+        val thumb = baseUrl?.str("thumb") ?: full
+        val rawImages = data["images"]
+        val list: List<JsonObject> = when (rawImages) {
+            is JsonArray -> rawImages.mapNotNull { it as? JsonObject }
+            is JsonObject -> rawImages.values.flatMap { v -> (v as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty() }
+            else -> emptyList()
+        }
+        val images = list.filter { img ->
+            img.str("type") in wanted && (slot != ArtworkSlot.BOX || img.str("side")?.lowercase() != "back")
+        }.mapNotNull { img ->
+            val file = img.str("filename") ?: return@mapNotNull null
+            SteamGridDb.GridImage(full + file, thumb + file, "")
+        }
+        val name = game.str("game_title") ?: query
+        return if (images.isEmpty()) SteamGridDb.GridSearchResult.NoImage else SteamGridDb.GridSearchResult.Found(name, images)
+    }
+
+    private fun searchIgdb(creds: MetadataCredentials, query: String, slot: ArtworkSlot): SteamGridDb.GridSearchResult {
+        if (!creds.hasIgdb) return SteamGridDb.GridSearchResult.AuthFailed
+        if (slot != ArtworkSlot.BOX && slot != ArtworkSlot.HERO) return SteamGridDb.GridSearchResult.NoImage // covers and artwork only
+        val token = Igdb.tokenFor(creds) ?: return SteamGridDb.GridSearchResult.AuthFailed
+        val q = "fields name,cover.image_id,artworks.image_id,screenshots.image_id; " +
+            "search \"${query.replace("\"", "")}\"; limit 5;"
+        val body = post(
+            "https://api.igdb.com/v4/games", q,
+            mapOf("Client-ID" to creds.igdbClientId, "Authorization" to "Bearer $token")
+        ) ?: return SteamGridDb.GridSearchResult.NetworkError
+        val games = runCatching { json.parseToJsonElement(body).jsonArray }.getOrNull() ?: return SteamGridDb.GridSearchResult.NoMatch
+        val normalized = normalize(query)
+        val game = games.mapNotNull { it as? JsonObject }.firstOrNull { obj ->
+            val n = normalize(obj.str("name") ?: return@firstOrNull false)
+            n == normalized || n.contains(normalized) || normalized.contains(n)
+        } ?: games.firstOrNull() as? JsonObject ?: return SteamGridDb.GridSearchResult.NoMatch
+        fun img(id: String, size: String) = "https://images.igdb.com/igdb/image/upload/$size/$id.jpg"
+        val ids: List<String> = when (slot) {
+            ArtworkSlot.BOX -> listOfNotNull(game.obj("cover")?.str("image_id"))
+            else -> game.arr("artworks")?.mapNotNull { (it as? JsonObject)?.str("image_id") }.orEmpty() +
+                game.arr("screenshots")?.mapNotNull { (it as? JsonObject)?.str("image_id") }.orEmpty()
+        }
+        val images = ids.map { id ->
+            if (slot == ArtworkSlot.BOX) SteamGridDb.GridImage(img(id, "t_720p"), img(id, "t_cover_big"), "")
+            else SteamGridDb.GridImage(img(id, "t_1080p"), img(id, "t_screenshot_med"), "")
+        }
+        val name = game.str("name") ?: query
+        return if (images.isEmpty()) SteamGridDb.GridSearchResult.NoImage else SteamGridDb.GridSearchResult.Found(name, images)
+    }
 
     // ---- shared HTTP ----
 
@@ -289,7 +417,7 @@ object MetadataAggregator {
 
         /** ScreenScraper system IDs (best-effort — the lookup still
          * works by ROM name when a system has no mapping here). */
-        private fun systemId(system: GameSystem): Int? = when (system) {
+        fun systemId(system: GameSystem): Int? = when (system) {
             GameSystem.GENESIS -> 1
             GameSystem.NES -> 3
             GameSystem.SNES -> 4
@@ -307,6 +435,17 @@ object MetadataAggregator {
             GameSystem.PSVITA -> 62
             GameSystem.SWITCH -> 157
             else -> null
+        }
+
+        /** Region preference for box art media (world, US, Europe, UK, then the rest). */
+        private val REGION_ORDER = listOf("wor", "us", "eu", "uk", "ss", "ame", "jp")
+        fun regionOrder(): List<String> = REGION_ORDER
+
+        /** Pick the spine url from (region, url) pairs of box-2D-side medias: preferred region first, else the first. Pure, for tests. */
+        fun pickSpineUrl(candidates: List<Pair<String?, String?>>): String? {
+            val withUrl = candidates.filter { !it.second.isNullOrBlank() }
+            for (r in REGION_ORDER) withUrl.firstOrNull { it.first?.lowercase() == r }?.let { return it.second }
+            return withUrl.firstOrNull()?.second
         }
 
         fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata? {
@@ -343,6 +482,7 @@ object MetadataAggregator {
             val fanArt = medias.firstOrNull { it.str("type") == "fanart" }?.str("url")
             val video = medias.firstOrNull { it.str("type") == "video" }?.str("url")
             val manual = medias.firstOrNull { it.str("type") == "manuel" }?.str("url")
+            val spine = pickSpineUrl(medias.filter { it.str("type") == "box-2D-side" }.map { it.str("region") to it.str("url") })
             return GameMetadata(
                 description = synopsis,
                 releaseDate = date,
@@ -357,7 +497,8 @@ object MetadataAggregator {
                 screenshots = screenshots,
                 fanArtUrl = fanArt,
                 videoUrl = video,
-                manualUrl = manual
+                manualUrl = manual,
+                spineUrl = spine
             )
         }
 
@@ -521,6 +662,8 @@ object MetadataAggregator {
     object Igdb {
         private var cachedToken: String? = null
         private var tokenExpiresMs: Long = 0
+
+        fun tokenFor(creds: MetadataCredentials): String? = token(creds)
 
         private fun token(creds: MetadataCredentials): String? {
             if (cachedToken != null && System.currentTimeMillis() < tokenExpiresMs) return cachedToken

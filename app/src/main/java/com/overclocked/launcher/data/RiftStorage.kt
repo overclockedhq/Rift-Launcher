@@ -41,12 +41,14 @@ object RiftStorage {
     const val ROOT_NAME = "Rift Launcher"
     private const val STAGING = ".staging"
 
-    enum class Folder(val dirName: String) {
+    enum class Folder(val dirName: String, val parent: Folder? = null) {
         DRIVERS("Drivers"),
         EMULATORS("Emulators"),
         LIVE_WALLPAPERS("Live Wallpapers"),
         STEAMGRIDDB("SteamGridDB"),
         SCREENSCRAPER("ScreenScraperDB"),
+        /** B76: box spines (ScreenScraper box-2D-side), a subfolder of ScreenScraperDB. */
+        SCREENSCRAPER_SPINES("Spines", SCREENSCRAPER),
         /** Other metadata sources (Wikipedia, HowLongToBeat, TheGamesDB, MobyGames, IGDB, EmuMovies). */
         METADATA("Metadata"),
         RETROACHIEVEMENTS("RetroAchievements"),
@@ -68,7 +70,10 @@ object RiftStorage {
     val isShared: Boolean get() = treeUri != null
 
     fun privateDir(context: Context, folder: Folder): File =
-        File(File(context.filesDir, ROOT_NAME), folder.dirName).apply { mkdirs() }
+        File(folder.parent?.let { privateDir(context, it) } ?: File(context.filesDir, ROOT_NAME), folder.dirName).apply { mkdirs() }
+
+    /** Cache key / display path of a folder ("ScreenScraperDB/Spines"). */
+    private fun pathOf(folder: Folder): String = folder.parent?.let { pathOf(it) + "/" } .orEmpty() + folder.dirName
 
     /** A fresh private staging file for a download in progress. */
     fun stagingFile(context: Context, name: String): File {
@@ -123,17 +128,18 @@ object RiftStorage {
     }
 
     private fun sharedDir(context: Context, folder: Folder): Uri? {
-        dirCache[folder.dirName]?.let { return it }
+        val key = pathOf(folder)
+        dirCache[key]?.let { return it }
         val tree = treeUri ?: return null
-        val root = rootDir(context) ?: return null
+        val root = (folder.parent?.let { sharedDir(context, it) } ?: rootDir(context)) ?: return null
         return runCatching {
             val t = Uri.parse(tree)
             LauncherDataFolder.findChildUri(context, t, DocumentsContract.getDocumentId(root), folder.dirName)
                 ?: DocumentsContract.createDocument(
                     context.contentResolver, root, DocumentsContract.Document.MIME_TYPE_DIR, folder.dirName
                 )
-        }.onFailure { Log.w(TAG, "${folder.dirName} folder unreachable: ${it.message}") }
-            .getOrNull()?.also { dirCache[folder.dirName] = it }
+        }.onFailure { Log.w(TAG, "$key folder unreachable: ${it.message}") }
+            .getOrNull()?.also { dirCache[key] = it }
     }
 
     /** Name -> document URI for one shared folder, listed once and kept in sync by our own writes. */

@@ -210,6 +210,8 @@ fun LibraryScreen(
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameLogoArtwork: Map<String, String> = emptyMap(),
+    /** B76: spines picked in Browse artwork, for Cover Flow. */
+    gameSpineArtwork: Map<String, String> = emptyMap(),
     consoleArtwork: Map<String, String> = emptyMap(),
     droidDeckPackage: String? = null,
     onOpenDroidDeck: () -> Unit = {},
@@ -392,6 +394,7 @@ fun LibraryScreen(
                 games = coverFlowGames,
                 gameArtwork = gameArtwork,
                 gameMetadata = gameMetadata,
+                gameSpineArtwork = gameSpineArtwork,
                 emulatorLabelFor = ::emulatorLabelFor,
                 isFavorite = { g ->
                     g.id in favGameIds || (g.id.startsWith("app:") && g.id.removePrefix("app:") in favAppPkgs)
@@ -402,7 +405,7 @@ fun LibraryScreen(
                 onYPressGame = { detailGame = it },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 146.dp, bottom = bottomClearance)
+                    .padding(top = 130.dp, bottom = bottomClearance)
             )
         } else {
         LazyVerticalGrid(

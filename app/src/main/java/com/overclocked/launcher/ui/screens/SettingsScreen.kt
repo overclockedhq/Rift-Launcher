@@ -201,7 +201,7 @@ private enum class SettingsPage(
     // official source, plus the GPU drivers link-out. Its own
     // category so it is discoverable, right after Games.
     DOWNLOADS("Downloads", "Emulators & GPU drivers", Icons.Filled.ExitToApp),
-    ARTWORK("Artwork & SteamGridDB", "API key & game artwork", Icons.Filled.Star),
+    ARTWORK("Artwork & SteamGridDB", "API keys, metadata sources & game artwork", Icons.Filled.Star),
     // B65: was "Steam & Discord" — Chris went looking for his
     // RetroAchievements sign-in and could not find it, so the
     // section is "Accounts" now with all three services named in
@@ -417,7 +417,8 @@ fun SettingsScreen(
     var apiKeyDialogOpen by remember { mutableStateOf(false) }
     // B72 (Wave 2): metadata sources dialog (the six sources'
     // optional logins/keys — all optional, never forced).
-    var metadataDialogOpen by remember { mutableStateOf(false) }
+    // 0.5.0 (B76): one dialog per source ("ss", "tgdb", "moby", "igdb", "emu"), like the SteamGridDB key.
+    var metadataDialogSource by remember { mutableStateOf<String?>(null) }
     // v0.4.5/B48: Steam sign-in dialog (QR code, or account + sign-out).
     var steamSignInDialogOpen by remember { mutableStateOf(false) }
     // v0.4.5/B57: "Reset Discord" two-tap confirm — first tap
@@ -779,22 +780,49 @@ fun SettingsScreen(
                             },
                             onClick = { apiKeyDialogOpen = true }
                         )
-                        // B72 (Wave 2): the six metadata sources.
-                        // Every login is optional — keyless scraping
-                        // (HowLongToBeat + Wikipedia) keeps working
-                        // with nothing set at all.
+                        // 0.5.0 (B76): each metadata source is its own row and
+                        // its own dialog, like the SteamGridDB key above. Every
+                        // login is optional: keyless scraping (HowLongToBeat +
+                        // Wikipedia) keeps working with nothing set at all.
                         SettingValueRow(
                             icon = Icons.Filled.Create,
-                            title = "Metadata sources",
-                            description = "Descriptions, facts & video — ScreenScraper, TheGamesDB, MobyGames, IGDB, EmuMovies. All optional",
-                            value = if (metadataCreds.configuredCount == 0) "None set — keyless sources only"
-                            else "${metadataCreds.configuredCount} of 5 set",
-                            onClick = { metadataDialogOpen = true }
+                            title = "ScreenScraper",
+                            description = "Descriptions, art, video and spines. Free account at screenscraper.fr",
+                            value = if (metadataCreds.hasScreenScraper) "Set" else "Not set",
+                            onClick = { metadataDialogSource = "ss" }
+                        )
+                        SettingValueRow(
+                            icon = Icons.Filled.Create,
+                            title = "TheGamesDB API key",
+                            description = "Descriptions, art and screenshots. Free key from thegamesdb.net",
+                            value = if (metadataCreds.hasTheGamesDb) "Set" else "Not set",
+                            onClick = { metadataDialogSource = "tgdb" }
+                        )
+                        SettingValueRow(
+                            icon = Icons.Filled.Create,
+                            title = "MobyGames API key",
+                            description = "Descriptions, screenshots and covers. Free key from mobygames.com",
+                            value = if (metadataCreds.hasMobyGames) "Set" else "Not set",
+                            onClick = { metadataDialogSource = "moby" }
+                        )
+                        SettingValueRow(
+                            icon = Icons.Filled.Create,
+                            title = "IGDB",
+                            description = "Descriptions, trailers and ratings. Free Twitch developer app",
+                            value = if (metadataCreds.hasIgdb) "Set" else "Not set",
+                            onClick = { metadataDialogSource = "igdb" }
+                        )
+                        SettingValueRow(
+                            icon = Icons.Filled.Create,
+                            title = "EmuMovies",
+                            description = "Gameplay videos and manuals. Member account",
+                            value = if (metadataCreds.hasEmuMovies) "Set" else "Not set",
+                            onClick = { metadataDialogSource = "emu" }
                         )
                         SettingValueRow(
                             icon = Icons.Filled.Star,
                             title = "Scrape all metadata",
-                            description = "Fetch descriptions, facts & videos for every game — no SteamGridDB key needed",
+                            description = "Fetch descriptions, facts and videos for every game. No SteamGridDB key needed",
                             value = metadataScrapeStatus
                                 ?: if (metadataScraping) "Scraping…" else "Start",
                             onClick = { if (!metadataScraping) onScrapeAllMetadata() }
@@ -2394,14 +2422,15 @@ fun SettingsScreen(
     // optional logins/keys. Nothing here is required: with nothing
     // set, the keyless sources (HowLongToBeat + Wikipedia) still
     // run, and SteamGridDB keeps handling the art.
-    if (metadataDialogOpen) {
-        MetadataSourcesDialog(
+    metadataDialogSource?.let { src ->
+        MetadataSourceDialog(
+            source = src,
             initial = metadataCreds,
             onSave = { creds ->
                 onMetadataCredsChanged(creds)
-                metadataDialogOpen = false
+                metadataDialogSource = null
             },
-            onDismiss = { metadataDialogOpen = false }
+            onDismiss = { metadataDialogSource = null }
         )
     }
 
@@ -3513,7 +3542,8 @@ private fun GamesAppsDialog(
  *   Test button for it yet.)
  */
 @Composable
-private fun MetadataSourcesDialog(
+private fun MetadataSourceDialog(
+    source: String,
     initial: MetadataCredentials,
     onSave: (MetadataCredentials) -> Unit,
     onDismiss: () -> Unit
@@ -3556,18 +3586,19 @@ private fun MetadataSourcesDialog(
     )
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Metadata sources", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+        title = { Text(when (source) { "ss" -> "ScreenScraper"; "tgdb" -> "TheGamesDB API key"; "moby" -> "MobyGames API key"; "igdb" -> "IGDB"; else -> "EmuMovies" }, color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Descriptions, facts & gameplay video for your games. Every login is optional — with nothing set, the keyless sources still run and SteamGridDB keeps handling the art.",
+                    "Optional. With nothing set, the keyless sources still run and SteamGridDB keeps handling the art. Stored on this device only and never logged.",
                     style = OverclockedTypography.bodyMedium,
                     color = OverclockedColors.TextMuted
                 )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("ScreenScraper — primary (descriptions, art, video, manuals)", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Spacer(modifier = Modifier.height(12.dp))
+                if (source == "ss") {
+                Text("Primary source: descriptions, art, video, manuals and box spines", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
                 Text(
-                    "Needs Rift's developer credentials — register Rift free at screenscraper.fr (Developer area). The user login is optional and lifts the daily quota.",
+                    "Needs Rift's developer credentials: register Rift free at screenscraper.fr (Developer area). The user login is optional and lifts the daily quota.",
                     style = OverclockedTypography.bodyMedium,
                     color = OverclockedColors.TextMuted
                 )
@@ -3588,8 +3619,8 @@ private fun MetadataSourcesDialog(
                             scope.launch {
                                 ssTest = when (MetadataAggregator.ScreenScraper.test(creds())) {
                                     MetadataAggregator.ScreenScraper.Check.VALID -> "ScreenScraper login works ✓"
-                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected — check the developer credentials"
-                                    MetadataAggregator.ScreenScraper.Check.NETWORK_ERROR -> "Couldn't reach ScreenScraper"
+                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected. Check the developer credentials"
+                                    MetadataAggregator.ScreenScraper.Check.NETWORK_ERROR -> "Could not reach ScreenScraper"
                                 }
                                 testing = null
                             }
@@ -3599,8 +3630,9 @@ private fun MetadataSourcesDialog(
                     ) { Text(if (testing == "ss") "Testing…" else "Test ScreenScraper", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
                 }
                 ssTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("TheGamesDB — descriptions, art, screenshots", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                }
+                if (source == "tgdb") {
+                Text("Descriptions, art and screenshots", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
                 Text("Free API key from thegamesdb.net (Account → API).", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = tgdbKey, onValueChange = { tgdbKey = it; tgdbTest = null }, label = { Text("TheGamesDB API key", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
@@ -3611,7 +3643,7 @@ private fun MetadataSourcesDialog(
                             if (testing != null) return@Button
                             testing = "tgdb"; tgdbTest = null
                             scope.launch {
-                                tgdbTest = if (MetadataAggregator.TheGamesDb.test(tgdbKey.trim())) "TheGamesDB key works ✓" else "Key rejected or unreachable — check the key"
+                                tgdbTest = if (MetadataAggregator.TheGamesDb.test(tgdbKey.trim())) "TheGamesDB key works ✓" else "Key rejected or unreachable. Check the key"
                                 testing = null
                             }
                         },
@@ -3620,8 +3652,9 @@ private fun MetadataSourcesDialog(
                     ) { Text(if (testing == "tgdb") "Testing…" else "Test TheGamesDB", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
                 }
                 tgdbTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("MobyGames — descriptions, screenshots, covers", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                }
+                if (source == "moby") {
+                Text("Descriptions, screenshots and covers", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
                 Text("Free API key from mobygames.com (API section).", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = mobyKey, onValueChange = { mobyKey = it; mobyTest = null }, label = { Text("MobyGames API key", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
@@ -3632,7 +3665,7 @@ private fun MetadataSourcesDialog(
                             if (testing != null) return@Button
                             testing = "moby"; mobyTest = null
                             scope.launch {
-                                mobyTest = if (MetadataAggregator.MobyGames.test(mobyKey.trim())) "MobyGames key works ✓" else "Key rejected or unreachable — check the key"
+                                mobyTest = if (MetadataAggregator.MobyGames.test(mobyKey.trim())) "MobyGames key works ✓" else "Key rejected or unreachable. Check the key"
                                 testing = null
                             }
                         },
@@ -3641,9 +3674,10 @@ private fun MetadataSourcesDialog(
                     ) { Text(if (testing == "moby") "Testing…" else "Test MobyGames", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
                 }
                 mobyTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("IGDB — descriptions, screenshots, trailers, ratings", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
-                Text("Free Twitch developer app at dev.twitch.tv — paste its client ID and secret. The token is fetched on-device and never stored.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                }
+                if (source == "igdb") {
+                Text("Descriptions, screenshots, trailers and ratings", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                Text("Free Twitch developer app at dev.twitch.tv. Paste its client ID and secret. The token is fetched on-device and never stored.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = igdbId, onValueChange = { igdbId = it; igdbTest = null }, label = { Text("Twitch client ID", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -3655,7 +3689,7 @@ private fun MetadataSourcesDialog(
                             if (testing != null) return@Button
                             testing = "igdb"; igdbTest = null
                             scope.launch {
-                                igdbTest = if (MetadataAggregator.Igdb.test(creds())) "IGDB login works ✓" else "Login rejected or unreachable — check the client ID and secret"
+                                igdbTest = if (MetadataAggregator.Igdb.test(creds())) "IGDB login works ✓" else "Login rejected or unreachable. Check the client ID and secret"
                                 testing = null
                             }
                         },
@@ -3664,13 +3698,15 @@ private fun MetadataSourcesDialog(
                     ) { Text(if (testing == "igdb") "Testing…" else "Test IGDB", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
                 }
                 igdbTest?.let { Text(it, style = OverclockedTypography.bodyMedium, color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted, modifier = Modifier.padding(top = 6.dp)) }
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("EmuMovies — gameplay videos & manuals", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
+                }
+                if (source == "emu") {
+                Text("Gameplay videos and manuals", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
                 Text("Member API key from your EmuMovies account page. Full video access is a paid subscription.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = emuUser, onValueChange = { emuUser = it }, label = { Text("EmuMovies username (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = emuKey, onValueChange = { emuKey = it }, label = { Text("EmuMovies API key", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                }
             }
         },
         confirmButton = {

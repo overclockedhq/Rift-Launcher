@@ -170,3 +170,31 @@ object RemoteImageCache {
             com.overclocked.launcher.ui.components.decodeArtwork(context, loc, maxDim)
         }.getOrNull()
 }
+
+
+/**
+ * B76: ScreenScraper box spines (box-2D-side), saved in
+ * Rift Launcher/ScreenScraperDB/Spines as spine-<hash>.png (same
+ * SAF grant / private fallback as every other ScreenScraper file).
+ * A failed download is remembered for the session so Cover Flow
+ * never re-requests it while scrolling.
+ */
+object SpineArt {
+    private val failed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    fun fileName(url: String): String = "spine-${RiftStorage.hashName(url)}.png"
+
+    /** Stored location of the spine for [url], downloading it once. IO; null when unavailable. */
+    fun location(context: android.content.Context, url: String): String? {
+        if (url in failed) return null
+        val loc = runCatching {
+            RemoteImageCache.location(context, url, RiftStorage.Folder.SCREENSCRAPER_SPINES, fileName(url))
+        }.getOrNull()
+        if (loc == null) failed += url
+        return loc
+    }
+
+    /** The spine decoded to at most [maxDim] on its long edge. IO; null when unavailable. */
+    fun bitmap(context: android.content.Context, url: String, maxDim: Int = 512): android.graphics.Bitmap? =
+        location(context, url)?.let { runCatching { com.overclocked.launcher.ui.components.decodeArtwork(context, it, maxDim) }.getOrNull() }
+}

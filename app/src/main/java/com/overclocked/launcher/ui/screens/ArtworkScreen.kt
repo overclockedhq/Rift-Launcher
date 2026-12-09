@@ -135,6 +135,9 @@ fun ArtworkScreen(
     selectedPlatforms: Set<String>,
     onSelectedPlatformsChanged: (Set<String>) -> Unit,
     onScrapeAll: () -> Unit,
+    /** B76: artwork types the bulk scraper skips ("BOX", "HERO", "LOGO", "SPINE"); the rest are on. */
+    scrapeTypesOff: Set<String> = emptySet(),
+    onScrapeTypesOffChanged: (Set<String>) -> Unit = {},
     onScrapeGame: (GameEntry) -> Unit,
     onScrapeConsole: (GameSystem) -> Unit,
     onPickGameArtwork: (GameEntry) -> Unit,
@@ -396,6 +399,40 @@ fun ArtworkScreen(
                         onSelect = onScrapeRegionSelected
                     )
                     Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
+            // B76: which artwork types the bulk scraper fetches. Box art and Spines are on by default.
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text(
+                        "Artwork to scrape",
+                        style = OverclockedTypography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                        color = OverclockedColors.TextPrimary
+                    )
+                    Text(
+                        "Box art is the portrait cover from SteamGridDB. Spines come from ScreenScraper and show in Cover Flow.",
+                        style = OverclockedTypography.bodyMedium,
+                        color = OverclockedColors.TextMuted
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    ) {
+                        listOf("BOX" to "Box art", "HERO" to "Heroes", "LOGO" to "Logos", "SPINE" to "Spines").forEach { (id, label) ->
+                            ChoiceChip(
+                                label = label,
+                                selected = id !in scrapeTypesOff,
+                                onClick = {
+                                    val next = scrapeTypesOff.toMutableSet()
+                                    if (id in next) next.remove(id) else next.add(id)
+                                    onScrapeTypesOffChanged(next)
+                                }
+                            )
+                        }
+                    }
                 }
             }
 

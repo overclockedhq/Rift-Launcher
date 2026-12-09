@@ -136,16 +136,26 @@ import kotlinx.coroutines.withContext
 private enum class ArtSource(val label: String, val icon: ImageVector) {
     BUILT_IN("Built-in icons", Icons.Filled.Star),
     STEAMGRIDDB("SteamGridDB", Icons.Filled.Search),
-    UPLOAD("Upload icon", Icons.Filled.Add)
+    // B76: the metadata sources that carry images, each its own searchable source.
+    SCREENSCRAPER("ScreenScraper", Icons.Filled.Search),
+    THEGAMESDB("TheGamesDB", Icons.Filled.Search),
+    IGDB("IGDB", Icons.Filled.Search),
+    UPLOAD("Upload icon", Icons.Filled.Add);
+
+    /** A source you search and browse (SteamGridDB and the metadata sources). */
+    val searchable: Boolean get() = this != BUILT_IN && this != UPLOAD
 }
 
 /** Art-type tabs. v0.2.3, bug 41: each tab is its own artwork slot
  * with its own SteamGridDB endpoint — no longer a shape filter. Card
  * aspect per slot: Icon 1:1, Hero 1920:620, Logo 2:1. */
-private enum class ArtType(val label: String, val slot: ArtworkSlot, val cardAspect: Float) {
+private enum class ArtType(val label: String, val slot: ArtworkSlot, val cardAspect: Float, val gamesOnly: Boolean = false) {
+    // B76: Box art (portrait cover) and Spine are game categories; Icon no longer doubles as the cover.
+    BOX("Box art", ArtworkSlot.BOX, 2f / 3f, gamesOnly = true),
     ICON("Icon", ArtworkSlot.ICON, 1f),
     HERO("Hero", ArtworkSlot.HERO, 1920f / 620f),
-    LOGO("Logo", ArtworkSlot.LOGO, 2f)
+    LOGO("Logo", ArtworkSlot.LOGO, 2f),
+    SPINE("Spine", ArtworkSlot.SPINE, 0.28f, gamesOnly = true)
 }
 
 /** Preview-background tints (v0.2.2, bug 32): the reference's swatch
@@ -172,6 +182,11 @@ fun ArtworkBrowserScreen(
     targetKey: String,
     apiKey: String,
     region: SteamGridDb.ArtworkRegion,
+    /** B76: the per-source logins for ScreenScraper, TheGamesDB and IGDB. */
+    metadataCreds: com.overclocked.launcher.data.MetadataCredentials = com.overclocked.launcher.data.MetadataCredentials(),
+    /** B76: a game target gets the Box art and Spine categories; apps and consoles keep Icon, Hero, Logo. */
+    isGame: Boolean = false,
+    gameSystem: com.overclocked.launcher.data.GameSystem? = null,
     dataFolderUri: String?,
     onArtworkChosen: (String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -201,7 +216,16 @@ fun ArtworkBrowserScreen(
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
     var source by remember { mutableStateOf(ArtSource.STEAMGRIDDB) }
-    var artType by remember { mutableStateOf(ArtType.ICON) }
+    val artTypes = remember(isGame) { ArtType.entries.filter { isGame || !it.gamesOnly } }
+    var artType by remember(isGame) { mutableStateOf(if (isGame) ArtType.BOX else ArtType.ICON) }
+    /** Whether the source has its key or login set (SteamGridDB key, or the source's settings entry). */
+    fun configured(src: ArtSource): Boolean = when (src) {
+        ArtSource.STEAMGRIDDB -> apiKey.isNotBlank()
+        ArtSource.SCREENSCRAPER -> metadataCreds.hasScreenScraper
+        ArtSource.THEGAMESDB -> metadataCreds.hasTheGamesDb
+        ArtSource.IGDB -> metadataCreds.hasIgdb
+        else -> true
+    }
     // v0.2.3, bug 40: per-game browse can hide the preview.
     var showPreview by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf(initialQuery) }
@@ -220,13 +244,23 @@ fun ArtworkBrowserScreen(
     var viewingFull by remember { mutableStateOf<String?>(null) }
 
     fun runSearch(term: String) {
-        if (apiKey.isBlank() || searching) return
+        if (!configured(source) || searching) return
         searching = true
         result = null
         downloadError = null
         selectedUrl = null
         scope.launch {
-            result = SteamGridDb.searchArtwork(apiKey, term, region, artType.slot)
+            val src = source
+            val slot = artType.slot
+            result = when (src) {
+                ArtSource.STEAMGRIDDB -> SteamGridDb.searchArtwork(apiKey, term, region, slot)
+                else -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.overclocked.launcher.data.MetadataAggregator.searchImages(
+                        when (src) { ArtSource.SCREENSCRAPER -> "ss"; ArtSource.THEGAMESDB -> "tgdb"; else -> "igdb" },
+                        metadataCreds, term, slot, gameSystem
+                    )
+                }
+            }
             searching = false
         }
     }
@@ -241,15 +275,18 @@ fun ArtworkBrowserScreen(
             // key, Hero = "<key>-hero", Logo = "<key>-logo") so the
             // three slots never overwrite each other.
             val slot = artType.slot
-            val path = SteamGridDb.saveArtworkImage(
-                context, url, targetKey + slot.keySuffix, dataFolderUri
-            )
+            // B76: a game's Icon is its own file ("-icon"), never the cover's file name.
+            val suffix = if (isGame && slot == ArtworkSlot.ICON) "-icon" else slot.keySuffix
+            val path = when {
+                source == ArtSource.STEAMGRIDDB -> SteamGridDb.saveArtworkImage(context, url, targetKey + suffix, dataFolderUri)
+                else -> saveSourceImage(context, url, targetKey + suffix, source, slot)
+            }
             downloadingUrl = null
             if (path == null) {
                 downloadError = "Couldn't download that image. Try another."
             } else if (onArtworkChosenForSlot != null) {
                 onArtworkChosenForSlot(slot, path)
-            } else if (slot == ArtworkSlot.ICON) {
+            } else if (slot == ArtworkSlot.ICON || slot == ArtworkSlot.BOX) {
                 onArtworkChosen(path)
             }
         }
@@ -258,8 +295,8 @@ fun ArtworkBrowserScreen(
     // v0.2.3, bug 41: each tab searches its own endpoint, so a tab
     // switch re-searches (a switch mid-search can show stale results
     // until the next search — see the handover's uncertainties).
-    LaunchedEffect(artType) {
-        if (apiKey.isNotBlank() && previewImages == null) {
+    LaunchedEffect(artType, source) {
+        if (source.searchable && configured(source) && previewImages == null) {
             searching = false
             runSearch(query.ifBlank { initialQuery })
         }
@@ -321,13 +358,13 @@ fun ArtworkBrowserScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (source == ArtSource.STEAMGRIDDB) {
+            if (source.searchable) {
                 Spacer(modifier = Modifier.width(12.dp))
                 BrowserSegmentedPill(
-                    options = ArtType.entries.map { it.label },
+                    options = artTypes.map { it.label },
                     selected = artType.label,
                     onSelect = { label ->
-                        ArtType.entries.firstOrNull { it.label == label }?.let { artType = it }
+                        artTypes.firstOrNull { it.label == label }?.let { artType = it }
                     }
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -386,7 +423,7 @@ fun ArtworkBrowserScreen(
                                 if (isUpload) onUploadImage?.invoke()
                                 else source = entry
                             }.focusOutline()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -402,13 +439,16 @@ fun ArtworkBrowserScreen(
                             color = if (selected) accent else OverclockedColors.TextPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
                     when (source) {
                         ArtSource.BUILT_IN -> "The launcher bundles no built-in art. The image above is the one currently set."
                         ArtSource.STEAMGRIDDB -> "Grids from SteamGridDB, in your preferred region's language first."
+                        ArtSource.SCREENSCRAPER -> "Box art, spines, heroes and logos from ScreenScraper, region by region."
+                        ArtSource.THEGAMESDB -> "Front box art, fan art and logos from TheGamesDB."
+                        ArtSource.IGDB -> "Covers and artwork from IGDB."
                         ArtSource.UPLOAD -> "Pick any image file on the device."
                     },
                     style = OverclockedTypography.bodyMedium,
@@ -448,7 +488,7 @@ fun ArtworkBrowserScreen(
                     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = previewFirstIndex)
                     val wide = artType.cardAspect > 1.3f
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(if (wide) 2 else 3),
+                        columns = GridCells.Fixed(if (wide) 2 else if (artType.cardAspect < 0.4f) 5 else 3),
                         state = gridState,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -466,7 +506,7 @@ fun ArtworkBrowserScreen(
                             textStyle = OverclockedTypography.bodyMedium, // v0.2.3, bug 42
                             placeholder = {
                                 Text(
-                                    "Search SteamGridDB",
+                                    "Search ${source.label}",
                                     style = OverclockedTypography.bodyMedium.copy(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -551,7 +591,7 @@ fun ArtworkBrowserScreen(
                         if (slotMode) {
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                ArtworkSlot.entries.joinToString("  ·  ") { slot ->
+                                artTypes.map { it.slot }.joinToString("  ·  ") { slot ->
                                     slot.label + if (currentSlotArtworkPaths[slot] != null) " ✓ set" else ". Not set"
                                 },
                                 style = OverclockedTypography.labelSmall,
@@ -564,11 +604,16 @@ fun ArtworkBrowserScreen(
                     } }
                     // Results area — fills the space above the footer.
                     run {
-                        if (apiKey.isBlank()) {
+                        if (!configured(source)) {
                             fullSpan {
 Column {
                                 Text(
-                                    "Add your SteamGridDB API key first. Browsing needs it, just like scraping.",
+                                    when (source) {
+                                        ArtSource.STEAMGRIDDB -> "Add your SteamGridDB API key first. Browsing needs it, just like scraping."
+                                        ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. Add its developer and user login in Settings, Artwork, ScreenScraper."
+                                        ArtSource.THEGAMESDB -> "TheGamesDB is not set up yet. Add its API key in Settings, Artwork, TheGamesDB API key."
+                                        else -> "IGDB is not set up yet. Add the Twitch client ID and secret in Settings, Artwork, IGDB."
+                                    },
                                     style = OverclockedTypography.bodyMedium,
                                     color = OverclockedColors.TextMuted
                                 )
@@ -588,7 +633,7 @@ Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(color = accent, modifier = Modifier.size(24.dp))
                                 Spacer(modifier = Modifier.size(12.dp))
                                 Text(
-                                    "Searching SteamGridDB…",
+                                    "Searching ${source.label}…",
                                     style = OverclockedTypography.bodyMedium,
                                     color = OverclockedColors.TextMuted
                                 )
@@ -694,9 +739,9 @@ Text(
                                                             )
                                                             Text(
                                                                 text = if (image.language.isNotBlank()) {
-                                                                    "Grid · ${image.language.uppercase()}"
+                                                                    "${source.label} · ${image.language.uppercase()}"
                                                                 } else {
-                                                                    "Grid"
+                                                                    source.label
                                                                 },
                                                                 style = OverclockedTypography.bodyMedium.copy(
                                                                     fontSize = 10.sp,
@@ -778,7 +823,7 @@ downloadError?.let { error ->
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            if (source == ArtSource.STEAMGRIDDB && found != null) {
+            if (source.searchable && found != null) {
                 Text(
                     if (shownImages.size < allImages.size) {
                         "${shownImages.size} of ${allImages.size} images found"
@@ -1101,4 +1146,26 @@ private fun rememberFullRemoteBitmap(url: String): ImageBitmap? {
         }
     }
     return bitmap
+}
+
+
+/**
+ * B76: save a browser pick from ScreenScraper / TheGamesDB / IGDB into the folder of the
+ * source it came from (Rift Launcher/ScreenScraperDB, ScreenScraperDB/Spines for spines,
+ * Metadata for TheGamesDB and IGDB), via a staging file, like every other download.
+ */
+private suspend fun saveSourceImage(
+    context: android.content.Context, url: String, key: String, source: ArtSource, slot: ArtworkSlot
+): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val folder = when {
+        slot == ArtworkSlot.SPINE -> com.overclocked.launcher.data.RiftStorage.Folder.SCREENSCRAPER_SPINES
+        source == ArtSource.SCREENSCRAPER -> com.overclocked.launcher.data.RiftStorage.Folder.SCREENSCRAPER
+        else -> com.overclocked.launcher.data.RiftStorage.Folder.METADATA
+    }
+    val fileName = key.replace(Regex("[^A-Za-z0-9._-]"), "_") + "-" + source.name.lowercase() + ".jpg"
+    val staged = com.overclocked.launcher.data.RiftStorage.stagingFile(context, fileName)
+    if (!com.overclocked.launcher.data.RiftDownload.toFile(url, staged)) { staged.delete(); return@withContext null }
+    val stored = com.overclocked.launcher.data.RiftStorage.commit(context, folder, fileName, staged)
+    stored?.let { com.overclocked.launcher.ui.components.ArtworkCache.evict(it) }
+    stored
 }

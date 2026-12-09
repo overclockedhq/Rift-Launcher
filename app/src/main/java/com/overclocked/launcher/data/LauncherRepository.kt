@@ -182,6 +182,9 @@ class LauncherRepository(private val context: Context) {
     // v0.2.3, bug 41: Hero / Logo slots (Icon stays gameArtwork/consoleArtwork).
     private val gameHeroArtworkKey = stringPreferencesKey("game_hero_artwork_json")
     private val gameLogoArtworkKey = stringPreferencesKey("game_logo_artwork_json")
+    private val gameIconArtworkKey = stringPreferencesKey("game_icon_artwork_json")
+    private val gameSpineArtworkKey = stringPreferencesKey("game_spine_artwork_json")
+    private val scrapeTypesOffKey = stringPreferencesKey("scrape_artwork_types_off_json")
     /** v0.4.0 (31): how each pinned home game is shown: COVER, HERO or LOGO. Home only. */
     private val gameHomeLookKey = stringPreferencesKey("game_home_look_json")
     private val consoleHeroArtworkKey = stringPreferencesKey("console_hero_artwork_json")
@@ -982,6 +985,7 @@ class LauncherRepository(private val context: Context) {
             ArtworkSlot.ICON -> setAppArtwork(packageName, artworkPath)
             ArtworkSlot.HERO -> setSlotEntry(appHeroArtworkKey, appHeroArtwork, packageName, artworkPath)
             ArtworkSlot.LOGO -> setSlotEntry(appLogoArtworkKey, appLogoArtwork, packageName, artworkPath)
+            ArtworkSlot.BOX, ArtworkSlot.SPINE -> Unit // apps have no box art or spine (their picture is the Icon slot)
         }
     }
 
@@ -1022,6 +1026,24 @@ class LauncherRepository(private val context: Context) {
         }
     val gameHeroArtwork: Flow<Map<String, String>> = slotMap(gameHeroArtworkKey)
     val gameLogoArtwork: Flow<Map<String, String>> = slotMap(gameLogoArtworkKey)
+    /** B76: a game's own icon (separate from its box art). */
+    val gameIconArtwork: Flow<Map<String, String>> = slotMap(gameIconArtworkKey)
+    /** B76: a game's chosen spine for Cover Flow (picked in Browse artwork). */
+    val gameSpineArtwork: Flow<Map<String, String>> = slotMap(gameSpineArtworkKey)
+
+    /**
+     * B76: which artwork types the bulk scraper skips ("BOX", "HERO", "LOGO", "SPINE").
+     * Stored as the OFF set, so a saved selection from before keeps working and
+     * the new types (Box art, Spines) are on by default.
+     */
+    val scrapeTypesOff: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[scrapeTypesOffKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+    suspend fun setScrapeTypesOff(off: Set<String>) {
+        context.launcherDataStore.edit { it[scrapeTypesOffKey] = json.encodeToString(off.toList()) }
+    }
     val gameHomeLook: Flow<Map<String, String>> = slotMap(gameHomeLookKey)
     suspend fun setGameHomeLook(gameId: String, look: GameHomeLook) =
         setSlotEntry(gameHomeLookKey, gameHomeLook, gameId, look.takeIf { it != GameHomeLook.COVER }?.name)
@@ -1041,7 +1063,10 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setGameArtworkSlot(gameId: String, slot: ArtworkSlot, artworkPath: String?) {
         when (slot) {
-            ArtworkSlot.ICON -> setGameArtwork(gameId, artworkPath)
+            // B76: BOX is the cover (grid + Cover Flow). ICON is its own slot and never touches it.
+            ArtworkSlot.BOX -> setGameArtwork(gameId, artworkPath)
+            ArtworkSlot.ICON -> setSlotEntry(gameIconArtworkKey, gameIconArtwork, gameId, artworkPath)
+            ArtworkSlot.SPINE -> setSlotEntry(gameSpineArtworkKey, gameSpineArtwork, gameId, artworkPath)
             ArtworkSlot.HERO -> setSlotEntry(gameHeroArtworkKey, gameHeroArtwork, gameId, artworkPath)
             ArtworkSlot.LOGO -> setSlotEntry(gameLogoArtworkKey, gameLogoArtwork, gameId, artworkPath)
         }
@@ -1052,6 +1077,7 @@ class LauncherRepository(private val context: Context) {
             ArtworkSlot.ICON -> setConsoleArtwork(system, artworkPath)
             ArtworkSlot.HERO -> setSlotEntry(consoleHeroArtworkKey, consoleHeroArtwork, system.name, artworkPath)
             ArtworkSlot.LOGO -> setSlotEntry(consoleLogoArtworkKey, consoleLogoArtwork, system.name, artworkPath)
+            ArtworkSlot.BOX, ArtworkSlot.SPINE -> Unit // consoles use the Icon slot
         }
     }
 
@@ -2441,7 +2467,11 @@ class LauncherRepository(private val context: Context) {
         current[gameId] = metadata
         context.launcherDataStore.edit { it[gameMetadataKey] = json.encodeToString(current) }
         // 0.5.0: write-through to Rift Launcher/ScreenScraperDB (or Metadata).
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MetadataDiskCache.write(context, gameId, metadata) }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            MetadataDiskCache.write(context, gameId, metadata)
+            // B76: the box spine lands in ScreenScraperDB/Spines alongside the rest of the ScreenScraper files.
+            metadata.spineUrl?.let { runCatching { SpineArt.location(context, it) } }
+        }
     }
 
     /** Games-tab grid columns (3–8). */

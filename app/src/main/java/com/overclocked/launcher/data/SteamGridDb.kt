@@ -292,16 +292,18 @@ object SteamGridDb {
         }
         val (gameId, gameName) = game!!
         // v0.2.3, bug 41: slot -> endpoint (same response shape for all).
+        // B76: Box art is the portrait grids (600x900 / 342x482); Icon is only ever /icons
+        // (it no longer falls back to grids, which is how a cover got replaced by an icon);
+        // SteamGridDB has no spines.
+        if (slot == ArtworkSlot.SPINE) return@withContext GridSearchResult.NoImage
         val endpoint = when (slot) {
             ArtworkSlot.ICON -> "icons"
             ArtworkSlot.HERO -> "heroes"
             ArtworkSlot.LOGO -> "logos"
+            else -> "grids"
         }
-        var result = get("$BASE/$endpoint/game/$gameId?limit=$limit", apiKey)
-        // Icon falls back to /grids when a game has no icons.
-        if (slot == ArtworkSlot.ICON && (result !is GetResult.Ok || !hasData(result.body))) {
-            result = get("$BASE/grids/game/$gameId?limit=$limit", apiKey)
-        }
+        val extra = if (slot == ArtworkSlot.BOX) "&dimensions=600x900,342x482" else ""
+        var result = get("$BASE/$endpoint/game/$gameId?limit=$limit$extra", apiKey)
         when (result) {
             is GetResult.Ok -> {
                 val data = runCatching {

@@ -696,9 +696,14 @@ data class ManualPcGame(
 
 /** The three separate SteamGridDB artwork slots per game/console (v0.2.3, bug 41). */
 enum class ArtworkSlot(val label: String, val keySuffix: String) {
+    /** Apps and consoles: their picture. Games: a separate icon slot (B76), never the box art. */
     ICON("Icon", ""),
     HERO("Hero", "-hero"),
-    LOGO("Logo", "-logo")
+    LOGO("Logo", "-logo"),
+    /** B76, games only: the portrait cover (the legacy gameArtwork entry used by the grid and Cover Flow). */
+    BOX("Box art", ""),
+    /** B76, games only: the spine used by Cover Flow. */
+    SPINE("Spine", "-spine")
 }
 
 /** Paths for one game's three artwork slots (v0.2.3, bug 41). Icon is the legacy gameArtwork entry. */

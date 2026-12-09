@@ -633,6 +633,9 @@ fun LauncherApp(
     // v0.2.3, bug 41: Hero / Logo slots (Icon = gameArtwork / consoleArtwork).
     val gameHeroArtwork by repository.gameHeroArtwork.collectAsState(initial = emptyMap())
     val gameLogoArtwork by repository.gameLogoArtwork.collectAsState(initial = emptyMap())
+    val gameIconArtwork by repository.gameIconArtwork.collectAsState(initial = emptyMap())
+    val gameSpineArtwork by repository.gameSpineArtwork.collectAsState(initial = emptyMap())
+    val scrapeTypesOff by repository.scrapeTypesOff.collectAsState(initial = emptySet())
     // v0.4.0 (31): per-game home look and the X style menu target.
     val gameHomeLook by repository.gameHomeLook.collectAsState(initial = emptyMap())
     var lookMenuGame by remember { mutableStateOf<GameEntry?>(null) }
@@ -1782,7 +1785,9 @@ fun LauncherApp(
                     existing = restored
                 }
             }
+            // B76: records scraped before spines existed are refreshed once.
             val freshEnough = existing != null &&
+                existing.scrapeVersion >= com.overclocked.launcher.data.METADATA_SCRAPE_VERSION &&
                 System.currentTimeMillis() - existing.fetchedEpochMs < 7L * 24 * 60 * 60 * 1000
             if (existing != null && freshEnough && !force) return@launch
             val creds = repository.metadataCredentials.first()
@@ -1814,7 +1819,8 @@ fun LauncherApp(
             val now = System.currentTimeMillis()
             val targets = games.filter { game ->
                 val existing = current[game.id]
-                existing == null || now - existing.fetchedEpochMs >= 7L * 24 * 60 * 60 * 1000
+                existing == null || existing.scrapeVersion < com.overclocked.launcher.data.METADATA_SCRAPE_VERSION ||
+                    now - existing.fetchedEpochMs >= 7L * 24 * 60 * 60 * 1000
             }
             var enriched = 0
             var blank = 0
@@ -1846,15 +1852,34 @@ fun LauncherApp(
         val logoNow = repository.gameLogoArtwork.first()[game.id]
         fun open(p: String?) = p == null || SteamGridDb.isDownloadedArtwork(p, dataFolderUri)
         val wanted = buildSet {
-            if (open(heroNow)) add(com.overclocked.launcher.data.ArtworkSlot.HERO)
-            if (open(logoNow)) add(com.overclocked.launcher.data.ArtworkSlot.LOGO)
+            if (open(heroNow) && "HERO" !in scrapeTypesOff) add(com.overclocked.launcher.data.ArtworkSlot.HERO)
+            if (open(logoNow) && "LOGO" !in scrapeTypesOff) add(com.overclocked.launcher.data.ArtworkSlot.LOGO)
         }
+        if (wanted.isEmpty()) return 0
         val got = SteamGridDb.scrapeGameExtras(
             context, steamGridDbKey, game.title, game.id, scrapeRegion, dataFolderUri,
             steamAppId = game.launchSpec?.takeIf { it.startsWith("steam:") }?.removePrefix("steam:"), wanted = wanted
         )
         got.forEach { (slot, path) -> repository.setGameArtworkSlot(game.id, slot, path) }
         return got.size
+    }
+
+    /** B76: true when [game] has no scraped spine yet and its record predates spines. */
+    fun needsSpine(game: GameEntry, current: Map<String, GameMetadata>, chosen: Map<String, String>): Boolean {
+        if (game.id in chosen) return false
+        val md = current[game.id]
+        return md == null || md.scrapeVersion < com.overclocked.launcher.data.METADATA_SCRAPE_VERSION
+    }
+
+    /** B76: fetch the game's ScreenScraper record (box-2D-side spine included) and store the spine in ScreenScraperDB/Spines. */
+    suspend fun scrapeSpineFor(game: GameEntry): Boolean {
+        val existing = repository.gameMetadata.first()[game.id]
+        val fresh = MetadataAggregator.fetch(game.title, game.system, repository.metadataCredentials.first())
+        val merged = if (existing?.userEdited == true) {
+            MetadataAggregator.merge(existing, fresh).copy(fetchedEpochMs = fresh.fetchedEpochMs, userEdited = true)
+        } else fresh
+        repository.setGameMetadata(game.id, merged) // also downloads the spine
+        return merged.spineUrl != null
     }
 
     fun scrapeGame(game: GameEntry) {
@@ -1867,7 +1892,7 @@ fun LauncherApp(
             scrapeOutcomes = scrapeOutcomes + ("game:${game.id}" to outcome)
             if (outcome is SteamGridDb.ScrapeOutcome.Found) {
                 repository.setGameArtwork(game.id, outcome.path)
-                fetchMetadataFor(game)
+                fetchMetadataFor(game, force = "SPINE" !in scrapeTypesOff)
             }
             // Box art, hero and logo together; a missing type is skipped.
             runCatching { scrapeExtrasFor(game) }
@@ -1888,13 +1913,19 @@ fun LauncherApp(
         }
     }
     fun scrapeAllArtwork() {
-        if (steamGridDbKey.isBlank()) { needsApiKeyPrompt = true; return }
+        // B76: "Artwork to scrape" decides which types are fetched; Spines come from ScreenScraper and need no SteamGridDB key.
+        val boxOn = "BOX" !in scrapeTypesOff
+        val heroOn = "HERO" !in scrapeTypesOff
+        val logoOn = "LOGO" !in scrapeTypesOff
+        val spineOn = "SPINE" !in scrapeTypesOff
+        val sgdbNeeded = boxOn || heroOn || logoOn
+        if (sgdbNeeded && steamGridDbKey.isBlank()) { needsApiKeyPrompt = true; return }
         scope.launch {
             scrapingArtwork = true
             scrapeProgress = null
             // Validate the key FIRST — a rejected key aborts before
             // looping, so 0/71 never again reads as "no art found".
-            when (SteamGridDb.testApiKey(steamGridDbKey)) {
+            if (sgdbNeeded) when (SteamGridDb.testApiKey(steamGridDbKey)) {
                 SteamGridDb.KeyCheck.INVALID -> {
                     repository.setSteamGridDbKeyValid(false)
                     scrapingArtwork = false
@@ -1913,48 +1944,56 @@ fun LauncherApp(
             val currentGameArt = repository.gameArtwork.first()
             val currentHero = repository.gameHeroArtwork.first()
             val currentLogo = repository.gameLogoArtwork.first()
-            // Empty platform selection means all platforms. v0.4.0 (32): a game
-            // with box art but no hero or logo is still visited for those.
+            val currentSpine = repository.gameSpineArtwork.first()
+            val currentMeta = repository.gameMetadata.first()
+            val spineWork = spineOn && metadataCreds.hasScreenScraper
+            // Empty platform selection means all platforms. A game is visited when
+            // any selected type is still missing for it.
             val targetGames = games.filter { game ->
                 (scrapePlatforms.isEmpty() || game.system.name in scrapePlatforms) &&
-                    (game.id !in currentGameArt || game.id !in currentHero || game.id !in currentLogo)
+                    ((boxOn && game.id !in currentGameArt) ||
+                        (heroOn && game.id !in currentHero) ||
+                        (logoOn && game.id !in currentLogo) ||
+                        (spineWork && needsSpine(game, currentMeta, currentSpine)))
             }
             var found = 0
             var noArt = 0
             var failed = 0
             for ((index, game) in targetGames.withIndex()) {
                 scrapeProgress = "Scraping ${index + 1}/${targetGames.size}…"
-                if (game.id in currentGameArt) {
-                    // Box art already there: only fill the missing hero and logo.
-                    if (runCatching { scrapeExtrasFor(game) }.getOrDefault(0) > 0) found++ else noArt++
-                    continue
-                }
-                val outcome = SteamGridDb.scrapeGameArtwork(
-                    context, steamGridDbKey, game.title, game.id, scrapeRegion, dataFolderUri,
-                steamAppId = game.launchSpec?.takeIf { it.startsWith("steam:") }?.removePrefix("steam:")
-                )
-                scrapeOutcomes = scrapeOutcomes + ("game:${game.id}" to outcome)
-                when (outcome) {
-                    is SteamGridDb.ScrapeOutcome.Found -> {
-                        repository.setGameArtwork(game.id, outcome.path)
-                        found++
-                        fetchMetadataFor(game)
-                        runCatching { scrapeExtrasFor(game) }
+                var got = false
+                if (boxOn && game.id !in currentGameArt) {
+                    val outcome = SteamGridDb.scrapeGameArtwork(
+                        context, steamGridDbKey, game.title, game.id, scrapeRegion, dataFolderUri,
+                        steamAppId = game.launchSpec?.takeIf { it.startsWith("steam:") }?.removePrefix("steam:")
+                    )
+                    scrapeOutcomes = scrapeOutcomes + ("game:${game.id}" to outcome)
+                    when (outcome) {
+                        // Box art goes to the cover slot (setGameArtwork), never the icon slot.
+                        is SteamGridDb.ScrapeOutcome.Found -> {
+                            repository.setGameArtwork(game.id, outcome.path)
+                            got = true
+                            if (!spineWork) fetchMetadataFor(game)
+                        }
+                        SteamGridDb.ScrapeOutcome.NoMatch,
+                        SteamGridDb.ScrapeOutcome.NoImage -> {}
+                        SteamGridDb.ScrapeOutcome.AuthFailed -> {
+                            failed++
+                            scrapingArtwork = false
+                            scrapeProgress = null
+                            scrapeStatus = "API key was rejected. Check the key in Settings"
+                            return@launch
+                        }
+                        else -> failed++
                     }
-                    SteamGridDb.ScrapeOutcome.NoMatch,
-                    SteamGridDb.ScrapeOutcome.NoImage -> noArt++
-                    SteamGridDb.ScrapeOutcome.AuthFailed -> {
-                        failed++
-                        scrapingArtwork = false
-                        scrapeProgress = null
-                        scrapeStatus = "API key was rejected. Check the key in Settings"
-                        return@launch
-                    }
-                    else -> failed++
                 }
+                if ((heroOn || logoOn) && runCatching { scrapeExtrasFor(game) }.getOrDefault(0) > 0) got = true
+                if (spineWork && needsSpine(game, currentMeta, currentSpine) &&
+                    runCatching { scrapeSpineFor(game) }.getOrDefault(false)) got = true
+                if (got) found++ else noArt++
             }
             val currentConsoleArt = repository.consoleArtwork.first()
-            val targetSystems = GameSystem.romSystems.filter { system ->
+            val targetSystems = if (!sgdbNeeded) emptyList() else GameSystem.romSystems.filter { system ->
                 (scrapePlatforms.isEmpty() || system.name in scrapePlatforms) &&
                     system.name !in currentConsoleArt
             }
@@ -2967,6 +3006,7 @@ fun LauncherApp(
                             gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
                             gameLogoArtwork = gameLogoArtwork,
+                            gameSpineArtwork = gameSpineArtwork,
                             consoleArtwork = consoleArtwork,
                             droidDeckPackage = droidDeckPackage,
                             onOpenDroidDeck = ::openDroidDeck,
@@ -3371,6 +3411,8 @@ fun LauncherApp(
                                 romFolders[system.name].orEmpty().isNotEmpty() ||
                                     visibleGames.any { it.system == system }
                             },
+                            scrapeTypesOff = scrapeTypesOff,
+                            onScrapeTypesOffChanged = { off -> scope.launch { repository.setScrapeTypesOff(off) } },
                             selectedPlatforms = scrapePlatforms,
                             onSelectedPlatformsChanged = { platforms ->
                                 scope.launch { repository.setScrapePlatforms(platforms) }
@@ -3751,6 +3793,9 @@ fun LauncherApp(
                         targetKey = target.targetKey,
                         apiKey = steamGridDbKey,
                         region = scrapeRegion,
+                        metadataCreds = metadataCreds,
+                        isGame = target.gameId != null,
+                        gameSystem = target.gameId?.let { id -> scannedGames.firstOrNull { it.id == id }?.system },
                         dataFolderUri = dataFolderUri,
                         onArtworkChosen = { path ->
                             scope.launch {
@@ -3836,9 +3881,12 @@ fun LauncherApp(
                         } else {
                             val k = target.gameId
                             mapOf(
-                                com.overclocked.launcher.data.ArtworkSlot.ICON to k?.let { gameArtwork[it] },
+                                // B76: Box art is the cover; Icon is its own slot and never the cover.
+                                com.overclocked.launcher.data.ArtworkSlot.BOX to k?.let { gameArtwork[it] },
+                                com.overclocked.launcher.data.ArtworkSlot.ICON to k?.let { gameIconArtwork[it] },
                                 com.overclocked.launcher.data.ArtworkSlot.HERO to k?.let { gameHeroArtwork[it] },
-                                com.overclocked.launcher.data.ArtworkSlot.LOGO to k?.let { gameLogoArtwork[it] }
+                                com.overclocked.launcher.data.ArtworkSlot.LOGO to k?.let { gameLogoArtwork[it] },
+                                com.overclocked.launcher.data.ArtworkSlot.SPINE to k?.let { gameSpineArtwork[it] }
                             )
                         },
                         onArtworkChosenForSlot = { slot, path ->

@@ -221,6 +221,18 @@ class LauncherScreensRenderTest {
         }
     }
 
+    @Test fun v076Spines() = shoot("76-spines") {
+        val img = androidx.compose.ui.graphics.ImageBitmap.imageResource(R.drawable.preview_keyart)
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF0B0B10)).padding(60.dp)) {
+            androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Edge-slice fallback, a real spine (landscape scan, turned upright), the fallback again.
+                Box(Modifier.requiredSize(26.dp, 280.dp)) { CoverSpine(art = img, spine = null, title = "Fallback slice", favorite = false, rightSide = { true }, height = 280.dp) }
+                Box(Modifier.requiredSize(26.dp, 280.dp)) { CoverSpine(art = null, spine = img, title = "Real spine", favorite = true, rightSide = { true }, height = 280.dp) }
+                Box(Modifier.requiredSize(26.dp, 280.dp)) { CoverSpine(art = img, spine = null, title = "Another", favorite = false, rightSide = { false }, height = 280.dp) }
+            }
+        }
+    }
+
     @Test fun consoleOverlay() = shoot("07-console") {
         Frame(1) {
             GamesTab()
@@ -342,6 +354,30 @@ class LauncherScreensRenderTest {
         )
     }
 
+    @Test fun v076ArtworkBrowserSources() = shoot("76-browse-artwork") {
+        com.overclocked.launcher.ui.screens.ArtworkBrowserScreen(
+            title = "Astro Chain", initialQuery = "Astro Chain", targetKey = "game-g1", apiKey = "preview",
+            region = com.overclocked.launcher.data.SteamGridDb.ArtworkRegion.entries.first(), dataFolderUri = null,
+            isGame = true, metadataCreds = MetadataCredentials(theGamesDbKey = "k"),
+            onArtworkChosen = {}, onOpenSettings = {}, onClose = {},
+            previewImages = (1..14).map { com.overclocked.launcher.data.SteamGridDb.GridImage("u$it", "t$it", if (it % 3 == 0) "en" else "") },
+            previewFirstIndex = 0,
+        )
+    }
+
+    @Test fun v076ArtworkScrapeTypes() = shoot("76-artwork-to-scrape") {
+        com.overclocked.launcher.ui.screens.ArtworkScreen(
+            games = Fake.games, gameArtwork = Fake.art, consoleArtwork = emptyMap(), gameMetadata = emptyMap(), outcomes = emptyMap(),
+            scraping = false, scrapeProgress = null, scrapeStatus = null, keyValid = true, keyBlank = false,
+            scrapeRegion = com.overclocked.launcher.data.SteamGridDb.ArtworkRegion.entries.first(), onScrapeRegionSelected = {},
+            availablePlatforms = listOf(GameSystem.SWITCH, GameSystem.PS2, GameSystem.PSP), selectedPlatforms = emptySet(), onSelectedPlatformsChanged = {},
+            scrapeTypesOff = setOf("LOGO"),
+            onScrapeAll = {}, onScrapeGame = {}, onScrapeConsole = {}, onPickGameArtwork = {}, onPickConsoleArtwork = {},
+            onRemoveGameArtwork = {}, onRemoveConsoleArtwork = {}, onFetchMetadata = {}, onClearDownloadedMedia = {}, cachedMediaCount = 12,
+            onOpenSettings = {}, onBack = {}, previewFirstIndex = 1,
+        )
+    }
+
     @Test fun homeEdit() = shoot("02-homeedit") {
         Frame(0, "Hello, TournamentChris", hints = false) { HomeTab(editing = true) }
         Box(Modifier.fillMaxSize()) { Row(Modifier.align(Alignment.TopEnd).padding(top = 56.dp, end = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -410,6 +446,21 @@ class LauncherScreensRenderTest {
                 onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
                 romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
                 onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+            )
+        }
+    }
+
+    @Test fun v076SettingsArtwork() = shoot("76-settings-artwork-sources") {
+        Frame(3) {
+            SettingsScreen(
+                showroomDevice = ShowroomDevice.ODIN_3, onShowroomDeviceSelected = {}, userName = "TournamentChris", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFC258A0.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(customImageUri = "x"),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp, initialPage = "ARTWORK",
+                steamGridDbKey = "abc", metadataCreds = MetadataCredentials(screenScraperDevId = "d", screenScraperDevPassword = "p", theGamesDbKey = "k"),
             )
         }
     }

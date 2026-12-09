@@ -59,6 +59,10 @@ data class GameMetadata(
     /** Gameplay video: an mp4 snap (ScreenScraper/EmuMovies) or a YouTube link (IGDB). */
     val videoUrl: String? = null,
     val manualUrl: String? = null,
+    /** B76: the box spine image (ScreenScraper box-2D-side), region-picked. */
+    val spineUrl: String? = null,
+    /** B76: which scraper version produced this record; older records are re-fetched once so they gain a spine. */
+    val scrapeVersion: Int = 0,
     /** Sources that contributed, in order. */
     val sources: List<String> = emptyList(),
     /** True after a hand edit; a later scrape only fills blanks. */
@@ -72,9 +76,12 @@ data class GameMetadata(
             hltbCompletionistHours != null || hltbReviewScore != null || genre != null ||
             releaseYear != null || developer != null || publisher != null || players != null ||
             releaseDate != null || genres.isNotEmpty() || rating != null || screenshots.isNotEmpty() ||
-            fanArtUrl != null || videoUrl != null || manualUrl != null
+            fanArtUrl != null || videoUrl != null || manualUrl != null || spineUrl != null
 
     /** Genres for display: the list when present, else the single Wikipedia phrase. */
     val displayGenres: List<String>
         get() = genres.ifEmpty { listOfNotNull(genre) }
 }
+
+/** Bumped when the scraper starts collecting something new, so already-scraped games refresh once (B76: spines). */
+const val METADATA_SCRAPE_VERSION = 2
