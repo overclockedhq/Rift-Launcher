@@ -346,6 +346,7 @@ fun SettingsScreen(
     var apiKeyDialogOpen by remember { mutableStateOf(false) }
     // v0.4.3: social panel credential dialogs.
     var steamSignInDialogOpen by remember { mutableStateOf(false) }
+    var raSignInDialogOpen by remember { mutableStateOf(false) }
     var discordClientIdDialogOpen by remember { mutableStateOf(false) }
     // Launcher data folder picker (v0.1.8, item 8): any folder, internal
     // or SD — the launcher creates its subfolders inside it.
@@ -731,6 +732,14 @@ fun SettingsScreen(
                         }
                     }
                     SettingsPage.SOCIAL -> {
+                        val raUser by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+                        SettingValueRow(
+                            icon = Icons.Filled.Star,
+                            title = "RetroAchievements",
+                            description = "Sign in with your RetroAchievements username and API key to see achievement sets",
+                            value = raUser?.let { "Signed in as $it" } ?: "Not signed in",
+                            onClick = { raSignInDialogOpen = true }
+                        )
                         val steamTokens by com.overclocked.launcher.data.SteamAuth.tokens.collectAsState()
                         SettingValueRow(
                             icon = Icons.Filled.Person,
@@ -1665,6 +1674,100 @@ fun SettingsScreen(
             containerColor = com.overclocked.launcher.ui.components.SheetGlass,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
         tonalElevation = 0.dp
+        )
+    }
+
+    // B62+: RetroAchievements sign-in. Validated with RA before it is stored (encrypted).
+    if (raSignInDialogOpen) {
+        val raContext = androidx.compose.ui.platform.LocalContext.current
+        val raUser by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+        var userDraft by remember { mutableStateOf(raUser.orEmpty()) }
+        var keyDraft by remember { mutableStateOf("") }
+        var raSigningIn by remember { mutableStateOf(false) }
+        var raError by remember { mutableStateOf<String?>(null) }
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = OverclockedColors.TextPrimary,
+            unfocusedTextColor = OverclockedColors.TextPrimary,
+            focusedBorderColor = accent,
+            unfocusedBorderColor = OverclockedColors.CardElevated,
+            cursorColor = accent
+        )
+        AlertDialog(
+            onDismissRequest = { raSignInDialogOpen = false },
+            title = { Text("RetroAchievements", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    if (raUser != null) {
+                        Text(
+                            "Signed in as $raUser.",
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Text(
+                        "Sign in with your RetroAchievements username and the web API key from your control panel (retroachievements.org → Settings → Keys). The key is stored encrypted on this device only, and never logged or shared.",
+                        style = OverclockedTypography.bodyMedium,
+                        color = OverclockedColors.TextMuted
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = userDraft,
+                        onValueChange = { userDraft = it; raError = null },
+                        label = { Text("Username", color = OverclockedColors.TextMuted) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = keyDraft,
+                        onValueChange = { keyDraft = it; raError = null },
+                        label = { Text("Web API key", color = OverclockedColors.TextMuted) },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors
+                    )
+                    raError?.let {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.Bad)
+                    }
+                    if (raUser != null) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        TextButton(onClick = {
+                            com.overclocked.launcher.data.RetroAchievements.signOut(raContext)
+                            raSignInDialogOpen = false
+                        }) { Text("Sign out", color = accent, style = OverclockedTypography.labelLarge) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !raSigningIn && userDraft.isNotBlank() && keyDraft.isNotBlank(),
+                    onClick = {
+                        raSigningIn = true
+                        settingsScope.launch {
+                            when (com.overclocked.launcher.data.RetroAchievements.signIn(raContext, userDraft, keyDraft)) {
+                                com.overclocked.launcher.data.RetroAchievements.SignInResult.Ok -> raSignInDialogOpen = false
+                                com.overclocked.launcher.data.RetroAchievements.SignInResult.Invalid ->
+                                    raError = "Couldn't sign in. Check the username and API key."
+                                com.overclocked.launcher.data.RetroAchievements.SignInResult.NetworkError ->
+                                    raError = "Couldn't reach RetroAchievements. Check the connection and try again"
+                            }
+                            raSigningIn = false
+                        }
+                    }
+                ) { Text(if (raSigningIn) "Signing in…" else "Sign in", color = accent, style = OverclockedTypography.labelLarge) }
+            },
+            dismissButton = {
+                TextButton(onClick = { raSignInDialogOpen = false }) {
+                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+                }
+            },
+            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            tonalElevation = 0.dp
         )
     }
 

@@ -195,10 +195,7 @@ fun GameDetailScreen(
                         Spacer(Modifier.height(14.dp))
                         SectionTitle("RETROACHIEVEMENTS")
                         if (retroAchievements != null) retroAchievements()
-                        else Text(
-                            "Sign in to RetroAchievements in Settings → Accounts to see this game's set.",
-                            style = sans(12.5f, 600, OverclockedColors.TextMuted)
-                        )
+                        else GameRetroAchievementsSection(game)
 
                         val shots = metadata?.screenshots.orEmpty()
                         if (shots.isNotEmpty()) {

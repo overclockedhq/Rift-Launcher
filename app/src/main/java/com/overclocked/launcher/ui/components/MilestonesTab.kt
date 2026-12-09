@@ -30,7 +30,7 @@ import com.overclocked.launcher.ui.theme.tileCardColor
  * All Games tab. Shows the Rift-native milestones computed from
  * tracked play data (playtime, sessions, played days, manual beaten
  * marks), plus a stats header and a placeholder for
- * RetroAchievements, which lands in 0.4.4 (wave 2).
+ * RetroAchievements live in their own Achievements tab (B62+).
  *
  * v1 is scaffolding that will be adjusted: the layout and the
  * catalogue are deliberately simple, and nothing here claims an
@@ -70,28 +70,6 @@ fun MilestonesTab(
                 style = OverclockedTypography.bodyMedium,
                 color = OverclockedColors.TextMuted
             )
-        }
-        // RetroAchievements placeholder — real RA integration is wave 2 (0.4.4).
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Text(
-                        "RetroAchievements",
-                        style = sans(14f, 800, OverclockedColors.TextPrimary)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "RetroAchievements integration lands in the next update (0.4.4). " +
-                            "Your classic-game achievements will live here, next to these Rift milestones.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                }
-            }
         }
         // Milestone groups, unlocked first inside each group.
         Milestones.Category.entries.forEach { category ->

@@ -464,6 +464,7 @@ fun LauncherApp(
     // link state. No-op until a client ID exists.
     androidx.compose.runtime.LaunchedEffect(Unit) {
         com.overclocked.launcher.data.DiscordSocial.init(context)
+        com.overclocked.launcher.data.RetroAchievements.init(context)
     }
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }

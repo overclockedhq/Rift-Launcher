@@ -402,10 +402,7 @@ fun LibraryScreen(
             if (subTab == LibrarySubTab.ACHIEVEMENTS) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     if (achievementsContent != null) achievementsContent()
-                    else Text(
-                        "Sign in to RetroAchievements in Settings → Accounts to see achievement sets for your games.",
-                        style = com.overclocked.launcher.controlcenter.sans(13f, 600, OverclockedColors.TextMuted)
-                    )
+                    else com.overclocked.launcher.ui.components.AchievementsTab(games)
                 }
             } else if (subTab == LibrarySubTab.MILESTONES) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
