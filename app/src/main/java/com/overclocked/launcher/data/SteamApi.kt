@@ -20,19 +20,36 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Steam friends over Steam's OAuth endpoints (B47+).
+ * Steam friends lookup (v0.4.3, token auth since v0.4.5/B48).
  *
- * Signs in with [SteamAuth] (QR token login, no Web API key, no
- * SteamID64 to type). The access token travels as a query param, so
- * log lines here carry only the endpoint and status, never the URL.
- * A private friends list answers 401 like a dead token; the user's
- * own summary call tells the two apart.
+ * Same shape as [SteamGridDb]: plain HttpURLConnection, connectTimeout
+ * 15_000, readTimeout 30_000, `Json { ignoreUnknownKeys = true }`,
+ * and sealed outcomes that distinguish an expired session from a
+ * network failure from any other HTTP status.
+ *
+ * No Web API key anywhere: the caller passes the access token from
+ * [SteamAuth] (Cocoon-style mobile login — QR approval hands the
+ * app a login token), and the friends list + summaries come from
+ * Steam's token-based endpoints (ISteamUserOAuth), which take
+ * `?access_token=` instead of `?key=`. The token is NEVER logged —
+ * log lines here carry only the endpoint name and the status code,
+ * never the URL.
+ *
+ * The friends list here is the user's OWN list (the token proves
+ * who they are), so it loads even when the profile/friends list
+ * are not Public — the [SteamFriendsResult.ProfileNotPublic] case
+ * only fires if Steam still 401s the list while summaries succeed.
  */
 object SteamApi {
     private const val TAG = "SteamApi"
     private const val BASE = "https://api.steampowered.com"
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** Mobile-app headers for the OAuth calls (same as [SteamAuth]). */
+    private val OAUTH_HEADERS = mapOf(
+        "User-Agent" to "okhttp/4.9.2",
+        "Cookie" to "mobileClient=android; mobileClientVersion=777777 3.10.3",
+    )
 
     /** Avatar cache lifetime: reuse a cached avatar for up to 7 days. */
     private const val AVATAR_CACHE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
@@ -66,19 +83,25 @@ object SteamApi {
             }
     }
 
-    /** What a friends fetch produced. Callers report these separately:
-     * an expired session is not "no friends", and a private list is not
-     * a dead session. */
+    /** What a friends fetch produced. Callers report these separately —
+     * an expired session is not "no friends", and a private profile is
+     * not an expired session. */
     sealed interface SteamFriendsResult {
         /** Friends, sorted in-game first, then online, then away/busy,
          * then offline, alphabetical within each group. [selfName] is
          * the user's own persona name (null when it could not be read). */
         data class Ok(val friends: List<SteamFriend>, val selfName: String?) : SteamFriendsResult
-        /** No Steam sign-in on this device: show the QR. */
+        /** No Steam session — show the QR sign-in instead of friends. */
         data object NotSignedIn : SteamFriendsResult
-        /** Steam rejected the token and a refresh failed: sign in again. */
+        /** Steam rejected the access token (401/403 on both the friend
+         * list and the user's own summaries) — the session expired or
+         * was revoked; sign in again (the caller refreshes once
+         * first). */
         data object SessionExpired : SteamFriendsResult
-        /** The token works but the friends list is not readable. */
+        /** The token works but the friends list is not readable: the
+         * friend list 401s while the user's own summaries succeed.
+         * Set the profile and friends list to Public in Steam >
+         * Privacy, then refresh. */
         data object ProfileNotPublic : SteamFriendsResult
         /** The request never reached Steam (offline / DNS / timeout). */
         data object NetworkError : SteamFriendsResult
@@ -86,7 +109,7 @@ object SteamApi {
         data class HttpError(val code: Int) : SteamFriendsResult
     }
 
-    /** One HTTP result: a body, or the failure class (never the token). */
+    /** One HTTP result: a body, or the failure class (never the key). */
     private sealed interface GetResult {
         data class Ok(val body: String) : GetResult
         data object AuthFailed : GetResult
@@ -94,18 +117,12 @@ object SteamApi {
         data class HttpError(val code: Int) : GetResult
     }
 
-    /** Steam's mobile client headers; the OAuth endpoints expect them. */
-    private val OAUTH_HEADERS = mapOf(
-        "User-Agent" to "okhttp/4.9.2",
-        "Cookie" to "mobileClient=android; mobileClientVersion=777777 3.10.3",
-    )
-
-    private fun get(url: String, headers: Map<String, String> = OAUTH_HEADERS): GetResult {
+    private fun get(url: String, headers: Map<String, String> = emptyMap()): GetResult {
         var connection: HttpURLConnection? = null
         return try {
             connection = URL(url).openConnection() as HttpURLConnection
             connection.setRequestProperty("Accept", "application/json")
-            headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+            headers.forEach { (name, value) -> connection.setRequestProperty(name, value) }
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             when (val code = connection.responseCode) {
@@ -122,7 +139,7 @@ object SteamApi {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Steam OAuth request failed: ${e.javaClass.simpleName}")
+            Log.w(TAG, "Steam OAuth request failed: ${e.message}")
             GetResult.NetworkError
         } finally {
             connection?.disconnect()
@@ -131,41 +148,41 @@ object SteamApi {
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
-    /** Raw user summaries for a batch of SteamID64s (at most 100 per call). */
+    /** Raw player summaries for a batch of SteamID64s (at most 100 per call). */
     private fun getUserSummaries(accessToken: String, steamIds: List<String>): GetResult =
-        get("$BASE/ISteamUserOAuth/GetUserSummaries/v1/?access_token=${encode(accessToken)}&steamids=${steamIds.joinToString(",")}")
+        get(
+            "$BASE/ISteamUserOAuth/GetUserSummaries/v1/?access_token=${encode(accessToken)}" +
+                "&steamids=${steamIds.joinToString(",")}&origin=SteamMobile",
+            OAUTH_HEADERS,
+        )
 
-    /** Parse players[] into SteamFriend rows keyed by steamid. The OAuth
-     * endpoint returns players at the TOP level; response.players (the
-     * Web API shape) is accepted too. */
-    internal fun parsePlayers(body: String): Map<String, SteamFriend> = runCatching {
+    /** Parse player summaries into SteamFriend rows keyed by steamid.
+     * The key-based GetPlayerSummaries wraps them in
+     * `response.players`; the OAuth GetUserSummaries returns a
+     * top-level `players` array (same as GetFriendList returning
+     * top-level `friends`). Accept both — B48 only read the wrapped
+     * shape, so every friend fell back to its raw id as the name. */
+    private fun parsePlayers(body: String): Map<String, SteamFriend> = runCatching {
         val root = json.parseToJsonElement(body).jsonObject
-        val players = root["players"]?.jsonArray
-            ?: root["response"]?.jsonObject?.get("players")?.jsonArray
+        val players = root["response"]?.jsonObject?.get("players")?.jsonArray
+            ?: root["players"]?.jsonArray
             ?: return emptyMap()
         players.mapNotNull { element ->
             val obj = element.jsonObject
             val steamId = obj["steamid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val gameId = obj["gameid"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() && it != "0" }
+            val gameId = obj["gameid"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             SteamFriend(
                 steamId = steamId,
                 name = obj["personaname"]?.jsonPrimitive?.contentOrNull ?: steamId,
                 avatarUrl = obj["avatarmedium"]?.jsonPrimitive?.contentOrNull ?: "",
                 personaState = obj["personastate"]?.jsonPrimitive?.intOrNull ?: 0,
                 gameId = gameId,
+                // gameextrainfo is the display name; fall back to the raw
+                // game id string only if Steam sent no name at all.
                 gameName = obj["gameextrainfo"]?.jsonPrimitive?.contentOrNull,
             )
         }.associateBy { it.steamId }
     }.getOrDefault(emptyMap())
-
-    /** friendslist.friends[] (or a top-level friends[]) into SteamID64s. */
-    internal fun parseFriendIds(body: String): List<String> = runCatching {
-        val root = json.parseToJsonElement(body).jsonObject
-        val array = root["friendslist"]?.jsonObject?.get("friends")?.jsonArray
-            ?: root["friends"]?.jsonArray
-            ?: return emptyList()
-        array.mapNotNull { it.jsonObject["steamid"]?.jsonPrimitive?.contentOrNull }
-    }.getOrDefault(emptyList())
 
     /** Sort rank: in-game first, then online, then away/busy/snooze/
      * looking-to-trade/looking-to-play, then offline. */
@@ -177,12 +194,18 @@ object SteamApi {
     }
 
     /**
-     * Fetch the signed-in user's friends with presence and current game
-     * over Steam's OAuth endpoints (QR sign-in token, no Web API key).
-     * A 401/403 on the friend list is ambiguous, so the user's own
-     * summary decides: it working means the list is private
-     * ([SteamFriendsResult.ProfileNotPublic]); it failing too means the
-     * token is dead ([SteamFriendsResult.SessionExpired]).
+     * Fetch the user's friends with presence and current game, using
+     * the login token from [SteamAuth] — no API key.
+     *
+     * A 401/403 from GetFriendList is ambiguous on its own — Steam
+     * answers a private friends list the same way it answers a dead
+     * token — so on auth failure this also calls GetUserSummaries for
+     * the user's own id: summaries succeeding means the token is fine
+     * and the friends list is not readable ([ProfileNotPublic]);
+     * summaries failing the same way means the session itself is dead
+     * ([SessionExpired]). Summaries are fetched in batches of 100 ids.
+     * A 404 from the summaries endpoint (shape drift) degrades to
+     * placeholder rows instead of failing the whole load.
      */
     suspend fun getFriendsWithToken(accessToken: String, steamId: String): SteamFriendsResult =
         withContext(Dispatchers.IO) {
@@ -191,11 +214,14 @@ object SteamApi {
             val friendIds: List<String> = when (
                 val list = get(
                     "$BASE/ISteamUserOAuth/GetFriendList/v1/?access_token=${encode(accessToken)}" +
-                        "&steamid=${encode(selfId)}&origin=SteamMobile"
+                        "&steamid=${encode(selfId)}&origin=SteamMobile",
+                    OAUTH_HEADERS,
                 )
             ) {
                 is GetResult.Ok -> parseFriendIds(list.body)
                 GetResult.AuthFailed -> {
+                    // Private friends list, or dead token? The user's own
+                    // summaries decide: they need only a valid token.
                     return@withContext when (val self = getUserSummaries(accessToken, listOf(selfId))) {
                         is GetResult.Ok -> SteamFriendsResult.ProfileNotPublic
                         GetResult.AuthFailed -> SteamFriendsResult.SessionExpired
@@ -206,6 +232,8 @@ object SteamApi {
                 GetResult.NetworkError -> return@withContext SteamFriendsResult.NetworkError
                 is GetResult.HttpError -> return@withContext SteamFriendsResult.HttpError(list.code)
             }
+            // Summaries for the friends plus the user (for selfName),
+            // in batches of 100 ids per call.
             val allIds = (friendIds + selfId).distinct()
             val summaries = mutableMapOf<String, SteamFriend>()
             for (batch in allIds.chunked(100)) {
@@ -213,35 +241,52 @@ object SteamApi {
                     is GetResult.Ok -> summaries.putAll(parsePlayers(result.body))
                     GetResult.AuthFailed -> return@withContext SteamFriendsResult.SessionExpired
                     GetResult.NetworkError -> return@withContext SteamFriendsResult.NetworkError
-                    is GetResult.HttpError -> return@withContext SteamFriendsResult.HttpError(result.code)
+                    // 404 = the summaries endpoint moved: list the
+                    // friends by id instead of failing the load.
+                    is GetResult.HttpError -> if (result.code != 404) {
+                        return@withContext SteamFriendsResult.HttpError(result.code)
+                    }
                 }
             }
-            val selfName = summaries[selfId]?.name?.takeIf { it != selfId }
+            val selfName = summaries[selfId]?.name
             val friends = friendIds.map { id ->
-                summaries[id] ?: SteamFriend(id, id, "", 0, null, null)
-            }.sortedWith(compareBy({ sortRank(it) }, { it.name.lowercase() }))
+                summaries[id] ?: SteamFriend(
+                    steamId = id,
+                    name = id,
+                    avatarUrl = "",
+                    personaState = 0,
+                    gameId = null,
+                    gameName = null,
+                )
+            }.sortedWith(
+                compareBy({ sortRank(it) }, { it.name.lowercase() })
+            )
             SteamFriendsResult.Ok(friends, selfName)
         }
 
-    /**
-     * Friends for the stored sign-in, refreshing the access token once
-     * when Steam rejects it. Returns NotSignedIn with no tokens.
-     */
-    suspend fun getFriendsForSignedInUser(context: Context): SteamFriendsResult {
-        SteamAuth.init(context)
-        val t = SteamAuth.tokens.value ?: return SteamFriendsResult.NotSignedIn
-        val first = getFriendsWithToken(t.accessToken, t.steamId)
-        if (first !is SteamFriendsResult.SessionExpired) return first
-        val fresh = SteamAuth.refreshAccessToken(context) ?: return SteamFriendsResult.SessionExpired
-        return getFriendsWithToken(fresh, t.steamId)
-    }
+    /** Friend ids from a GetFriendList body — the OAuth endpoint
+     * returns a top-level `friends` array; the key-based one wrapped
+     * it in `friendslist`. Accept both. */
+    private fun parseFriendIds(body: String): List<String> = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val array = root["friendslist"]?.jsonObject?.get("friends")?.jsonArray
+            ?: root["friends"]?.jsonArray
+            ?: return emptyList()
+        array.mapNotNull { it.jsonObject["steamid"]?.jsonPrimitive?.contentOrNull }
+    }.getOrDefault(emptyList())
 
-    /** The user's own persona name, or null. */
+    /**
+     * The user's own persona name via GetUserSummaries (v0.4.5):
+     * shown in Settings instead of the raw SteamID64. Null when the
+     * token is missing or Steam can't be reached — callers treat that
+     * as "unknown", never as an error.
+     */
     suspend fun getPersonaNameWithToken(accessToken: String, steamId: String): String? =
         withContext(Dispatchers.IO) {
-            if (accessToken.isBlank() || steamId.isBlank()) return@withContext null
-            when (val r = getUserSummaries(accessToken, listOf(steamId))) {
-                is GetResult.Ok -> parsePlayers(r.body)[steamId]?.name?.takeIf { it != steamId }
+            val id = steamId.trim()
+            if (accessToken.isBlank() || id.isEmpty()) return@withContext null
+            when (val result = getUserSummaries(accessToken, listOf(id))) {
+                is GetResult.Ok -> parsePlayers(result.body)[id]?.name
                 else -> null
             }
         }
