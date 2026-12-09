@@ -177,7 +177,9 @@ private fun LockScreenActivity.LockScreen() {
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }
 
-    // B70: the lock screen has its own optional background slot.
+    // B70: the lock screen's own background — the stored override,
+    // or the home background when no override is set. The lock
+    // screen never reads homeBackground directly any more.
     val homeBackground by repository.lockBackground.collectAsState(
         initial = com.overclocked.launcher.data.HomeBackground()
     )
