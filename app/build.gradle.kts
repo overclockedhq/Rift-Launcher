@@ -146,20 +146,28 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.4.1")
     // RVZ hashing for RetroAchievements: RvzAccess decompresses
     // Dolphin RVZ groups with zstd (Dolphin's default RVZ
-    // compression). 1.5.7-29 is the latest 1.5.x line (Nov 2026) and
-    // includes the CVE-2026-87823 fix (1.5.7.16); 1.6.0 is too fresh
-    // to trust for a release build.
+    // compression). 1.5.7-12 is the newest 1.5.7 AAR that builds
+    // against compileSdk 34: 1.5.7-13 and later declare
+    // minCompileSdk=37 in their AAR metadata, and this project is
+    // on compileSdk 34 (AGP 8.5.2, max 34) — 1.5.7-29 failed the
+    // build on that check. 1.5.7-12 ships no AAR metadata (no
+    // minCompileSdk constraint) and the same Zstd API the reader
+    // uses (Zstd.decompress only); verified on Maven Central it
+    // ships jni/arm64-v8a/libzstd-jni-1.5.7-12.so plus the other
+    // three ABIs. Trade-off: 1.5.7-12 predates the CVE-2026-87823
+    // fix that landed in 1.5.7-16, so moving back to 1.5.7-29 (or
+    // 1.6.0) needs a compileSdk 37 + AGP toolchain bump first.
     // The AAR form is required on Android: the plain jar's native
     // lib loads from classpath resources (/linux/aarch64/...) that
     // are never packaged into an APK, so every RVZ decompress
     // failed on-device (logcat Dec 9: dlopen failed, library
     // "libzstd-jni-1.5.7-29.so" not found). The AAR ships
-    // jni/arm64-v8a/libzstd-jni-1.5.7-29.so, which AGP packages
+    // jni/arm64-v8a/libzstd-jni-1.5.7-12.so, which AGP packages
     // into the APK's lib/ so System.loadLibrary finds it — this is
     // the declaration zstd-jni's own README prescribes for Android.
     // The plain jar stays on the unit-test classpath (same README).
-    implementation("com.github.luben:zstd-jni:1.5.7-29@aar")
-    testImplementation("com.github.luben:zstd-jni:1.5.7-29")
+    implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
+    testImplementation("com.github.luben:zstd-jni:1.5.7-12")
     // Discord Social SDK 1.11.24259. No client secret anywhere: the app ID
     // is baked in as DiscordSocial.DEFAULT_CLIENT_ID.
     if (discordNativeBuild) {
