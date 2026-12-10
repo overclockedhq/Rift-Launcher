@@ -51,6 +51,25 @@ object SteamApi {
         "Cookie" to "mobileClient=android; mobileClientVersion=777777 3.10.3",
     )
 
+    /**
+     * Friends-list cache: one successful fetch per SteamID, reused
+     * for 60s, so reopening the Steam tab (or a recomposition) does
+     * not fire GetFriendList + summaries at Steam on every open.
+     * Manual Refresh bypasses it via [forceRefresh]. Only successful
+     * loads are cached — errors and expired sessions always go back
+     * to Steam, so a dead token is never hidden behind a stale list.
+     */
+    private const val FRIENDS_CACHE_MS = 60_000L
+
+    private data class CachedFriends(
+        val steamId: String,
+        val result: SteamFriendsResult.Ok,
+        val fetchedAtMs: Long,
+    )
+
+    @Volatile
+    private var friendsCache: CachedFriends? = null
+
     /** Avatar cache lifetime: reuse a cached avatar for up to 7 days. */
 
     /** One friend, as shown in the Steam tab. */
@@ -204,12 +223,24 @@ object SteamApi {
      * summaries failing the same way means the session itself is dead
      * ([SessionExpired]). Summaries are fetched in batches of 100 ids.
      * A 404 from the summaries endpoint (shape drift) degrades to
-     * placeholder rows instead of failing the whole load.
+     * placeholder rows instead of failing the whole load. Successful
+     * loads are cached for 60s per SteamID; [forceRefresh] bypasses
+     * the cache (manual Refresh).
      */
-    suspend fun getFriendsWithToken(accessToken: String, steamId: String): SteamFriendsResult =
+    suspend fun getFriendsWithToken(
+        accessToken: String,
+        steamId: String,
+        forceRefresh: Boolean = false,
+    ): SteamFriendsResult =
         withContext(Dispatchers.IO) {
             if (accessToken.isBlank() || steamId.isBlank()) return@withContext SteamFriendsResult.NotSignedIn
             val selfId = steamId.trim()
+            if (!forceRefresh) {
+                friendsCache?.takeIf {
+                    it.steamId == selfId &&
+                        System.currentTimeMillis() - it.fetchedAtMs < FRIENDS_CACHE_MS
+                }?.let { return@withContext it.result }
+            }
             val friendIds: List<String> = when (
                 val list = get(
                     "$BASE/ISteamUserOAuth/GetFriendList/v1/?access_token=${encode(accessToken)}" +
@@ -260,7 +291,9 @@ object SteamApi {
             }.sortedWith(
                 compareBy({ sortRank(it) }, { it.name.lowercase() })
             )
-            SteamFriendsResult.Ok(friends, selfName)
+            SteamFriendsResult.Ok(friends, selfName).also {
+                friendsCache = CachedFriends(selfId, it, System.currentTimeMillis())
+            }
         }
 
     /** Friend ids from a GetFriendList body — the OAuth endpoint
