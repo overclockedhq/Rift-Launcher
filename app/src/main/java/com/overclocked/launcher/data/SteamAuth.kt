@@ -336,44 +336,56 @@ object SteamAuth {
      * (the mobile app's shape) and return the raw protobuf response
      * bytes. The x-eresult header judges the call — 1 is OK.
      * Nothing secret is logged: no tokens, no challenge URL.
+     *
+     * A dropped connection retries with exponential backoff (up to
+     * 3 attempts, ~1s then ~2s) instead of failing the sign-in at
+     * once. Only transport failures retry — an HTTP status or a bad
+     * eresult is Steam answering, not a drop, so those never retry.
+     * (Runs on Dispatchers.IO, so the brief sleep is fine.)
      */
     private fun postProtobuf(method: String, body: ByteArray): PostResult {
-        var connection: HttpURLConnection? = null
-        return try {
-            val boundary = "----rift${System.currentTimeMillis()}"
-            val encoded = Base64.encodeToString(body, Base64.NO_WRAP)
-            connection = URL("$AUTH_BASE/$method/v1/").openConnection() as HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", MOBILE_UA)
-            connection.setRequestProperty("Cookie", MOBILE_COOKIE)
-            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            val head = ("--$boundary\r\nContent-Disposition: form-data; " +
-                "name=\"input_protobuf_encoded\"\r\n\r\n").toByteArray(Charsets.UTF_8)
-            val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-            connection.outputStream.use { out ->
-                out.write(head)
-                out.write(encoded.toByteArray(Charsets.UTF_8))
-                out.write(tail)
+        var backoffMs = 1_000L
+        repeat(3) { attempt ->
+            var connection: HttpURLConnection? = null
+            try {
+                val boundary = "----rift${System.currentTimeMillis()}"
+                val encoded = Base64.encodeToString(body, Base64.NO_WRAP)
+                connection = URL("$AUTH_BASE/$method/v1/").openConnection() as HttpURLConnection
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
+                connection.setRequestProperty("Accept", "application/json")
+                connection.setRequestProperty("User-Agent", MOBILE_UA)
+                connection.setRequestProperty("Cookie", MOBILE_COOKIE)
+                connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                val head = ("--$boundary\r\nContent-Disposition: form-data; " +
+                    "name=\"input_protobuf_encoded\"\r\n\r\n").toByteArray(Charsets.UTF_8)
+                val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
+                connection.outputStream.use { out ->
+                    out.write(head)
+                    out.write(encoded.toByteArray(Charsets.UTF_8))
+                    out.write(tail)
+                }
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    Log.w(TAG, "IAuthenticationService/$method HTTP $code")
+                    return PostResult.HttpError(code)
+                }
+                val eresult = connection.getHeaderField("x-eresult")?.toIntOrNull()
+                if (eresult != null && eresult != 1) return PostResult.EresultError(eresult)
+                val bytes = connection.inputStream.use { it.readBytes() }
+                return PostResult.Ok(bytes)
+            } catch (e: Exception) {
+                Log.w(TAG, "IAuthenticationService/$method failed (attempt ${attempt + 1}): ${e.message}")
+                if (attempt == 2) return PostResult.NetworkError
+                Thread.sleep(backoffMs)
+                backoffMs *= 2
+            } finally {
+                connection?.disconnect()
             }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                Log.w(TAG, "IAuthenticationService/$method HTTP $code")
-                return PostResult.HttpError(code)
-            }
-            val eresult = connection.getHeaderField("x-eresult")?.toIntOrNull()
-            if (eresult != null && eresult != 1) return PostResult.EresultError(eresult)
-            val bytes = connection.inputStream.use { it.readBytes() }
-            PostResult.Ok(bytes)
-        } catch (e: Exception) {
-            Log.w(TAG, "IAuthenticationService/$method failed: ${e.message}")
-            PostResult.NetworkError
-        } finally {
-            connection?.disconnect()
         }
+        return PostResult.NetworkError
     }
 
     // ---- minimal protobuf wire helpers ----
