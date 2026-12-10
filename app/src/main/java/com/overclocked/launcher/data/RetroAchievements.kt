@@ -354,7 +354,7 @@ object RetroAchievements {
                 ?: return@withContext ResolveResult.HashFailed
             val byHash = gameListCache[consoleId]
                 ?: RaDiskCache.gameList(context, consoleId)?.also { gameListCache[consoleId] = it }
-                ?: fetchGameList(key, consoleId)
+                ?: fetchGameList(key, consoleId)?.takeIf { it.isNotEmpty() }
                     ?.also { gameListCache[consoleId] = it; RaDiskCache.putGameList(context, consoleId, it) }
                 ?: return@withContext ResolveResult.NetworkError
             val gameId = byHash[md5.lowercase()] ?: return@withContext ResolveResult.NoSet
@@ -393,9 +393,18 @@ object RetroAchievements {
                 if (id < 0) continue
                 val hashes = game.optJSONArray("Hashes") ?: continue
                 for (i in 0 until hashes.length()) {
-                    val md5 = hashes.optJSONObject(i)?.optString("MD5").orEmpty()
+                    // The API returns Hashes as plain MD5 strings, not
+                    // objects — accept both shapes (objects defensively).
+                    val md5 = when (val h = hashes.opt(i)) {
+                        is String -> h
+                        is JSONObject -> h.optString("MD5")
+                        else -> ""
+                    }.trim()
                     if (md5.isNotBlank()) map[md5.lowercase()] = id
                 }
+            }
+            if (map.isEmpty()) {
+                Log.w(TAG, "RA game list for console $consoleId came back empty")
             }
             map
         }.onFailure { Log.w(TAG, "could not parse RA game list: ${it.message}") }.getOrNull()
@@ -1821,14 +1830,16 @@ object RetroAchievements {
 
 /**
  * 0.5.0: RetroAchievements data on disk, in Rift Launcher/RetroAchievements:
- * - rom-hashes.json: ROM hash (MD5, from the native rcheevos hasher) per
+ * - rom-hashes-v2.json: ROM hash (MD5, from the native rcheevos hasher) per
  *   game id + file URI, so a ROM is hashed once, not once per process.
  * - gamelist-<consoleId>.json: the console's hash -> RA game id list
  *   (huge responses the RA docs say to cache), refreshed after 7 days.
  * The RA login (user + web API key) is a credential and stays private.
  */
 internal object RaDiskCache {
-    private const val HASHES = "rom-hashes.json"
+    // v2: the v1 file may hold hashes cached from the legacy fallback
+    // hasher — never read again, so every ROM re-hashes once natively.
+    private const val HASHES = "rom-hashes-v2.json"
     private const val LIST_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     private val lock = Any()
     @Volatile private var hashes: MutableMap<String, String>? = null
@@ -1869,10 +1880,18 @@ internal object RaDiskCache {
         val o = readJson(context, "gamelist-$consoleId.json") ?: return null
         if (System.currentTimeMillis() - o.optLong("fetched") > LIST_MAX_AGE_MS) return null
         val m = o.optJSONObject("map") ?: return null
-        return buildMap { m.keys().forEach { k -> put(k, m.optInt(k)) } }
+        val result = buildMap { m.keys().forEach { k -> put(k, m.optInt(k)) } }
+        // Poisoned-cache guard: an empty cached list means the old
+        // parser dropped every hash — treat it as stale, refetch.
+        if (result.isEmpty()) return null
+        return result
     }
 
     fun putGameList(context: Context, consoleId: Int, map: Map<String, Int>) {
+        // Never cache an empty list: an empty result is indistinguishable
+        // from a failed parse, and caching it turns a transient bug
+        // into a week-long one (7-day TTL).
+        if (map.isEmpty()) return
         writeJson(context, "gamelist-$consoleId.json", JSONObject().apply {
             put("fetched", System.currentTimeMillis())
             put("map", JSONObject(map as Map<*, *>))
