@@ -2462,9 +2462,10 @@ object RetroAchievements {
  * The RA login (user + web API key) is a credential and stays private.
  */
 internal object RaDiskCache {
-    // v2: the v1 file may hold hashes cached from the legacy fallback
-    // hasher — never read again, so every ROM re-hashes once natively.
-    private const val HASHES = "rom-hashes-v2.json"
+    // v3: the v2 file may hold hashes computed by the pre-#4/pre-#6
+    // container code (CISO/RVZ) — never read again, so every ROM
+    // re-hashes once with the fixed code.
+    private const val HASHES = "rom-hashes-v3.json"
     private const val LIST_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     private val lock = Any()
     @Volatile private var hashes: MutableMap<String, String>? = null
