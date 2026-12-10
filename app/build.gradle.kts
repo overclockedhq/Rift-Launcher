@@ -144,6 +144,12 @@ dependencies {
     // against compileSdk 34.
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
+    // RVZ hashing for RetroAchievements: RvzAccess decompresses
+    // Dolphin RVZ groups with zstd (Dolphin's default RVZ
+    // compression). 1.5.7-29 is the latest 1.5.x line (Nov 2026) and
+    // includes the CVE-2026-87823 fix (1.5.7.16); 1.6.0 is too fresh
+    // to trust for a release build.
+    implementation("com.github.luben:zstd-jni:1.5.7-29")
     // Discord Social SDK 1.11.24259. No client secret anywhere: the app ID
     // is baked in as DiscordSocial.DEFAULT_CLIENT_ID.
     if (discordNativeBuild) {
