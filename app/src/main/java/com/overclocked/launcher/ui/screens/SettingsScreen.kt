@@ -2091,7 +2091,7 @@ fun SettingsScreen(
                             if (homeLabel != null) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    "\"$homeLabel\" by Bao Vu is active ${
+                                    "\"$homeLabel\" by Simon Vu is active ${
                                         if (lockLabel == homeLabel) "on your home and lock screen"
                                         else "on your home screen"
                                     }.",
@@ -2102,7 +2102,7 @@ fun SettingsScreen(
                             if (lockLabel != null && lockLabel != homeLabel) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    "\"$lockLabel\" by Bao Vu is active on your lock screen.",
+                                    "\"$lockLabel\" by Simon Vu is active on your lock screen.",
                                     style = OverclockedTypography.bodyMedium,
                                     color = OverclockedColors.TextMuted
                                 )
