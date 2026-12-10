@@ -68,7 +68,7 @@ object StockWallpapers {
     const val BASE_URL = "https://overclockedhq.com/rw-0ca12eb9d775ce40/"
     const val MANIFEST_URL = BASE_URL + "wallpapers.json"
     private const val BUNDLED_MANIFEST = "wallpapers.json"
-    const val CREDIT = "Live wallpapers by Bao Vu"
+    const val CREDIT = "Live wallpapers collected by Simon Vu"
 
     /** Dropped duplicates, old id -> kept id. */
     private val ALIASES = mapOf("late-train" to "night-city")
