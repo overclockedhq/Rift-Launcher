@@ -275,11 +275,18 @@ object SteamAuth {
 
     /**
      * Mint a fresh access token from a stored refresh token
-     * (renewal None — the refresh token itself is kept). Returns
-     * the new access token, or null when Steam refuses (revoked /
-     * expired refresh token — the user must sign in again).
+     * (renewal None). Returns the new access token, plus a rotated
+     * refresh token when Steam sent one — Steam rotates the refresh
+     * token when it mints a new access token, so the caller must
+     * store the rotated one: the old refresh token is dead after
+     * rotation, and reusing it fails the next refresh, drops the
+     * session, and forces a brand-new QR sign-in — the "new device
+     * login" Steam keeps flagging. Null when Steam refuses (revoked
+     * / expired refresh token — the user must sign in again).
      */
-    suspend fun refreshAccessToken(refreshToken: String, steamId: String): String? =
+    data class RefreshedTokens(val accessToken: String, val refreshToken: String?)
+
+    suspend fun refreshAccessToken(refreshToken: String, steamId: String): RefreshedTokens? =
         withContext(Dispatchers.IO) {
             val id = steamId.toLongOrNull() ?: return@withContext null
             val body = ProtoWriter()
@@ -289,12 +296,18 @@ object SteamAuth {
                 .toByteArray()
             when (val post = postProtobuf("GenerateAccessTokenForApp", body)) {
                 is PostResult.Ok -> {
-                    val access = ProtoReader(post.bytes).fields().string(1)
+                    val fields = ProtoReader(post.bytes).fields()
+                    val access = fields.string(1)
                     if (access.isNullOrBlank()) {
                         Log.w(TAG, "refresh: empty access token")
                         null
                     } else {
-                        access
+                        // Field 2 is the rotated refresh token when
+                        // Steam sent one — never reuse the old one.
+                        RefreshedTokens(
+                            access,
+                            fields.string(2)?.takeIf { it.isNotBlank() },
+                        )
                     }
                 }
                 is PostResult.EresultError -> {

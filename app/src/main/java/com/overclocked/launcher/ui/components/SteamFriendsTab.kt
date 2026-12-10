@@ -90,10 +90,14 @@ fun SteamFriendsTab(
         )
         if (r is SteamFriendsResult.SessionExpired) {
             // One refresh with the stored refresh token, then retry once.
+            // Store a rotated refresh token when Steam sent one — the
+            // old one is dead after rotation, and reusing it fails the
+            // next refresh, drops the session, and forces a fresh QR
+            // sign-in (the "new device login" Steam keeps flagging).
             val fresh = SteamAuth.refreshAccessToken(t.refreshToken, t.steamId)
             if (fresh != null) {
-                SteamAuth.updateAccessToken(context, fresh)
-                r = SteamApi.getFriendsWithToken(fresh, t.steamId)
+                SteamAuth.updateAccessToken(context, fresh.accessToken, fresh.refreshToken)
+                r = SteamApi.getFriendsWithToken(fresh.accessToken, t.steamId)
             } else {
                 // Refresh token revoked or expired: sign in again.
                 SteamAuth.clearTokens(context)
