@@ -1309,8 +1309,7 @@ internal fun ConsoleGamesMenu(
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 ) {
                     // B72: Grid / List / Cover Flow — Cover Flow is
                     // the old iTunes carousel: tap opens the detail
