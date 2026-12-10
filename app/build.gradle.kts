@@ -43,7 +43,7 @@ android {
         applicationId = "com.overclocked.launcher"
         minSdk = 33
         targetSdk = 34
-        versionCode = 76
+        versionCode = 77
         versionName = "0.5.0"
         // v0.4.5/B54: NDK for the Discord Social SDK native glue (r27c).
         ndkVersion = "27.2.12479018"

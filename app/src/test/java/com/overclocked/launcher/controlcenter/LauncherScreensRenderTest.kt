@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -171,10 +172,43 @@ class LauncherScreensRenderTest {
                 onLaunchGame = {}, onChangeEmulator = {}, onPinGame = {}, onHideGame = {}, onUnhideGame = {},
                 onOpenEmulatorInfo = {}, onOpenFileLocation = {}, onOpenSettings = {}, gameArtwork = cfArt,
                 libraryViewMode = GamesViewMode.COVER_FLOW,
-                bottomClearance = 72.dp,
+                // B77: the real clearance for the Standard dock Frame draws (60 + 10 + 24).
+                bottomClearance = 94.dp,
             )
         }
     }
+
+    // B77: classic Cover Flow with portrait box art (crops of the preview key art), at rest and mid-scroll.
+    @Composable
+    private fun PortraitArt(content: @Composable (Map<String, String>) -> Unit) {
+        val src = androidx.compose.ui.graphics.ImageBitmap.imageResource(R.drawable.preview_keyart).asAndroidBitmap()
+        val h = src.height
+        val w = (h * 0.7f).toInt().coerceAtMost(src.width)
+        val crops = (0 until 4).associate { k ->
+            val x = ((src.width - w) * k / 3f).toInt()
+            "portrait$k" to android.graphics.Bitmap.createBitmap(src, x, 0, w, h).asImageBitmap()
+        }
+        val art = cfGames.mapIndexed { i, g -> g.id to "portrait${i % 4}" }.toMap()
+        CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalPreviewArtwork provides crops) { content(art) }
+    }
+
+    private fun coverFlowAt(name: String, pos: Float) = shoot(name) {
+        Frame(1) {
+            PortraitArt { art ->
+                CoverFlowLibrary(
+                    games = cfGames, gameArtwork = art, gameMetadata = cfMeta, emulatorLabelFor = { "Eden" },
+                    isFavorite = { it.id == "g3" }, onLaunchGame = {}, onToggleFavorite = {}, onFetchMetadata = {},
+                    initialPosition = pos,
+                    modifier = Modifier.fillMaxSize().padding(top = 130.dp, bottom = 74.dp)
+                )
+            }
+        }
+    }
+    @Test fun v077CoverFlowRest() = coverFlowAt("77a-coverflow-rest", 5f)
+    @Test fun v077CoverFlowMid25() = coverFlowAt("77b-coverflow-mid-25", 5.25f)
+    @Test fun v077CoverFlowMid50() = coverFlowAt("77c-coverflow-mid-50", 5.5f)
+    @Test fun v077CoverFlowMid75() = coverFlowAt("77d-coverflow-mid-75", 5.75f)
+    @Test fun v077CoverFlowStart() = coverFlowAt("77e-coverflow-first", 0f)
 
     @Test fun v050CoverFlowMidFlip() = shoot("50b-coverflow-midflip") {
         Frame(1) {
@@ -182,7 +216,7 @@ class LauncherScreensRenderTest {
                 games = cfGames, gameArtwork = cfArt, gameMetadata = cfMeta, emulatorLabelFor = { "Eden" },
                 isFavorite = { it.id == "g3" }, onLaunchGame = {}, onToggleFavorite = {}, onFetchMetadata = {},
                 initialPosition = 4.4f,
-                modifier = Modifier.fillMaxSize().padding(top = 146.dp, bottom = 72.dp)
+                modifier = Modifier.fillMaxSize().padding(top = 130.dp, bottom = 74.dp)
             )
         }
     }

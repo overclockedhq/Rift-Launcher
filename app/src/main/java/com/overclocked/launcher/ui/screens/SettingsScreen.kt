@@ -1,5 +1,7 @@
 package com.overclocked.launcher.ui.screens
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import android.widget.Toast
 import androidx.compose.foundation.border
@@ -784,6 +786,13 @@ fun SettingsScreen(
                         // its own dialog, like the SteamGridDB key above. Every
                         // login is optional: keyless scraping (HowLongToBeat +
                         // Wikipedia) keeps working with nothing set at all.
+                        // B77: ScreenScraper is "Coming soon" in the public 0.5.0
+                        // (ScreenScraperGate): greyed, no dialog, nothing to enter.
+                        if (!com.overclocked.launcher.data.ScreenScraperGate.AVAILABLE) ComingSoonRow(
+                            icon = Icons.Filled.Create,
+                            title = "ScreenScraper",
+                            description = "Descriptions, art, video and spines. Support is on the way."
+                        ) else
                         SettingValueRow(
                             icon = Icons.Filled.Create,
                             title = "ScreenScraper",
@@ -2723,6 +2732,30 @@ private fun SettingCard(
                 )
             }
             trailing()
+        }
+    }
+}
+
+/**
+ * B77: a settings row for a feature that is not available yet. Greyed out,
+ * reads "Coming soon", and does nothing: focus can land on it (so the D-pad
+ * does not skip a visible row) but A or a tap opens nothing.
+ */
+@Composable
+private fun ComingSoonRow(icon: ImageVector, title: String, description: String) {
+    Box(
+        Modifier
+            .alpha(0.45f)
+            .focusOutline()
+            .focusable()
+    ) {
+        SettingCard(icon = icon, title = title, description = description, onClick = null) {
+            Text(
+                com.overclocked.launcher.data.ScreenScraperGate.COMING_SOON,
+                style = OverclockedTypography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                color = OverclockedColors.TextMuted,
+                modifier = Modifier.padding(start = 12.dp)
+            )
         }
     }
 }

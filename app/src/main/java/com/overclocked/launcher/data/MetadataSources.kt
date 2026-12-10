@@ -59,7 +59,9 @@ data class MetadataCredentials(
     val igdbClientId: String = "",
     val igdbClientSecret: String = ""
 ) {
-    val hasScreenScraper: Boolean get() = screenScraperDevId.isNotBlank() && screenScraperDevPassword.isNotBlank()
+    /** B77: always false while [ScreenScraperGate.AVAILABLE] is off (public 0.5.0). */
+    val hasScreenScraper: Boolean get() = ScreenScraperGate.AVAILABLE &&
+        screenScraperDevId.isNotBlank() && screenScraperDevPassword.isNotBlank()
     val hasTheGamesDb: Boolean get() = theGamesDbKey.isNotBlank()
     val hasEmuMovies: Boolean get() = emuMoviesKey.isNotBlank()
     val hasMobyGames: Boolean get() = mobyGamesKey.isNotBlank()

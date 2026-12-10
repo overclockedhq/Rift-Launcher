@@ -1,7 +1,10 @@
 package com.overclocked.launcher.ui.screens
 
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.focusable
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
+import com.overclocked.launcher.ui.components.modalOverlay
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -216,7 +219,12 @@ fun ArtworkBrowserScreen(
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
     var source by remember { mutableStateOf(ArtSource.STEAMGRIDDB) }
-    val artTypes = remember(isGame) { ArtType.entries.filter { isGame || !it.gamesOnly } }
+    // B77: no source has spines while ScreenScraper is coming soon, so the Spine
+    // category is hidden instead of showing an empty grid.
+    val artTypes = remember(isGame) {
+        ArtType.entries.filter { isGame || !it.gamesOnly }
+            .filter { it != ArtType.SPINE || com.overclocked.launcher.data.ScreenScraperGate.AVAILABLE }
+    }
     var artType by remember(isGame) { mutableStateOf(if (isGame) ArtType.BOX else ArtType.ICON) }
     /** Whether the source has its key or login set (SteamGridDB key, or the source's settings entry). */
     fun configured(src: ArtSource): Boolean = when (src) {
@@ -319,10 +327,15 @@ fun ArtworkBrowserScreen(
     val currentBitmap = rememberArtworkBitmap(context, activeCurrentPath)
     val previewBitmap = selectedThumb ?: currentBitmap
 
+    // B77: the browser is an in-window overlay, so it must swallow every touch
+    // (taps between thumbnails used to reach the library behind it) and keep
+    // gamepad focus inside itself.
+    val modalFocus = com.overclocked.launcher.ui.components.rememberModalFocus()
     // Mockup sub-screen padding: 14dp top, 16dp sides, 12dp bottom.
     Column(
         modifier = modifier
             .fillMaxSize()
+            .modalOverlay(modalFocus)
             .background(OverclockedColors.Background)
             // v0.3.0: the redesign's soft accent wash, still opaque.
             .background(
@@ -407,9 +420,13 @@ fun ArtworkBrowserScreen(
                 ArtSource.entries.forEach { entry ->
                     val selected = source == entry
                     val isUpload = entry == ArtSource.UPLOAD
+                    // B77: ScreenScraper is "Coming soon" in the public 0.5.0: shown greyed
+                    // out, focus can land on it, but it cannot be picked.
+                    val comingSoon = entry == ArtSource.SCREENSCRAPER && !com.overclocked.launcher.data.ScreenScraperGate.AVAILABLE
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(if (comingSoon) Modifier.alpha(0.42f) else Modifier)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
                                 if (selected) accent.copy(alpha = 0.12f) else Color.Transparent
@@ -419,10 +436,13 @@ fun ArtworkBrowserScreen(
                                     1.5.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp)
                                 ) else Modifier
                             )
-                            .clickable {
-                                if (isUpload) onUploadImage?.invoke()
-                                else source = entry
-                            }.focusOutline()
+                            .then(
+                                if (comingSoon) Modifier.focusable().focusOutline()
+                                else Modifier.clickable {
+                                    if (isUpload) onUploadImage?.invoke()
+                                    else source = entry
+                                }.focusOutline()
+                            )
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -433,11 +453,18 @@ fun ArtworkBrowserScreen(
                             modifier = Modifier.size(24.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text(
-                            entry.label,
-                            style = OverclockedTypography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (selected) accent else OverclockedColors.TextPrimary
-                        )
+                        Column {
+                            Text(
+                                entry.label,
+                                style = OverclockedTypography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (selected) accent else OverclockedColors.TextPrimary
+                            )
+                            if (comingSoon) Text(
+                                com.overclocked.launcher.data.ScreenScraperGate.COMING_SOON,
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                 }

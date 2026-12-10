@@ -1,5 +1,6 @@
 package com.overclocked.launcher.ui.screens
 
+import com.overclocked.launcher.ui.components.consumeAllPointers
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -239,6 +240,8 @@ fun SetupScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            // B77: taps on empty space never reach the launcher underneath.
+            .consumeAllPointers()
             .background(OverclockedColors.Background)
             // v0.3.0: the redesign's soft accent wash, still opaque.
             .background(

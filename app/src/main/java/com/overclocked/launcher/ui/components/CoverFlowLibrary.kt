@@ -77,46 +77,62 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
- * 0.5.0: Cover Flow, the whole game library as an iPod-style flip
- * carousel (the Games tab's second view, next to Console).
+ * 0.5.0: Cover Flow, the whole game library as a classic iPod /
+ * iTunes Cover Flow carousel (the Games tab's second view, next to
+ * Console).
  *
- * - The selected game is always the one fully face-on. Every other
- *   game stands as a thin SPINE, stacked side by side.
- * - Each game is drawn as a box: a front face (the box art) and a
- *   spine face sharing one edge (the hinge). Scrolling turns the
- *   box on its Y axis (graphicsLayer rotationY + cameraDistance):
- *   the outgoing game turns to show its spine, the incoming game
- *   turns from spine to front cover.
- * - The rotation is driven CONTINUOUSLY by the scroll position (a
- *   float, in games), so it tracks the finger, a fling, the stick
- *   and the D-pad frame by frame, not just on the snap.
- * - No separate spine art exists anywhere, so the spine is an edge
- *   slice of the box art, darkened, with a hairline highlight on
- *   the edge facing the centre and the title running down it.
+ * B77: the B76 "turning box" (front face + spine hinged together) is
+ * replaced by the classic flow:
+ * - The selected game faces front, full size, in the middle.
+ * - Every other game shows its BOX ART turned about ~62 degrees on
+ *   its Y axis toward the centre (graphicsLayer rotationY +
+ *   cameraDistance for perspective), pushed back (scaled down and
+ *   shaded) and stacked so each one overlaps the next, like a row
+ *   of records.
+ * - Rotation, position, scale, shade and stacking order are all
+ *   interpolated from each game's FRACTIONAL offset from the centre
+ *   (the scroll position is a float, in games), so a drag, a fling,
+ *   the stick or the D-pad makes the covers flow and turn through
+ *   the middle continuously; release springs to the nearest game.
  * - Only the covers on screen are composed; the scroll position is
  *   read in layout/draw lambdas only, so scrolling never recomposes
  *   the row. Artwork comes through ArtworkLoader (memory LRU + the
  *   decoded-size cache).
+ * - Spines are no longer drawn here (the turned covers are what the
+ *   classic Cover Flow shows). [CoverSpine] stays for other uses.
  *
  * Selecting a game (tap, or A) never launches it: the cover slides
  * to the left into [CoverFlowDetail] (full box art), and the right
  * side shows Launch, Favorite, the ScreenScraper description and a
  * muted looping video preview. B / Back / a tap outside returns.
  */
-private const val ROT_SIGN = 1f
 private const val SPINE_SLICE = 0.11f
+/** Angle of a side cover, in degrees (the classic look is about 60 to 70). */
+private const val SIDE_ANGLE = 62f
+/** How far back a side cover sits (scale), and how much it is shaded. */
+private const val SIDE_SCALE = 0.86f
+private const val SIDE_SHADE = 0.42f
 
 private class CfGeo(
     val cx: Float, val top: Float, val coverW: Float, val coverH: Float,
-    val spineW: Float, val step: Float, val gap: Float, val reflH: Float
+    /** Centre-to-centre distance from the front cover to the first side cover. */
+    val firstOffset: Float,
+    /** Centre-to-centre distance between neighbouring side covers. */
+    val sideStep: Float,
+    val reflH: Float
 ) {
-    /** X of the hinge (the edge the front face and the spine share), relative to the centre. */
-    fun hinge(d: Float): Float {
-        val a = abs(d)
+    /** 0 at the centre, 1 from one game out; eased so the turn leads the slide, like the iPod. */
+    fun turn(d: Float): Float {
+        val t = min(abs(d), 1f)
+        return 1f - (1f - t) * (1f - t)
+    }
+    /** X of a cover's centre relative to the screen centre, for a fractional offset [d] in games. */
+    fun centerX(d: Float): Float {
         val s = if (d >= 0f) 1f else -1f
-        val t = min(a, 1f)
-        val h = -coverW / 2f + t * (coverW + gap + spineW)
-        return s * (h + max(0f, a - 1f) * step)
+        val a = abs(d)
+        // Linear in the first game (so the cover tracks the finger), eased turn on top.
+        val near = (0.35f * min(a, 1f) + 0.65f * turn(d)) * firstOffset
+        return s * (near + max(0f, a - 1f) * sideStep)
     }
 }
 
@@ -199,24 +215,24 @@ fun CoverFlowLibrary(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
-        // B76: a tighter caption and a shorter reflection leave the art most of the height.
-        val captionPx = with(density) { 64.dp.toPx() }
+        // B77: a tighter caption and a shorter reflection give the covers more of the
+        // height (the caption sits just above the dock now, see LibraryScreen).
+        val captionPx = with(density) { 58.dp.toPx() }
         val areaH = (hPx - captionPx).coerceAtLeast(with(density) { 160.dp.toPx() })
-        // Cover + its reflection fit the area; the cover never takes more than ~44% of the width.
-        val coverH = min(areaH / 1.11f, wPx * 0.44f / 0.72f)
+        // Cover + its reflection fit the area; the cover never takes more than ~40% of the width.
+        val coverH = min(areaH / 1.07f, wPx * 0.40f / 0.72f)
         val coverW = coverH * 0.72f
-        val spineW = (coverW * 0.12f).coerceIn(with(density) { 16.dp.toPx() }, with(density) { 30.dp.toPx() })
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = (areaH - coverH * 1.09f).coerceAtLeast(0f) / 2f,
-            coverW = coverW, coverH = coverH, spineW = spineW,
-            step = spineW + with(density) { 3.dp.toPx() },
-            gap = with(density) { 10.dp.toPx() },
-            reflH = coverH * 0.09f
+            top = (areaH - coverH * 1.06f).coerceAtLeast(0f) / 2f,
+            coverW = coverW, coverH = coverH,
+            firstOffset = coverW * 0.80f,
+            sideStep = coverW * 0.24f,
+            reflH = coverH * 0.06f
         )
-        // Pixels of drag per game: about one spine, so the stack moves under the finger.
-        val dragPerGame = geo.step * 1.6f
-        val side = ceil(((wPx / 2f - coverW / 2f) / geo.step).toDouble()).toInt() + 2
+        // Pixels of drag per game: about half a cover, so the row moves under the finger.
+        val dragPerGame = coverW * 0.45f
+        val side = ceil(((wPx / 2f - geo.firstOffset) / geo.sideStep).toDouble()).toInt().coerceAtLeast(0) + 3
         val base by remember { derivedStateOf { position.value.roundToInt() } }
         val centered by remember { derivedStateOf { position.value.roundToInt().coerceIn(0, last) } }
 
@@ -290,14 +306,18 @@ fun CoverFlowLibrary(
                             if (abs(rel) <= geo.coverW / 2f && abs(p - p.roundToInt()) < 0.2f) {
                                 select(p.roundToInt().coerceIn(0, last))
                             } else {
-                                // Tap a spine: turn that game to the front.
                                 val lo = (p.roundToInt() - side).coerceAtLeast(0)
                                 val hi = (p.roundToInt() + side).coerceAtMost(last)
-                                val hit = (lo..hi).minByOrNull { i ->
-                                    val d = i - p
-                                    val center = geo.hinge(d) + if (d >= 0f) -geo.spineW / 2f else geo.spineW / 2f
-                                    abs(center - rel)
-                                }
+                                // Tap a side cover: flow that game to the front. Side covers
+                                // overlap (the one nearer the centre on top), so the hit is the
+                                // nearest-to-centre cover whose outer edge is past the tap.
+                                val hw = geo.coverW / 2f * kotlin.math.cos(Math.toRadians(SIDE_ANGLE.toDouble())).toFloat() * SIDE_SCALE * 1.15f
+                                val right = rel >= 0f
+                                val order = if (right) (lo..hi).filter { it - p > 0.5f } else (hi downTo lo).filter { it - p < -0.5f }
+                                val hit = order.firstOrNull { i ->
+                                    val c = geo.centerX(i - p)
+                                    if (right) c + hw >= rel else c - hw <= rel
+                                } ?: order.lastOrNull()
                                 if (hit != null) goTo(hit)
                             }
                         }
@@ -312,8 +332,6 @@ fun CoverFlowLibrary(
                             index = i,
                             game = game,
                             artworkPath = gameArtwork[game.id],
-                            spineUrl = gameMetadata[game.id]?.spineUrl,
-                            spinePath = gameSpineArtwork[game.id],
                             position = { position.value },
                             geo = geo,
                             favorite = isFavorite(game),
@@ -407,111 +425,96 @@ fun CoverFlowLibrary(
     }
 }
 
-/** One game in the carousel: front face + spine, turned by [position] in layout/draw only. */
+/** One game in the carousel: its box art, flowed and turned by [position] in layout/draw only. */
 @Composable
 private fun CoverFlowBox(
     index: Int,
     game: GameEntry,
     artworkPath: String?,
-    spineUrl: String?,
-    spinePath: String?,
     position: () -> Float,
     geo: CfGeo,
     favorite: Boolean,
 ) {
     val context = LocalContext.current
+    val accent = LocalAccentColor.current
     val art = rememberArtworkLoad(context, artworkPath, 512).bitmap
-    val chosenSpine = rememberArtworkLoad(context, spinePath, 512).bitmap
-    // B76: the real ScreenScraper box spine (ScreenScraperDB/Spines) when there is one.
-    val spineArt by produceState<ImageBitmap?>(null, spineUrl) {
-        value = if (spineUrl == null) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            SpineArt.bitmap(context, spineUrl, 512)?.asImageBitmap()
-        }
-    }
-    val showFront by remember(index) { derivedStateOf { abs(index - position()) < 0.985f } }
-    val showSpine by remember(index) { derivedStateOf { abs(index - position()) > 0.015f } }
     val density = LocalDensity.current
     val coverWDp = with(density) { geo.coverW.toDp() }
     val coverHDp = with(density) { geo.coverH.toDp() }
-    val spineWDp = with(density) { geo.spineW.toDp() }
     val reflHDp = with(density) { geo.reflH.toDp() }
     val totalH = geo.coverH + geo.reflH
-    // Stacking order changes only a few times as a game passes the
-    // centre, so it is a derived value (no per-frame recomposition).
-    val depth by remember(index) { derivedStateOf { (abs(index - position()) * 4f).roundToInt() } }
-    if (showSpine) {
-        Box(
-            Modifier
-                .zIndex(-depth.toFloat() - 0.5f)
-                .offset {
-                    val d = index - position()
-                    val h = geo.hinge(d)
-                    val x = if (d >= 0f) geo.cx + h - geo.spineW else geo.cx + h
-                    IntOffset(x.roundToInt(), geo.top.roundToInt())
+    // Stacking: the nearer the centre, the higher. Changes only a few
+    // times as a game passes, so it is a derived value (no per-frame
+    // recomposition). Ties cannot overlap (they sit on opposite sides).
+    val depth by remember(index) { derivedStateOf { (abs(index - position()) * 8f).roundToInt() } }
+    Box(
+        Modifier
+            .zIndex(1000f - depth.toFloat())
+            .offset { IntOffset((geo.cx - geo.coverW / 2f).roundToInt(), geo.top.roundToInt()) }
+            .size(coverWDp, coverHDp + reflHDp)
+            .graphicsLayer {
+                val d = index - position()
+                val e = geo.turn(d)
+                val s = if (d >= 0f) 1f else -1f
+                translationX = geo.centerX(d)
+                // Covers on the right turn their face to the left (toward the centre), and vice versa.
+                transformOrigin = TransformOrigin(0.5f, (geo.coverH / 2f) / totalH)
+                rotationY = -s * e * SIDE_ANGLE
+                val sc = 1f - (1f - SIDE_SCALE) * e
+                scaleX = sc
+                scaleY = sc
+                cameraDistance = 10f * density.density
+                // Fade the far ends out instead of popping at the screen edge.
+                val far = abs(d) - 1f
+                val edge = (geo.cx - geo.firstOffset) / geo.sideStep
+                alpha = (1f - ((far - (edge - 1.2f)) / 1.2f).coerceIn(0f, 1f))
+            }
+    ) {
+        Column {
+            Box(Modifier.size(coverWDp, coverHDp)) {
+                CoverFace(art = art, title = game.title, modifier = Modifier.fillMaxSize())
+                // Shade: side covers are darker, as if further from the light.
+                Canvas(Modifier.fillMaxSize()) {
+                    val e = geo.turn(index - position())
+                    if (e > 0.001f) drawRect(Color.Black.copy(alpha = SIDE_SHADE * e))
                 }
-                .size(spineWDp, coverHDp)
-                .graphicsLayer {
-                    val d = index - position()
-                    val t = min(abs(d), 1f)
-                    transformOrigin = TransformOrigin(if (d >= 0f) 1f else 0f, 0.5f)
-                    rotationY = (if (d >= 0f) -1f else 1f) * (1f - t) * 90f * ROT_SIGN
-                    cameraDistance = 14f * density.density
-                    alpha = if (t < 0.02f) 0f else 1f
-                }
-        ) {
-            CoverSpine(art = art, spine = chosenSpine ?: spineArt, title = game.title, favorite = favorite, rightSide = { index - position() >= 0f }, height = coverHDp)
-        }
-    }
-    if (showFront) {
-        Box(
-            Modifier
-                .zIndex(100f - depth.toFloat())
-                .offset {
-                    val d = index - position()
-                    val h = geo.hinge(d)
-                    val x = if (d >= 0f) geo.cx + h else geo.cx + h - geo.coverW
-                    IntOffset(x.roundToInt(), geo.top.roundToInt())
-                }
-                .size(coverWDp, coverHDp + reflHDp)
-                .graphicsLayer {
-                    val d = index - position()
-                    val t = min(abs(d), 1f)
-                    transformOrigin = TransformOrigin(if (d >= 0f) 0f else 1f, (geo.coverH / 2f) / totalH)
-                    rotationY = (if (d >= 0f) 1f else -1f) * t * 90f * ROT_SIGN
-                    cameraDistance = 14f * density.density
-                    alpha = if (t > 0.98f) 0f else 1f
-                }
-        ) {
-            Column {
-                CoverFace(art = art, title = game.title, modifier = Modifier.size(coverWDp, coverHDp))
-                // Reflection: the cover flipped, fading out downward.
-                if (art != null) {
+                if (favorite) {
                     Box(
                         Modifier
-                            .padding(top = 2.dp)
-                            .size(coverWDp, reflHDp - 2.dp)
-                            .clipToBounds()
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = 0.32f }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    Brush.verticalGradient(listOf(Color.Black, Color.Transparent)),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                    ) {
-                        Image(
-                            bitmap = art,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.BottomCenter,
-                            modifier = Modifier
-                                .requiredSize(coverWDp, coverHDp)
-                                .align(Alignment.TopCenter)
-                                .offset(y = (coverHDp - reflHDp + 2.dp) / 2)
-                                .graphicsLayer { scaleY = -1f }
-                        )
-                    }
+                            .align(Alignment.TopEnd)
+                            .padding(top = 8.dp, end = 8.dp)
+                            .size(7.dp)
+                            .background(accent, RoundedCornerShape(50))
+                    )
+                }
+            }
+            // Reflection: the cover flipped, fading out downward.
+            if (art != null) {
+                Box(
+                    Modifier
+                        .padding(top = 2.dp)
+                        .size(coverWDp, reflHDp - 2.dp)
+                        .clipToBounds()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; alpha = 0.30f }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                Brush.verticalGradient(listOf(Color.Black, Color.Transparent)),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                ) {
+                    Image(
+                        bitmap = art,
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.BottomCenter,
+                        modifier = Modifier
+                            .requiredSize(coverWDp, coverHDp)
+                            .align(Alignment.TopCenter)
+                            .offset(y = (coverHDp - reflHDp + 2.dp) / 2)
+                            .graphicsLayer { scaleY = -1f }
+                    )
                 }
             }
         }

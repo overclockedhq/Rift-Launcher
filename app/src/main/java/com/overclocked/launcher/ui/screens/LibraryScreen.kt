@@ -403,9 +403,12 @@ fun LibraryScreen(
                 onToggleFavorite = onToggleFavorite,
                 onFetchMetadata = onFetchGameMetadata,
                 onYPressGame = { detailGame = it },
+                // B77: Cover Flow reaches down to just above the dock. bottomClearance
+                // carries a 24dp scroll gap meant for lists; the caption only needs a
+                // few dp, so the covers get that space.
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 130.dp, bottom = bottomClearance)
+                    .padding(top = 130.dp, bottom = (bottomClearance - 20.dp).coerceAtLeast(8.dp))
             )
         } else {
         LazyVerticalGrid(
