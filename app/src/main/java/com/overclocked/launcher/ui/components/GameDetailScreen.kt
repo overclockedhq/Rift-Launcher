@@ -2,7 +2,6 @@ package com.overclocked.launcher.ui.components
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +39,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
@@ -177,12 +175,14 @@ fun GameDetailScreen(
                             Column {
                                 Kicker("GAMEPLAY VIDEO")
                                 Spacer(modifier = Modifier.height(6.dp))
-                                VideoSnap(
+                                GamePreviewVideo(
                                     url = videoUrl,
+                                    gameId = game.id,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(16f / 9f)
                                         .clip(RoundedCornerShape(12.dp))
+                                        .background(androidx.compose.ui.graphics.Color.Black)
                                 )
                             }
                         }
@@ -390,26 +390,6 @@ fun GameDetailScreen(
             onDismiss = { editOpen = false }
         )
     }
-}
-
-/** A scraped gameplay video, muted and looping (B72). */
-@Composable
-private fun VideoSnap(url: String, modifier: Modifier = Modifier) {
-    AndroidView(
-        factory = { ctx ->
-            VideoView(ctx).apply {
-                setVideoURI(Uri.parse(url))
-                setOnPreparedListener { mp ->
-                    mp.setVolume(0f, 0f)
-                    mp.isLooping = true
-                    mp.start()
-                }
-            }
-        },
-        modifier = modifier,
-        update = { view -> if (!view.isPlaying) view.start() },
-        onRelease = { it.stopPlayback() }
-    )
 }
 
 /**

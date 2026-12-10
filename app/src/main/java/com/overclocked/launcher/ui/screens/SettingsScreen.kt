@@ -111,6 +111,7 @@ import com.overclocked.launcher.data.isGame
 import com.overclocked.launcher.data.LauncherDataFolder
 import com.overclocked.launcher.data.MetadataAggregator
 import com.overclocked.launcher.data.MetadataCredentials
+import com.overclocked.launcher.data.ScreenScraperCreds
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.DiscordLinkState
 import com.overclocked.launcher.data.DiscordSocial
@@ -793,7 +794,11 @@ fun SettingsScreen(
                         SettingValueRow(
                             icon = Icons.Filled.Create,
                             title = "ScreenScraper",
-                            description = "Descriptions, art, video and spines. Shared Rift credentials by default — add your own to override",
+                            description = if (ScreenScraperCreds.sharedCreds() != null) {
+                                "Descriptions, art, video and spines. Shared Rift credentials by default — add your own to override"
+                            } else {
+                                "Descriptions, art, video and spines. Add your ScreenScraper developer credentials"
+                            },
                             value = when {
                                 metadataCreds.hasUserScreenScraper -> "Set (yours)"
                                 metadataCreds.hasScreenScraper -> "Set (shared)"
@@ -3607,16 +3612,21 @@ private fun MetadataSourceDialog(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 if (source == "ss") {
+                val hasShared = remember { ScreenScraperCreds.sharedCreds() != null }
                 Text("Primary source: descriptions, art, video, manuals and box spines", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
                 Text(
-                    "Uses Rift's shared developer credentials — nothing to enter. Add your own below only to use your own account instead. The user login is optional and lifts the daily quota.",
+                    if (hasShared) {
+                        "Uses Rift's shared developer credentials — nothing to enter. Add your own below only to use your own account instead. The user login is optional and lifts the daily quota."
+                    } else {
+                        "This build has no shared developer credentials. Enter your developer ID and password from screenscraper.fr (Developer area). The user login is optional and lifts the daily quota."
+                    },
                     style = OverclockedTypography.bodyMedium,
                     color = OverclockedColors.TextMuted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = ssDevId, onValueChange = { ssDevId = it; ssTest = null }, label = { Text("Your developer ID (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                OutlinedTextField(value = ssDevId, onValueChange = { ssDevId = it; ssTest = null }, label = { Text(if (hasShared) "Your developer ID (optional)" else "Developer ID", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = ssDevPw, onValueChange = { ssDevPw = it; ssTest = null }, label = { Text("Your developer password (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                OutlinedTextField(value = ssDevPw, onValueChange = { ssDevPw = it; ssTest = null }, label = { Text(if (hasShared) "Your developer password (optional)" else "Developer password", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = ssUser, onValueChange = { ssUser = it; ssTest = null }, label = { Text("Your ScreenScraper username (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -3630,13 +3640,14 @@ private fun MetadataSourceDialog(
                             scope.launch {
                                 ssTest = when (MetadataAggregator.ScreenScraper.test(creds())) {
                                     MetadataAggregator.ScreenScraper.Check.VALID -> "ScreenScraper login works ✓"
-                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected. Check the developer credentials"
+                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected. Check your developer ID/password or ScreenScraper login"
+                                    MetadataAggregator.ScreenScraper.Check.BUSY_OR_LIMIT -> "ScreenScraper is busy or rate-limited right now. Try again shortly (or add a ScreenScraper login)"
                                     MetadataAggregator.ScreenScraper.Check.NETWORK_ERROR -> "Could not reach ScreenScraper"
                                 }
                                 testing = null
                             }
                         },
-                        // Test works with blank fields too: it tests the resolved pair (dialog fields when filled, else the shared build credentials).
+                        // Test works with blank fields too when shared build credentials exist.
                         enabled = testing == null,
                         colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
                     ) { Text(if (testing == "ss") "Testing…" else "Test ScreenScraper", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }

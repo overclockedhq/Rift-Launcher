@@ -1946,7 +1946,8 @@ fun LauncherApp(
             val currentLogo = repository.gameLogoArtwork.first()
             val currentSpine = repository.gameSpineArtwork.first()
             val currentMeta = repository.gameMetadata.first()
-            val spineWork = spineOn && metadataCreds.hasScreenScraper
+            val creds = repository.metadataCredentials.first()
+            val spineWork = spineOn && creds.hasScreenScraper
             // Empty platform selection means all platforms. A game is visited when
             // any selected type is still missing for it.
             val targetGames = games.filter { game ->

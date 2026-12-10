@@ -227,10 +227,10 @@ object MetadataAggregator {
 
     /** ScreenScraper media types per slot. */
     private fun ssTypesFor(slot: ArtworkSlot): List<String> = when (slot) {
-        ArtworkSlot.BOX -> listOf("box-2D")
+        ArtworkSlot.BOX -> listOf("box-2D", "box-3D")
         ArtworkSlot.SPINE -> listOf("box-2D-side")
         ArtworkSlot.HERO -> listOf("fanart", "ss", "screenmarquee")
-        ArtworkSlot.LOGO -> listOf("wheel-hd", "wheel", "logo")
+        ArtworkSlot.LOGO -> listOf("wheel-hd", "wheel", "wheel-steel", "wheel-carbon", "logo")
         ArtworkSlot.ICON -> listOf("icon")
     }
 
@@ -254,26 +254,63 @@ object MetadataAggregator {
     private fun searchScreenScraper(creds: MetadataCredentials, query: String, slot: ArtworkSlot, system: GameSystem?): SteamGridDb.GridSearchResult {
         val (devId, devPassword) = creds.resolvedScreenScraperCreds()
             ?: return SteamGridDb.GridSearchResult.AuthFailed
-        val url = buildString {
-            append("https://api.screenscraper.fr/api2/jeuInfos.php")
-            append("?devid=${enc(devId)}&devpassword=${enc(devPassword)}")
-            append("&softname=Rift&output=json")
-            if (creds.screenScraperUser.isNotBlank()) append("&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}")
-            append("&romnom=${enc(query)}")
-            system?.let { ScreenScraper.systemId(it) }?.let { append("&systemeid=$it") }
+
+        fun runQuery(systemId: Int?): SteamGridDb.GridSearchResult {
+            val url = buildString {
+                append("https://api.screenscraper.fr/api2/jeuRecherche.php")
+                append("?devid=${enc(devId)}&devpassword=${enc(devPassword)}")
+                append("&softname=Rift&output=json")
+                if (creds.screenScraperUser.isNotBlank()) append("&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}")
+                append("&recherche=${enc(query)}")
+                systemId?.let { append("&systemeid=$it") }
+            }
+            val res = getHttp(url)
+            if (res.code < 0) return SteamGridDb.GridSearchResult.NetworkError
+            if (res.code == 403) return SteamGridDb.GridSearchResult.AuthFailed
+            if (res.code == 404) return SteamGridDb.GridSearchResult.NoMatch
+            if (res.code in setOf(401, 423, 429, 430, 431) || res.code >= 500) {
+                return SteamGridDb.GridSearchResult.NetworkError
+            }
+            val body = res.body ?: return if (res.code == 400) SteamGridDb.GridSearchResult.NoMatch else SteamGridDb.GridSearchResult.NetworkError
+            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                ?: return SteamGridDb.GridSearchResult.NoMatch
+            val header = root.obj("header")
+            if (header?.str("success") != "true") {
+                val err = header?.str("error").orEmpty()
+                return if ("login" in err.lowercase() || "identifiant" in err.lowercase()) {
+                    SteamGridDb.GridSearchResult.AuthFailed
+                } else {
+                    SteamGridDb.GridSearchResult.NoMatch
+                }
+            }
+            val response = root.obj("response") ?: return SteamGridDb.GridSearchResult.NoMatch
+            val jeux = asObjectList(response["jeux"]).ifEmpty { asObjectList(response["jeu"]) }
+            if (jeux.isEmpty()) return SteamGridDb.GridSearchResult.NoMatch
+            val ranked = ScreenScraper.rankGames(query, jeux).take(5)
+            val topGame = ranked.firstOrNull() ?: return SteamGridDb.GridSearchResult.NoMatch
+            val name = regionText(asObjectList(topGame["noms"])) ?: query
+            val types = ssTypesFor(slot)
+            val seenUrls = HashSet<String>()
+            val images = ranked.flatMap { game ->
+                asObjectList(game["medias"])
+                    .filter { it.str("type") in types && !it.str("url").isNullOrBlank() }
+                    .sortedWith(compareBy({ types.indexOf(it.str("type")) }, { regionRank(it.str("region")) }))
+                    .mapNotNull { media ->
+                        val mediaUrl = media.str("url") ?: return@mapNotNull null
+                        if (!seenUrls.add(mediaUrl)) return@mapNotNull null
+                        SteamGridDb.GridImage(mediaUrl, mediaUrl, media.str("region")?.uppercase() ?: "")
+                    }
+            }
+            return if (images.isEmpty()) SteamGridDb.GridSearchResult.NoImage else SteamGridDb.GridSearchResult.Found(name, images)
         }
-        val body = get(url) ?: return SteamGridDb.GridSearchResult.NetworkError
-        val response = runCatching { json.parseToJsonElement(body).jsonObject.obj("response") }.getOrNull()
-            ?: return SteamGridDb.GridSearchResult.NoMatch
-        if (response.obj("header")?.str("success") != "true") return SteamGridDb.GridSearchResult.NoMatch
-        val game = asObjectList(response["jeu"]).firstOrNull() ?: return SteamGridDb.GridSearchResult.NoMatch
-        val name = englishText(asObjectList(game["noms"])) ?: query
-        val types = ssTypesFor(slot)
-        val images = asObjectList(game["medias"])
-            .filter { it.str("type") in types && !it.str("url").isNullOrBlank() }
-            .sortedWith(compareBy({ types.indexOf(it.str("type")) }, { regionRank(it.str("region")) }))
-            .map { SteamGridDb.GridImage(it.str("url")!!, it.str("url"), it.str("region")?.uppercase() ?: "") }
-        return if (images.isEmpty()) SteamGridDb.GridSearchResult.NoImage else SteamGridDb.GridSearchResult.Found(name, images)
+
+        val sysId = system?.let { ScreenScraper.systemId(it) }
+        val first = runQuery(sysId)
+        if (sysId != null && (first is SteamGridDb.GridSearchResult.NoMatch || first is SteamGridDb.GridSearchResult.NoImage)) {
+            val fallback = runQuery(null)
+            if (fallback is SteamGridDb.GridSearchResult.Found) return fallback
+        }
+        return first
     }
 
     private fun searchTheGamesDb(creds: MetadataCredentials, query: String, slot: ArtworkSlot): SteamGridDb.GridSearchResult {
@@ -349,26 +386,39 @@ object MetadataAggregator {
 
     // ---- shared HTTP ----
 
-    private fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? {
+    private data class HttpResponse(val code: Int, val body: String?)
+
+    private fun getHttp(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): HttpResponse {
         var connection: HttpURLConnection? = null
         return try {
             connection = URL(url).openConnection() as HttpURLConnection
             connection.requestMethod = "GET"
             headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-            connection.setRequestProperty("User-Agent", "RiftLauncher/0.4.5 (https://overclockedhq.com)")
+            connection.setRequestProperty("User-Agent", "RiftLauncher/0.5.0 (https://overclockedhq.com)")
             connection.connectTimeout = 10_000
             connection.readTimeout = timeoutMs
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "GET ${logUrl(url)} -> ${connection.responseCode}")
-                return null
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }
+            if (code != HttpURLConnection.HTTP_OK) {
+                logWarn("GET ${logUrl(url)} -> $code")
             }
-            connection.inputStream.bufferedReader().use { it.readText() }
+            HttpResponse(code, text)
         } catch (e: Exception) {
-            Log.w(TAG, "GET ${logUrl(url)} failed: ${e.javaClass.simpleName}")
-            null
+            logWarn("GET ${logUrl(url)} failed: ${e.javaClass.simpleName}")
+            HttpResponse(-1, null)
         } finally {
             connection?.disconnect()
         }
+    }
+
+    private fun logWarn(message: String) {
+        runCatching { Log.w(TAG, message) }
+    }
+
+    private fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? {
+        val res = getHttp(url, headers, timeoutMs)
+        return if (res.code == HttpURLConnection.HTTP_OK) res.body else null
     }
 
     private fun post(url: String, body: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 15_000): String? {
@@ -378,17 +428,17 @@ object MetadataAggregator {
             connection.requestMethod = "POST"
             connection.doOutput = true
             headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-            connection.setRequestProperty("User-Agent", "RiftLauncher/0.4.5 (https://overclockedhq.com)")
+            connection.setRequestProperty("User-Agent", "RiftLauncher/0.5.0 (https://overclockedhq.com)")
             connection.connectTimeout = 10_000
             connection.readTimeout = timeoutMs
             connection.outputStream.bufferedWriter().use { it.write(body) }
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "POST ${logUrl(url)} -> ${connection.responseCode}")
+                logWarn("POST ${logUrl(url)} -> ${connection.responseCode}")
                 return null
             }
             connection.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            Log.w(TAG, "POST ${logUrl(url)} failed: ${e.javaClass.simpleName}")
+            logWarn("POST ${logUrl(url)} failed: ${e.javaClass.simpleName}")
             null
         } finally {
             connection?.disconnect()
@@ -411,10 +461,12 @@ object MetadataAggregator {
     private fun yearOf(date: String?): Int? =
         date?.let { Regex("\\b(19[7-9]\\d|20[0-3]\\d)\\b").find(it)?.groupValues?.get(1)?.toIntOrNull() }
 
-    /** "16/20" (ScreenScraper) → 8.0 on the 0–10 scale. */
-    private fun ratingOutOf20(text: String?): Double? {
-        val m = text?.let { Regex("(\\d+(?:\\.\\d+)?)\\s*/\\s*20").find(it) } ?: return null
-        return (m.groupValues[1].toDoubleOrNull() ?: return null) / 2.0
+    /** "16/20" or "16" (ScreenScraper) → 8.0 on the 0–10 scale. */
+    internal fun ratingOutOf20(text: String?): Double? {
+        if (text.isNullOrBlank()) return null
+        val slash = Regex("(\\d+(?:\\.\\d+)?)\\s*/\\s*20").find(text)
+        val raw = (slash?.groupValues?.get(1) ?: text.trim()).toDoubleOrNull() ?: return null
+        return (raw / 2.0).takeIf { raw > 0.0 && raw <= 20.0 }
     }
 
     /** A JSON value that may be an array or a single object — read it as a list either way. */
@@ -431,29 +483,34 @@ object MetadataAggregator {
             ?: list.firstOrNull()?.str("text")
     }
 
+    /** Prefer World/US/EU/UK text from a [{region, text}] list (noms, dates), else the first entry. */
+    private fun regionText(list: List<JsonObject>): String? {
+        if (list.isEmpty()) return null
+        for (r in listOf("wor", "us", "eu", "uk", "en", "ss")) {
+            list.firstOrNull { it.str("region")?.lowercase() == r }?.str("text")?.let { return it }
+        }
+        return list.firstOrNull()?.str("text")
+    }
+
     // ---- 1. ScreenScraper ----
     //
-    // API v2 (verified Dec 9, 2026 against the public docs +
-    // open-source clients): GET
-    // https://api.screenscraper.fr/api2/jeuInfos.php
-    //   ?devid=…&devpassword=…&softname=Rift&output=json
-    //   [&ssid=…&sspassword=…] — the optional user login lifts the
-    //   daily quota. &romnom=<title> [&systemeid=<id>].
-    // Response: {"response": {"header": {"success": "true"|"false",
-    // "error": "..."}, "jeu": [{...}]}}. A "false" header with
-    // "Erreur de login" means the dev credentials (or the user
-    // login) were rejected — the source just contributes nothing.
-    // The dev id/password come from
-    // [MetadataCredentials.resolvedScreenScraperCreds] — the user's
-    // own pair when set, else Rift's shared build credentials.
+    // API v2:
+    // - Title search: GET https://api.screenscraper.fr/api2/jeuRecherche.php
+    //   ?devid=…&devpassword=…&softname=Rift&output=json[&ssid=…&sspassword=…]
+    //   &recherche=<title>[&systemeid=<id>]
+    // - Dev-only health check: ssinfraInfos.php; user check: ssuserInfos.php.
+    // Response root: {"header": {"success": "true"|"false", "error": "..."},
+    // "response": {"jeux": [{...}]}} (note: header is top-level, sibling of response).
     object ScreenScraper {
-        private const val BASE = "https://api.screenscraper.fr/api2/jeuInfos.php"
+        private const val SEARCH_URL = "https://api.screenscraper.fr/api2/jeuRecherche.php"
         private const val ACCOUNT_URL = "https://api.screenscraper.fr/api2/ssuserInfos.php"
+        private const val INFRA_URL = "https://api.screenscraper.fr/api2/ssinfraInfos.php"
 
         /** ScreenScraper system IDs (best-effort — the lookup still
-         * works by ROM name when a system has no mapping here). */
+         * works by title when a system has no mapping here). */
         fun systemId(system: GameSystem): Int? = when (system) {
             GameSystem.GENESIS -> 1
+            GameSystem.MASTER_SYSTEM -> 2
             GameSystem.NES -> 3
             GameSystem.SNES -> 4
             GameSystem.GB -> 9
@@ -461,14 +518,31 @@ object MetadataAggregator {
             GameSystem.GBA -> 12
             GameSystem.GAMECUBE -> 13
             GameSystem.N64 -> 14
+            GameSystem.DS -> 15
             GameSystem.WII -> 16
+            GameSystem.N3DS -> 17
+            GameSystem.WIIU -> 18
+            GameSystem.SEGA32X -> 19
+            GameSystem.SEGACD -> 20
+            GameSystem.GAME_GEAR -> 21
+            GameSystem.SATURN -> 22
             GameSystem.DREAMCAST -> 23
+            GameSystem.ATARI2600 -> 26
+            GameSystem.PCENGINE -> 31
+            GameSystem.XBOX -> 32
+            GameSystem.XBOX360 -> 33
+            GameSystem.WONDERSWAN -> 45
             GameSystem.PS1 -> 57
             GameSystem.PS2 -> 58
             GameSystem.PS3 -> 59
             GameSystem.PSP -> 61
             GameSystem.PSVITA -> 62
-            GameSystem.SWITCH -> 157
+            GameSystem.C64 -> 66
+            GameSystem.ARCADE -> 75
+            GameSystem.NGPC -> 82
+            GameSystem.MSX -> 113
+            GameSystem.NEOGEO -> 142
+            GameSystem.SWITCH -> 225
             else -> null
         }
 
@@ -483,42 +557,69 @@ object MetadataAggregator {
             return withUrl.firstOrNull()?.second
         }
 
-        fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata? {
-            val (devId, devPassword) = creds.resolvedScreenScraperCreds() ?: return null
-            val url = buildString {
-                append(BASE)
-                append("?devid=${enc(devId)}")
-                append("&devpassword=${enc(devPassword)}")
-                append("&softname=Rift&output=json")
-                if (creds.screenScraperUser.isNotBlank()) {
-                    append("&ssid=${enc(creds.screenScraperUser)}")
-                    append("&sspassword=${enc(creds.screenScraperPassword)}")
+        /** Rank candidate games from `jeux` against [title]: exact name match, then prefix, then contains, preserving API order on ties. */
+        internal fun rankGames(title: String, games: List<JsonObject>): List<JsonObject> {
+            if (games.size <= 1) return games
+            val target = normalize(title)
+            if (target.isEmpty()) return games
+            fun score(game: JsonObject): Pair<Int, Int> {
+                val names = asObjectList(game["noms"]).mapNotNull { it.str("text")?.let(::normalize) }.filter { it.isNotEmpty() }
+                if (names.isEmpty()) return 3 to Int.MAX_VALUE
+                var bestTier = 3
+                var bestDiff = Int.MAX_VALUE
+                for (n in names) {
+                    val tier = when {
+                        n == target -> 0
+                        n.startsWith(target) || target.startsWith(n) -> 1
+                        n.contains(target) || target.contains(n) -> 2
+                        else -> 3
+                    }
+                    val diff = kotlin.math.abs(n.length - target.length)
+                    if (tier < bestTier || (tier == bestTier && diff < bestDiff)) {
+                        bestTier = tier
+                        bestDiff = diff
+                    }
                 }
-                append("&romnom=${enc(title)}")
-                systemId(system)?.let { append("&systemeid=$it") }
+                return bestTier to bestDiff
             }
-            val body = get(url) ?: return null
+            return games.withIndex().sortedWith(
+                compareBy({ score(it.value).first }, { score(it.value).second }, { it.index })
+            ).map { it.value }
+        }
+
+        internal fun parseMetadataFromResponse(title: String, body: String): GameMetadata? {
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null
-            val response = root.obj("response") ?: return null
-            if (response.obj("header")?.str("success") != "true") {
-                Log.w(TAG, "ScreenScraper: ${response.obj("header")?.str("error")}")
+            val header = root.obj("header")
+            if (header?.str("success") != "true") {
+                logWarn("ScreenScraper: ${header?.str("error")}")
                 return null
             }
-            val jeux = asObjectList(response["jeu"])
-            val game = jeux.firstOrNull() ?: return null
+            val response = root.obj("response") ?: return null
+            val jeux = asObjectList(response["jeux"]).ifEmpty { asObjectList(response["jeu"]) }
+            val game = rankGames(title, jeux).firstOrNull() ?: return null
             val synopsis = englishText(asObjectList(game["synopsis"]))
             val dates = asObjectList(game["dates"])
-            val date = dates.firstOrNull { it.str("region")?.lowercase() in setOf("us", "eu", "wor") }?.str("date")
-                ?: dates.firstOrNull()?.str("date")
+            val date = regionText(dates) ?: dates.firstOrNull()?.str("date")
             val genres = asObjectList(game["genres"]).mapNotNull { genre ->
                 englishText(asObjectList(genre["noms"]))
             }.distinct()
             val medias = asObjectList(game["medias"])
-            val screenshots = medias.filter { it.str("type") == "ss" }.mapNotNull { it.str("url") }.take(4)
-            val fanArt = medias.firstOrNull { it.str("type") == "fanart" }?.str("url")
-            val video = medias.firstOrNull { it.str("type") == "video" }?.str("url")
-            val manual = medias.firstOrNull { it.str("type") == "manuel" }?.str("url")
+            val screenshots = medias.filter { it.str("type") == "ss" && !it.str("url").isNullOrBlank() }
+                .sortedBy { regionRank(it.str("region")) }
+                .mapNotNull { it.str("url") }
+                .distinct()
+                .take(4)
+            val fanArt = medias.filter { it.str("type") == "fanart" && !it.str("url").isNullOrBlank() }
+                .sortedBy { regionRank(it.str("region")) }
+                .firstOrNull()?.str("url")
+            val video = medias.firstOrNull { it.str("type") == "video-normalized" && !it.str("url").isNullOrBlank() }?.str("url")
+                ?: medias.firstOrNull { it.str("type") == "video" && !it.str("url").isNullOrBlank() }?.str("url")
+            val manual = medias.filter { it.str("type") == "manuel" && !it.str("url").isNullOrBlank() }
+                .sortedBy { regionRank(it.str("region")) }
+                .firstOrNull()?.str("url")
             val spine = pickSpineUrl(medias.filter { it.str("type") == "box-2D-side" }.map { it.str("region") to it.str("url") })
+            val noteText = game.obj("note")?.str("text")
+            val rating = ratingOutOf20(noteText)
             return GameMetadata(
                 description = synopsis,
                 releaseDate = date,
@@ -528,8 +629,8 @@ object MetadataAggregator {
                 genres = genres,
                 genre = genres.firstOrNull(),
                 players = game.obj("joueurs")?.str("text"),
-                rating = ratingOutOf20(game.obj("note")?.str("text")),
-                ratingSource = if (game.obj("note")?.str("text") != null) "ScreenScraper" else null,
+                rating = rating,
+                ratingSource = if (rating != null) "ScreenScraper" else null,
                 screenshots = screenshots,
                 fanArtUrl = fanArt,
                 videoUrl = video,
@@ -538,21 +639,63 @@ object MetadataAggregator {
             )
         }
 
-        /** Cheap live check for the Settings dialog: the account endpoint answers 200 + a user id when the credentials work. */
-        enum class Check { VALID, INVALID, NETWORK_ERROR }
+        fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata? {
+            val (devId, devPassword) = creds.resolvedScreenScraperCreds() ?: return null
+            val url = buildString {
+                append(SEARCH_URL)
+                append("?devid=${enc(devId)}")
+                append("&devpassword=${enc(devPassword)}")
+                append("&softname=Rift&output=json")
+                if (creds.screenScraperUser.isNotBlank()) {
+                    append("&ssid=${enc(creds.screenScraperUser)}")
+                    append("&sspassword=${enc(creds.screenScraperPassword)}")
+                }
+                append("&recherche=${enc(title)}")
+                systemId(system)?.let { append("&systemeid=$it") }
+            }
+            val res = getHttp(url)
+            if (res.code != HttpURLConnection.HTTP_OK || res.body == null) return null
+            return parseMetadataFromResponse(title, res.body)
+        }
 
-        fun test(creds: MetadataCredentials): Check {
+        /** Cheap live check for the Settings dialog: uses ssinfraInfos when dev-only, ssuserInfos when user login is set. */
+        enum class Check { VALID, INVALID, BUSY_OR_LIMIT, NETWORK_ERROR }
+
+        internal fun classifyTestResponse(code: Int, body: String?, hasUserLogin: Boolean): Check {
+            if (code < 0) return Check.NETWORK_ERROR
+            if (code == 403) return Check.INVALID
+            if (code in setOf(401, 423, 429, 430, 431) || code >= 500) return Check.BUSY_OR_LIMIT
+            val text = body ?: return Check.NETWORK_ERROR
+            val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+                ?: return if (code == 400) Check.INVALID else Check.NETWORK_ERROR
+            val header = root.obj("header") ?: return Check.NETWORK_ERROR
+            if (header.str("success") != "true") {
+                val err = header.str("error").orEmpty().lowercase()
+                return if ("ferm" in err || "satur" in err || "quota" in err || "thread" in err) {
+                    Check.BUSY_OR_LIMIT
+                } else {
+                    Check.INVALID
+                }
+            }
+            if (!hasUserLogin) {
+                val closedForAnon = root.obj("response")?.obj("serveurs")?.str("closefornomember") == "1"
+                if (closedForAnon) return Check.BUSY_OR_LIMIT
+            }
+            return Check.VALID
+        }
+
+        suspend fun test(creds: MetadataCredentials): Check = withContext(Dispatchers.IO) {
             // Tests the resolved pair: the dialog's fields when filled, else the shared build credentials.
-            val (devId, devPassword) = creds.resolvedScreenScraperCreds() ?: return Check.INVALID
-            val url = "$ACCOUNT_URL?devid=${enc(devId)}" +
-                "&devpassword=${enc(devPassword)}&softname=Rift&output=json" +
-                (if (creds.screenScraperUser.isNotBlank())
-                    "&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}" else "")
-            val body = get(url) ?: return Check.NETWORK_ERROR
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                ?: return Check.NETWORK_ERROR
-            val header = root.obj("response")?.obj("header") ?: return Check.NETWORK_ERROR
-            return if (header.str("success") == "true") Check.VALID else Check.INVALID
+            val (devId, devPassword) = creds.resolvedScreenScraperCreds() ?: return@withContext Check.INVALID
+            val hasUser = creds.screenScraperUser.isNotBlank()
+            val url = if (hasUser) {
+                "$ACCOUNT_URL?devid=${enc(devId)}&devpassword=${enc(devPassword)}&softname=Rift&output=json" +
+                    "&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}"
+            } else {
+                "$INFRA_URL?devid=${enc(devId)}&devpassword=${enc(devPassword)}&softname=Rift&output=json"
+            }
+            val res = getHttp(url)
+            classifyTestResponse(res.code, res.body, hasUser)
         }
     }
 
@@ -618,9 +761,9 @@ object MetadataAggregator {
         }
 
         /** Live key check: the genres endpoint needs a key and costs one cheap call. */
-        fun test(apiKey: String): Boolean {
-            val body = get("$BASE/Genres?apikey=${enc(apiKey)}") ?: return false
-            return runCatching {
+        suspend fun test(apiKey: String): Boolean = withContext(Dispatchers.IO) {
+            val body = get("$BASE/Genres?apikey=${enc(apiKey)}") ?: return@withContext false
+            runCatching {
                 json.parseToJsonElement(body).jsonObject.obj("data") != null
             }.getOrDefault(false)
         }
@@ -676,9 +819,9 @@ object MetadataAggregator {
         }
 
         /** Live key check: one game search, limit 1. */
-        fun test(apiKey: String): Boolean {
-            val body = get("$BASE/games?api_key=${enc(apiKey)}&title=test&limit=1") ?: return false
-            return runCatching {
+        suspend fun test(apiKey: String): Boolean = withContext(Dispatchers.IO) {
+            val body = get("$BASE/games?api_key=${enc(apiKey)}&title=test&limit=1") ?: return@withContext false
+            runCatching {
                 json.parseToJsonElement(body).jsonObject.arr("games") != null
             }.getOrDefault(false)
         }
@@ -779,9 +922,9 @@ object MetadataAggregator {
         }
 
         /** Live check: a token proves the client id + secret work. */
-        fun test(creds: MetadataCredentials): Boolean {
+        suspend fun test(creds: MetadataCredentials): Boolean = withContext(Dispatchers.IO) {
             cachedToken = null
-            return token(creds) != null
+            token(creds) != null
         }
     }
 

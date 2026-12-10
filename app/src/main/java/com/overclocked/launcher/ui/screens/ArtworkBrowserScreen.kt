@@ -1156,10 +1156,10 @@ private fun rememberFullRemoteBitmap(url: String): ImageBitmap? {
     var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
         bitmap = withContext(Dispatchers.IO) {
-            // 0.5.0: disk-cached in Rift Launcher/SteamGridDB (memory cache unchanged).
+            // 0.5.0: disk-cached in the source's folder (memory cache unchanged).
             runCatching {
                 com.overclocked.launcher.data.RemoteImageCache.bitmap(
-                    context, url, 1600, com.overclocked.launcher.data.RiftStorage.Folder.STEAMGRIDDB
+                    context, url, 1600, com.overclocked.launcher.data.RiftStorage.folderForUrl(url)
                 )?.asImageBitmap()
             }.getOrNull()
         }

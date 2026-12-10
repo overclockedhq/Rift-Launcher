@@ -121,15 +121,38 @@ object PreviewVideoCache {
  */
 object MetadataDiskCache {
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val secretParamRegex = Regex("([?&])(devid|devpassword|ssid|sspassword)=[^&]*", RegexOption.IGNORE_CASE)
 
     private fun name(gameId: String) = "metadata-${RiftStorage.hashName(gameId)}.json"
+
+    internal fun redactUrl(url: String): String {
+        if (!url.contains("screenscraper", ignoreCase = true) || '?' !in url) return url
+        return url.replace(secretParamRegex) { m -> "${m.groupValues[1]}${m.groupValues[2]}=" }
+    }
+
+    private fun rehydrateUrl(url: String, creds: Pair<String, String>?): String {
+        if (creds == null || !url.contains("screenscraper", ignoreCase = true) || '?' !in url) return url
+        val enc = { v: String -> java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20") }
+        return url
+            .replace(Regex("([?&])devid=(?=&|$)", RegexOption.IGNORE_CASE), "$1devid=${enc(creds.first)}")
+            .replace(Regex("([?&])devpassword=(?=&|$)", RegexOption.IGNORE_CASE), "$1devpassword=${enc(creds.second)}")
+    }
+
+    private fun mapUrls(md: GameMetadata, transform: (String) -> String): GameMetadata = md.copy(
+        screenshots = md.screenshots.map(transform),
+        fanArtUrl = md.fanArtUrl?.let(transform),
+        videoUrl = md.videoUrl?.let(transform),
+        manualUrl = md.manualUrl?.let(transform),
+        spineUrl = md.spineUrl?.let(transform),
+    )
 
     fun write(context: Context, gameId: String, metadata: GameMetadata) {
         runCatching {
             val folder = if (metadata.sources.any { it.equals("ScreenScraper", ignoreCase = true) })
                 RiftStorage.Folder.SCREENSCRAPER else RiftStorage.Folder.METADATA
             val staged = RiftStorage.stagingFile(context, name(gameId))
-            staged.writeText(json.encodeToString(GameMetadata.serializer(), metadata))
+            val sanitized = mapUrls(metadata, ::redactUrl)
+            staged.writeText(json.encodeToString(GameMetadata.serializer(), sanitized))
             RiftStorage.commit(context, folder, name(gameId), staged)
             // One copy only: a game that moved source drops the other file.
             val other = if (folder == RiftStorage.Folder.SCREENSCRAPER) RiftStorage.Folder.METADATA else RiftStorage.Folder.SCREENSCRAPER
@@ -141,7 +164,11 @@ object MetadataDiskCache {
         val loc = RiftStorage.find(context, RiftStorage.Folder.SCREENSCRAPER, name(gameId))
             ?: RiftStorage.find(context, RiftStorage.Folder.METADATA, name(gameId))
             ?: return null
-        RiftStorage.openInput(context, loc)?.bufferedReader()?.use { json.decodeFromString(GameMetadata.serializer(), it.readText()) }
+        val loaded = RiftStorage.openInput(context, loc)?.bufferedReader()?.use {
+            json.decodeFromString(GameMetadata.serializer(), it.readText())
+        } ?: return null
+        val creds = ScreenScraperCreds.resolve(ScreenScraperCreds.userCreds(context))
+        mapUrls(loaded) { rehydrateUrl(it, creds) }
     }.getOrNull()
 }
 
