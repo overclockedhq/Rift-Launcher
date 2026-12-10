@@ -82,7 +82,12 @@ fun SteamFriendsTab(
         }
         loading = true
         val t = tokens!!
-        var r = SteamApi.getFriendsWithToken(t.accessToken, t.steamId)
+        // Manual Refresh bypasses the 60s friends cache; a plain tab
+        // open reuses a fresh-enough list instead of hitting Steam
+        // again.
+        var r = SteamApi.getFriendsWithToken(
+            t.accessToken, t.steamId, forceRefresh = refreshTick > 0,
+        )
         if (r is SteamFriendsResult.SessionExpired) {
             // One refresh with the stored refresh token, then retry once.
             val fresh = SteamAuth.refreshAccessToken(t.refreshToken, t.steamId)
