@@ -17,6 +17,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -1087,7 +1089,7 @@ fun LibraryScreen(
  * view via [onRemoveGame]. The Add-folder button only shows for a
  * real console ([onPickFolder] non-null).
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ConsoleGamesMenu(
     system: GameSystem? = null,
@@ -1294,10 +1296,21 @@ internal fun ConsoleGamesMenu(
                 // → Games & ROM folders, and long-press needs no
                 // explanation. Dropping the folder rows also frees the
                 // pop-up menu's room.
-                Row(
+                // Header controls wrap onto a second line when
+                // they don't fit (a plain Row never wraps: on a
+                // system with recommended drivers — worst on
+                // GameCube/Wii, two long driver names — the row
+                // overflowed the panel, the trailing chips were
+                // measured at zero width so their labels wrapped
+                // into tall stacks, and the header ballooned into
+                // the huge gap Chris saw). FlowRow is already the
+                // established pattern for this (ControlCenterPanel,
+                // ArtworkScreen).
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     // B72: Grid / List / Cover Flow — Cover Flow is
                     // the old iTunes carousel: tap opens the detail
