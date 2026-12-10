@@ -318,9 +318,11 @@ object RetroAchievements {
         data object NoFile : ResolveResult
         /** The ROM file could not be read for hashing. */
         data object HashFailed : ResolveResult
-        /** The ROM hashed fine, but no RA game carries that hash —
-         * homebrew, a hack, a bad dump, or a set that does not exist
-         * yet. Not an error, and never a guessed game. */
+        /** The ROM hashed fine, but no RA game carries that hash and
+         * no single game in the console's list matches its title
+         * either (the title fallback was tried) — homebrew, a hack,
+         * a bad dump, or a set that does not exist yet. Not an error,
+         * and never a guessed game. */
         data object NoSet : ResolveResult
         /** retroachievements.org could not be reached. */
         data object NetworkError : ResolveResult
@@ -333,6 +335,8 @@ object RetroAchievements {
     // docs warn to cache these aggressively), resolved sets, and ROM
     // hashes (so re-entering the tab does not re-hash every ROM).
     private val gameListCache = mutableMapOf<Int, Map<String, Int>>()
+    private val titleListCache = mutableMapOf<Int, RaTitles>()
+    private val titlesFetchFailed = mutableSetOf<Int>()
     private val progressCache = mutableMapOf<Int, RaGameProgress>()
     private val md5Cache = mutableMapOf<String, String>()
 
@@ -360,18 +364,32 @@ object RetroAchievements {
             Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=$md5")
             val byHash = gameListCache[consoleId]
                 ?: RaDiskCache.gameList(context, consoleId)?.also { gameListCache[consoleId] = it }
-                ?: fetchGameList(key, consoleId)?.takeIf { it.isNotEmpty() }
-                    ?.also { gameListCache[consoleId] = it; RaDiskCache.putGameList(context, consoleId, it) }
+                ?: fetchGameList(key, consoleId)?.takeIf { it.byHash.isNotEmpty() }
+                    ?.also { gameListCache[consoleId] = it.byHash; titleListCache[consoleId] = it.titles; RaDiskCache.putGameList(context, consoleId, it.byHash); RaDiskCache.putGameTitles(context, consoleId, it.titles) }
+                    ?.byHash
             if (byHash == null) {
                 Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NetworkError")
                 return@withContext ResolveResult.NetworkError
             }
-            val gameId = byHash[md5.lowercase()]
-            if (gameId == null) {
-                Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NoSet")
-                return@withContext ResolveResult.NoSet
+            // Hash first — it always wins. Only when it misses do we fall
+            // back to matching by title (Cocoon-style): a different
+            // revision or dump hashes differently, but the title still
+            // names the same game. The fallback only ever applies on a
+            // unique match — zero or several candidates means NoSet.
+            val hashGameId = byHash[md5.lowercase()]
+            val gameId = if (hashGameId != null) {
+                Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$hashGameId")
+                hashGameId
+            } else {
+                val titleGameId = loadTitles(context, key, consoleId)
+                    ?.let { matchTitleByFallback(game.title, it) }
+                if (titleGameId == null) {
+                    Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NoSet")
+                    return@withContext ResolveResult.NoSet
+                }
+                Log.i(TAG, "RA title fallback ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$titleGameId")
+                titleGameId
             }
-            Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$gameId")
             progressCache[gameId]?.let { return@withContext ResolveResult.Ok(it) }
             val progress = fetchGameProgress(key, user, gameId)
                 ?: return@withContext ResolveResult.NetworkError
@@ -380,19 +398,31 @@ object RetroAchievements {
         }
 
     /**
+     * One console's game list: hash → RA game ID plus the title
+     * index the name-match fallback uses. Titles come from the same
+     * API_GetGameList response (each game carries "Title") — no
+     * extra request.
+     */
+    private data class RaGameList(
+        val byHash: Map<String, Int>,
+        val titles: RaTitles,
+    )
+
+    /**
      * The console's game list as hash → RA game ID. Fetched once per
      * process per console (the docs warn these responses can be huge,
      * so they are never re-fetched in a session). Returns null when
      * the list could not be loaded at all.
      */
-    private fun fetchGameList(apiKey: String, consoleId: Int): Map<String, Int>? {
+    private fun fetchGameList(apiKey: String, consoleId: Int): RaGameList? {
         val result = get(
             "$BASE/API_GetGameList.php?y=${encode(apiKey)}&i=$consoleId&f=1&h=1",
             readTimeoutMs = 60_000,
         )
         val body = (result as? GetResult.Ok)?.body ?: return null
         return runCatching {
-            val map = mutableMapOf<String, Int>()
+            val byHash = mutableMapOf<String, Int>()
+            val rawTitles = mutableListOf<Pair<String, Int>>()
             // RAWeb answers a JSON array of games; tolerate an object
             // keyed by game ID too (same fields either way).
             val games: List<JSONObject> = if (body.trimStart().startsWith("[")) {
@@ -405,6 +435,8 @@ object RetroAchievements {
             for (game in games) {
                 val id = game.optInt("ID", -1)
                 if (id < 0) continue
+                val title = game.optString("Title")
+                if (title.isNotBlank()) rawTitles += title to id
                 val hashes = game.optJSONArray("Hashes") ?: continue
                 for (i in 0 until hashes.length()) {
                     // The API returns Hashes as plain MD5 strings, not
@@ -414,15 +446,145 @@ object RetroAchievements {
                         is JSONObject -> h.optString("MD5")
                         else -> ""
                     }.trim()
-                    if (md5.isNotBlank()) map[md5.lowercase()] = id
+                    if (md5.isNotBlank()) byHash[md5.lowercase()] = id
                 }
             }
-            if (map.isEmpty()) {
+            if (byHash.isEmpty()) {
                 Log.w(TAG, "RA game list for console $consoleId came back empty")
             }
-            Log.i(TAG, "RA game list for console $consoleId: ${map.size} hashes")
-            map
+            Log.i(TAG, "RA game list for console $consoleId: ${byHash.size} hashes, ${rawTitles.size} titles")
+            RaGameList(byHash, buildRaTitles(rawTitles))
         }.onFailure { Log.w(TAG, "could not parse RA game list: ${it.message}") }.getOrNull()
+    }
+
+    // ---- title fallback (Cocoon-style name match) ----
+
+    /**
+     * Builds the title index from the raw (title, id) pairs of one
+     * console's game list. A normalized title claimed by two
+     * different games (a game and a same-named subset/variant) is
+     * ambiguous and is never matched — the fallback only ever
+     * applies on a unique match.
+     */
+    private fun buildRaTitles(rawTitles: List<Pair<String, Int>>): RaTitles {
+        val byTitle = mutableMapOf<String, Int>()
+        val ambiguous = mutableSetOf<String>()
+        val byBase = mutableMapOf<String, Int>()
+        val ambiguousBase = mutableSetOf<String>()
+        for ((raw, id) in rawTitles) {
+            val norm = normalizeRaTitle(raw)
+            if (norm.isBlank()) continue
+            if (norm !in ambiguous) {
+                val prev = byTitle[norm]
+                if (prev == null) byTitle[norm] = id
+                else if (prev != id) { byTitle.remove(norm); ambiguous += norm }
+            }
+            val base = normalizeRaTitle(raw.substringBefore(':'))
+            if (base != norm && base.isNotBlank() && base !in ambiguousBase) {
+                val prevBase = byBase[base]
+                if (prevBase == null) byBase[base] = id
+                else if (prevBase != id) { byBase.remove(base); ambiguousBase += base }
+            }
+        }
+        return RaTitles(byTitle, ambiguous, byBase, ambiguousBase)
+    }
+
+    /**
+     * Normalizes a title for comparison, the same way on both sides:
+     * a trailing file extension goes (a display title can still
+     * carry one), region/language/version tags in parens and ID tags
+     * in brackets go, "&" reads as "and", and all other punctuation
+     * (including ":" and trademark marks) becomes a space, so
+     * "Midnight Club 3: DUB Edition" and "Midnight Club 3 DUB
+     * Edition" compare equal. A leading "The" is noise for matching.
+     */
+    private fun normalizeRaTitle(raw: String): String {
+        var s = raw.trim()
+        s = s.replace(
+            Regex("(?i)\\.(iso|ciso|cso|rvz|wbfs|wia|chd|bin|cue|gdi|mds|mdf|pbp|zip|7z|rar|nds|3ds|cia|gba|gb|gbc|nes|sfc|smc|snes|n64|z64|v64|md|gen|sms|gg|pce|tg16|ngp|ngc|ws|wsc|a78|fds)$"),
+            "",
+        )
+        s = s.replace(Regex("\\([^)]*\\)"), " ")
+        s = s.replace(Regex("\\[[^]]*\\]"), " ")
+        s = s.lowercase()
+        s = s.replace("&", " and ")
+        s = s.replace(Regex("[^a-z0-9 ]"), " ")
+        s = s.trim().replace(Regex("\\s+"), " ")
+        if (s.startsWith("the ")) s = s.removePrefix("the ")
+        return s
+    }
+
+    /**
+     * Trailing edition/repack phrases that name the same game, not a
+     * different one — stripped from the ROM side only when the
+     * remainder then matches exactly. Longest first, so "game of
+     * the year edition" wins over "edition".
+     */
+    private val EDITION_SUFFIXES = listOf(
+        "game of the year edition", "goty edition", "complete edition",
+        "definitive edition", "deluxe edition", "special edition",
+        "limited edition", "ultimate edition", "gold edition",
+        "platinum edition", "collectors edition", "black edition",
+        "platinum hits", "greatest hits", "players choice",
+        "game of the year", "edition",
+    )
+
+    private fun stripEditionSuffix(normalized: String): String {
+        for (suffix in EDITION_SUFFIXES) {
+            if (normalized.endsWith(" $suffix")) return normalized.removeSuffix(" $suffix")
+        }
+        return normalized
+    }
+
+    /**
+     * The console's title index (memory → disk → network). Null when
+     * the titles could not be loaded — the hash path still works, the
+     * title fallback just doesn't run this time. A failed network
+     * fetch is remembered for the process so an offline device
+     * doesn't pay a 60s timeout on every hash-miss game.
+     */
+    private fun loadTitles(context: Context, apiKey: String, consoleId: Int): RaTitles? {
+        titleListCache[consoleId]?.let { return it }
+        RaDiskCache.gameTitles(context, consoleId)?.also { titleListCache[consoleId] = it }?.let { return it }
+        if (consoleId in titlesFetchFailed) return null
+        val fetched = fetchGameList(apiKey, consoleId)?.takeIf { it.byHash.isNotEmpty() }
+        if (fetched == null) { titlesFetchFailed += consoleId; return null }
+        gameListCache[consoleId] = fetched.byHash
+        titleListCache[consoleId] = fetched.titles
+        RaDiskCache.putGameList(context, consoleId, fetched.byHash)
+        RaDiskCache.putGameTitles(context, consoleId, fetched.titles)
+        return fetched.titles
+    }
+
+    /**
+     * Cocoon-style name match, run only after the hash lookup
+     * missed. In order: (1) exact normalized-title match;
+     * (2) conservative fuzzy — the ROM title without its subtitle,
+     * the RA title without its subtitle, or the ROM title without a
+     * trailing edition suffix — each requiring an exact match on the
+     * remainder. Returns the game ID only when exactly one distinct
+     * game matches across all rules; zero or several candidates
+     * means no match (never a guess).
+     */
+    private fun matchTitleByFallback(romTitle: String, titles: RaTitles): Int? {
+        val full = normalizeRaTitle(romTitle)
+        if (full.isBlank()) return null
+        if (full !in titles.ambiguous) {
+            titles.byTitle[full]?.let { return it }
+        }
+        val candidates = mutableSetOf<Int>()
+        val romBase = normalizeRaTitle(romTitle.substringBefore(':'))
+        if (romBase != full && romBase.isNotBlank() && romBase !in titles.ambiguous) {
+            titles.byTitle[romBase]?.let { candidates += it }
+        }
+        if (full !in titles.ambiguousBase) {
+            titles.byBaseTitle[full]?.let { candidates += it }
+        }
+        val romEditionless = stripEditionSuffix(full)
+        if (romEditionless != full && romEditionless.isNotBlank() && romEditionless !in titles.ambiguous) {
+            titles.byTitle[romEditionless]?.let { candidates += it }
+        }
+        return candidates.singleOrNull()
     }
 
     /** One game's set + the signed-in user's progress on it. */
@@ -2474,6 +2636,21 @@ object RetroAchievements {
  *   (huge responses the RA docs say to cache), refreshed after 7 days.
  * The RA login (user + web API key) is a credential and stays private.
  */
+/**
+ * Normalized-title → RA game ID for one console, plus the titles
+ * that normalize to more than one game (ambiguous — never matched),
+ * and the same index keyed by the title before its first ":" so a
+ * ROM called "Game" can match "Game: Subtitle". Built by
+ * [RetroAchievements] from the API game list and cached on disk by
+ * [RaDiskCache].
+ */
+internal data class RaTitles(
+    val byTitle: Map<String, Int>,
+    val ambiguous: Set<String>,
+    val byBaseTitle: Map<String, Int>,
+    val ambiguousBase: Set<String>,
+)
+
 internal object RaDiskCache {
     // v3: the v2 file may hold hashes computed by the pre-#4/pre-#6
     // container code (CISO/RVZ) — never read again, so every ROM
@@ -2534,6 +2711,45 @@ internal object RaDiskCache {
         writeJson(context, "gamelist-$consoleId.json", JSONObject().apply {
             put("fetched", System.currentTimeMillis())
             put("map", JSONObject(map as Map<*, *>))
+        })
+    }
+
+    /**
+     * The console's title index (see [RaTitles]), stored beside the
+     * hash list with the same 7-day TTL so the two stay in step. A titles file written by an older build never
+     * exists — this file is new — so a missing file just means the
+     * titles have to be fetched once, and the hash path keeps working
+     * from its own cache meanwhile.
+     */
+    fun gameTitles(context: Context, consoleId: Int): RaTitles? {
+        val o = readJson(context, "gametitles-$consoleId.json") ?: return null
+        if (System.currentTimeMillis() - o.optLong("fetched") > LIST_MAX_AGE_MS) return null
+        val map = o.optJSONObject("map") ?: return null
+        val byTitle = buildMap { map.keys().forEach { k -> put(k, map.optInt(k)) } }
+        // Poisoned-cache guard, same as the hash list: an empty titles
+        // file means the parse dropped everything — treat as stale.
+        if (byTitle.isEmpty()) return null
+        val ambiguous = o.optJSONArray("ambiguous")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+        } ?: emptySet()
+        val baseObj = o.optJSONObject("base")
+        val byBase = if (baseObj == null) emptyMap() else buildMap {
+            baseObj.keys().forEach { k -> put(k, baseObj.optInt(k)) }
+        }
+        val ambiguousBase = o.optJSONArray("ambiguousBase")?.let { arr ->
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+        } ?: emptySet()
+        return RaTitles(byTitle, ambiguous, byBase, ambiguousBase)
+    }
+
+    fun putGameTitles(context: Context, consoleId: Int, titles: RaTitles) {
+        if (titles.byTitle.isEmpty()) return
+        writeJson(context, "gametitles-$consoleId.json", JSONObject().apply {
+            put("fetched", System.currentTimeMillis())
+            put("map", JSONObject(titles.byTitle as Map<*, *>))
+            put("ambiguous", JSONArray(titles.ambiguous.toList()))
+            put("base", JSONObject(titles.byBaseTitle as Map<*, *>))
+            put("ambiguousBase", JSONArray(titles.ambiguousBase.toList()))
         })
     }
 }
