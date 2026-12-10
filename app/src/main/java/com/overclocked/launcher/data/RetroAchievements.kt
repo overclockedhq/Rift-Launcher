@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import com.github.luben.zstd.Zstd
 import java.io.Closeable
 import java.io.FileInputStream
 import java.io.InputStream
@@ -69,11 +70,12 @@ import org.json.JSONObject
  * Dreamcast, Saturn and Sega CD now resolve through disc-image
  * hashing — see the disc-hashing section at the bottom of this file
  * for the per-system methods and which containers each one reads
- * (plain ISO, raw BIN/IMG/MDF, BIN/CUE, Dreamcast .gdi, PSP .cso
- * and GameCube/Wii .ciso; a .pbp hashes whole-file). Still out:
- * CHD (needs a CHD decoder), RVZ/WBFS (own container readers),
- * Dreamcast .cdi, and anything needing decryption keys — those
- * files report HashFailed, and DS / 3DS stay NotSupportedSystem.
+ * (plain ISO, raw BIN/IMG/MDF, BIN/CUE, Dreamcast .gdi, PSP .cso,
+ * GameCube/Wii .ciso and GameCube .rvz; a .pbp hashes whole-file).
+ * Still out: CHD (needs a CHD decoder), Wii RVZ and WBFS (own
+ * container readers), Dreamcast .cdi, and anything needing
+ * decryption keys — those files report HashFailed, and DS / 3DS
+ * stay NotSupportedSystem.
  *
  * Native hashing (v0.4.5): [md5ForGame] now hashes through the
  * official rcheevos module ([RaHashNative], JNI) instead of the
@@ -310,7 +312,7 @@ object RetroAchievements {
         data object Loading : ResolveResult
         /** This system has no RA support here — no RA sets exist
          * for it at all (Switch, PS4/PS5, Xbox, PC, DS/3DS), or its
-         * disc format cannot be hashed (CHD, RVZ/WBFS, .cdi). */
+         * disc format cannot be hashed (CHD, Wii RVZ/WBFS, .cdi). */
         data object NotSupportedSystem : ResolveResult
         /** The game has no ROM file to hash (e.g. a manual PC entry). */
         data object NoFile : ResolveResult
@@ -458,6 +460,16 @@ object RetroAchievements {
      *   flavors share only the magic: PSP CSO is deflate-compressed,
      *   Dolphin CISO (GameCube/Wii) only drops unused blocks — see
      *   [DolphinCisoAccess].
+     * - .rvz images (GameCube): rcheevos has no RVZ reader by
+     *   design — the maintainers declined it
+     *   (RetroAchievements/rcheevos#356: ".rvz is like .chd, in
+     *   which the client is expected to add in custom file
+     *   readers"), and no rcheevos version ships one, so updating
+     *   the vendored copy cannot fix this. The manual path reads
+     *   through [RvzAccess] instead (GameCube only; Wii RVZ is
+     *   refused there). The same content rule applies: any file
+     *   whose content is an RVZ container takes the manual path,
+     *   whatever its extension says (see [hasRvzMagic]).
      * - The native library failed to load: the manual hashers are
      *   the fallback (with their known divergences — see
      *   [md5ForGameLegacy]).
@@ -482,13 +494,15 @@ object RetroAchievements {
                 ?: runCatching { Uri.decode(uri.lastPathSegment ?: "") }.getOrNull()
                     ?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
             val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
-            // .cso/.ciso bypass the native module (see doc above) — and
-            // so does any file whose content is a CISO container, whatever
-            // its extension says. Renaming a .ciso to .iso does not
-            // decompress it; rcheevos would read the container's index
-            // bytes where it expects the disc magic and fail.
-            val isCiso = ext == "cso" || ext == "ciso" || hasCisoMagic(context, uri)
-            if (!isCiso) {
+            // .cso/.ciso/.rvz bypass the native module (see doc above) — and
+            // so does any file whose content is a CISO or RVZ container,
+            // whatever its extension says. Renaming a .ciso to .iso does
+            // not decompress it; rcheevos would read the container's
+            // index bytes where it expects the disc magic and fail —
+            // and rcheevos has no RVZ reader at all (see [RvzAccess]).
+            val isContainer = ext == "cso" || ext == "ciso" || ext == "rvz" ||
+                hasCisoMagic(context, uri) || hasRvzMagic(context, uri)
+            if (!isContainer) {
                 val displayPath = displayPathForNative(uriString, displayName, ext)
                 if (displayPath != null) {
                     val nativeHash = runCatching {
@@ -722,12 +736,16 @@ object RetroAchievements {
     // CISO: block size at offset 4, a used-block map, data at 0x8000,
     // nothing compressed — see [DolphinCisoAccess]); the two are told
     // apart by what follows the magic, never by the extension alone.
-    // CHD needs a CHD decoder (Huffman/LZMA/zlib/FLAC) that
-    // cannot live in this codebase, RVZ/WBFS need their own container
-    // readers, Wii partitions are AES-encrypted (only the ciphertext
-    // is hashed — no keys are ever handled), and Dreamcast .cdi is
-    // not a format rcheevos reads: all of those come back HashFailed,
-    // never a guessed hash. A hash that matches nothing is still
+    // GameCube RVZ decompresses group-by-group through [RvzAccess]
+    // (zstd via zstd-jni, plus the RVZ packer's Lagged Fibonacci
+    // PRNG) — an RVZ is a lossless packing of the ISO too, so it
+    // hashes exactly like the ISO. CHD needs a CHD decoder
+    // (Huffman/LZMA/zlib/FLAC) that cannot live in this codebase,
+    // Wii RVZ and WBFS need their own container readers, Wii
+    // partitions are AES-encrypted (only the ciphertext is hashed —
+    // no keys are ever handled), and Dreamcast .cdi is not a format
+    // rcheevos reads: all of those come back HashFailed, never a
+    // guessed hash. A hash that matches nothing is still
     // NoSet, never a wrong game.
     //
     // Random access goes through openFileDescriptor + FileChannel
@@ -1029,6 +1047,438 @@ object RetroAchievements {
         override fun close() = inner.close()
     }
 
+    // ---- RVZ (Dolphin compressed GameCube/Wii discs) ----
+
+    /** True when the file at [uri] starts with the RVZ magic "RVZ\x01". */
+    private fun hasRvzMagic(context: Context, uri: Uri): Boolean {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val head = ByteArray(4)
+                var filled = 0
+                while (filled < head.size) {
+                    val n = stream.read(head, filled, head.size - filled)
+                    if (n <= 0) break
+                    filled += n
+                }
+                filled == 4 && head[0] == 'R'.code.toByte() && head[1] == 'V'.code.toByte() &&
+                    head[2] == 'Z'.code.toByte() && head[3] == 0x01.toByte()
+            } ?: false
+        }.getOrDefault(false)
+    }
+
+    /** True when an open [RandomAccess] starts with the RVZ magic. */
+    private fun startsWithRvzMagic(access: RandomAccess): Boolean {
+        val head = ByteArray(4)
+        return readExact(access, 0, 4, head) &&
+            head[0] == 'R'.code.toByte() && head[1] == 'V'.code.toByte() &&
+            head[2] == 'Z'.code.toByte() && head[3] == 0x01.toByte()
+    }
+
+    private class RvzAccess(private val inner: RandomAccess) : RandomAccess {
+        private var compression = -1 // 0 = None, 5 = Zstd
+        private var chunkSize = 0L
+        private var isoSize = 0L
+        private var discHeader = ByteArray(0x80)
+        private var rawEntries = listOf<RvzRawEntry>()
+        private var groupEntries = listOf<RvzGroupEntry>()
+        private var opened = false
+
+        private var cachedGroup = -1L
+        private var cachedData: ByteArray? = null
+
+        override val size: Long get() = isoSize
+
+        private data class RvzRawEntry(
+            val dataOffset: Long,
+            val dataSize: Long,
+            val groupIndex: Long,
+            val groupCount: Long,
+        )
+
+        private data class RvzGroupEntry(
+            /** File offset of the stored group data. */
+            val fileOffset: Long,
+            /** True when the group is stored with the file's compression method. */
+            val compressed: Boolean,
+            /** Stored size in the file (0 = the whole group is zeros). */
+            val storedSize: Int,
+            /** Size after decompression but before RVZ unpacking (0 = no packing). */
+            val packedSize: Long,
+        )
+
+        companion object {
+            private const val SECTOR_SIZE = 0x8000L
+            private const val HEADER_1_SIZE = 0x48
+            private const val HEADER_2_MIN_SIZE = 0xDC - 7
+            private const val HEADER_2_MAX_SIZE = 0xDC
+            private const val RVZ_VERSION = 0x01000000L
+            private const val RVZ_VERSION_READ_COMPATIBLE = 0x00030000L
+            private const val MAX_CHUNK_SIZE = 16L * 1024 * 1024
+            private const val MAX_TABLE_SIZE = 64L * 1024 * 1024
+            private const val MAX_ENTRIES = 1_000_000
+        }
+
+        /**
+         * Parses the RVZ headers and entry tables; false when the
+         * file is not a supported RVZ. Takes no ownership of
+         * [inner] on failure — the caller closes it.
+         */
+        fun open(): Boolean {
+            if (opened) return true
+            // Header 1.
+            val h1 = ByteArray(HEADER_1_SIZE)
+            if (!readFully(inner, 0, h1)) return false
+            if (h1[0] != 'R'.code.toByte() || h1[1] != 'V'.code.toByte() ||
+                h1[2] != 'Z'.code.toByte() || h1[3] != 0x01.toByte()
+            ) {
+                return false
+            }
+            val version = u32be(h1, 4)
+            val versionCompatible = u32be(h1, 8)
+            if (versionCompatible > RVZ_VERSION || version < RVZ_VERSION_READ_COMPATIBLE) {
+                Log.w(TAG, "RVZ version $version (compatible $versionCompatible) not supported")
+                return false
+            }
+            val h2Size = u32be(h1, 12).toInt()
+            if (h2Size < HEADER_2_MIN_SIZE || h2Size > HEADER_2_MAX_SIZE) {
+                Log.w(TAG, "RVZ header 2 size $h2Size is implausible")
+                return false
+            }
+            val isoFileSize = u64be(h1, 36)
+            val wiaFileSize = u64be(h1, 44)
+            if (isoFileSize <= 0 || wiaFileSize != inner.size) {
+                Log.w(TAG, "RVZ size mismatch: iso=$isoFileSize file=${inner.size} (header claims $wiaFileSize)")
+                return false
+            }
+            // Header 2.
+            val h2 = ByteArray(h2Size)
+            if (!readFully(inner, HEADER_1_SIZE.toLong(), h2)) return false
+            val discType = u32be(h2, 0)
+            if (discType == 2L) {
+                // Wii RVZ: partition data is stored decrypted without
+                // hashes; the RA Wii hash needs the ciphertext.
+                Log.i(TAG, "Wii RVZ is not supported (partition data stored decrypted)")
+                return false
+            }
+            if (discType != 1L) {
+                Log.w(TAG, "RVZ disc type $discType is not GameCube")
+                return false
+            }
+            val comp = u32be(h2, 4).toInt()
+            if (comp != 0 && comp != 5) {
+                Log.w(TAG, "RVZ compression type $comp is not supported (only None and Zstd)")
+                return false
+            }
+            val chunk = u32be(h2, 12)
+            val chunkOk = (chunk >= SECTOR_SIZE && (chunk and (chunk - 1)) == 0L) ||
+                chunk % 0x200000L == 0L
+            if (!chunkOk || chunk <= 0 || chunk > MAX_CHUNK_SIZE) {
+                Log.w(TAG, "RVZ chunk size $chunk is invalid")
+                return false
+            }
+            discHeader = h2.copyOfRange(16, 16 + 0x80)
+            val partitionCount = u32be(h2, 144)
+            if (partitionCount != 0L) {
+                Log.w(TAG, "RVZ has $partitionCount partition entries; only GameCube (none) is supported")
+                return false
+            }
+            val rawCount = u32be(h2, 180)
+            val rawOffset = u64be(h2, 184)
+            val rawSize = u32be(h2, 192)
+            val groupCount = u32be(h2, 196)
+            val groupOffset = u64be(h2, 200)
+            val groupSize = u32be(h2, 208)
+            if (rawCount <= 0 || rawCount > MAX_ENTRIES || groupCount <= 0 || groupCount > MAX_ENTRIES ||
+                rawSize < 0 || rawSize > MAX_TABLE_SIZE || groupSize < 0 || groupSize > MAX_TABLE_SIZE
+            ) {
+                Log.w(TAG, "RVZ entry tables implausible: raw=$rawCount/$rawSize groups=$groupCount/$groupSize")
+                return false
+            }
+            val rawTable = decompressTable(rawOffset, rawSize, rawCount * 0x18L, comp) ?: return false
+            val groupTable = decompressTable(groupOffset, groupSize, groupCount * 0x0CL, comp) ?: return false
+            val rawList = ArrayList<RvzRawEntry>(rawCount.toInt())
+            for (i in 0 until rawCount.toInt()) {
+                val off = i * 0x18
+                rawList += RvzRawEntry(
+                    dataOffset = u64be(rawTable, off),
+                    dataSize = u64be(rawTable, off + 8),
+                    groupIndex = u32be(rawTable, off + 16),
+                    groupCount = u32be(rawTable, off + 20),
+                )
+            }
+            val groupList = ArrayList<RvzGroupEntry>(groupCount.toInt())
+            for (i in 0 until groupCount.toInt()) {
+                val off = i * 0x0C
+                val dataSize = u32be(groupTable, off + 4)
+                groupList += RvzGroupEntry(
+                    fileOffset = u32be(groupTable, off).toLong() shl 2,
+                    compressed = (dataSize and 0x80000000L) != 0L,
+                    storedSize = (dataSize and 0x7FFFFFFFL).toInt(),
+                    packedSize = u32be(groupTable, off + 8),
+                )
+            }
+            compression = comp
+            chunkSize = chunk
+            isoSize = isoFileSize
+            rawEntries = rawList
+            groupEntries = groupList
+            opened = true
+            return true
+        }
+
+        override fun readAt(offset: Long, dst: ByteArray, dstOff: Int, len: Int): Int {
+            if (!opened || offset < 0 || len <= 0 || offset >= isoSize) return -1
+            var total = 0
+            var pos = offset
+            var out = dstOff
+            var remaining = min(len.toLong(), isoSize - offset).toInt()
+            while (remaining > 0) {
+                // Bytes below 0x80 come from the disc header stored in header 2.
+                if (pos < 0x80) {
+                    val take = min(remaining, (0x80 - pos).toInt())
+                    discHeader.copyInto(dst, out, pos.toInt(), pos.toInt() + take)
+                    total += take
+                    pos += take
+                    out += take
+                    remaining -= take
+                    continue
+                }
+                // Find the raw data entry covering pos.
+                val entry = rawEntries.firstOrNull { e ->
+                    pos >= e.dataOffset && pos < e.dataOffset + e.dataSize
+                } ?: break
+                // Dolphin rounds the entry start down to the sector
+                // (0x8000) boundary and extends the size by the same
+                // amount — the first entry's data_offset is 0x80 (the
+                // header bytes live in header 2), but its groups cover
+                // from 0x0.
+                val skipped = entry.dataOffset % SECTOR_SIZE
+                val adjOffset = entry.dataOffset - skipped
+                val adjSize = entry.dataSize + skipped
+                val relPos = pos - adjOffset
+                val groupInEntry = relPos / chunkSize
+                if (groupInEntry >= entry.groupCount) break
+                val groupIndex = entry.groupIndex + groupInEntry
+                val groupOffsetInData = groupInEntry * chunkSize
+                val chunkDecompSize = min(chunkSize, adjSize - groupOffsetInData)
+                val inGroup = (pos - adjOffset - groupOffsetInData).toInt()
+                val group = readGroup(groupIndex, chunkDecompSize.toInt(), groupOffsetInData) ?: break
+                val avail = group.size - inGroup
+                if (avail <= 0) break
+                val take = min(remaining, avail)
+                group.copyInto(dst, out, inGroup, inGroup + take)
+                total += take
+                pos += take
+                out += take
+                remaining -= take
+            }
+            return if (total == 0) -1 else total
+        }
+
+        override fun close() = inner.close()
+
+        /**
+         * Decompresses group [groupIndex] (and unpacks it when the
+         * group is RVZ-packed) into [decompressedSize] bytes.
+         * [groupOffsetInData] is the group's offset within its data
+         * entry — the RVZ packer seeds its PRNG relative to it.
+         */
+        private fun readGroup(groupIndex: Long, decompressedSize: Int, groupOffsetInData: Long): ByteArray? {
+            if (groupIndex == cachedGroup) return cachedData
+            if (groupIndex < 0 || groupIndex >= groupEntries.size) return null
+            val entry = groupEntries[groupIndex.toInt()]
+            if (entry.storedSize < 0 || entry.storedSize.toLong() > inner.size) return null
+            if (entry.packedSize < 0 || entry.packedSize > 2L * decompressedSize + 1024L * 1024) return null
+            val out = ByteArray(decompressedSize)
+            if (entry.storedSize != 0) {
+                val comp = ByteArray(entry.storedSize)
+                if (!readFully(inner, entry.fileOffset, comp)) return null
+                val packed: ByteArray = if (entry.compressed) {
+                    val packedSize = if (entry.packedSize != 0L) entry.packedSize.toInt() else decompressedSize
+                    val buf = ByteArray(packedSize)
+                    if (!decompressStored(comp, compression, buf)) return null
+                    buf
+                } else {
+                    comp
+                }
+                if (entry.packedSize != 0L) {
+                    if (!unpackRvz(packed, out, groupOffsetInData)) return null
+                } else {
+                    if (packed.size != decompressedSize) return null
+                    packed.copyInto(out)
+                }
+            }
+            // storedSize == 0: the whole group is zeros (out is already zero-filled).
+            cachedGroup = groupIndex
+            cachedData = out
+            return out
+        }
+
+        /** Reads a compressed entry table and decompresses it; null on any failure. */
+        private fun decompressTable(offset: Long, size: Long, expected: Long, method: Int): ByteArray? {
+            if (offset < 0 || size < 0 || size > MAX_TABLE_SIZE || expected < 0 || expected > MAX_TABLE_SIZE) return null
+            val comp = ByteArray(size.toInt())
+            if (!readFully(inner, offset, comp)) return null
+            val out = ByteArray(expected.toInt())
+            if (!decompressStored(comp, method, out)) return null
+            return out
+        }
+
+        /**
+         * Decompresses one stored blob: [method] 0 = raw copy, 5 =
+         * one zstd frame (zstd-jni). False on any failure —
+         * including a missing native zstd library, which must never
+         * crash the hash path.
+         */
+        private fun decompressStored(comp: ByteArray, method: Int, dst: ByteArray): Boolean {
+            return when (method) {
+                0 -> {
+                    if (comp.size != dst.size) {
+                        Log.w(TAG, "RVZ uncompressed blob size ${comp.size} != expected ${dst.size}")
+                        false
+                    } else {
+                        comp.copyInto(dst)
+                        true
+                    }
+                }
+                5 -> runCatching {
+                    Zstd.decompress(dst, comp) == dst.size.toLong()
+                }.onFailure {
+                    Log.w(TAG, "RVZ zstd decompress failed: ${it.message}")
+                }.getOrDefault(false)
+                else -> false
+            }
+        }
+
+        /**
+         * Unpacks an RVZ-packed stream (Dolphin docs/WiaAndRvz.md
+         * "RVZ packing") into [out]. Each segment starts with a
+         * 4-byte big-endian size; the high bit marks a pseudorandom
+         * segment (the next 68 bytes are a PRNG seed), otherwise the
+         * bytes are literal. False when the stream is truncated or
+         * would overflow [out].
+         */
+        private fun unpackRvz(packed: ByteArray, out: ByteArray, dataOffset: Long): Boolean {
+            var inPos = 0
+            var outPos = 0
+            val prng = RvzPrng()
+            while (outPos < out.size) {
+                if (inPos + 4 > packed.size) return false
+                val sizeRaw = u32be(packed, inPos)
+                inPos += 4
+                val isJunk = (sizeRaw and 0x80000000L) != 0L
+                val size = (sizeRaw and 0x7FFFFFFFL).toInt()
+                if (size.toLong() > (out.size - outPos).toLong()) return false
+                if (isJunk) {
+                    if (inPos + 68 > packed.size) return false
+                    val seedWords = IntArray(17) { i -> u32be(packed, inPos + i * 4).toInt() }
+                    prng.setSeed(seedWords)
+                    inPos += 68
+                    prng.forward(dataOffset % SECTOR_SIZE)
+                    prng.getBytes(size, out, outPos)
+                } else {
+                    if (size > packed.size - inPos) return false
+                    packed.copyInto(out, outPos, inPos, inPos + size)
+                    inPos += size
+                }
+                outPos += size
+            }
+            return outPos == out.size
+        }
+
+        private fun readFully(access: RandomAccess, offset: Long, dst: ByteArray): Boolean {
+            var total = 0
+            while (total < dst.size) {
+                val n = access.readAt(offset + total, dst, total, dst.size - total)
+                if (n <= 0) return false
+                total += n
+            }
+            return true
+        }
+
+        private fun u32be(b: ByteArray, off: Int): Long =
+            ((b[off].toInt() and 0xFF).toLong() shl 24) or
+                ((b[off + 1].toInt() and 0xFF).toLong() shl 16) or
+                ((b[off + 2].toInt() and 0xFF).toLong() shl 8) or
+                (b[off + 3].toInt() and 0xFF).toLong()
+
+        private fun u64be(b: ByteArray, off: Int): Long =
+            (u32be(b, off) shl 32) or u32be(b, off + 4)
+
+        /**
+         * Lagged Fibonacci PRNG (Dolphin
+         * DiscIO/LaggedFibonacciGenerator): xor, j=32, k=521. The
+         * seed is 17 big-endian u32 words; the buffer is filled with
+         *   buf[i] = (buf[i-17] << 23) ^ (buf[i-16] >> 9) ^ buf[i-1],
+         * then every word is passed through the "shift by 18" fixup
+         * and byte-swapped (so output is a plain little-endian
+         * memcpy of the buffer), Forward() runs four times, and each
+         * Forward() step xors the first 32 words with the words 489
+         * ahead and the rest with the words 32 behind — in place,
+         * in order, exactly like the C++.
+         */
+        private class RvzPrng {
+            private val buffer = IntArray(521)
+            private var position = 0 // byte position within the 521*4-byte cycle
+
+            fun setSeed(seedWords: IntArray) {
+                require(seedWords.size == 17)
+                for (i in 0 until 17) buffer[i] = seedWords[i]
+                for (i in 17 until 521) {
+                    buffer[i] = (buffer[i - 17] shl 23) xor (buffer[i - 16] ushr 9) xor buffer[i - 1]
+                }
+                for (i in 0 until 521) {
+                    val x = buffer[i]
+                    buffer[i] = swap32((x and 0xFF00FFFF.toInt()) or ((x ushr 2) and 0x00FF0000))
+                }
+                repeat(4) { forwardStep() }
+                position = 0
+            }
+
+            /** Advances the state by [bytes] bytes (wraps the 521-word cycle). */
+            fun forward(bytes: Long) {
+                var p = position.toLong() + bytes
+                while (p >= 2084L) {
+                    forwardStep()
+                    p -= 2084L
+                }
+                position = p.toInt()
+            }
+
+            /** Copies [count] bytes from the generator into [out] at [outOff]. */
+            fun getBytes(count: Int, out: ByteArray, outOff: Int) {
+                var remaining = count
+                var o = outOff
+                while (remaining > 0) {
+                    val take = min(remaining, 2084 - position)
+                    var p = position
+                    var n = take
+                    while (n > 0) {
+                        val word = buffer[p / 4]
+                        out[o++] = (word ushr ((p % 4) * 8)).toByte()
+                        p++
+                        n--
+                    }
+                    position += take
+                    remaining -= take
+                    if (position == 2084) {
+                        forwardStep()
+                        position = 0
+                    }
+                }
+            }
+
+            private fun forwardStep() {
+                for (i in 0 until 32) buffer[i] = buffer[i] xor buffer[i + 489]
+                for (i in 32 until 521) buffer[i] = buffer[i] xor buffer[i - 32]
+            }
+
+            private fun swap32(x: Int): Int =
+                ((x and 0xFF) shl 24) or ((x and 0xFF00) shl 8) or
+                    ((x ushr 8) and 0xFF00) or ((x ushr 24) and 0xFF)
+        }
+    }
+
     /** Fills [dst] with [len] bytes at [offset]; false when the file is short. */
     private fun readExact(access: RandomAccess, offset: Long, len: Int, dst: ByteArray): Boolean {
         var total = 0
@@ -1082,6 +1532,9 @@ object RetroAchievements {
             ((b[off + 1].toInt() and 0xFF).toLong() shl 16) or
             ((b[off + 2].toInt() and 0xFF).toLong() shl 8) or
             (b[off + 3].toInt() and 0xFF).toLong()
+
+    private fun u64be(b: ByteArray, off: Int): Long =
+        (u32be(b, off) shl 32) or u32be(b, off + 4)
 
     private fun u64le(b: ByteArray, off: Int): Long =
         u32le(b, off) or (u32le(b, off + 4) shl 32)
@@ -1838,20 +2291,30 @@ object RetroAchievements {
     }
 
     /**
-     * A GameCube .iso/.gcm, or a .ciso as its decompressed view.
-     * Content wins over extension: a CISO renamed to .iso is still
-     * a CISO (renaming does not decompress it), and Dolphin's CISO
+     * A GameCube .iso/.gcm, a .ciso as its decompressed view, or a .rvz
+     * as its decompressed view. Content wins over extension: a CISO
+     * renamed to .iso is still a CISO (renaming does not decompress
+     * it), an RVZ renamed to .iso is still an RVZ, and Dolphin's CISO
      * is a different format from PSP CSO despite the shared magic —
      * see [openCisoView], which sniffs the flavor from the content.
      */
     private fun openNintendoDisc(context: Context, uri: Uri, ext: String): RandomAccess? {
         val raw = openRandomAccess(context, uri) ?: return null
+        // Content wins over extension: an RVZ renamed to .iso is still
+        // an RVZ (renaming does not decompress it), and rcheevos
+        // cannot open one — see [RvzAccess].
+        if (ext == "rvz" || startsWithRvzMagic(raw)) {
+            val rvz = RvzAccess(raw)
+            if (rvz.open()) return rvz
+            rvz.close()
+            return null
+        }
         if (ext == "ciso" || startsWithCisoMagic(raw)) {
             return openCisoView(raw) ?: run { raw.close(); null }
         }
         return when (ext) {
             "iso", "gcm" -> raw
-            else -> { raw.close(); null } // .rvz needs an RVZ reader; .wbfs a WBFS reader; not here
+            else -> { raw.close(); null } // .wbfs a WBFS reader; not here
         }
     }
 
