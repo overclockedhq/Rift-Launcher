@@ -451,7 +451,13 @@ object RetroAchievements {
      * Two cases stay on the manual path ([md5ForGameLegacy]):
      * - .cso / .ciso images: rcheevos cannot open compressed ISOs;
      *   the manual path decompresses them to exactly the bytes an
-     *   ISO would hash, so its result is correct.
+     *   ISO would hash, so its result is correct. The same applies
+     *   to any file whose CONTENT is a CISO container, whatever its
+     *   extension says — renaming a .ciso to .iso does not
+     *   decompress it (see [hasCisoMagic]). Note the two CISO
+     *   flavors share only the magic: PSP CSO is deflate-compressed,
+     *   Dolphin CISO (GameCube/Wii) only drops unused blocks — see
+     *   [DolphinCisoAccess].
      * - The native library failed to load: the manual hashers are
      *   the fallback (with their known divergences — see
      *   [md5ForGameLegacy]).
@@ -476,8 +482,13 @@ object RetroAchievements {
                 ?: runCatching { Uri.decode(uri.lastPathSegment ?: "") }.getOrNull()
                     ?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
             val ext = displayName?.substringAfterLast('.', "")?.lowercase().orEmpty()
-            // .cso/.ciso bypass the native module (see doc above).
-            if (ext != "cso" && ext != "ciso") {
+            // .cso/.ciso bypass the native module (see doc above) — and
+            // so does any file whose content is a CISO container, whatever
+            // its extension says. Renaming a .ciso to .iso does not
+            // decompress it; rcheevos would read the container's index
+            // bytes where it expects the disc magic and fail.
+            val isCiso = ext == "cso" || ext == "ciso" || hasCisoMagic(context, uri)
+            if (!isCiso) {
                 val displayPath = displayPathForNative(uriString, displayName, ext)
                 if (displayPath != null) {
                     val nativeHash = runCatching {
@@ -512,6 +523,27 @@ object RetroAchievements {
         return if (uriString.endsWith(".$ext", ignoreCase = true)) uriString
         else "$uriString/$displayName"
     }
+
+    /**
+     * True when the file starts with the CISO magic — a compressed-ISO
+     * container (PSP CSO or Dolphin CISO) that rcheevos cannot open,
+     * whatever the file's extension says. Renaming a .ciso to .iso
+     * does not decompress it, so the extension alone cannot be
+     * trusted to pick the hash path.
+     */
+    private fun hasCisoMagic(context: Context, uri: Uri): Boolean = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val head = ByteArray(4)
+            var read = 0
+            while (read < 4) {
+                val n = input.read(head, read, 4 - read)
+                if (n < 0) break
+                read += n
+            }
+            read == 4 && head[0] == 'C'.code.toByte() && head[1] == 'I'.code.toByte() &&
+                head[2] == 'S'.code.toByte() && head[3] == 'O'.code.toByte()
+        } ?: false
+    }.getOrDefault(false)
 
     /**
      * Legacy hand-rolled hashing (B62 cartridge hashers, B65 disc
@@ -683,10 +715,14 @@ object RetroAchievements {
     // (2352/2336/2048-byte sectors, layout probed the way rcheevos
     // probes it) work, as do BIN/CUE (the .cue names the .bin; the
     // scanner lists the .cue as the game) and Dreamcast .gdi (track
-    // .bins are siblings). CSO/CISO (PSP .cso, GameCube/Wii .ciso)
-    // decompresses block-by-block with java.util.zip.Inflater — a
-    // CSO is a lossless packing of the ISO, so it hashes exactly like
-    // the ISO. CHD needs a CHD decoder (Huffman/LZMA/zlib/FLAC) that
+    // .bins are siblings). PSP .cso decompresses block-by-block with
+    // java.util.zip.Inflater — a CSO is a lossless packing of the ISO,
+    // so it hashes exactly like the ISO. GameCube/Wii .ciso is a
+    // DIFFERENT format that only shares the "CISO" magic (Dolphin
+    // CISO: block size at offset 4, a used-block map, data at 0x8000,
+    // nothing compressed — see [DolphinCisoAccess]); the two are told
+    // apart by what follows the magic, never by the extension alone.
+    // CHD needs a CHD decoder (Huffman/LZMA/zlib/FLAC) that
     // cannot live in this codebase, RVZ/WBFS need their own container
     // readers, Wii partitions are AES-encrypted (only the ciphertext
     // is hashed — no keys are ever handled), and Dreamcast .cdi is
@@ -914,6 +950,83 @@ object RetroAchievements {
         private fun isCisoMagic(hdr: ByteArray): Boolean =
             hdr[0] == 'C'.code.toByte() && hdr[1] == 'I'.code.toByte() &&
                 hdr[2] == 'S'.code.toByte() && hdr[3] == 'O'.code.toByte()
+    }
+
+    /**
+     * Random-access view over a Dolphin CISO file (GameCube/Wii .ciso
+     * as Dolphin writes/reads it). NOT the PSP CSO format — the two
+     * share the "CISO" magic and nothing else. Dolphin's layout
+     * (dolphin-emu CISOBlob.h/.cpp): a 0x8000-byte header — magic
+     * "CISO", a u32 little-endian block size at offset 4, then a
+     * 0x7FF8-byte map at offset 8 where map[i] is 1 when block i of
+     * the disc is present. Present blocks follow back to back from
+     * 0x8000, in map order; absent blocks read as zeros. Nothing is
+     * compressed — the format only drops unused blocks. The reported
+     * size is 0x7FF8 * block_size (an upper bound; reads past the
+     * last present block are zeros).
+     */
+    private class DolphinCisoAccess(private val inner: RandomAccess) : RandomAccess {
+        private var blockSize = 0L
+        private var totalBytes = 0L
+        private var opened = false
+        /** blockOrdinal[i] >= 0: file ordinal of present block i; -1 when absent. */
+        private var blockOrdinal = IntArray(0)
+
+        override val size: Long get() = totalBytes
+
+        /** Parses the Dolphin CISO header; false when this is not one. */
+        fun open(): Boolean {
+            val hdr = ByteArray(0x8000)
+            if (!readExact(inner, 0, 0x8000, hdr)) return false
+            if (!(hdr[0] == 'C'.code.toByte() && hdr[1] == 'I'.code.toByte() &&
+                    hdr[2] == 'S'.code.toByte() && hdr[3] == 'O'.code.toByte())) return false
+            val bs = u32le(hdr, 4)
+            // A block size is a power of two, at least one sector.
+            if (bs < 2048L || bs > (1L shl 26) || bs and (bs - 1) != 0L) return false
+            blockSize = bs
+            totalBytes = 0x7FF8L * bs
+            val ordinal = IntArray(0x7FF8) { -1 }
+            var next = 0
+            for (i in 0 until 0x7FF8) {
+                if (hdr[8 + i].toInt() and 0xFF == 1) {
+                    ordinal[i] = next++
+                }
+            }
+            blockOrdinal = ordinal
+            opened = true
+            return true
+        }
+
+        override fun readAt(offset: Long, dst: ByteArray, dstOff: Int, len: Int): Int {
+            if (!opened || offset < 0 || len <= 0 || offset >= totalBytes) return -1
+            var total = 0
+            var pos = offset
+            var out = dstOff
+            var remaining = min(len.toLong(), totalBytes - offset).toInt()
+            while (remaining > 0) {
+                val block = pos / blockSize
+                val blockOff = (pos % blockSize).toInt()
+                val take = min(remaining, (blockSize - blockOff).toInt())
+                var got: Int
+                if (block >= 0x7FF8L || blockOrdinal[block.toInt()] < 0) {
+                    // Absent block (or past the map): zeros.
+                    dst.fill(0, out, out + take)
+                    got = take
+                } else {
+                    val fileOff = 0x8000L + blockOrdinal[block.toInt()] * blockSize + blockOff
+                    val n = inner.readAt(fileOff, dst, out, take)
+                    if (n <= 0) break
+                    got = n
+                }
+                total += got
+                pos += got
+                out += got
+                remaining -= got
+            }
+            return if (total == 0) -1 else total
+        }
+
+        override fun close() = inner.close()
     }
 
     /** Fills [dst] with [len] bytes at [offset]; false when the file is short. */
@@ -1472,6 +1585,9 @@ object RetroAchievements {
      * .mds, .cdi) has no reader here and returns null.
      */
     private fun openCdTrack(context: Context, uri: Uri, ext: String): DiscImage? {
+        // Content wins over extension: a CSO renamed to .iso is still
+        // a CSO, and the plain-ISO probe below cannot read it.
+        if (ext == "cso" || hasCisoMagic(context, uri)) return openCsoCdTrack(context, uri)
         return when (ext) {
             "cue" -> {
                 val cueText = readTextFile(context, uri) ?: return null
@@ -1676,20 +1792,66 @@ object RetroAchievements {
             b == 0x0B.toByte() || b == 0x0C.toByte() || b == '\r'.code.toByte()
     }
 
-    /** A GameCube .iso/.gcm, or a .ciso as its decompressed view. */
+    /** True when the open file starts with the CISO magic (either flavor). */
+    private fun startsWithCisoMagic(access: RandomAccess): Boolean {
+        val head = ByteArray(4)
+        if (!readExact(access, 0, 4, head)) return false
+        return head[0] == 'C'.code.toByte() && head[1] == 'I'.code.toByte() &&
+            head[2] == 'S'.code.toByte() && head[3] == 'O'.code.toByte()
+    }
+
+    /**
+     * Opens a CISO container as its decompressed view. PSP CSO and
+     * Dolphin CISO share the "CISO" magic but are different formats:
+     * PSP CSO has a 0x18-byte header (header_size 0x18 at offset 4,
+     * an index table, raw-deflate blocks); Dolphin CISO has its block
+     * size at offset 4 and a 0x7FF8-byte used-block map from offset 8,
+     * data at 0x8000, nothing compressed. Told apart by what follows
+     * the magic — header_size 0x18 at offset 4 means PSP CSO, a
+     * power-of-two block size there means Dolphin CISO. A failed open
+     * falls through to the other flavor, since exactly one of them
+     * can parse a given file. The returned view owns [raw]; the
+     * failed attempts do NOT close it (shared with the caller).
+     */
+    private fun openCisoView(raw: RandomAccess): RandomAccess? {
+        val hdr = ByteArray(0x18)
+        if (!readExact(raw, 0, 0x18, hdr)) return null
+        if (!(hdr[0] == 'C'.code.toByte() && hdr[1] == 'I'.code.toByte() &&
+                hdr[2] == 'S'.code.toByte() && hdr[3] == 'O'.code.toByte())) return null
+        // PSP CSO first when the header says so; otherwise Dolphin CISO.
+        val pspFirst = u32le(hdr, 4) == 0x18L
+        val first = if (pspFirst) tryOpenCso(raw) else tryOpenDolphinCiso(raw)
+        if (first != null) return first
+        return if (pspFirst) tryOpenDolphinCiso(raw) else tryOpenCso(raw)
+    }
+
+    /** Tries the PSP CSO view; null on failure (does NOT close [raw]). */
+    private fun tryOpenCso(raw: RandomAccess): RandomAccess? {
+        val cso = CsoAccess(raw)
+        return if (cso.open()) cso else null
+    }
+
+    /** Tries the Dolphin CISO view; null on failure (does NOT close [raw]). */
+    private fun tryOpenDolphinCiso(raw: RandomAccess): RandomAccess? {
+        val dol = DolphinCisoAccess(raw)
+        return if (dol.open()) dol else null
+    }
+
+    /**
+     * A GameCube .iso/.gcm, or a .ciso as its decompressed view.
+     * Content wins over extension: a CISO renamed to .iso is still
+     * a CISO (renaming does not decompress it), and Dolphin's CISO
+     * is a different format from PSP CSO despite the shared magic —
+     * see [openCisoView], which sniffs the flavor from the content.
+     */
     private fun openNintendoDisc(context: Context, uri: Uri, ext: String): RandomAccess? {
+        val raw = openRandomAccess(context, uri) ?: return null
+        if (ext == "ciso" || startsWithCisoMagic(raw)) {
+            return openCisoView(raw) ?: run { raw.close(); null }
+        }
         return when (ext) {
-            "iso", "gcm" -> openRandomAccess(context, uri)
-            "ciso" -> {
-                val raw = openRandomAccess(context, uri) ?: return null
-                val cso = CsoAccess(raw)
-                if (!cso.open()) {
-                    cso.close()
-                    return null
-                }
-                cso
-            }
-            else -> null // .rvz needs an RVZ reader; .wbfs a WBFS reader; not here
+            "iso", "gcm" -> raw
+            else -> { raw.close(); null } // .rvz needs an RVZ reader; .wbfs a WBFS reader; not here
         }
     }
 
