@@ -786,18 +786,19 @@ fun SettingsScreen(
                         // its own dialog, like the SteamGridDB key above. Every
                         // login is optional: keyless scraping (HowLongToBeat +
                         // Wikipedia) keeps working with nothing set at all.
-                        // B77: ScreenScraper is "Coming soon" in the public 0.5.0
-                        // (ScreenScraperGate): greyed, no dialog, nothing to enter.
-                        if (!com.overclocked.launcher.data.ScreenScraperGate.AVAILABLE) ComingSoonRow(
-                            icon = Icons.Filled.Create,
-                            title = "ScreenScraper",
-                            description = "Descriptions, art, video and spines. Support is on the way."
-                        ) else
+                        // Dec 10: ScreenScraper uses Rift's shared developer
+                        // credentials by default — the row shows whether it
+                        // runs on the shared pair, the user's own pair, or
+                        // nothing yet; the dialog takes the optional override.
                         SettingValueRow(
                             icon = Icons.Filled.Create,
                             title = "ScreenScraper",
-                            description = "Descriptions, art, video and spines. Free account at screenscraper.fr",
-                            value = if (metadataCreds.hasScreenScraper) "Set" else "Not set",
+                            description = "Descriptions, art, video and spines. Shared Rift credentials by default — add your own to override",
+                            value = when {
+                                metadataCreds.hasUserScreenScraper -> "Set (yours)"
+                                metadataCreds.hasScreenScraper -> "Set (shared)"
+                                else -> "Not set"
+                            },
                             onClick = { metadataDialogSource = "ss" }
                         )
                         SettingValueRow(
@@ -2736,30 +2737,6 @@ private fun SettingCard(
     }
 }
 
-/**
- * B77: a settings row for a feature that is not available yet. Greyed out,
- * reads "Coming soon", and does nothing: focus can land on it (so the D-pad
- * does not skip a visible row) but A or a tap opens nothing.
- */
-@Composable
-private fun ComingSoonRow(icon: ImageVector, title: String, description: String) {
-    Box(
-        Modifier
-            .alpha(0.45f)
-            .focusOutline()
-            .focusable()
-    ) {
-        SettingCard(icon = icon, title = title, description = description, onClick = null) {
-            Text(
-                com.overclocked.launcher.data.ScreenScraperGate.COMING_SOON,
-                style = OverclockedTypography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                color = OverclockedColors.TextMuted,
-                modifier = Modifier.padding(start = 12.dp)
-            )
-        }
-    }
-}
-
 /** A [SettingCard] whose trailing is its current value + chevron;
  * tapping opens a dialog (or another screen). */
 @Composable
@@ -3563,10 +3540,11 @@ private fun GamesAppsDialog(
  * never logged, and never leave the device except as the auth for
  * that source's own API.
  *
- * - ScreenScraper needs Rift's developer credentials (free
- *   registration at screenscraper.fr) — without them the API
- *   answers nothing. The user login is the optional extra that
- *   lifts the daily quota.
+ * - ScreenScraper uses Rift's shared developer credentials by
+ *   default (baked into the build) — no account needed. Your own
+ *   dev ID + password below are an optional override (stored
+ *   encrypted on this device, never shown). The user login is the
+ *   optional extra that lifts the daily quota.
  * - TheGamesDB / MobyGames: free API keys from their sites.
  * - IGDB: a free Twitch developer app's client id + secret.
  * - EmuMovies: the member API key from the account page; full
@@ -3631,14 +3609,14 @@ private fun MetadataSourceDialog(
                 if (source == "ss") {
                 Text("Primary source: descriptions, art, video, manuals and box spines", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary)
                 Text(
-                    "Needs Rift's developer credentials: register Rift free at screenscraper.fr (Developer area). The user login is optional and lifts the daily quota.",
+                    "Uses Rift's shared developer credentials — nothing to enter. Add your own below only to use your own account instead. The user login is optional and lifts the daily quota.",
                     style = OverclockedTypography.bodyMedium,
                     color = OverclockedColors.TextMuted
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = ssDevId, onValueChange = { ssDevId = it; ssTest = null }, label = { Text("Developer ID", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                OutlinedTextField(value = ssDevId, onValueChange = { ssDevId = it; ssTest = null }, label = { Text("Your developer ID (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(value = ssDevPw, onValueChange = { ssDevPw = it; ssTest = null }, label = { Text("Developer password", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
+                OutlinedTextField(value = ssDevPw, onValueChange = { ssDevPw = it; ssTest = null }, label = { Text("Your developer password (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(value = ssUser, onValueChange = { ssUser = it; ssTest = null }, label = { Text("Your ScreenScraper username (optional)", color = OverclockedColors.TextMuted) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = fieldColors)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -3658,7 +3636,8 @@ private fun MetadataSourceDialog(
                                 testing = null
                             }
                         },
-                        enabled = ssDevId.isNotBlank() && ssDevPw.isNotBlank() && testing == null,
+                        // Test works with blank fields too: it tests the resolved pair (dialog fields when filled, else the shared build credentials).
+                        enabled = testing == null,
                         colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
                     ) { Text(if (testing == "ss") "Testing…" else "Test ScreenScraper", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
                 }

@@ -22,6 +22,21 @@ val keystoreProperties = Properties().apply {
 val hasStableKey = keystorePropertiesFile.exists() &&
     keystoreProperties.containsKey("storeFile")
 
+// ScreenScraper shared dev credentials (Dec 10, 2026): Rift's own
+// developer id/password, read from local.properties (gitignored,
+// local-only, never committed) into BuildConfig. Chris adds these two
+// lines on his build machine — without them the build simply has no
+// shared credentials and ScreenScraper shows as needing setup until
+// the user enters their own in Settings. No credential value ever
+// appears in source.
+val localPropertiesFile = rootProject.file("local.properties")
+val localProperties = Properties().apply {
+    if (localPropertiesFile.exists()) load(localPropertiesFile.inputStream())
+}
+/** A string literal for buildConfigField, escaped so quotes/backslashes in a password can't break the build. */
+fun configStringLiteral(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 // Native code (B73 layout). With app/libs/discord_partner_sdk.aar present
 // (Discord Social SDK 1.11.24259, prefab) the CMake build runs: it builds
 // libra_hash.so from vendored rcheevos, and libdiscord_social.so from
@@ -45,6 +60,9 @@ android {
         targetSdk = 34
         versionCode = 77
         versionName = "0.5.0"
+        // ScreenScraper shared dev credentials (local.properties → BuildConfig; blank when absent).
+        buildConfigField("String", "SCREENSCRAPER_DEV_ID", configStringLiteral(localProperties.getProperty("screenscraper.devId", "")))
+        buildConfigField("String", "SCREENSCRAPER_DEV_PASSWORD", configStringLiteral(localProperties.getProperty("screenscraper.devPassword", "")))
         // v0.4.5/B54: NDK for the Discord Social SDK native glue (r27c).
         ndkVersion = "27.2.12479018"
     }
