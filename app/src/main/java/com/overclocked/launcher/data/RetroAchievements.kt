@@ -436,6 +436,15 @@ object RetroAchievements {
                 val id = game.optInt("ID", -1)
                 if (id < 0) continue
                 val title = game.optString("Title")
+                // Subsets ("Game [Subset - X]") are extra achievement
+                // packs for the same ROM: they share the base game's
+                // hashes, and the list arrives title-sorted (base
+                // first), so a plain assignment would let the subset
+                // overwrite the base game's hash mapping and the
+                // Achievements tab would show the subset's set. A
+                // base game always wins its hashes; a subset only
+                // fills a hash no base game claimed.
+                val isSubset = title.contains("[Subset", ignoreCase = true)
                 if (title.isNotBlank()) rawTitles += title to id
                 val hashes = game.optJSONArray("Hashes") ?: continue
                 for (i in 0 until hashes.length()) {
@@ -446,7 +455,11 @@ object RetroAchievements {
                         is JSONObject -> h.optString("MD5")
                         else -> ""
                     }.trim()
-                    if (md5.isNotBlank()) byHash[md5.lowercase()] = id
+                    if (md5.isNotBlank()) {
+                        val key = md5.lowercase()
+                        if (!isSubset) byHash[key] = id
+                        else byHash.putIfAbsent(key, id)
+                    }
                 }
             }
             if (byHash.isEmpty()) {
@@ -461,8 +474,11 @@ object RetroAchievements {
 
     /**
      * Builds the title index from the raw (title, id) pairs of one
-     * console's game list. A normalized title claimed by two
-     * different games (a game and a same-named subset/variant) is
+     * console's game list. Subset entries ("Game [Subset - X]")
+     * are skipped first — they share the base game's normalized
+     * title (their "[...]" tag strips away) and used to mark it
+     * ambiguous, so the base game could never match. A normalized
+     * title claimed by two different remaining games is still
      * ambiguous and is never matched — the fallback only ever
      * applies on a unique match.
      */
@@ -472,6 +488,10 @@ object RetroAchievements {
         val byBase = mutableMapOf<String, Int>()
         val ambiguousBase = mutableSetOf<String>()
         for ((raw, id) in rawTitles) {
+            // Subsets are extra achievement packs for the same ROM,
+            // not separate games — the fallback only ever matches
+            // base games (see above).
+            if (raw.contains("[Subset", ignoreCase = true)) continue
             val norm = normalizeRaTitle(raw)
             if (norm.isBlank()) continue
             if (norm !in ambiguous) {
@@ -2630,10 +2650,12 @@ object RetroAchievements {
 
 /**
  * 0.5.0: RetroAchievements data on disk, in Rift Launcher/RetroAchievements:
- * - rom-hashes-v2.json: ROM hash (MD5, from the native rcheevos hasher) per
+ * - rom-hashes-v3.json: ROM hash (MD5, from the native rcheevos hasher) per
  *   game id + file URI, so a ROM is hashed once, not once per process.
- * - gamelist-<consoleId>.json: the console's hash -> RA game id list
+ * - gamelist-v2-<consoleId>.json: the console's hash -> RA game id list
  *   (huge responses the RA docs say to cache), refreshed after 7 days.
+ * - gametitles-v2-<consoleId>.json: the console's title index for the
+ *   name-match fallback, refreshed after 7 days.
  * The RA login (user + web API key) is a credential and stays private.
  */
 /**
@@ -2656,6 +2678,13 @@ internal object RaDiskCache {
     // container code (CISO/RVZ) — never read again, so every ROM
     // re-hashes once with the fixed code.
     private const val HASHES = "rom-hashes-v3.json"
+    // v2 lists: the v1 files were built before subsets were filtered
+    // out — a v1 titles file can mark a base game ambiguous (its
+    // subsets collided with it), and a v1 hash list can map a hash
+    // to a subset instead of the base game. Never read again; both
+    // refetch once with the fixed code.
+    private const val GAME_LIST_FILE_PREFIX = "gamelist-v2-"
+    private const val GAME_TITLES_FILE_PREFIX = "gametitles-v2-"
     private const val LIST_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
     private val lock = Any()
     @Volatile private var hashes: MutableMap<String, String>? = null
@@ -2693,7 +2722,7 @@ internal object RaDiskCache {
     }
 
     fun gameList(context: Context, consoleId: Int): Map<String, Int>? {
-        val o = readJson(context, "gamelist-$consoleId.json") ?: return null
+        val o = readJson(context, "$GAME_LIST_FILE_PREFIX$consoleId.json") ?: return null
         if (System.currentTimeMillis() - o.optLong("fetched") > LIST_MAX_AGE_MS) return null
         val m = o.optJSONObject("map") ?: return null
         val result = buildMap { m.keys().forEach { k -> put(k, m.optInt(k)) } }
@@ -2708,7 +2737,7 @@ internal object RaDiskCache {
         // from a failed parse, and caching it turns a transient bug
         // into a week-long one (7-day TTL).
         if (map.isEmpty()) return
-        writeJson(context, "gamelist-$consoleId.json", JSONObject().apply {
+        writeJson(context, "$GAME_LIST_FILE_PREFIX$consoleId.json", JSONObject().apply {
             put("fetched", System.currentTimeMillis())
             put("map", JSONObject(map as Map<*, *>))
         })
@@ -2722,7 +2751,7 @@ internal object RaDiskCache {
      * from its own cache meanwhile.
      */
     fun gameTitles(context: Context, consoleId: Int): RaTitles? {
-        val o = readJson(context, "gametitles-$consoleId.json") ?: return null
+        val o = readJson(context, "$GAME_TITLES_FILE_PREFIX$consoleId.json") ?: return null
         if (System.currentTimeMillis() - o.optLong("fetched") > LIST_MAX_AGE_MS) return null
         val map = o.optJSONObject("map") ?: return null
         val byTitle = buildMap { map.keys().forEach { k -> put(k, map.optInt(k)) } }
@@ -2744,7 +2773,7 @@ internal object RaDiskCache {
 
     fun putGameTitles(context: Context, consoleId: Int, titles: RaTitles) {
         if (titles.byTitle.isEmpty()) return
-        writeJson(context, "gametitles-$consoleId.json", JSONObject().apply {
+        writeJson(context, "$GAME_TITLES_FILE_PREFIX$consoleId.json", JSONObject().apply {
             put("fetched", System.currentTimeMillis())
             put("map", JSONObject(titles.byTitle as Map<*, *>))
             put("ambiguous", JSONArray(titles.ambiguous.toList()))
