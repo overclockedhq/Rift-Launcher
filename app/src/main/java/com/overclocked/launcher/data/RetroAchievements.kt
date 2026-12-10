@@ -353,13 +353,25 @@ object RetroAchievements {
                 ?: RaDiskCache.romHash(context, game.id, uriString)?.also { md5Cache[game.id] = it }
                 ?: md5ForGame(context, game)
                     ?.also { md5Cache[game.id] = it; RaDiskCache.putRomHash(context, game.id, uriString, it) }
-                ?: return@withContext ResolveResult.HashFailed
+            if (md5 == null) {
+                Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=<hash failed>")
+                return@withContext ResolveResult.HashFailed
+            }
+            Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=$md5")
             val byHash = gameListCache[consoleId]
                 ?: RaDiskCache.gameList(context, consoleId)?.also { gameListCache[consoleId] = it }
                 ?: fetchGameList(key, consoleId)?.takeIf { it.isNotEmpty() }
                     ?.also { gameListCache[consoleId] = it; RaDiskCache.putGameList(context, consoleId, it) }
-                ?: return@withContext ResolveResult.NetworkError
-            val gameId = byHash[md5.lowercase()] ?: return@withContext ResolveResult.NoSet
+            if (byHash == null) {
+                Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NetworkError")
+                return@withContext ResolveResult.NetworkError
+            }
+            val gameId = byHash[md5.lowercase()]
+            if (gameId == null) {
+                Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NoSet")
+                return@withContext ResolveResult.NoSet
+            }
+            Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$gameId")
             progressCache[gameId]?.let { return@withContext ResolveResult.Ok(it) }
             val progress = fetchGameProgress(key, user, gameId)
                 ?: return@withContext ResolveResult.NetworkError
@@ -408,6 +420,7 @@ object RetroAchievements {
             if (map.isEmpty()) {
                 Log.w(TAG, "RA game list for console $consoleId came back empty")
             }
+            Log.i(TAG, "RA game list for console $consoleId: ${map.size} hashes")
             map
         }.onFailure { Log.w(TAG, "could not parse RA game list: ${it.message}") }.getOrNull()
     }
