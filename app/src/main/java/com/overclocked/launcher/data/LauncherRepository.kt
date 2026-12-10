@@ -2066,17 +2066,38 @@ class LauncherRepository(private val context: Context) {
      * Metadata source credentials (B72, Wave 2): the optional
      * logins/keys for ScreenScraper, TheGamesDB, EmuMovies,
      * MobyGames and IGDB (see [MetadataCredentials]). Stored as
-     * one JSON blob, on-device only, never logged.
+     * one JSON blob, on-device only, never logged — except the
+     * user's own ScreenScraper dev id/password, which live in the
+     * encrypted store ([ScreenScraperCreds]) and are merged back
+     * into the emitted copy on read, so callers just read the
+     * fields as before.
      */
     val metadataCredentials: Flow<MetadataCredentials> =
         context.launcherDataStore.data.map { prefs ->
-            prefs[metadataCredentialsKey]?.let {
+            val base = prefs[metadataCredentialsKey]?.let {
                 runCatching { json.decodeFromString<MetadataCredentials>(it) }.getOrNull()
             } ?: MetadataCredentials()
+            // ScreenScraper dev id/password live encrypted, not in the blob
+            // (Dec 10): merge the user's own pair back in. A stored pair
+            // (even partially blank) replaces the blob's legacy fields, so
+            // clearing the dialog fields falls back to the shared build
+            // credentials instead of a stale blob value.
+            val user = ScreenScraperCreds.userCreds(context)
+            if (user == null) base else base.copy(
+                screenScraperDevId = user.first,
+                screenScraperDevPassword = user.second
+            )
         }
 
     suspend fun setMetadataCredentials(creds: MetadataCredentials) {
-        context.launcherDataStore.edit { it[metadataCredentialsKey] = json.encodeToString(creds) }
+        // The user's own ScreenScraper dev credentials go to the
+        // encrypted store, never into the DataStore blob (Dec 10).
+        ScreenScraperCreds.saveUserCreds(context, creds.screenScraperDevId, creds.screenScraperDevPassword)
+        context.launcherDataStore.edit {
+            it[metadataCredentialsKey] = json.encodeToString(
+                creds.copy(screenScraperDevId = "", screenScraperDevPassword = "")
+            )
+        }
     }
 
     /**

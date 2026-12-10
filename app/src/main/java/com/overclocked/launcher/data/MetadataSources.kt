@@ -27,15 +27,21 @@ import kotlinx.serialization.json.long
  *
  * Stored as one JSON blob in DataStore (same exposure as the
  * SteamGridDB key — on-device only, never logged, never in a
- * public repo). Nothing here is hardcoded or invented: every
+ * public repo) — EXCEPT the ScreenScraper dev id/password, which
+ * live encrypted (see [ScreenScraperCreds]) and are merged back in
+ * on read. Nothing here is hardcoded or invented: every other
  * value is user-supplied in Settings → Artwork & SteamGridDB →
- * Metadata sources.
+ * Metadata sources; the shared ScreenScraper pair comes from the
+ * build (local.properties → BuildConfig).
  *
  * What each field is, and where the user gets it:
- * - ScreenScraper dev id / password: Rift's developer credentials
- *   — Chris registers Rift as a developer at screenscraper.fr
- *   (free, "Developer" area). WITHOUT these the API answers
- *   nothing, so the source is skipped until they are set.
+ * - ScreenScraper dev id / password: the USER's own developer
+ *   credentials — an optional override (free registration at
+ *   screenscraper.fr, "Developer" area). Stored encrypted, never
+ *   in the DataStore blob. Blank = Rift's shared developer
+ *   credentials from the build (local.properties → BuildConfig);
+ *   with neither set the API answers nothing, so the source is
+ *   skipped until credentials resolve.
  *   The user login (ssid / sspassword) is the optional extra that
  *   lifts the daily quota; blank = anonymous limits.
  * - TheGamesDB key: free key from thegamesdb.net (Account → API).
@@ -59,9 +65,17 @@ data class MetadataCredentials(
     val igdbClientId: String = "",
     val igdbClientSecret: String = ""
 ) {
-    /** B77: always false while [ScreenScraperGate.AVAILABLE] is off (public 0.5.0). */
-    val hasScreenScraper: Boolean get() = ScreenScraperGate.AVAILABLE &&
+    /** The user's own dev pair is set (both fields filled). The fields are merged in from the encrypted store on read — see [ScreenScraperCreds]. */
+    val hasUserScreenScraper: Boolean get() =
         screenScraperDevId.isNotBlank() && screenScraperDevPassword.isNotBlank()
+
+    /** The dev credentials to actually use: the user's own pair wins, else Rift's shared build credentials. Null when neither is configured. */
+    fun resolvedScreenScraperCreds(): Pair<String, String>? = ScreenScraperCreds.resolve(
+        if (hasUserScreenScraper) screenScraperDevId to screenScraperDevPassword else null
+    )
+
+    /** Live when any credentials resolve — user override or shared build credentials (Dec 10: un-gated, ES-DE style). */
+    val hasScreenScraper: Boolean get() = resolvedScreenScraperCreds() != null
     val hasTheGamesDb: Boolean get() = theGamesDbKey.isNotBlank()
     val hasEmuMovies: Boolean get() = emuMoviesKey.isNotBlank()
     val hasMobyGames: Boolean get() = mobyGamesKey.isNotBlank()
@@ -69,6 +83,14 @@ data class MetadataCredentials(
     /** How many keyed sources are configured (for the Settings row). */
     val configuredCount: Int
         get() = listOf(hasScreenScraper, hasTheGamesDb, hasEmuMovies, hasMobyGames, hasIgdb).count { it }
+
+    /** Never print credential values: the data-class toString would list every field, passwords included. */
+    override fun toString(): String =
+        "MetadataCredentials(screenScraper=${when {
+            hasUserScreenScraper -> "user"
+            hasScreenScraper -> "shared"
+            else -> "none"
+        }}, theGamesDb=$hasTheGamesDb, emuMovies=$hasEmuMovies, mobyGames=$hasMobyGames, igdb=$hasIgdb)"
 }
 
 /** Small lenient JSON helpers — a source that changes shape returns nulls, never a crash. */
@@ -230,10 +252,11 @@ object MetadataAggregator {
     }.getOrDefault(SteamGridDb.GridSearchResult.NetworkError)
 
     private fun searchScreenScraper(creds: MetadataCredentials, query: String, slot: ArtworkSlot, system: GameSystem?): SteamGridDb.GridSearchResult {
-        if (!creds.hasScreenScraper) return SteamGridDb.GridSearchResult.AuthFailed
+        val (devId, devPassword) = creds.resolvedScreenScraperCreds()
+            ?: return SteamGridDb.GridSearchResult.AuthFailed
         val url = buildString {
             append("https://api.screenscraper.fr/api2/jeuInfos.php")
-            append("?devid=${enc(creds.screenScraperDevId)}&devpassword=${enc(creds.screenScraperDevPassword)}")
+            append("?devid=${enc(devId)}&devpassword=${enc(devPassword)}")
             append("&softname=Rift&output=json")
             if (creds.screenScraperUser.isNotBlank()) append("&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}")
             append("&romnom=${enc(query)}")
@@ -336,12 +359,12 @@ object MetadataAggregator {
             connection.connectTimeout = 10_000
             connection.readTimeout = timeoutMs
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "GET $url -> ${connection.responseCode}")
+                Log.w(TAG, "GET ${logUrl(url)} -> ${connection.responseCode}")
                 return null
             }
             connection.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            Log.w(TAG, "GET failed: ${e.message}")
+            Log.w(TAG, "GET ${logUrl(url)} failed: ${e.javaClass.simpleName}")
             null
         } finally {
             connection?.disconnect()
@@ -360,12 +383,12 @@ object MetadataAggregator {
             connection.readTimeout = timeoutMs
             connection.outputStream.bufferedWriter().use { it.write(body) }
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "POST $url -> ${connection.responseCode}")
+                Log.w(TAG, "POST ${logUrl(url)} -> ${connection.responseCode}")
                 return null
             }
             connection.inputStream.bufferedReader().use { it.readText() }
         } catch (e: Exception) {
-            Log.w(TAG, "POST failed: ${e.message}")
+            Log.w(TAG, "POST ${logUrl(url)} failed: ${e.javaClass.simpleName}")
             null
         } finally {
             connection?.disconnect()
@@ -373,6 +396,13 @@ object MetadataAggregator {
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    /**
+     * The URL without its query string, for logs only: query params
+     * carry API keys and passwords (ScreenScraper devpassword, IGDB
+     * client_secret, TheGamesDB/MobyGames keys). Never log a full URL.
+     */
+    private fun logUrl(url: String): String = url.substringBefore("?")
 
     private fun normalize(text: String): String =
         text.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
@@ -413,6 +443,9 @@ object MetadataAggregator {
     // "error": "..."}, "jeu": [{...}]}}. A "false" header with
     // "Erreur de login" means the dev credentials (or the user
     // login) were rejected — the source just contributes nothing.
+    // The dev id/password come from
+    // [MetadataCredentials.resolvedScreenScraperCreds] — the user's
+    // own pair when set, else Rift's shared build credentials.
     object ScreenScraper {
         private const val BASE = "https://api.screenscraper.fr/api2/jeuInfos.php"
         private const val ACCOUNT_URL = "https://api.screenscraper.fr/api2/ssuserInfos.php"
@@ -451,10 +484,11 @@ object MetadataAggregator {
         }
 
         fun fetch(title: String, system: GameSystem, creds: MetadataCredentials): GameMetadata? {
+            val (devId, devPassword) = creds.resolvedScreenScraperCreds() ?: return null
             val url = buildString {
                 append(BASE)
-                append("?devid=${enc(creds.screenScraperDevId)}")
-                append("&devpassword=${enc(creds.screenScraperDevPassword)}")
+                append("?devid=${enc(devId)}")
+                append("&devpassword=${enc(devPassword)}")
                 append("&softname=Rift&output=json")
                 if (creds.screenScraperUser.isNotBlank()) {
                     append("&ssid=${enc(creds.screenScraperUser)}")
@@ -508,8 +542,10 @@ object MetadataAggregator {
         enum class Check { VALID, INVALID, NETWORK_ERROR }
 
         fun test(creds: MetadataCredentials): Check {
-            val url = "$ACCOUNT_URL?devid=${enc(creds.screenScraperDevId)}" +
-                "&devpassword=${enc(creds.screenScraperDevPassword)}&softname=Rift&output=json" +
+            // Tests the resolved pair: the dialog's fields when filled, else the shared build credentials.
+            val (devId, devPassword) = creds.resolvedScreenScraperCreds() ?: return Check.INVALID
+            val url = "$ACCOUNT_URL?devid=${enc(devId)}" +
+                "&devpassword=${enc(devPassword)}&softname=Rift&output=json" +
                 (if (creds.screenScraperUser.isNotBlank())
                     "&ssid=${enc(creds.screenScraperUser)}&sspassword=${enc(creds.screenScraperPassword)}" else "")
             val body = get(url) ?: return Check.NETWORK_ERROR

@@ -219,11 +219,13 @@ fun ArtworkBrowserScreen(
     val accent = LocalAccentColor.current
     val scope = rememberCoroutineScope()
     var source by remember { mutableStateOf(ArtSource.STEAMGRIDDB) }
-    // B77: no source has spines while ScreenScraper is coming soon, so the Spine
-    // category is hidden instead of showing an empty grid.
-    val artTypes = remember(isGame) {
+    // Dec 10: the Spine category only exists when ScreenScraper has
+    // credentials (shared or the user's own) — otherwise it would
+    // show an empty grid. metadataCreds is a remember key so the
+    // tab appears/disappears when credentials change.
+    val artTypes = remember(isGame, metadataCreds) {
         ArtType.entries.filter { isGame || !it.gamesOnly }
-            .filter { it != ArtType.SPINE || com.overclocked.launcher.data.ScreenScraperGate.AVAILABLE }
+            .filter { it != ArtType.SPINE || metadataCreds.hasScreenScraper }
     }
     var artType by remember(isGame) { mutableStateOf(if (isGame) ArtType.BOX else ArtType.ICON) }
     /** Whether the source has its key or login set (SteamGridDB key, or the source's settings entry). */
@@ -420,13 +422,9 @@ fun ArtworkBrowserScreen(
                 ArtSource.entries.forEach { entry ->
                     val selected = source == entry
                     val isUpload = entry == ArtSource.UPLOAD
-                    // B77: ScreenScraper is "Coming soon" in the public 0.5.0: shown greyed
-                    // out, focus can land on it, but it cannot be picked.
-                    val comingSoon = entry == ArtSource.SCREENSCRAPER && !com.overclocked.launcher.data.ScreenScraperGate.AVAILABLE
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (comingSoon) Modifier.alpha(0.42f) else Modifier)
                             .clip(RoundedCornerShape(14.dp))
                             .background(
                                 if (selected) accent.copy(alpha = 0.12f) else Color.Transparent
@@ -437,8 +435,7 @@ fun ArtworkBrowserScreen(
                                 ) else Modifier
                             )
                             .then(
-                                if (comingSoon) Modifier.focusable().focusOutline()
-                                else Modifier.clickable {
+                                Modifier.clickable {
                                     if (isUpload) onUploadImage?.invoke()
                                     else source = entry
                                 }.focusOutline()
@@ -458,11 +455,6 @@ fun ArtworkBrowserScreen(
                                 entry.label,
                                 style = OverclockedTypography.bodyLarge.copy(fontWeight = FontWeight.Bold),
                                 color = if (selected) accent else OverclockedColors.TextPrimary
-                            )
-                            if (comingSoon) Text(
-                                com.overclocked.launcher.data.ScreenScraperGate.COMING_SOON,
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextMuted
                             )
                         }
                     }
@@ -637,7 +629,7 @@ Column {
                                 Text(
                                     when (source) {
                                         ArtSource.STEAMGRIDDB -> "Add your SteamGridDB API key first. Browsing needs it, just like scraping."
-                                        ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. Add its developer and user login in Settings, Artwork, ScreenScraper."
+                                        ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. This build has no shared credentials — add your own dev ID and password in Settings, Artwork, ScreenScraper."
                                         ArtSource.THEGAMESDB -> "TheGamesDB is not set up yet. Add its API key in Settings, Artwork, TheGamesDB API key."
                                         else -> "IGDB is not set up yet. Add the Twitch client ID and secret in Settings, Artwork, IGDB."
                                     },
