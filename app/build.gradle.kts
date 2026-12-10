@@ -149,7 +149,17 @@ dependencies {
     // compression). 1.5.7-29 is the latest 1.5.x line (Nov 2026) and
     // includes the CVE-2026-87823 fix (1.5.7.16); 1.6.0 is too fresh
     // to trust for a release build.
-    implementation("com.github.luben:zstd-jni:1.5.7-29")
+    // The AAR form is required on Android: the plain jar's native
+    // lib loads from classpath resources (/linux/aarch64/...) that
+    // are never packaged into an APK, so every RVZ decompress
+    // failed on-device (logcat Dec 9: dlopen failed, library
+    // "libzstd-jni-1.5.7-29.so" not found). The AAR ships
+    // jni/arm64-v8a/libzstd-jni-1.5.7-29.so, which AGP packages
+    // into the APK's lib/ so System.loadLibrary finds it — this is
+    // the declaration zstd-jni's own README prescribes for Android.
+    // The plain jar stays on the unit-test classpath (same README).
+    implementation("com.github.luben:zstd-jni:1.5.7-29@aar")
+    testImplementation("com.github.luben:zstd-jni:1.5.7-29")
     // Discord Social SDK 1.11.24259. No client secret anywhere: the app ID
     // is baked in as DiscordSocial.DEFAULT_CLIENT_ID.
     if (discordNativeBuild) {
