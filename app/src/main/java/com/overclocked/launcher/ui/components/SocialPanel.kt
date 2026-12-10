@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,6 +40,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -47,6 +49,7 @@ import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.DiscordSocial
+import com.overclocked.launcher.data.SteamChat
 import com.overclocked.launcher.ui.theme.LocalTileAlpha
 import com.overclocked.launcher.ui.theme.clickable
 
@@ -116,6 +119,8 @@ fun SocialPanel(
     onSteamSignedIn: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     // B59: one FocusRequester per focus target — the shared
     // requester is gone. The old single `firstFocus` was attached
     // to the panel container AND to the first row of whichever tab
@@ -151,6 +156,9 @@ fun SocialPanel(
             // (SetShowingChat false) — otherwise Discord would keep
             // suppressing notifications for a chat nobody is looking at.
             DiscordSocial.closeDm()
+            // Steam chat: closing the panel disconnects the CM session
+            // (the session only lives while a thread is open).
+            SteamChat.closeChat()
             onClosed()
         }
     }
@@ -189,6 +197,14 @@ fun SocialPanel(
     val dmLoading by DiscordSocial.dmLoading.collectAsState()
     val dmError by DiscordSocial.dmError.collectAsState()
     val dmSending by DiscordSocial.dmSending.collectAsState()
+    // Steam chat thread state — same shape as the Discord DM flows.
+    val steamChatRecipient by SteamChat.chatRecipient.collectAsState()
+    val steamChatMessages by SteamChat.chatMessages.collectAsState()
+    val steamChatLoading by SteamChat.chatLoading.collectAsState()
+    val steamChatError by SteamChat.chatError.collectAsState()
+    val steamChatSending by SteamChat.chatSending.collectAsState()
+    val steamChatInputFocused by SteamChat.chatInputFocused.collectAsState()
+    val steamUnreadByFriend by SteamChat.unreadByFriend.collectAsState()
 
     // B61: Dialog (house wrapper from StickNav.kt — it installs
     // StickNavEffect so the sticks work in this window). Separate
@@ -254,8 +270,17 @@ fun SocialPanel(
                         // not a separate screen); L2 always closes
                         // the panel. The friend menu is a Dialog —
                         // it takes Back itself and never reaches here.
+                        // Steam thread: B dismisses the keyboard
+                        // first when the chat field is focused, and
+                        // only then backs out of the thread.
                         Key.ButtonB, Key.Back, Key.Escape -> {
                             if (dmRecipient != null) DiscordSocial.closeDm()
+                            else if (steamChatRecipient != null) {
+                                if (steamChatInputFocused) {
+                                    keyboardController?.hide()
+                                    focusManager.clearFocus()
+                                } else SteamChat.closeChat()
+                            }
                             else onClose()
                             true
                         }
@@ -322,6 +347,20 @@ fun SocialPanel(
                         onSelfName = onSteamSelfName,
                         onSteamSignedIn = onSteamSignedIn,
                         firstRowFocus = steamFirstFocus,
+                        chatRecipient = steamChatRecipient,
+                        chatMessages = steamChatMessages,
+                        chatLoading = steamChatLoading,
+                        chatError = steamChatError,
+                        chatSending = steamChatSending,
+                        unreadByFriend = steamUnreadByFriend,
+                        onOpenChat = { friend ->
+                            SteamChat.clearUnread(friend.steamId)
+                            SteamChat.openChat(context, friend)
+                        },
+                        onCloseChat = { SteamChat.closeChat() },
+                        onSendChatMessage = { SteamChat.sendChatMessage(it) },
+                        onRetryChat = { SteamChat.retryOpenChat(context) },
+                        onFriendsLoaded = { SteamChat.refreshUnread(context) },
                     )
                     SocialTab.DISCORD -> {
                         // B55-strict: opening the tab restores an
