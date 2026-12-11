@@ -1033,6 +1033,13 @@ fun LauncherApp(
                 statDetail = null
                 emulatorPickerGame = null
                 addWidgetPickerOpen = false
+                // B64: opening Notifications first closes the
+                // Social panel — the L2 handler already closes
+                // Notifications before opening Social, but R2
+                // never returned the favour, so both Dialogs
+                // could be mounted at once with two windows
+                // competing for focus.
+                socialPanelOpen = false
                 quickSettingsOpen = true
             }
         }
