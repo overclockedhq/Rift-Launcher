@@ -26,12 +26,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.LocalFocusManager
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -133,6 +136,15 @@ fun SocialPanel(
     val panelFocus = remember { FocusRequester() }
     val steamFirstFocus = remember { FocusRequester() }
     val discordFirstFocus = remember { FocusRequester() }
+    // B64: whether focus is anywhere inside the panel, and whether
+    // it sits on the container itself (a dead end for D-pad search —
+    // see the B63 note in DiscordFriendsTab). The retry below only
+    // places focus when the panel has none or it sits on the
+    // container, so it never yanks focus off a row the user is on.
+    var panelHasFocus by remember { mutableStateOf(false) }
+    var containerFocused by remember { mutableStateOf(false) }
+    /** The first-row requester of the tab currently showing. */
+    fun activeFirstFocus(): FocusRequester = if (tab == SocialTab.STEAM) steamFirstFocus else discordFirstFocus
     val shape = RoundedCornerShape(28.dp)
 
     // v0.4.5: grow-open morph, same timing/easing as the Notifications
@@ -147,8 +159,17 @@ fun SocialPanel(
             // B61: the panel is a Dialog now — give its window a
             // beat to attach before placing focus (same 50ms
             // pattern as YContextMenu's first-row focus).
+            // B64: place focus on the active tab's first row, not
+            // on the container — D-pad search from a container that
+            // encloses every candidate finds nothing (B63). The
+            // container is only the fallback when the row isn't
+            // attached yet (Steam still loading); the retry effect
+            // below and the Steam tab's own onPlaced placement
+            // re-place it once the row exists.
             kotlinx.coroutines.delay(50)
-            runCatching { panelFocus.requestFocus() }
+            if (!runCatching { activeFirstFocus().requestFocus() }.getOrDefault(false)) {
+                runCatching { panelFocus.requestFocus() }
+            }
             anim.animateTo(1f, tween(360, easing = EmphasizedDecelerate))
         } else {
             anim.animateTo(0f, tween(280, easing = EmphasizedAccelerate))
@@ -206,6 +227,23 @@ fun SocialPanel(
     val steamChatInputFocused by SteamChat.chatInputFocused.collectAsState()
     val steamUnreadByFriend by SteamChat.unreadByFriend.collectAsState()
 
+    // B64: focus retry (same 120ms pattern as the Discord tab's B63
+    // retry): the 50ms open request can fire before the dialog window
+    // attaches, and the Steam tab's rows only exist after its friends
+    // load — so ~120ms after the tab settles, move focus off the
+    // container (dead end) onto the tab's first row. It fires on
+    // every tab entry and never yanks focus off a row the user is
+    // already on; while a DM thread is open the thread owns focus
+    // (the Discord tab's pendingFocusUserId path), so the retry
+    // stands down.
+    LaunchedEffect(tab) {
+        kotlinx.coroutines.delay(120)
+        if (dmRecipient != null) return@LaunchedEffect
+        if (!panelHasFocus || containerFocused) {
+            runCatching { activeFirstFocus().requestFocus() }
+        }
+    }
+
     // B61: Dialog (house wrapper from StickNav.kt — it installs
     // StickNavEffect so the sticks work in this window). Separate
     // window / focus owner: focus search stays inside the panel
@@ -262,6 +300,12 @@ fun SocialPanel(
                 .clickable(remember { MutableInteractionSource() }, null) { }
                 .focusRequester(panelFocus)
                 .focusable()
+                // B64: track whether focus is anywhere inside the
+                // panel (hasFocus covers the container and its
+                // descendants) and whether it sits on the container
+                // itself (isFocused) — the retry effect above uses
+                // both to decide whether to re-place focus.
+                .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
