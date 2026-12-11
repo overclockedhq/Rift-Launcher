@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.5.2 fingerprint fix: hosts the lock screen overlay window only.
+     Minimum capabilities: no window content retrieval, no key filtering,
+     no gestures, no screenshots. Window-state events are declared only
+     because the schema expects a type; the service ignores them. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/lock_screen_accessibility_desc"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="1000"
+    android:canRetrieveWindowContent="false"
+    android:canRequestFilterKeyEvents="false"
+    android:canPerformGestures="false"
+    android:canTakeScreenshot="false" />

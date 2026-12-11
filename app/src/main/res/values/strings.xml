@@ -3,4 +3,6 @@
     <!-- v0.4.0 placeholder rebrand. applicationId stays com.overclocked.launcher. -->
     <string name="app_name">Rift</string>
     <string name="notification_listener_label">Rift notifications</string>
+    <string name="lock_screen_accessibility_label">Rift lock screen</string>
+    <string name="lock_screen_accessibility_desc">Draws the Rift lock screen over the system lock screen in a way that keeps fingerprint unlock working while it is showing. It only draws the lock screen and reads nothing on screen.</string>
 </resources>

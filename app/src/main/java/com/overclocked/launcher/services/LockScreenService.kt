@@ -45,6 +45,13 @@ import kotlinx.coroutines.launch
  * never touches KeyguardManager beyond asking whether the device is
  * currently locked. If the overlay permission is missing, the service
  * simply never starts the activity.
+ *
+ * 0.5.2 (fingerprint fix): when the user has opted in to
+ * [LockScreenAccessibilityService], the lock screen is drawn as an
+ * accessibility overlay instead of an activity, so it no longer covers
+ * the keyguard and fingerprint unlock stays armed while it shows. This
+ * service still owns the screen on/off watching either way; the activity
+ * remains the fallback when the accessibility service is off.
  */
 class LockScreenService : Service() {
 
@@ -55,8 +62,8 @@ class LockScreenService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_ON -> onScreenOn()
-                Intent.ACTION_SCREEN_OFF -> LockScreenCoordinator.finish()
-                Intent.ACTION_USER_PRESENT -> LockScreenCoordinator.finish()
+                Intent.ACTION_SCREEN_OFF -> LockScreenCoordinator.onScreenOff()
+                Intent.ACTION_USER_PRESENT -> LockScreenCoordinator.onUserPresent()
             }
         }
     }
@@ -100,6 +107,13 @@ class LockScreenService : Service() {
             if (!enabled) return@launch
             val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
             if (!keyguard.isKeyguardLocked) return@launch
+            // Fingerprint fix (0.5.2): prefer the accessibility overlay,
+            // which leaves the keyguard uncovered so the fingerprint
+            // sensor stays armed. Fall back to the activity when the
+            // accessibility service is off or the overlay cannot show —
+            // never both at once (isShowing was checked above, and the
+            // overlay only reports success once its window is up).
+            if (LockScreenAccessibilityService.instance?.showOverlay() == true) return@launch
             val activityIntent = Intent(this@LockScreenService, LockScreenActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             runCatching { startActivity(activityIntent) }
