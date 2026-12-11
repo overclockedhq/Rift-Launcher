@@ -142,7 +142,10 @@ fun StableTextField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Setup Scrapers step: mask secret fields (passwords, client
+    // secrets) the same way the Settings metadata dialogs do.
+    password: Boolean = false
 ) {
     val accent = LocalAccentColor.current
     var field by remember { mutableStateOf(TextFieldValue(value)) }
@@ -165,6 +168,11 @@ fun StableTextField(
         },
         label = { Text(label, color = OverclockedColors.TextMuted) },
         singleLine = true,
+        visualTransformation = if (password) {
+            androidx.compose.ui.text.input.PasswordVisualTransformation()
+        } else {
+            androidx.compose.ui.text.input.VisualTransformation.None
+        },
         modifier = modifier.fillMaxWidth(),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = OverclockedColors.TextPrimary,

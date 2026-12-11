@@ -36,6 +36,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,8 +48,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.overclocked.launcher.data.AppLanguages
 import com.overclocked.launcher.data.LauncherDataFolder
+import com.overclocked.launcher.data.MetadataAggregator
+import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.RomScanner
+import com.overclocked.launcher.data.ScreenScraperCreds
 import com.overclocked.launcher.data.SteamGridDb
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.StableTextField
@@ -56,6 +60,7 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.readableOn
+import kotlinx.coroutines.launch
 
 /**
  * First-run setup flow — a step-by-step onboarding wizard (v0.1.8,
@@ -77,8 +82,13 @@ import com.overclocked.launcher.ui.theme.readableOn
  * 5. Launcher data folder — where scraped images and launcher files
  *    live (item 8): any folder, internal or SD. The launcher creates
  *    its subfolders (scraped-images, etc.) inside it.
- * 6. SteamGridDB API key — with a Test key check, then an optional
- *    scrape right here so the library art is in place on first open.
+ * 7. Scrapers — every metadata source's optional key/account in
+ *    one place (SteamGridDB with a Test key check and an optional
+ *    scrape right here, plus ScreenScraper, TheGamesDB, MobyGames,
+ *    IGDB and EmuMovies). Same storage as Settings → Artwork &
+ *    SteamGridDB, so entering a key here is entering it there.
+ *    Discord and Steam sign-in deliberately stay out of setup —
+ *    they live in the social panel.
  *
  * Every step is skippable (Skip on each step), nothing blocks the
  * launcher, and the whole wizard re-runs from Settings
@@ -116,6 +126,11 @@ fun SetupScreen(
     steamGridDbKey: String = "",
     onSteamGridDbKeyChanged: (String) -> Unit = {},
     onTestApiKey: (String, (SteamGridDb.KeyCheck) -> Unit) -> Unit = { _, _ -> },
+    // Scrapers step: the metadata sources' optional logins/keys,
+    // the exact same state Settings edits (MainActivity wires both
+    // to repository.metadataCredentials).
+    metadataCreds: MetadataCredentials = MetadataCredentials(),
+    onMetadataCredsChanged: (MetadataCredentials) -> Unit = {},
     scrapingArtwork: Boolean = false,
     scrapeProgress: String? = null,
     onScrapeAll: () -> Unit = {},
@@ -162,7 +177,7 @@ fun SetupScreen(
         "Profile name",
         "ROM folder",
         "Launcher data folder",
-        "SteamGridDB key"
+        "Scrapers"
     )
     // v0.2.0, item 4: saveable, so returning from a system page
     // (e.g. the default-home picker) resumes the wizard where the
@@ -342,10 +357,12 @@ fun SetupScreen(
                 dataFolderUri = dataFolderUri,
                 onPickDataFolder = { dataFolderPicker.launch(null) }
             )
-            else -> WizardStepApiKey(
+            else -> WizardStepScrapers(
                 steamGridDbKey = steamGridDbKey,
                 onSteamGridDbKeyChanged = onSteamGridDbKeyChanged,
                 onTestApiKey = onTestApiKey,
+                metadataCreds = metadataCreds,
+                onMetadataCredsChanged = onMetadataCredsChanged,
                 scrapingArtwork = scrapingArtwork,
                 scrapeProgress = scrapeProgress,
                 onScrapeAll = onScrapeAll
@@ -541,84 +558,359 @@ private fun WizardStepDataFolder(
     )
 }
 
+/**
+ * Step 7, Scrapers: every metadata source's optional key/account
+ * in one place, so first-run users don't have to find them later
+ * in Settings. One card per source that has credential fields in
+ * Settings → Artwork & SteamGridDB (SteamGridDB, ScreenScraper,
+ * TheGamesDB, MobyGames, IGDB, EmuMovies), reusing the exact same
+ * storage — fields write through on every change, saved keys
+ * prefill when the wizard re-runs, and secret fields are masked
+ * the same way the Settings dialogs mask them. Test buttons match
+ * Settings (EmuMovies has none — its endpoint is unverified).
+ * Discord and Steam sign-in are deliberately absent: they live in
+ * the social panel. The whole step is skippable like every other.
+ */
 @Composable
-private fun WizardStepApiKey(
+private fun WizardStepScrapers(
     steamGridDbKey: String,
     onSteamGridDbKeyChanged: (String) -> Unit,
     onTestApiKey: (String, (SteamGridDb.KeyCheck) -> Unit) -> Unit,
+    metadataCreds: MetadataCredentials,
+    onMetadataCredsChanged: (MetadataCredentials) -> Unit,
     scrapingArtwork: Boolean,
     scrapeProgress: String?,
     onScrapeAll: () -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val scope = rememberCoroutineScope()
     var testingKey by remember { mutableStateOf(false) }
     var keyTestResult by remember { mutableStateOf<String?>(null) }
+    // One test at a time across the metadata sources, like Settings.
+    var testing by remember { mutableStateOf<String?>(null) }
+    var ssTest by remember { mutableStateOf<String?>(null) }
+    var tgdbTest by remember { mutableStateOf<String?>(null) }
+    var mobyTest by remember { mutableStateOf<String?>(null) }
+    var igdbTest by remember { mutableStateOf<String?>(null) }
+    val hasSharedScreenScraper = remember { ScreenScraperCreds.sharedCreds() != null }
+    // Local draft, seeded from the saved credentials (so re-running
+    // the wizard prefills) and written through on every change.
+    // Editing from the draft instead of the flow prop means hopping
+    // between fields quickly can't revert the previous field while
+    // the DataStore round-trip is still in flight.
+    var creds by remember { mutableStateOf(metadataCreds) }
+    var credsEdited by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(metadataCreds) {
+        if (!credsEdited) creds = metadataCreds
+    }
+    fun updateCreds(new: MetadataCredentials) {
+        credsEdited = true
+        creds = new
+        onMetadataCredsChanged(new)
+    }
+
     Text(
-        "SteamGridDB API key",
+        "Scrapers",
         style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-        "Game artwork comes from SteamGridDB. A free key at steamgriddb.com (Profile → API). Without one, games show no art. The key is stored on this device only and is never logged or shared.",
+        "Where game art, descriptions and videos come from. Every key here is optional and free to get, and anything you skip can be added later in Settings. Keys are stored on this device only and are never logged or shared.",
         style = OverclockedTypography.bodyMedium,
         color = OverclockedColors.TextMuted
     )
-    Spacer(modifier = Modifier.height(12.dp))
-    // v0.2.0, item 3: same fix as the profile-name field — the old
-    // plain field was driven straight from the DataStore flow, so a
-    // paste vanished right away and typing jump-backed.
-    StableTextField(
-        value = steamGridDbKey,
-        onValueChange = { onSteamGridDbKeyChanged(it); keyTestResult = null },
-        label = "API key"
-    )
-    Spacer(modifier = Modifier.height(12.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-            onClick = {
-                if (steamGridDbKey.isBlank() || testingKey) return@Button
-                testingKey = true
-                keyTestResult = null
-                onTestApiKey(steamGridDbKey) { result ->
-                    testingKey = false
-                    keyTestResult = when (result) {
-                        SteamGridDb.KeyCheck.VALID -> "Key is valid ✓"
-                        SteamGridDb.KeyCheck.INVALID -> "Key was rejected. Check the key"
-                        SteamGridDb.KeyCheck.NETWORK_ERROR -> "Couldn't reach SteamGridDB. Check the connection and try again"
+    Spacer(modifier = Modifier.height(16.dp))
+
+    // SteamGridDB first: it was this step's original content, and
+    // the scrape-now button is the visible first-run payoff.
+    ScraperCard(
+        title = "SteamGridDB",
+        description = "Game artwork (grids, heroes, logos). A free key at steamgriddb.com (Profile → API). Without one, games show no art."
+    ) {
+        // v0.2.0, item 3: StableTextField keeps its own cursor state
+        // — a plain field driven from the DataStore flow made pastes
+        // vanish and typing jump back.
+        StableTextField(
+            value = steamGridDbKey,
+            onValueChange = { onSteamGridDbKeyChanged(it); keyTestResult = null },
+            label = "API key"
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    if (steamGridDbKey.isBlank() || testingKey) return@Button
+                    testingKey = true
+                    keyTestResult = null
+                    onTestApiKey(steamGridDbKey) { result ->
+                        testingKey = false
+                        keyTestResult = when (result) {
+                            SteamGridDb.KeyCheck.VALID -> "Key is valid ✓"
+                            SteamGridDb.KeyCheck.INVALID -> "Key was rejected. Check the key"
+                            SteamGridDb.KeyCheck.NETWORK_ERROR -> "Couldn't reach SteamGridDB. Check the connection and try again"
+                        }
                     }
-                }
-            },
-            enabled = steamGridDbKey.isNotBlank() && !testingKey,
-            colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-        ) {
-            Text(if (testingKey) "Testing…" else "Test key", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge)
+                },
+                enabled = steamGridDbKey.isNotBlank() && !testingKey,
+                colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+            ) {
+                Text(if (testingKey) "Testing…" else "Test key", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge)
+            }
+            Button(
+                onClick = onScrapeAll,
+                enabled = steamGridDbKey.isNotBlank() && !scrapingArtwork,
+                colors = ButtonDefaults.buttonColors(containerColor = accent)
+            ) {
+                Text(
+                    if (scrapingArtwork) (scrapeProgress ?: "Scraping…") else "Scrape artwork now",
+                    color = accent.readableOn(),
+                    style = OverclockedTypography.labelLarge
+                )
+            }
         }
-        Button(
-            onClick = onScrapeAll,
-            enabled = steamGridDbKey.isNotBlank() && !scrapingArtwork,
-            colors = ButtonDefaults.buttonColors(containerColor = accent)
-        ) {
+        keyTestResult?.let { result ->
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
-                if (scrapingArtwork) (scrapeProgress ?: "Scraping…") else "Scrape artwork now",
-                color = accent.readableOn(),
-                style = OverclockedTypography.labelLarge
+                result,
+                style = OverclockedTypography.bodyMedium,
+                color = if (result.startsWith("Key is valid")) accent else OverclockedColors.TextMuted
             )
         }
-    }
-    keyTestResult?.let { result ->
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            result,
+            "“Scrape artwork now” is optional. It fills in your library's art right here, so the home screen already has pictures the first time you see it.",
             style = OverclockedTypography.bodyMedium,
-            color = if (result.startsWith("Key is valid")) accent else OverclockedColors.TextMuted
+            color = OverclockedColors.TextMuted
         )
     }
-    Spacer(modifier = Modifier.height(8.dp))
-    Text(
-        "“Scrape artwork now” is optional. It fills in your library's art right here, so the home screen already has pictures the first time you see it.",
-        style = OverclockedTypography.bodyMedium,
-        color = OverclockedColors.TextMuted
-    )
+
+    ScraperCard(
+        title = "ScreenScraper",
+        description = "The main metadata source: descriptions, art, video, manuals and box spines. " +
+            if (hasSharedScreenScraper) {
+                "Rift already includes shared access, so there's nothing to enter — add your own developer credentials only to use your own account instead. Clearing them goes back to the shared access. The user login is optional and lifts the daily quota."
+            } else {
+                "This build has no shared access. Enter your developer ID and password from screenscraper.fr (Developer area). The user login is optional and lifts the daily quota."
+            }
+    ) {
+        StableTextField(
+            value = creds.screenScraperDevId,
+            onValueChange = { updateCreds(creds.copy(screenScraperDevId = it)); ssTest = null },
+            label = if (hasSharedScreenScraper) "Your developer ID (optional)" else "Developer ID"
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        StableTextField(
+            value = creds.screenScraperDevPassword,
+            onValueChange = { updateCreds(creds.copy(screenScraperDevPassword = it)); ssTest = null },
+            label = if (hasSharedScreenScraper) "Your developer password (optional)" else "Developer password",
+            password = true
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        StableTextField(
+            value = creds.screenScraperUser,
+            onValueChange = { updateCreds(creds.copy(screenScraperUser = it)); ssTest = null },
+            label = "Your ScreenScraper username (optional)"
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        StableTextField(
+            value = creds.screenScraperPassword,
+            onValueChange = { updateCreds(creds.copy(screenScraperPassword = it)); ssTest = null },
+            label = "Your ScreenScraper password (optional)",
+            password = true
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ScraperTestButton(
+            label = "Test ScreenScraper",
+            testing = testing == "ss",
+            // Test works with blank fields too when shared build credentials exist.
+            enabled = testing == null,
+            result = ssTest
+        ) {
+            testing = "ss"; ssTest = null
+            scope.launch {
+                ssTest = when (MetadataAggregator.ScreenScraper.test(creds)) {
+                    MetadataAggregator.ScreenScraper.Check.VALID -> "ScreenScraper login works ✓"
+                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected. Check your developer ID/password or ScreenScraper login"
+                    MetadataAggregator.ScreenScraper.Check.BUSY_OR_LIMIT -> "ScreenScraper is busy or rate-limited right now. Try again shortly (or add a ScreenScraper login)"
+                    MetadataAggregator.ScreenScraper.Check.NETWORK_ERROR -> "Could not reach ScreenScraper"
+                }
+                testing = null
+            }
+        }
+    }
+
+    ScraperCard(
+        title = "TheGamesDB",
+        description = "Descriptions, art and screenshots. Free API key from thegamesdb.net (Account → API)."
+    ) {
+        StableTextField(
+            value = creds.theGamesDbKey,
+            onValueChange = { updateCreds(creds.copy(theGamesDbKey = it)); tgdbTest = null },
+            label = "TheGamesDB API key"
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ScraperTestButton(
+            label = "Test TheGamesDB",
+            testing = testing == "tgdb",
+            enabled = creds.theGamesDbKey.isNotBlank() && testing == null,
+            result = tgdbTest
+        ) {
+            testing = "tgdb"; tgdbTest = null
+            scope.launch {
+                tgdbTest = if (MetadataAggregator.TheGamesDb.test(creds.theGamesDbKey.trim())) {
+                    "TheGamesDB key works ✓"
+                } else {
+                    "Key rejected or unreachable. Check the key"
+                }
+                testing = null
+            }
+        }
+    }
+
+    ScraperCard(
+        title = "MobyGames",
+        description = "Descriptions, screenshots and covers. Free API key from mobygames.com (API section)."
+    ) {
+        StableTextField(
+            value = creds.mobyGamesKey,
+            onValueChange = { updateCreds(creds.copy(mobyGamesKey = it)); mobyTest = null },
+            label = "MobyGames API key"
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ScraperTestButton(
+            label = "Test MobyGames",
+            testing = testing == "moby",
+            enabled = creds.mobyGamesKey.isNotBlank() && testing == null,
+            result = mobyTest
+        ) {
+            testing = "moby"; mobyTest = null
+            scope.launch {
+                mobyTest = if (MetadataAggregator.MobyGames.test(creds.mobyGamesKey.trim())) {
+                    "MobyGames key works ✓"
+                } else {
+                    "Key rejected or unreachable. Check the key"
+                }
+                testing = null
+            }
+        }
+    }
+
+    ScraperCard(
+        title = "IGDB",
+        description = "Descriptions, screenshots, trailers and ratings. Free Twitch developer app at dev.twitch.tv — paste its client ID and secret. The token is fetched on-device and never stored."
+    ) {
+        StableTextField(
+            value = creds.igdbClientId,
+            onValueChange = { updateCreds(creds.copy(igdbClientId = it)); igdbTest = null },
+            label = "Twitch client ID"
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        StableTextField(
+            value = creds.igdbClientSecret,
+            onValueChange = { updateCreds(creds.copy(igdbClientSecret = it)); igdbTest = null },
+            label = "Twitch client secret",
+            password = true
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ScraperTestButton(
+            label = "Test IGDB",
+            testing = testing == "igdb",
+            enabled = creds.igdbClientId.isNotBlank() &&
+                creds.igdbClientSecret.isNotBlank() && testing == null,
+            result = igdbTest
+        ) {
+            testing = "igdb"; igdbTest = null
+            scope.launch {
+                igdbTest = if (MetadataAggregator.Igdb.test(creds)) {
+                    "IGDB login works ✓"
+                } else {
+                    "Login rejected or unreachable. Check the client ID and secret"
+                }
+                testing = null
+            }
+        }
+    }
+
+    ScraperCard(
+        title = "EmuMovies",
+        description = "Gameplay videos and manuals. Member API key from your EmuMovies account page. Full video access is a paid subscription."
+    ) {
+        StableTextField(
+            value = creds.emuMoviesUser,
+            onValueChange = { updateCreds(creds.copy(emuMoviesUser = it)) },
+            label = "EmuMovies username (optional)"
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        StableTextField(
+            value = creds.emuMoviesKey,
+            onValueChange = { updateCreds(creds.copy(emuMoviesKey = it)) },
+            label = "EmuMovies API key"
+        )
+        // No Test button: the EmuMovies endpoint is unverified, same
+        // as in Settings — see MetadataSources.EmuMovies.
+    }
+}
+
+/** One source's card in the Scrapers step, matching the permissions step's cards. */
+@Composable
+private fun ScraperCard(
+    title: String,
+    description: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                title,
+                style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                description,
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+/** Test button + result line, mirroring the Settings metadata dialogs. */
+@Composable
+private fun ScraperTestButton(
+    label: String,
+    testing: Boolean,
+    enabled: Boolean,
+    result: String?,
+    onTest: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    Button(
+        onClick = onTest,
+        enabled = enabled,
+        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
+    ) {
+        Text(
+            if (testing) "Testing…" else label,
+            color = OverclockedColors.TextPrimary,
+            style = OverclockedTypography.labelLarge
+        )
+    }
+    result?.let {
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            it,
+            style = OverclockedTypography.bodyMedium,
+            color = if (it.endsWith("✓")) accent else OverclockedColors.TextMuted
+        )
+    }
 }
 
 @Composable
