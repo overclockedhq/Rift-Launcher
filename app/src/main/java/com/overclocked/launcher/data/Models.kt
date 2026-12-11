@@ -617,22 +617,22 @@ enum class GameSystem(
     val isRomSystem: Boolean = true
 ) {
     SWITCH("Switch", "Eden", listOf("Sudachi"), listOf("nsp", "xci")),
-    PS2("PS2", "AetherSX2", listOf("NetherSX2", "ARMSX2", "RetroArch"), listOf("iso", "bin", "chd")),
+    PS2("PS2", "ARMSX2", listOf("NetherSX2", "AetherSX2", "RetroArch"), listOf("iso", "bin", "chd")),
     PSP("PSP", "PPSSPP", listOf("RetroArch"), listOf("iso", "cso", "chd", "pbp")),
     GAMECUBE("GameCube", "Dolphin", listOf("RetroArch"), listOf("iso", "gcm", "rvz", "ciso")),
     WII("Wii", "Dolphin", listOf("RetroArch"), listOf("iso", "wbfs", "rvz", "ciso")),
     PS1("PS1", "DuckStation", listOf("RetroArch"), listOf("bin", "cue", "iso", "chd", "pbp", "img", "mdf")),
     N64("N64", "Mupen64Plus FZ", listOf("Mupen64Plus AE", "RetroArch"), listOf("n64", "z64", "v64")),
-    GBA("GBA", "mGBA", listOf("RetroArch"), listOf("gba")),
+    GBA("GBA", "RetroArch", listOf("mGBA"), listOf("gba")),
     DS("DS", "MelonDS", listOf("DraStic", "RetroArch"), listOf("nds")),
     N3DS("3DS", "Azahar", listOf("Lime3DS", "Citra", "RetroArch"), listOf("3ds", "cia", "cci")),
     DREAMCAST("Dreamcast", "Flycast", listOf("RetroArch"), listOf("cdi", "gdi", "chd")),
     SATURN("Saturn", "Yaba Sanshiro", listOf("RetroArch"), listOf("iso", "bin", "cue", "chd", "mds")),
     PS3("PS3", "ARMSX3", listOf("RPCS3"), listOf("iso", "pkg", "bin", "cue", "chd", "ps3")),
     XBOX360("Xbox 360", "Xendroid+", listOf("X360 Mobile"), listOf("iso", "xex")),
-    WIIU("Wii U", "Cemu", listOf("RetroArch"), listOf("wud", "wux", "rpx", "rpl")),
-    XBOX("Xbox", "Xemu", listOf("RetroArch"), listOf("iso", "xiso")),
-    PSVITA("PS Vita", "Vita3K", emptyList(), listOf("vpk")),
+    WIIU("Wii U", "Cemu", listOf("RetroArch"), listOf("wua", "wud", "wux", "rpx", "rpl")),
+    XBOX("Xbox", "hakuX", listOf("Xemu"), listOf("iso", "xiso")),
+    PSVITA("PS Vita", "Vita3K", emptyList(), listOf("vpk", "psvita")),
     NES("NES", "RetroArch", listOf("Nestopia"), listOf("nes")),
     SNES("SNES", "Snes9x EX+", listOf("RetroArch"), listOf("sfc", "smc")),
     GB("Game Boy", "RetroArch", listOf("mGBA"), listOf("gb")),
@@ -652,7 +652,7 @@ enum class GameSystem(
     MSX("MSX", "RetroArch", emptyList(), listOf("mx1", "mx2", "rom")),
     // v0.3.4: the Steam / PC folder. Its "emulators" are the PC front-ends;
     // GameNative moved here from Xbox 360 (it runs PC games).
-    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck"), emptyList(), isRomSystem = false);
+    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck", "Winlator"), emptyList(), isRomSystem = false);
 
     companion object {
         /** The systems folder scanning covers, in library order. */

@@ -18,7 +18,7 @@ object EmulatorLaunch {
     const val NFC_TECH = "android.nfc.action.TECH_DISCOVERED"
 
     /** How the ROM is handed over. */
-    enum class Arg { CONTENT, PATH }
+    enum class Arg { CONTENT, PATH, PATH_OR_CONTENT }
 
     enum class Kind {
         /** Fixed recipe: [Variant.activities] with data and/or extras. */
@@ -31,6 +31,10 @@ object EmulatorLaunch {
         XENDROID,
         /** v0.4.0 (31): ARMSX3, per the ES-DE custom systems v1.69 rules. */
         ARMSX3,
+        /** Vita3K: installed title id in the AppStartParameters extra. */
+        VITA3K,
+        /** X360 Mobile: 0.6+ deep link vs legacy launch activity. */
+        X360MOBILE,
     }
 
     data class Variant(
@@ -45,6 +49,9 @@ object EmulatorLaunch {
         val clearTask: Boolean = true,
         val clearTop: Boolean = false,
         val kind: Kind = Kind.ROM,
+        /** Data/extra may be omitted when unmappable instead of failing the launch. */
+        val dataOptional: Boolean = false,
+        val extraOptional: Boolean = false,
     )
 
     /** A ready-to-start intent description. [className] null = let the package resolve it. */
@@ -105,7 +112,9 @@ object EmulatorLaunch {
     )
     private val SNES9X = listOf(Variant(listOf("com.explusalpha.Snes9xPlus"), listOf("com.imagine.BaseActivity"), VIEW, dataArg = Arg.CONTENT))
     private val MDEMU = listOf(Variant(listOf("com.explusalpha.MdEmu"), listOf("com.imagine.BaseActivity"), VIEW, dataArg = Arg.CONTENT))
-    private val CEMU = listOf(Variant(listOf("info.cemu.cemu"), listOf("info.cemu.cemu.emulation.EmulationActivity"), VIEW, dataArg = Arg.CONTENT))
+    // Unofficial Android port (SSimco / SapphireRhodonite); VIEW +
+    // content URI per ES-DE/Daijisho. Older builds used info.cemu.Cemu.
+    private val CEMU = listOf(Variant(listOf("info.cemu.cemu", "info.cemu.Cemu"), listOf("info.cemu.cemu.emulation.EmulationActivity"), VIEW, dataArg = Arg.CONTENT))
     private val RETROARCH = listOf(
         Variant(
             listOf("com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32"),
@@ -136,8 +145,93 @@ object EmulatorLaunch {
         Variant(listOf("com.armsx3", "com.armsx3.play"), listOf("com.armsx2.MainActivity"), VIEW, kind = Kind.ARMSX3)
     )
 
-    /** Emulators that only ever open the app (parked for direct launch). */
-    val PARKED = setOf("vita3k", "mame4droid", "mame", "winlator")
+    /**
+     * ARMSX2 (GitHub build com.armsx2, Play build come.nanodata.armsx2):
+     * com.armsx2.Main, VIEW, game in the "path" extra as a bare path or
+     * content:// string (the project's own shortcut code does exactly
+     * this; manifest VIEW filters accept the data URI too). Source:
+     * ARMSX2/ARMSX2 HomeShortcuts.kt + AndroidManifest, verified Dec 11,
+     * 2026. Play-build activity class is the same namespace class —
+     * only the applicationId is overridden — but that is unverified
+     * on-device.
+     */
+    private val ARMSX2 = listOf(
+        Variant(
+            listOf("com.armsx2", "come.nanodata.armsx2", "come.nanodata.armsx2.debug"),
+            listOf("com.armsx2.Main"), VIEW,
+            dataArg = Arg.CONTENT, dataOptional = true,
+            extraKey = "path", extraArg = Arg.PATH_OR_CONTENT,
+        )
+    )
+    /**
+     * Vita3K: no VIEW/file interface — the exported Emulator activity
+     * boots an INSTALLED title by id: AppStartParameters = ["-r", id]
+     * (frontend-standard since 2023; newer builds also accept a
+     * title_id extra). The id comes from a .psvita stub file's contents
+     * (ES-DE convention) or the game file/folder name. Source:
+     * Vita3K/Vita3K Emulator.java + manifest, verified Dec 11, 2026.
+     */
+    private val VITA3K = listOf(
+        Variant(
+            listOf("org.vita3k.emulator"),
+            listOf("org.vita3k.emulator.Emulator"), MAIN,
+            clearTask = false, clearTop = true, kind = Kind.VITA3K,
+        )
+    )
+    /**
+     * X360 Mobile (closed-source; no published intent spec — shapes
+     * below are frontend-documented, Daijisho/Beacon, verified against
+     * frontend configs Dec 11, 2026; on-device test required):
+     * 0.6+ (emu.x360mobile.com) boots via the x360mobile://launch deep
+     * link to MainActivity with a file:// uri parameter — a plain file
+     * open only imports the game into its library. Legacy 0.5.x
+     * (emu.x360.mobile) takes the game URI as data on
+     * X360MobileGameLaunchActivity.
+     */
+    private val X360MOBILE = listOf(
+        Variant(
+            listOf("emu.x360mobile.com", "emu.x360.mobile"),
+            emptyList(), VIEW, kind = Kind.X360MOBILE,
+        )
+    )
+    /**
+     * Yaba Sanshiro (Pro org.devmiyax.yabasanshioro2.pro, free
+     * org.devmiyax.yabasanshioro2): explicit Yabause activity, game as
+     * a SAF content URI string in the FileNameUri extra (ES-DE /
+     * Daijisho definitions; activity reads the extra, ignores action).
+     * ES-DE notes only Pro launches externally and .chd works while
+     * .bin/.cue may not; the free build's Jan 2026 changelog says
+     * frontend restrictions were relaxed — on-device test required.
+     */
+    private val YABA = listOf(
+        Variant(
+            listOf("org.devmiyax.yabasanshioro2.pro", "org.devmiyax.yabasanshioro2"),
+            listOf("org.uoyabause.android.Yabause"), VIEW,
+            extraKey = "org.uoyabause.android.FileNameUri", extraArg = Arg.CONTENT,
+            clearTop = true,
+        )
+    )
+    /**
+     * hakuX (original Xbox, com.rfandango.haku_x): exported
+     * LauncherActivity, "the entry for frontends' launches" per its
+     * manifest — VIEW with file/content data URI (*/*) plus a rom_path
+     * extra carrying the absolute path. ISO/XISO only, no BIOS needed
+     * since 1.0.0. Source: rfandango/hakuX manifest, verified
+     * Dec 11, 2026.
+     */
+    private val HAKUX = listOf(
+        Variant(
+            listOf("com.rfandango.haku_x", "com.rfandango.haku_x.debug"),
+            listOf("com.rfandango.haku_x.LauncherActivity"), VIEW,
+            dataArg = Arg.CONTENT, mime = "*/*",
+            extraKey = "rom_path", extraArg = Arg.PATH, extraOptional = true,
+        )
+    )
+
+    /** Emulators that only ever open the app (parked for direct launch).
+     *  Winlator mainline has no frontend launch interface (its game
+     *  activity is not exported; verified Dec 11, 2026). */
+    val PARKED = setOf("mame4droid", "mame", "winlator")
 
     /** Variants for an emulator display name, or null = open the app only. */
     fun variantsFor(emulatorName: String): List<Variant>? {
@@ -161,6 +255,11 @@ object EmulatorLaunch {
             n == "retroarch" -> RETROARCH
             n.startsWith("xendroid") -> XENDROID
             n == "armsx3" -> ARMSX3
+            n == "armsx2" -> ARMSX2
+            n == "vita3k" -> VITA3K
+            n == "x360mobile" -> X360MOBILE
+            n == "yabasanshiro" -> YABA
+            n == "hakux" -> HAKUX
             else -> null
         }
     }
@@ -195,6 +294,15 @@ object EmulatorLaunch {
         else -> null
     }
 
+    /** PS Vita title id ("PCSE00546") from stub contents or a name, when present. */
+    fun vitaTitleId(markerContent: String?, name: String): String? {
+        val marker = markerContent?.trim()?.uppercase()
+            ?.takeIf { Regex("^[A-Z]{4}[0-9]{5}$").matches(it) }
+        if (marker != null) return marker
+        return Regex("\b([A-Z]{4})[-_]?(\d{5})\b").find(name.uppercase())
+            ?.let { it.groupValues[1] + it.groupValues[2] }
+    }
+
     /** PS3 title id ("BLUS30001") from a file or folder name, when present. */
     fun ps3TitleId(name: String): String? =
         Regex("\\b([A-Z]{4})[-_]?(\\d{5})\\b").find(name.uppercase())?.let { it.groupValues[1] + it.groupValues[2] }
@@ -206,7 +314,12 @@ object EmulatorLaunch {
     fun build(variant: Variant, pkg: String, romUri: String?, system: GameSystem, romName: String = "", markerContent: String? = null): List<LaunchSpec> {
         val content = romUri?.takeIf { it.startsWith("content://") }
         val path = romUri?.let { safToPath(it) }
-        fun arg(a: Arg?): String? = when (a) { Arg.CONTENT -> content; Arg.PATH -> path; null -> null }
+        fun arg(a: Arg?): String? = when (a) {
+            Arg.CONTENT -> content
+            Arg.PATH -> path
+            Arg.PATH_OR_CONTENT -> path ?: content
+            null -> null
+        }
         val grant = content
         return when (variant.kind) {
             Kind.RETROARCH -> {
@@ -244,6 +357,40 @@ object EmulatorLaunch {
                     LaunchSpec(pkg, cls, VIEW, data = target, extras = mapOf("path" to target), clearTask = true)
                 }
             }
+            Kind.VITA3K -> {
+                val titleId = vitaTitleId(markerContent, romName.ifBlank { path ?: "" })
+                    ?: return emptyList()
+                variant.activities.map { cls ->
+                    LaunchSpec(
+                        pkg, cls, variant.action,
+                        extras = mapOf("AppStartParameters" to listOf("-r", titleId)),
+                        clearTask = variant.clearTask, clearTop = variant.clearTop,
+                    )
+                }
+            }
+            Kind.X360MOBILE -> {
+                if (pkg == "emu.x360mobile.com") {
+                    // Deep link needs a real file path; content:// is unevidenced.
+                    val p = path ?: return emptyList()
+                    val encoded = java.net.URLEncoder.encode("file://$p", "UTF-8")
+                    listOf(
+                        LaunchSpec(
+                            pkg, "emu.x360mobile.com.MainActivity", VIEW,
+                            data = "x360mobile://launch?uri=$encoded",
+                            extras = mapOf("x360mobile_frontend" to true),
+                            clearTask = true,
+                        )
+                    )
+                } else {
+                    val data = content ?: path?.let { "file://$it" } ?: return emptyList()
+                    listOf(
+                        LaunchSpec(
+                            pkg, "emu.x360.mobile.X360MobileGameLaunchActivity", MAIN,
+                            data = data, clearTask = true, grantUri = content,
+                        )
+                    )
+                }
+            }
             Kind.GENERIC_VIEW -> {
                 val data = content ?: return emptyList()
                 val extras = buildMap<String, Any> {
@@ -253,8 +400,14 @@ object EmulatorLaunch {
                 listOf(LaunchSpec(pkg, null, VIEW, data = data, mime = variant.mime, extras = extras, clearTask = variant.clearTask, grantUri = grant))
             }
             Kind.ROM -> {
-                val data = variant.dataArg?.let { arg(it) ?: return emptyList() }
-                val extra = variant.extraKey?.let { k -> (arg(variant.extraArg) ?: return emptyList()).let { k to it } }
+                val data = variant.dataArg?.let {
+                    arg(it) ?: if (variant.dataOptional) null else return emptyList()
+                }
+                val extra = variant.extraKey?.let { k ->
+                    val v = arg(variant.extraArg)
+                        ?: if (variant.extraOptional) null else return emptyList()
+                    v?.let { k to it }
+                }
                 val extras = variant.fixedExtras + listOfNotNull(extra).toMap()
                 variant.activities.map { cls ->
                     LaunchSpec(

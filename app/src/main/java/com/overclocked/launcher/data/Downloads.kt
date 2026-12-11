@@ -35,12 +35,15 @@ import java.net.URL
  * fetching, GPU filtering, and the driver versions view.
  *
  * Sources (all verified Dec 8, 2026):
- * - The 28-emulator catalogue mirrors the B64 table in
+ * - The 30-emulator catalogue mirrors the B64 table in
  *   [com.overclocked.launcher.ui.components.EmulatorDownloads] — same
  *   names, same alphabetical order, same fallback URLs verbatim.
- * - The 9 GitHub-APK repos and their asset-pick rules were verified
- *   Dec 8, 2026 via the GitHub API (latest release). The other 19
- *   have no official GitHub APK and stay approved link-outs.
+ * - Direct-download repos and their asset-pick rules were verified
+ *   Dec 8, 2026 (9 entries) and re-audited Dec 11, 2026: 15 entries
+ *   now download straight from the project's own releases (14 GitHub
+ *   + Eden via its Forgejo). The rest have no official release APK
+ *   (Play-only, paid, ZIP-wrapped nightlies, or desktop-only
+ *   releases) and stay approved link-outs — see per-entry notes.
  * - Drivers mirror https://overclockedhq.com/drivers.json exactly
  *   (fetched live Dec 8, 2026 into ~/workspace/drivers.json): one
  *   request returns all 20 drivers with their back-catalogues, so
@@ -51,10 +54,11 @@ import java.net.URL
  * Rules that must not drift (Chris, Dec 8):
  * - Official links only. Never link a third-party mirror or patched
  *   build. Eden has no GitHub (its releases page was blocked after a
- *   Nintendo takedown, Feb 2026) — official-site link-out only.
- *   GameHub has no official GitHub repo — Play Store only; GitHub
- *   results for it are third-party patched builds and must NOT be
- *   linked.
+ *   Nintendo takedown, Feb 2026) — direct download comes from its
+ *   own Forgejo releases API instead. GameHub has no official GitHub
+ *   repo; GitHub results for it are third-party patched builds and
+ *   must NOT be linked. hakuX and the Cemu Android port are
+ *   GitHub-releases-only — any store/paid copy is a scam.
  * - Never invent a driver recommendation: [DownloadsHub.recommendedDrivers]
  *   only returns picks where a real recommendation was found, and
  *   every pick records its source string.
@@ -109,7 +113,10 @@ enum class ApkPick {
      * benchmark-spoof variants and GameNative a legacy-xr variant —
      * never pick those.
      */
-    PLAIN
+    PLAIN,
+
+    /** Eden ships standard/optimized/legacy/chromeos APKs; take standard. */
+    STANDARD
 }
 
 /**
@@ -135,14 +142,20 @@ data class EmulatorEntry(
     /** B67: second known package for the same emulator (e.g. Play
      * Store flavour vs the GitHub APK's applicationId) — also counts
      * as installed. */
-    val altPackageName: String? = null
-)
+    val altPackageName: String? = null,
+    /** Forgejo repo ("owner/name" on git.eden-emu.dev) for projects
+     *  whose releases live off GitHub; same release-JSON shape. */
+    val forgejoRepo: String? = null
+) {
+    /** True when Rift can download the APK straight from the project. */
+    val hasDirectDownload: Boolean get() = githubRepo != null || forgejoRepo != null
+}
 
 /**
- * The 28 emulators from the B64 Downloads table, same names in the
- * same alphabetical order. 9 have a GitHub APK (verified Dec 8, 2026
- * via the GitHub API); the other 19 have [EmulatorEntry.githubRepo]
- * null and stay approved link-outs — see the per-entry notes.
+ * The 30 emulators from the B64 Downloads table (plus hakuX and
+ * Winlator, added Dec 11, 2026), alphabetical. 15 download straight
+ * from the project's own releases; the rest stay approved link-outs
+ * — see the per-entry notes (audit Dec 11, 2026).
  */
 object EmulatorCatalog {
     val entries: List<EmulatorEntry> = listOf(
@@ -172,12 +185,18 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_azahar,
             packageName = "org.azahar_emu.azahar"
         ),
+        // Unofficial Android port (SapphireRhodonite, on SSimco's
+        // port); the official Cemu team does not endorse it and warns
+        // app-store "Cemu" APKs are scams. GitHub releases only.
         EmulatorEntry(
-            id = "cemu", name = "Cemu", systems = "Wii U · PC only",
-            githubRepo = null, apkPick = ApkPick.SINGLE,
-            fallbackUrl = "https://cemu.info/",
-            pcOnly = true,
-            logoRes = R.drawable.emu_cemu
+            id = "cemu", name = "Cemu", systems = "Wii U",
+            githubRepo = "SapphireRhodonite/Cemu", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/SapphireRhodonite/Cemu/releases",
+            pcOnly = false,
+            note = "Unofficial Android port — store copies are scams",
+            logoRes = R.drawable.emu_cemu,
+            packageName = "info.cemu.cemu",
+            altPackageName = "info.cemu.Cemu"
         ),
         EmulatorEntry(
             id = "dolphin", name = "Dolphin", systems = "GameCube & Wii",
@@ -205,15 +224,19 @@ object EmulatorCatalog {
         ),
         // No GitHub: Eden's GitHub releases page was blocked after a
         // Nintendo takedown (Feb 2026); it distributes from its own
-        // Forgejo (git.eden-emu.dev). Official-site link-out only,
-        // never a mirror.
+        // Forgejo (git.eden-emu.dev), whose releases API is
+        // GitHub-shaped — direct download from there, never a mirror.
+        // Standard build only (optimized spoofs another package id,
+        // legacy uses dev.legacy.eden_emulator).
         EmulatorEntry(
             id = "eden", name = "Eden", systems = "Switch",
-            githubRepo = null, apkPick = ApkPick.SINGLE,
+            githubRepo = null, apkPick = ApkPick.STANDARD,
             fallbackUrl = "https://eden-emu.dev/",
             pcOnly = false,
             logoRes = R.drawable.emu_eden,
-            packageName = "dev.eden.eden_emulator"
+            packageName = "dev.eden.eden_emulator",
+            altPackageName = "dev.legacy.eden_emulator",
+            forgejoRepo = "eden-emu/eden"
         ),
         EmulatorEntry(
             id = "flycast", name = "Flycast", systems = "Dreamcast",
@@ -223,12 +246,14 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_flycast,
             packageName = "com.flycast.emulator"
         ),
-        // No official GitHub repo — Play Store only. GitHub results
-        // for GameHub are third-party patched builds; never link those.
+        // No official GitHub repo. GitHub results for GameHub are
+        // third-party patched builds; never link those. The official
+        // site build imports local Windows games; the Play build is
+        // store-policy limited — link the site.
         EmulatorEntry(
             id = "gamehub", name = "GameHub", systems = "Steam / PC",
             githubRepo = null, apkPick = ApkPick.SINGLE,
-            fallbackUrl = "https://play.google.com/store/apps/details?id=com.xiaoji.egggame",
+            fallbackUrl = "https://gamehub.xiaoji.com/",
             pcOnly = false,
             logoRes = R.drawable.emu_gamehub,
             packageName = "com.xiaoji.egggame"
@@ -241,6 +266,16 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_gamenative,
             packageName = "app.gamenative"
         ),
+        // Free/GPL; GitHub releases are the ONLY official download —
+        // the README warns any paid/store copy is a scam.
+        EmulatorEntry(
+            id = "hakux", name = "hakuX", systems = "Xbox",
+            githubRepo = "rfandango/hakuX", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/rfandango/hakuX/releases",
+            pcOnly = false,
+            note = "Free — GitHub is the only official download; paid copies are scams",
+            packageName = "com.rfandango.haku_x"
+        ),
         EmulatorEntry(
             id = "mame", name = "MAME", systems = "Arcade & Neo Geo · PC only",
             githubRepo = null, apkPick = ApkPick.SINGLE,
@@ -248,13 +283,19 @@ object EmulatorCatalog {
             pcOnly = true,
             logoRes = R.drawable.emu_mame
         ),
+        // MAME4droid Current (MAME 0.289 romset) — bare APK on GitHub
+        // releases, same package as its Play build. The legacy
+        // 0.139u1 app (com.seleuco.mame4droid) is a different romset;
+        // it still counts as installed.
         EmulatorEntry(
             id = "mame4droid", name = "MAME4droid", systems = "Arcade",
-            githubRepo = null, apkPick = ApkPick.SINGLE,
-            fallbackUrl = "https://play.google.com/store/apps/details?id=com.seleuco.mame4droid",
+            githubRepo = "seleuco/MAME4droid-Current", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.seleuco.mame4d2024",
             pcOnly = false,
+            note = "Current build · MAME 0.289 romset",
             logoRes = R.drawable.emu_mame4droid,
-            packageName = "com.seleuco.mame4droid"
+            packageName = "com.seleuco.mame4d2024",
+            altPackageName = "com.seleuco.mame4droid"
         ),
         EmulatorEntry(
             id = "md-emu", name = "MD.emu", systems = "Genesis, Master System, Sega CD",
@@ -264,20 +305,27 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_md_emu,
             packageName = "com.explusalpha.MdEmu"
         ),
+        // The Android app is the rafaelvcaetano port (upstream
+        // melonDS is desktop-only); same package on GitHub and Play.
         EmulatorEntry(
             id = "melonds", name = "MelonDS", systems = "Nintendo DS",
-            githubRepo = null, apkPick = ApkPick.SINGLE,
-            fallbackUrl = "https://melonds.kuribo64.net/",
+            githubRepo = "rafaelvcaetano/melonDS-android", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/rafaelvcaetano/melonDS-android/releases",
             pcOnly = false,
+            note = "Unofficial Android port",
             logoRes = R.drawable.emu_melonds,
             packageName = "me.magnum.melonds",
             altPackageName = "me.magnum.melonds.nightly"
         ),
+        // No official mGBA Android app exists (mgba.io FAQ) — the
+        // project points Android users at the RetroArch core, which
+        // is Rift's GBA default. Row stays for the official site.
         EmulatorEntry(
             id = "mgba", name = "mGBA", systems = "GBA, GB & GBC",
             githubRepo = null, apkPick = ApkPick.SINGLE,
             fallbackUrl = "https://mgba.io/downloads.html",
             pcOnly = false,
+            note = "No Android app — use RetroArch's mGBA core",
             logoRes = R.drawable.emu_mgba
         ),
         // Its GitHub repo is the source repo, not a releases page with
@@ -312,15 +360,20 @@ object EmulatorCatalog {
             fallbackUrl = "https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp",
             pcOnly = false,
             logoRes = R.drawable.emu_ppsspp,
-            packageName = "org.ppsspp.ppsspp"
+            packageName = "org.ppsspp.ppsspp",
+            altPackageName = "org.ppsspp.ppssppgold"
         ),
+        // GitHub releases are source-only; APKs live on
+        // retroarch.com/buildbot. Libretro recommends the site build
+        // over Play (Play builds cap the core downloader).
         EmulatorEntry(
             id = "retroarch", name = "RetroArch", systems = "Multi-system · most retro consoles",
             githubRepo = null, apkPick = ApkPick.SINGLE,
-            fallbackUrl = "https://play.google.com/store/apps/details?id=com.retroarch.aarch64",
+            fallbackUrl = "https://www.retroarch.com/",
             pcOnly = false,
             logoRes = R.drawable.emu_retroarch,
-            packageName = "com.retroarch.aarch64"
+            packageName = "com.retroarch.aarch64",
+            altPackageName = "com.retroarch"
         ),
         EmulatorEntry(
             id = "rpcs3", name = "RPCS3", systems = "PS3 · PC only",
@@ -346,13 +399,21 @@ object EmulatorCatalog {
             packageName = "org.vita3k.emulator"
         ),
         EmulatorEntry(
+            id = "winlator", name = "Winlator", systems = "Steam / PC",
+            githubRepo = "brunodev85/winlator", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/brunodev85/winlator/releases",
+            pcOnly = false,
+            packageName = "com.winlator"
+        ),
+        EmulatorEntry(
             id = "x360-mobile", name = "X360 Mobile", systems = "Xbox 360",
             githubRepo = null, apkPick = ApkPick.SINGLE,
             fallbackUrl = "https://x360mobile.com/",
             pcOnly = false,
             note = "Closed-source — security questions raised (Android Authority, Jun 2026)",
             logoRes = R.drawable.emu_x360_mobile,
-            packageName = "emu.x360mobile.com"
+            packageName = "emu.x360mobile.com",
+            altPackageName = "emu.x360.mobile"
         ),
         EmulatorEntry(
             id = "xemu", name = "Xemu", systems = "Xbox · PC only",
@@ -375,7 +436,8 @@ object EmulatorCatalog {
             fallbackUrl = "https://play.google.com/store/apps/details?id=org.devmiyax.yabasanshioro2",
             pcOnly = false,
             logoRes = R.drawable.emu_yaba_sanshiro,
-            packageName = "org.devmiyax.yabasanshioro2"
+            packageName = "org.devmiyax.yabasanshioro2",
+            altPackageName = "org.devmiyax.yabasanshioro2.pro"
         ),
     )
 
@@ -699,10 +761,10 @@ object DownloadsHub {
     suspend fun refreshIfStale(context: Context) = refreshAll(context, force = false)
 
     private suspend fun refreshEmulators(context: Context, now: Long) {
-        val githubEntries = EmulatorCatalog.entries.filter { it.githubRepo != null }
+        val githubEntries = EmulatorCatalog.entries.filter { it.hasDirectDownload }
         val previous = readEmulatorStates(context)
         // One call per repo; run them concurrently so a slow repo does
-        // not serialize nine 15s timeouts. Still only 9 calls per
+        // not serialize fifteen 15s timeouts. Still only ~15 calls per
         // refresh, far under the 60/hour unauthenticated limit.
         val results: Map<String, EmulatorLiveState?> = coroutineScope {
             githubEntries.map { entry ->
@@ -769,10 +831,13 @@ object DownloadsHub {
      * callers keep the cached state and flag the error.
      */
     private fun fetchEmulatorLive(entry: EmulatorEntry, now: Long): EmulatorLiveState? {
-        val repo = entry.githubRepo ?: return null
+        val repo = entry.githubRepo ?: entry.forgejoRepo ?: return null
+        // Eden's Forgejo releases API mirrors GitHub's shape.
+        val url = if (entry.githubRepo != null) "$GITHUB_API/$repo/releases/latest"
+            else "https://git.eden-emu.dev/api/v1/repos/$repo/releases/latest"
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL("$GITHUB_API/$repo/releases/latest").openConnection() as HttpURLConnection
+            connection = URL(url).openConnection() as HttpURLConnection
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("User-Agent", "Rift-Launcher")
             connection.connectTimeout = 15_000
@@ -842,6 +907,7 @@ object DownloadsHub {
                 }
             }
             ApkPick.SDK_PICK -> pickSdkAsset(apks)
+            ApkPick.STANDARD -> apks.firstOrNull { "-standard" in it.name.lowercase() } ?: apks.first()
         }
     }
 
@@ -929,7 +995,7 @@ object DownloadsHub {
         entry: EmulatorEntry,
         onProgress: ((Long, Long) -> Unit)? = null
     ): String? = withContext(Dispatchers.IO) {
-        if (entry.githubRepo == null) return@withContext null
+        if (!entry.hasDirectDownload) return@withContext null
         var state = readEmulatorStates(context)[entry.id]?.takeIf { it.apkUrl.isNotBlank() }
         if (state == null) {
             val now = System.currentTimeMillis()

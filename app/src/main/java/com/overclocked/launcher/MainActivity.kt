@@ -2217,11 +2217,6 @@ fun LauncherApp(
     }
 
     /**
-     * v0.3.4: hand a ROM straight to emulators that accept it (ARMSX2, X360 Mobile):
-     * ACTION_VIEW with the ROM's content URI and a read grant. Returns false when
-     * the emulator has no matching entry point, so the caller opens the app instead.
-     */
-    /**
      * v0.4.0: per-emulator launch templates ([EmulatorLaunch]). Each attempt
      * is resolved before it is started; any failure returns false so the
      * caller just opens the emulator.
@@ -2229,8 +2224,9 @@ fun LauncherApp(
     fun launchFromTemplate(pkg: String, emulatorName: String, game: GameEntry): Boolean = runCatching {
         val variants = EmulatorLaunch.variantsFor(emulatorName) ?: return false
         val variant = variants.firstOrNull { pkg in it.packages } ?: variants.first()
-        // v0.4.0 (31): ARMSX3 .ps3 marker files hold the installed game's title id.
-        val marker = if (variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true)
+        // ARMSX3 .ps3 / Vita3K .psvita marker files hold the installed game's title id.
+        val marker = if ((variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
+            (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true))
             runCatching {
                 context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
             }.getOrNull() else null
@@ -2250,6 +2246,7 @@ fun LauncherApp(
                         is Boolean -> putExtra(k, v)
                         is Int -> putExtra(k, v)
                         is Long -> putExtra(k, v)
+                        is List<*> -> putExtra(k, v.map { it.toString() }.toTypedArray())
                         else -> putExtra(k, v.toString())
                     }
                 }
@@ -2268,24 +2265,8 @@ fun LauncherApp(
         false
     }.getOrDefault(false)
 
-    fun launchRomDirect(pkg: String, emulatorName: String, game: GameEntry): Boolean {
-        val uri = game.fileUri?.let { Uri.parse(it) } ?: return false
-        val known = when {
-            emulatorName.equals("ARMSX2", true) -> listOf("com.armsx2.MainActivity", "com.nanodata.MainActivity", "kr.co.iefriends.pcsx2.activities.MainActivity")
-            emulatorName.equals("X360 Mobile", true) -> listOf("jp.xenia.emulator.FrontendLaunchActivity", "$pkg.X360MobileGameLaunchActivity")
-            else -> return launchFromTemplate(pkg, emulatorName, game)
-        }
-        val pm = context.packageManager
-        fun viewIntent() = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/octet-stream")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val component = known.firstOrNull { cls ->
-            viewIntent().setClassName(pkg, cls).resolveActivity(pm) != null
-        } ?: pm.queryIntentActivities(viewIntent().setPackage(pkg), 0).firstOrNull()?.activityInfo?.name
-        ?: return false
-        return launchTracked(viewIntent().setClassName(pkg, component), pkg, "game:${game.id}")
-    }
+    fun launchRomDirect(pkg: String, emulatorName: String, game: GameEntry): Boolean =
+        launchFromTemplate(pkg, emulatorName, game)
 
     /** v0.3.4: installed package for a Steam / PC front-end name. */
     fun frontEndPackage(name: String): String? {
@@ -2293,6 +2274,7 @@ fun LauncherApp(
             "GameNative" -> listOf(com.overclocked.launcher.data.PcFrontEnds.GAMENATIVE)
             "GameHub" -> com.overclocked.launcher.data.PcFrontEnds.GAMEHUB
             "DroidDeck" -> DROIDDECK_PACKAGES
+            "Winlator" -> listOf(com.overclocked.launcher.data.PcFrontEnds.WINLATOR)
             else -> emptyList()
         }
         return known.firstOrNull { p -> installedApps.any { it.packageName == p } }
@@ -2377,7 +2359,7 @@ fun LauncherApp(
     /** v0.3.4: installed package for an emulator name: known package ids first, then label / package match. */
     fun emulatorPackage(emulatorName: String): String? {
         val known = when (emulatorName) {
-            "ARMSX2" -> listOf("come.nanodata.armsx2", "come.nanodata.armsx2.debug")
+            "ARMSX2" -> listOf("com.armsx2", "come.nanodata.armsx2", "come.nanodata.armsx2.debug")
             "X360 Mobile" -> listOf("emu.x360mobile.com", "emu.x360.mobile")
             else -> EmulatorLaunch.knownPackages(emulatorName)
         }
