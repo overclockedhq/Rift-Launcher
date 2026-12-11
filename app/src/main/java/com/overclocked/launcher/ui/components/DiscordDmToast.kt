@@ -55,7 +55,7 @@ fun DiscordDmToast(
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
-        exit = slideInVertically(targetOffsetY = { -it }) + fadeOut(),
+        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
         modifier = modifier,
     ) {
         Row(
