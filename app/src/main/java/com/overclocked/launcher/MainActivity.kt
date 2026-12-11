@@ -2424,13 +2424,21 @@ fun LauncherApp(
         runCatching { context.startActivity(intent) }
     }
 
-    /** System uninstall flow for a package (long-press → Uninstall). */
+    /**
+     * System uninstall flow for a package (long-press → Uninstall).
+     * Needs REQUEST_DELETE_PACKAGES in the manifest: since Android 9
+     * the system silently drops the confirmation dialog without it
+     * (no exception — the tap just appears to do nothing).
+     */
     fun uninstallApp(packageName: String) {
-        val intent = Intent(Intent.ACTION_DELETE).apply {
+        val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE).apply {
             data = Uri.parse("package:$packageName")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+            .onFailure {
+                Toast.makeText(context, "Couldn't open the uninstaller", Toast.LENGTH_SHORT).show()
+            }
     }
 
     /** Opens a game's ROM file with whatever app handles it (long-press → Open file). */
