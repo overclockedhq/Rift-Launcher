@@ -58,8 +58,8 @@ android {
         applicationId = "com.overclocked.launcher"
         minSdk = 33
         targetSdk = 34
-        versionCode = 77
-        versionName = "0.5.0"
+        versionCode = 78
+        versionName = "0.5.1"
         // ScreenScraper shared dev credentials (local.properties → BuildConfig; blank when absent).
         buildConfigField("String", "SCREENSCRAPER_DEV_ID", configStringLiteral(localProperties.getProperty("screenscraper.devId", "")))
         buildConfigField("String", "SCREENSCRAPER_DEV_PASSWORD", configStringLiteral(localProperties.getProperty("screenscraper.devPassword", "")))
