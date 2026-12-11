@@ -460,10 +460,15 @@ object SteamCmProtocol {
  * - The logon uses the **refresh token** in `CMsgClientLogon.
  *   access_token` (field 108) — NOT the short-lived access token.
  *   Both SteamKit2's samples and node-steam-user do exactly this;
- *   no password, no new QR flow, no new device fingerprint: the
- *   device identity is Rift's existing one (friendly name
- *   "Rift on <model>", platform_type 3 MobileApp, os_type -500,
- *   gaming_device_type 528 — the same values the QR login sent).
+ *   no password and no new device fingerprint. The token must be a
+ *   SteamClient-platform token (JWT aud [web, client]): CM logon
+ *   checks the audience, and a MobileApp token (aud [web, mobile])
+ *   is rejected with EResult 5 (InvalidPassword — not
+ *   LoggedInElsewhere, which is 6; AccessDenied is 15). That was
+ *   the Dec 10, 2026 on-device "couldn't connect (code 5)": Rift's
+ *   QR login minted MobileApp tokens. SteamAuth now signs in as
+ *   SteamClient. There is no platform_type field in the logon body
+ *   itself — platform is a property of how the token was minted.
  * - Persona state is NEVER set on this session, so the desktop's
  *   presence is untouched. No machine_id is sent (steam.py proves
  *   it is optional).
@@ -604,6 +609,55 @@ object SteamCmClient {
                 }
             }
             lastError
+        }
+    }
+
+    data class GeneratedTokens(val accessToken: String, val refreshToken: String?)
+
+    /**
+     * Mint a fresh access token over an authenticated CM session
+     * (`Authentication.GenerateAccessTokenForApp#1`, renewal None).
+     * Steam refuses this call over HTTPS for SteamClient tokens
+     * (AccessDenied) and only honors it on a logged-on CM
+     * connection, so [SteamAuth.refreshAccessToken] falls back to
+     * here. Opens a short-lived session when chat is not already
+     * connected, and leaves an existing chat session alone. Returns
+     * the new access token plus a rotated refresh token when Steam
+     * sent one (store it — the old one dies on rotation).
+     */
+    suspend fun generateAccessToken(
+        refreshToken: String,
+        accountName: String?,
+        steamId: String,
+    ): GeneratedTokens? {
+        val id = steamId.toLongOrNull() ?: return null
+        val wasConnected = isConnected
+        if (connect(refreshToken, accountName, steamId) !is ConnectResult.Connected) {
+            return null
+        }
+        try {
+            val body = SteamCmProtocol.ProtoWriter()
+                .stringField(1, refreshToken)
+                .fixed64Field(2, id)
+                .varintField(3, 0L) // renewal_type = None
+                .toByteArray()
+            val resp = withContext(Dispatchers.IO) {
+                callService("Authentication.GenerateAccessTokenForApp#1", body)
+            } ?: return null
+            val eresult = resp.header.eresult ?: 2
+            if (eresult != SteamCmProtocol.ERESULT_OK) {
+                Log.w(TAG, "cm token refresh: eresult $eresult")
+                return null
+            }
+            val fields = SteamCmProtocol.ProtoReader(resp.body).fields()
+            val access = fields.string(1)
+            if (access.isNullOrBlank()) return null
+            return GeneratedTokens(
+                access,
+                fields.string(2)?.takeIf { it.isNotBlank() },
+            )
+        } finally {
+            if (!wasConnected) disconnect()
         }
     }
 

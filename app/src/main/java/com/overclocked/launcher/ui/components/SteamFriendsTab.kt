@@ -115,7 +115,9 @@ fun SteamFriendsTab(
             // old one is dead after rotation, and reusing it fails the
             // next refresh, drops the session, and forces a fresh QR
             // sign-in (the "new device login" Steam keeps flagging).
-            val fresh = SteamAuth.refreshAccessToken(t.refreshToken, t.steamId)
+            // SteamClient tokens cannot refresh over HTTPS, so
+            // refreshAccessToken falls back to a CM session itself.
+            val fresh = SteamAuth.refreshAccessToken(t)
             if (fresh != null) {
                 SteamAuth.updateAccessToken(context, fresh.accessToken, fresh.refreshToken)
                 r = SteamApi.getFriendsWithToken(fresh.accessToken, t.steamId)
