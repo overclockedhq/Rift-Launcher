@@ -61,7 +61,10 @@ fun UpdatesCard(
     repository: LauncherRepository,
     modifier: Modifier = Modifier,
     autoDownload: Boolean = false,
-    onAutoDownloadConsumed: () -> Unit = {}
+    onAutoDownloadConsumed: () -> Unit = {},
+    // 0.5.2: a manual check that finds a newer build also pops the
+    // full-screen prompt (the user asked, so snooze doesn't apply).
+    onUpdateAvailable: (tag: String, versionCode: Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -88,6 +91,11 @@ fun UpdatesCard(
             val result = runCatching { AppUpdate.checkForUpdate(context, repository) }.getOrNull()
             checking = false
             if (result == null || result.error) error = true
+            if (result != null && result.available &&
+                result.latestTag != null && result.latestVersionCode != null
+            ) {
+                onUpdateAvailable(result.latestTag, result.latestVersionCode)
+            }
         }
     }
 

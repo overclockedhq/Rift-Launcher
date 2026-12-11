@@ -969,6 +969,24 @@ fun LauncherApp(
     var settingsInitialPage by remember { mutableStateOf<String?>(null) }
     var updatePageRequest by remember { mutableStateOf(0) }
     var updateAutoDownload by remember { mutableStateOf(false) }
+    // 0.5.2 full-screen update prompt: (tag, versionCode) while shown.
+    // Shown when the daily check (app-start or background worker) has
+    // found a newer build and the nag rules allow it — see
+    // AppUpdate.shouldPrompt. Only ever set while Rift is foreground,
+    // so it never interrupts a game; a worker find surfaces here on
+    // the next resume.
+    var updatePrompt by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    fun maybeShowUpdatePrompt() {
+        if (updatePrompt != null) return
+        scope.launch {
+            val prefs = repository.updatePrefs.first()
+            val tag = prefs.lastSeenTag
+            val versionCode = prefs.lastSeenVersionCode
+            if (tag != null && versionCode != null && AppUpdate.shouldPrompt(prefs)) {
+                updatePrompt = tag to versionCode
+            }
+        }
+    }
     val openUpdatesCount by openUpdatesRequests.collectAsState()
     LaunchedEffect(openUpdatesCount) {
         if (openUpdatesCount > 0) {
@@ -1304,6 +1322,10 @@ fun LauncherApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hideSystemBars()
                 applyKeepScreenOn() // v0.2.3, bug 39
+                // 0.5.2: back in the foreground — if the daily worker
+                // found an update while a game was in front, the
+                // full-screen prompt pops now (snooze rules apply).
+                maybeShowUpdatePrompt()
                 // Re-read the lock-screen grant states (v0.1.13) so
                 // returning from a system settings page shows the
                 // fresh state on the Settings rows.
@@ -1476,6 +1498,10 @@ fun LauncherApp(
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         AppUpdate.checkNowIfStale(context, repository)
+        // 0.5.2: pop the full-screen prompt if a newer build is known
+        // (just found above, or found earlier by the daily worker)
+        // and the snooze rules allow it.
+        maybeShowUpdatePrompt()
     }
 
     // ROM folder picker (Storage Access Framework).
@@ -3435,7 +3461,10 @@ fun LauncherApp(
                             requestedPage = settingsInitialPage,
                             pageRequestCount = updatePageRequest,
                             updateAutoDownload = updateAutoDownload,
-                            onUpdateAutoDownloadConsumed = { updateAutoDownload = false }
+                            onUpdateAutoDownloadConsumed = { updateAutoDownload = false },
+                            onUpdateAvailable = { tag, versionCode ->
+                                updatePrompt = tag to versionCode
+                            }
                         )
                         Screen.ARTWORK -> ArtworkScreen(
                             games = visibleGames,
@@ -3827,6 +3856,33 @@ fun LauncherApp(
                                 settingsInitialPage = "SOCIAL"
                                 screen = Screen.SETTINGS
                             },
+                        )
+                    }
+                }
+
+                // Full-screen update prompt (0.5.2): pops when the
+                // daily check finds a newer build. Dialog window, so
+                // it sits above everything including the panels.
+                updatePrompt?.let { (promptTag, promptVersionCode) ->
+                    val dm = context.resources.displayMetrics
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f)
+                    ) {
+                        com.overclocked.launcher.ui.components.UpdatePrompt(
+                            repository = repository,
+                            tag = promptTag,
+                            versionCode = promptVersionCode,
+                            onLater = {
+                                updatePrompt = null
+                                scope.launch {
+                                    repository.recordUpdatePromptDismissal(
+                                        promptVersionCode,
+                                        System.currentTimeMillis() +
+                                            java.util.concurrent.TimeUnit.HOURS.toMillis(24)
+                                    )
+                                }
+                            },
+                            onInstallStarted = { updatePrompt = null }
                         )
                     }
                 }
