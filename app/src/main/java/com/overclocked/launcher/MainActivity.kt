@@ -125,6 +125,7 @@ import com.overclocked.launcher.data.DockAutoHide
 import com.overclocked.launcher.data.DockPosition
 import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.DockSize
+import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
@@ -148,6 +149,7 @@ import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
 import com.overclocked.launcher.ui.components.StatusBarContent
 import com.overclocked.launcher.ui.components.BatteryDetailSheet
+import com.overclocked.launcher.ui.components.DiscordDmToast
 import com.overclocked.launcher.ui.components.DriveModeUi
 import com.overclocked.launcher.ui.components.GamesDetailSheet
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
@@ -1871,6 +1873,16 @@ fun LauncherApp(
         return got.size
     }
 
+    /** True when [game]'s metadata is missing, predates the current
+     * scraper version, or is older than 7 days — the same targets
+     * [scrapeAllMetadata] visits. Used by the bulk art scrape so
+     * the METADATA toggle can pull metadata-only passes. */
+    fun needsMetadataRefresh(game: GameEntry, current: Map<String, GameMetadata>): Boolean {
+        val md = current[game.id] ?: return true
+        return md.scrapeVersion < com.overclocked.launcher.data.METADATA_SCRAPE_VERSION ||
+            System.currentTimeMillis() - md.fetchedEpochMs >= 7L * 24 * 60 * 60 * 1000
+    }
+
     /** B76: true when [game] has no scraped spine yet and its record predates spines. */
     fun needsSpine(game: GameEntry, current: Map<String, GameMetadata>, chosen: Map<String, String>): Boolean {
         if (game.id in chosen) return false
@@ -1899,7 +1911,12 @@ fun LauncherApp(
             scrapeOutcomes = scrapeOutcomes + ("game:${game.id}" to outcome)
             if (outcome is SteamGridDb.ScrapeOutcome.Found) {
                 repository.setGameArtwork(game.id, outcome.path)
-                fetchMetadataFor(game, force = "SPINE" !in scrapeTypesOff)
+                // METADATA toggle: a single-game scrape fetches its
+                // info only when metadata is on (same gate as the
+                // bulk scrape below).
+                if ("METADATA" !in scrapeTypesOff) {
+                    fetchMetadataFor(game, force = "SPINE" !in scrapeTypesOff)
+                }
             }
             // Box art, hero and logo together; a missing type is skipped.
             runCatching { scrapeExtrasFor(game) }
@@ -1925,6 +1942,10 @@ fun LauncherApp(
         val heroOn = "HERO" !in scrapeTypesOff
         val logoOn = "LOGO" !in scrapeTypesOff
         val spineOn = "SPINE" !in scrapeTypesOff
+        // METADATA toggle: the standalone game-info fetch below.
+        // Spine fetches still pull their ScreenScraper record even
+        // with metadata off — the spine comes from that record.
+        val metadataOn = "METADATA" !in scrapeTypesOff
         val sgdbNeeded = boxOn || heroOn || logoOn
         if (sgdbNeeded && steamGridDbKey.isBlank()) { needsApiKeyPrompt = true; return }
         scope.launch {
@@ -1953,7 +1974,8 @@ fun LauncherApp(
             val currentLogo = repository.gameLogoArtwork.first()
             val currentSpine = repository.gameSpineArtwork.first()
             val currentMeta = repository.gameMetadata.first()
-            val spineWork = spineOn && metadataCreds.hasScreenScraper
+            val creds = repository.metadataCredentials.first()
+            val spineWork = spineOn && creds.hasScreenScraper
             // Empty platform selection means all platforms. A game is visited when
             // any selected type is still missing for it.
             val targetGames = games.filter { game ->
@@ -1961,11 +1983,13 @@ fun LauncherApp(
                     ((boxOn && game.id !in currentGameArt) ||
                         (heroOn && game.id !in currentHero) ||
                         (logoOn && game.id !in currentLogo) ||
-                        (spineWork && needsSpine(game, currentMeta, currentSpine)))
+                        (spineWork && needsSpine(game, currentMeta, currentSpine)) ||
+                        (metadataOn && needsMetadataRefresh(game, currentMeta)))
             }
             var found = 0
             var noArt = 0
             var failed = 0
+            var metadataRequested = 0
             for ((index, game) in targetGames.withIndex()) {
                 scrapeProgress = "Scraping ${index + 1}/${targetGames.size}…"
                 var got = false
@@ -1980,7 +2004,6 @@ fun LauncherApp(
                         is SteamGridDb.ScrapeOutcome.Found -> {
                             repository.setGameArtwork(game.id, outcome.path)
                             got = true
-                            if (!spineWork) fetchMetadataFor(game)
                         }
                         SteamGridDb.ScrapeOutcome.NoMatch,
                         SteamGridDb.ScrapeOutcome.NoImage -> {}
@@ -1995,8 +2018,19 @@ fun LauncherApp(
                     }
                 }
                 if ((heroOn || logoOn) && runCatching { scrapeExtrasFor(game) }.getOrDefault(0) > 0) got = true
+                var spineDone = false
                 if (spineWork && needsSpine(game, currentMeta, currentSpine) &&
-                    runCatching { scrapeSpineFor(game) }.getOrDefault(false)) got = true
+                    runCatching { scrapeSpineFor(game) }.getOrDefault(false)) {
+                    got = true
+                    spineDone = true
+                }
+                // METADATA toggle: the standalone game-info fetch.
+                // Skipped when the spine fetch just stored a fresh
+                // record for this game, and when metadata is off.
+                if (metadataOn && !spineDone && needsMetadataRefresh(game, currentMeta)) {
+                    fetchMetadataFor(game)
+                    metadataRequested++
+                }
                 if (got) found++ else noArt++
             }
             val currentConsoleArt = repository.consoleArtwork.first()
@@ -2028,8 +2062,16 @@ fun LauncherApp(
             }
             scrapingArtwork = false
             scrapeProgress = null
-            scrapeStatus = "Found artwork for $found · $noArt with no art on SteamGridDB" +
-                if (failed > 0) " · $failed failed" else ""
+            scrapeStatus = if (!boxOn && !heroOn && !logoOn && !spineOn && metadataOn) {
+                // Metadata-only pass: no art was attempted, so the
+                // art counts would read as "0 found · N with no art".
+                if (metadataRequested > 0) "Metadata refresh started for $metadataRequested games"
+                else "Metadata is up to date"
+            } else {
+                "Found artwork for $found · $noArt with no art on SteamGridDB" +
+                    (if (failed > 0) " · $failed failed" else "") +
+                    (if (metadataRequested > 0) " · metadata for $metadataRequested" else "")
+            }
         }
     }
 
@@ -3785,6 +3827,45 @@ fun LauncherApp(
                                 settingsInitialPage = "SOCIAL"
                                 screen = Screen.SETTINGS
                             },
+                        )
+                    }
+                }
+
+                // Discord DM toast (Xbox-style): a DM that arrives
+                // while the social panel is hidden pops a card
+                // top-right, below the top bar. Tap opens the
+                // thread; it dismisses itself after 6 s. It never
+                // takes controller focus — the toast is touch-tap
+                // only, so the stick keeps working underneath.
+                // Stale events (arrived while the panel was open)
+                // are dropped instead of popping late.
+                val dmToast by DiscordSocial.incomingDmToast.collectAsState()
+                LaunchedEffect(dmToast?.messageId) {
+                    val toast = dmToast ?: return@LaunchedEffect
+                    kotlinx.coroutines.delay(6_000)
+                    if (DiscordSocial.incomingDmToast.value?.messageId == toast.messageId) {
+                        DiscordSocial.dismissIncomingDmToast()
+                    }
+                }
+                dmToast?.let { toast ->
+                    if (!socialPanelOpen &&
+                        System.currentTimeMillis() - toast.receivedMs < 10_000
+                    ) {
+                        DiscordDmToast(
+                            event = toast,
+                            accent = accent,
+                            visible = true,
+                            onOpen = {
+                                DiscordSocial.dismissIncomingDmToast()
+                                DiscordSocial.friendById(toast.friendId)?.let {
+                                    DiscordSocial.openDm(it)
+                                }
+                                socialTab = com.overclocked.launcher.ui.components.SocialTab.DISCORD
+                                socialPanelOpen = true
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 76.dp, end = 22.dp),
                         )
                     }
                 }

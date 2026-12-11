@@ -324,6 +324,49 @@ object SteamApi {
         }
 
     /**
+     * Unread-message sessions for the home-tier badge (hybrid chat
+     * design): `IFriendMessagesService/GetActiveMessageSessions`
+     * over HTTPS with the same access token as the friends calls.
+     * Returns SteamID64 -> unread count, or null on any failure —
+     * callers treat null as "no badges", never as an error. Whether
+     * this endpoint accepts the OAuth access token (it is documented
+     * with `key`, not `access_token`) is unproven until tested
+     * on-device; a 401 here is silent by design.
+     */
+    suspend fun getActiveMessageSessions(accessToken: String): Map<String, Int>? =
+        withContext(Dispatchers.IO) {
+            if (accessToken.isBlank()) return@withContext null
+            when (
+                val result = get(
+                    "$BASE/IFriendMessagesService/GetActiveMessageSessions/v1/?access_token=${encode(accessToken)}",
+                    OAUTH_HEADERS,
+                )
+            ) {
+                is GetResult.Ok -> parseMessageSessions(result.body)
+                else -> null
+            }
+        }
+
+    /** `message_sessions[]` -> SteamID64 -> unread count. The
+     * session rows carry the friend's account id (low 32 bits of
+     * the SteamID64); individual accounts are base 76561197960265728
+     * plus the account id. Sessions with no unread messages are
+     * dropped. Empty on any parse failure. */
+    private fun parseMessageSessions(body: String): Map<String, Int> = runCatching {
+        val root = json.parseToJsonElement(body).jsonObject
+        val sessions = root["response"]?.jsonObject?.get("message_sessions")?.jsonArray
+            ?: return emptyMap()
+        sessions.mapNotNull { element ->
+            val obj = element.jsonObject
+            val accountId = obj["accountid_friend"]?.jsonPrimitive?.intOrNull
+                ?: return@mapNotNull null
+            val unread = obj["unread_message_count"]?.jsonPrimitive?.intOrNull ?: 0
+            if (unread <= 0) return@mapNotNull null
+            (76561197960265728L + accountId).toString() to unread
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    /**
      * Download a friend's avatar (avatarmedium) and return it as an
      * [ImageBitmap]. 0.5.0: cached in Rift Launcher/Steam as
      * avatar-<steamId>-<hash of the URL>.jpg. Steam puts the avatar's
