@@ -51,6 +51,11 @@
     <!-- v0.4.2: installing a downloaded update APK (the system
          installer still asks the user to confirm). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Long-press -> Uninstall in All Apps. Since Android 9 the
+         system silently drops the uninstall confirmation dialog
+         unless the caller declares this (normal permission, no
+         runtime prompt; the dialog still asks the user). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
         xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
     <!-- v0.4.5/B54: Discord voice lobbies (Social SDK) — declared for

@@ -3,7 +3,10 @@ package com.overclocked.launcher
 import android.Manifest
 import android.app.Activity
 import android.graphics.ImageDecoder
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -1300,11 +1303,40 @@ fun LauncherApp(
     )
 
     // Load the installed-app list off the main thread; reload when a
-    // manual category override changes (overrides change categories).
-    LaunchedEffect(appCategoryOverrides) {
+    // manual category override changes (overrides change categories)
+    // or when packages are installed/removed/updated (below), so All
+    // Apps never needs a Rift restart to notice a new app. The short
+    // delay coalesces bursts (an install fires ADDED then REPLACED);
+    // the first load (tick 0) is not delayed.
+    var appsRefreshTick by remember { mutableStateOf(0) }
+    LaunchedEffect(appCategoryOverrides, appsRefreshTick) {
+        if (appsRefreshTick > 0) delay(400)
         installedApps = withContext(Dispatchers.IO) {
             repository.getInstalledApps(appCategoryOverrides)
         }
+    }
+    DisposableEffect(Unit) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                // An updated/removed app may have a new icon; drop the
+                // cached one so the reload re-renders it.
+                val changedPackage = intent?.data?.schemeSpecificPart
+                if (changedPackage != null &&
+                    intent.action != Intent.ACTION_PACKAGE_ADDED
+                ) {
+                    repository.invalidateAppIcon(changedPackage)
+                }
+                appsRefreshTick++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addDataScheme("package")
+        }
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     LaunchedEffect(Unit) {
         refreshClusterTune()
@@ -1331,6 +1363,17 @@ fun LauncherApp(
                 // fresh state on the Settings rows.
                 settingsRefreshTick++
                 scope.launch {
+                    // Safety net for the app list: if the launchable
+                    // package set changed while Rift was away (the
+                    // package receiver covers the live case), reload
+                    // All Apps. Names only — no icon work unless the
+                    // set actually changed.
+                    val currentPackages = withContext(Dispatchers.IO) {
+                        repository.launchablePackageNames()
+                    }
+                    if (currentPackages != installedApps.map { it.packageName }.toSet()) {
+                        appsRefreshTick++
+                    }
                     // Build 37: back from a game that applied its own drive mode: put the previous one back.
                     if (driveRestore.pending) {
                         val restore = driveRestore.consume(ClusterTune.currentDriveMode(context))
@@ -2450,13 +2493,21 @@ fun LauncherApp(
         runCatching { context.startActivity(intent) }
     }
 
-    /** System uninstall flow for a package (long-press → Uninstall). */
+    /**
+     * System uninstall flow for a package (long-press → Uninstall).
+     * Needs REQUEST_DELETE_PACKAGES in the manifest: since Android 9
+     * the system silently drops the confirmation dialog without it
+     * (no exception — the tap just appears to do nothing).
+     */
     fun uninstallApp(packageName: String) {
-        val intent = Intent(Intent.ACTION_DELETE).apply {
+        val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE).apply {
             data = Uri.parse("package:$packageName")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+            .onFailure {
+                Toast.makeText(context, "Couldn't open the uninstaller", Toast.LENGTH_SHORT).show()
+            }
     }
 
     /** Opens a game's ROM file with whatever app handles it (long-press → Open file). */
