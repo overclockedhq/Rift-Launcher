@@ -3681,13 +3681,15 @@ private fun MetadataSourceDialog(
                             scope.launch {
                                 ssTest = when (MetadataAggregator.ScreenScraper.test(creds())) {
                                     MetadataAggregator.ScreenScraper.Check.VALID -> "ScreenScraper login works ✓"
-                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected. Check the developer credentials"
+                                    MetadataAggregator.ScreenScraper.Check.INVALID -> "Login rejected. Check your developer ID/password or ScreenScraper login"
+                                    MetadataAggregator.ScreenScraper.Check.BUSY_OR_LIMIT -> "ScreenScraper is busy or rate-limited right now. Try again shortly (or add a ScreenScraper login)"
                                     MetadataAggregator.ScreenScraper.Check.NETWORK_ERROR -> "Could not reach ScreenScraper"
                                 }
                                 testing = null
                             }
                         },
-                        enabled = ssDevId.isNotBlank() && ssDevPw.isNotBlank() && testing == null,
+                        // Test works with blank fields too when shared build credentials exist.
+                        enabled = testing == null,
                         colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
                     ) { Text(if (testing == "ss") "Testing…" else "Test ScreenScraper", color = OverclockedColors.TextPrimary, style = OverclockedTypography.labelLarge) }
                 }
