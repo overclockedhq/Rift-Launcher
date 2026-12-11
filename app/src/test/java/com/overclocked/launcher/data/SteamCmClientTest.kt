@@ -162,6 +162,29 @@ class SteamCmClientTest {
     }
 
     @Test
+    fun tokenAudiencesDistinguishMobileAppFromSteamClient() {
+        // The Dec 10, 2026 code-5 root cause: CM logon needs the
+        // `client` audience, which only SteamClient-platform tokens
+        // carry. MobileApp tokens must be detected so loadTokens can
+        // route them to a fresh QR sign-in.
+        val mobile = SteamAuth.audiencesFromPayloadJson(
+            "{\"iss\":\"steam\",\"aud\":[\"web\",\"mobile\"],\"sub\":\"76561198000000001\"}",
+        )
+        assertEquals(setOf("web", "mobile"), mobile)
+        assertTrue("client" !in mobile)
+        val client = SteamAuth.audiencesFromPayloadJson(
+            "{\"iss\":\"steam\",\"aud\":[\"web\",\"client\"],\"sub\":\"76561198000000001\"}",
+        )
+        assertEquals(setOf("web", "client"), client)
+        // Single-string aud and a missing aud both parse safely.
+        assertEquals(
+            setOf("client"),
+            SteamAuth.audiencesFromPayloadJson("{\"aud\":\"client\"}"),
+        )
+        assertTrue(SteamAuth.audiencesFromPayloadJson("{\"sub\":\"1\"}").isEmpty())
+    }
+
+    @Test
     fun stripSteamMarkupRemovesBbcode() {
         assertEquals("hi there", stripSteamMarkup("[b]hi[/b] there"))
         assertEquals("link", stripSteamMarkup("[url=https://example.com]link[/url]"))

@@ -37,7 +37,16 @@ import org.json.JSONObject
  *
  * - CAuthentication_DeviceDetails: 1 device_friendly_name (string),
  *   2 platform_type (enum), 3 os_type (int32), 4 gaming_device_type
- *   (uint32). MobileApp platform = 3, AndroidUnknown os = -500.
+ *   (uint32). SteamClient platform = 1, AndroidUnknown os = -500.
+ *   The platform decides the refresh token's JWT audience, and that
+ *   decides what the token may do: MobileApp (3) mints aud
+ *   [web, mobile], SteamClient (1) mints aud [web, client]. Steam
+ *   chat logs on to a CM server with the refresh token, and CM
+ *   logon requires the `client` audience — a MobileApp token is
+ *   rejected there with EResult 5 (InvalidPassword), which is the
+ *   "couldn't connect (code 5)" Chris hit on-device (Dec 10, 2026),
+ *   fresh QR login included. So Rift signs in as SteamClient; the
+ *   `web` audience still covers the HTTPS friends endpoints.
  * - BeginAuthSessionViaQR_Request: 3 device_details (message).
  *   Response: 1 client_id (uint64), 2 challenge_url (string),
  *   3 request_id (bytes), 4 interval (float), 5 allowed_confirmations.
@@ -66,7 +75,7 @@ object SteamAuth {
     private const val AUTH_BASE = "https://api.steampowered.com/IAuthenticationService"
     private const val MOBILE_UA = "okhttp/4.9.2"
     private const val MOBILE_COOKIE = "mobileClient=android; mobileClientVersion=777777 3.10.3"
-    private const val PLATFORM_MOBILE_APP = 3L
+    private const val PLATFORM_STEAM_CLIENT = 1L
     private const val OS_ANDROID_UNKNOWN = -500L
     private const val GAMING_DEVICE_TYPE = 528L
 
@@ -115,6 +124,10 @@ object SteamAuth {
     private const val KEY_ACCESS = "access_token"
     private const val KEY_STEAM_ID = "steam_id"
     private const val KEY_ACCOUNT = "account_name"
+    /** Platform the stored refresh token was minted for. Absent on
+     * tokens saved before the SteamClient switch (those are
+     * MobileApp tokens and cannot log on to CM — see loadTokens). */
+    private const val KEY_PLATFORM = "token_platform"
 
     /** In-memory copy, so sign-in still works in this process if
      * the encrypted store is ever unavailable. */
@@ -141,6 +154,22 @@ object SteamAuth {
         val access = prefs.getString(KEY_ACCESS, null).orEmpty()
         val steamId = prefs.getString(KEY_STEAM_ID, null).orEmpty()
         if (refresh.isBlank() || access.isBlank() || steamId.isBlank()) return null
+        // Tokens minted before the SteamClient switch are MobileApp
+        // tokens (aud [web, mobile]): fine for the friends list, but
+        // CM chat logon rejects them with EResult 5 and there is no
+        // way to convert one — only a fresh QR sign-in mints a
+        // SteamClient token. Report signed-out so the friends tab
+        // shows the QR sign-in once, instead of chat failing forever
+        // with no sign-out path to fix it. The platform marker keeps
+        // tokens minted by the current flow trusted even if Steam
+        // ever changes the audience shape, so this cannot loop.
+        if (prefs.getLong(KEY_PLATFORM, 0L) != PLATFORM_STEAM_CLIENT) {
+            val audiences = tokenAudiences(refresh)
+            if ("mobile" in audiences && "client" !in audiences) {
+                Log.i(TAG, "stored token is MobileApp-platform; fresh QR sign-in needed for chat")
+                return null
+            }
+        }
         return SteamTokens(
             refreshToken = refresh,
             accessToken = access,
@@ -157,6 +186,7 @@ object SteamAuth {
                 ?.putString(KEY_ACCESS, tokens.accessToken)
                 ?.putString(KEY_STEAM_ID, tokens.steamId)
                 ?.putString(KEY_ACCOUNT, tokens.accountName)
+                ?.putLong(KEY_PLATFORM, PLATFORM_STEAM_CLIENT)
                 ?.apply()
         }.onFailure { Log.w(TAG, "could not save tokens: ${it.message}") }
     }
@@ -189,7 +219,7 @@ object SteamAuth {
     suspend fun beginQrSession(): QrStart = withContext(Dispatchers.IO) {
         val deviceDetails = ProtoWriter()
             .stringField(1, deviceFriendlyName())
-            .varintField(2, PLATFORM_MOBILE_APP)
+            .varintField(2, PLATFORM_STEAM_CLIENT)
             .varintField(3, OS_ANDROID_UNKNOWN)
             .varintField(4, GAMING_DEVICE_TYPE)
             .toByteArray()
@@ -275,7 +305,13 @@ object SteamAuth {
 
     /**
      * Mint a fresh access token from a stored refresh token
-     * (renewal None). Returns the new access token, plus a rotated
+     * (renewal None). HTTPS first; when Steam refuses there, fall
+     * back to the same call over an authenticated CM session —
+     * since Apr 2025 Steam only honors GenerateAccessTokenForApp
+     * over HTTPS for WebBrowser/MobileApp tokens, and answers
+     * AccessDenied for SteamClient tokens unless the request rides
+     * a logged-on CM connection (node-steam-session docs). Returns
+     * the new access token, plus a rotated
      * refresh token when Steam sent one — Steam rotates the refresh
      * token when it mints a new access token, so the caller must
      * store the rotated one: the old refresh token is dead after
@@ -286,7 +322,21 @@ object SteamAuth {
      */
     data class RefreshedTokens(val accessToken: String, val refreshToken: String?)
 
-    suspend fun refreshAccessToken(refreshToken: String, steamId: String): RefreshedTokens? =
+    suspend fun refreshAccessToken(tokens: SteamTokens): RefreshedTokens? {
+        refreshAccessTokenHttps(tokens.refreshToken, tokens.steamId)?.let { return it }
+        Log.i(TAG, "HTTPS refresh refused; trying over CM")
+        val viaCm = SteamCmClient.generateAccessToken(
+            refreshToken = tokens.refreshToken,
+            accountName = tokens.accountName,
+            steamId = tokens.steamId,
+        ) ?: return null
+        return RefreshedTokens(viaCm.accessToken, viaCm.refreshToken)
+    }
+
+    private suspend fun refreshAccessTokenHttps(
+        refreshToken: String,
+        steamId: String,
+    ): RefreshedTokens? =
         withContext(Dispatchers.IO) {
             val id = steamId.toLongOrNull() ?: return@withContext null
             val body = ProtoWriter()
@@ -330,6 +380,30 @@ object SteamAuth {
         // a null literal compiles with a "Java type mismatch" warning.
         JSONObject(json).optString("sub", "").takeIf { it.length == 17 && it.all(Char::isDigit) }
     }.getOrNull()
+
+    /** The JWT `aud` claim of a Steam token (e.g. [web, client]).
+     * Audience names only — never the token itself — so callers may
+     * log or branch on them safely. */
+    fun tokenAudiences(token: String): Set<String> = runCatching {
+        val parts = token.split(".")
+        if (parts.size != 3) return emptySet()
+        val payload = parts[1]
+        val padded = payload + "=".repeat((4 - payload.length % 4) % 4)
+        val json = String(Base64.decode(padded, Base64.URL_SAFE), Charsets.UTF_8)
+        audiencesFromPayloadJson(json)
+    }.getOrDefault(emptySet())
+
+    /** Parse `aud` (array or single string) out of a JWT payload.
+     * Pure string work so it unit-tests on the JVM. */
+    internal fun audiencesFromPayloadJson(json: String): Set<String> {
+        val array = Regex("\"aud\"\\s*:\\s*\\[([^\\]]*)\\]").find(json)
+        if (array != null) {
+            return Regex("\"([^\"]+)\"").findAll(array.groupValues[1])
+                .map { it.groupValues[1] }.toSet()
+        }
+        val single = Regex("\"aud\"\\s*:\\s*\"([^\"]+)\"").find(json)
+        return single?.let { setOf(it.groupValues[1]) } ?: emptySet()
+    }
 
     /** What Steam shows this device as in its session list. */
     private fun deviceFriendlyName(): String = "Rift on ${Build.MODEL ?: "Odin"}"
