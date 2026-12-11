@@ -5,7 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -41,6 +41,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -138,7 +139,7 @@ fun SocialPanel(
     val discordFirstFocus = remember { FocusRequester() }
     // B64: whether focus is anywhere inside the panel, and whether
     // it sits on the container itself (a dead end for D-pad search —
-    // see the B63 note in DiscordFriendsTab). The retry below only
+    // see the B63 note in DiscordFriendsTab). The watcher below only
     // places focus when the panel has none or it sits on the
     // container, so it never yanks focus off a row the user is on.
     var panelHasFocus by remember { mutableStateOf(false) }
@@ -163,7 +164,7 @@ fun SocialPanel(
             // on the container — D-pad search from a container that
             // encloses every candidate finds nothing (B63). The
             // container is only the fallback when the row isn't
-            // attached yet (Steam still loading); the retry effect
+            // attached yet (Steam still loading); the focus watcher
             // below and the Steam tab's own onPlaced placement
             // re-place it once the row exists.
             kotlinx.coroutines.delay(50)
@@ -227,20 +228,32 @@ fun SocialPanel(
     val steamChatInputFocused by SteamChat.chatInputFocused.collectAsState()
     val steamUnreadByFriend by SteamChat.unreadByFriend.collectAsState()
 
-    // B64: focus retry (same 120ms pattern as the Discord tab's B63
-    // retry): the 50ms open request can fire before the dialog window
-    // attaches, and the Steam tab's rows only exist after its friends
-    // load — so ~120ms after the tab settles, move focus off the
-    // container (dead end) onto the tab's first row. It fires on
-    // every tab entry and never yanks focus off a row the user is
-    // already on; while a DM thread is open the thread owns focus
-    // (the Discord tab's pendingFocusUserId path), so the retry
-    // stands down.
-    LaunchedEffect(tab) {
-        kotlinx.coroutines.delay(120)
-        if (dmRecipient != null) return@LaunchedEffect
-        if (!panelHasFocus || containerFocused) {
-            runCatching { activeFirstFocus().requestFocus() }
+    // B65: focus watcher (replaces the B64 one-shot 120ms retry).
+    // The one-shot retry lost races Chris hit Dec 11: Steam rows
+    // arriving after it fired, or the focused row leaving
+    // composition later (refresh re-sort, thread close), stranded
+    // focus on the container — a dead end for D-pad search — with
+    // nothing left to re-place it, and L1/R1/L2 went dead with it.
+    // This loop re-checks while the panel is open and only acts
+    // when focus is nowhere in the panel or stranded on the
+    // container, so it never yanks focus off a row/button the user
+    // is on. While a DM/Steam thread is open the thread owns focus:
+    // the watcher then only re-anchors focus to the (invisible)
+    // container if it was lost entirely, so B / L2 keep working.
+    LaunchedEffect(visible, tab) {
+        if (!visible) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(90)
+            val threadOpen = dmRecipient != null || steamChatRecipient != null
+            if (!panelHasFocus) {
+                val placed = if (threadOpen) false
+                    else runCatching { activeFirstFocus().requestFocus(); true }.getOrDefault(false)
+                if (!placed) runCatching { panelFocus.requestFocus() }
+            } else if (containerFocused && !threadOpen) {
+                // Fails silently while the tab's rows are still
+                // loading; the next tick retries once they exist.
+                runCatching { activeFirstFocus().requestFocus() }
+            }
         }
     }
 
@@ -263,12 +276,62 @@ fun SocialPanel(
             dismissOnClickOutside = false,
         ),
     ) {
-        // Scrim: tap anywhere outside the panel to close.
+    // B65: the key handler lives on this root Box, not the panel
+    // container. Preview key events travel root -> focused node, so
+    // B / L2 / L1 / R1 now work no matter which node inside the
+    // panel holds focus. On the container they went dead whenever
+    // focus stranded outside it (Chris, Dec 11: L1/R1 wouldn't
+    // switch tabs and L2 wouldn't close).
+    Box(
+        Modifier.fillMaxSize()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    // B59: B / Back / Escape back out of an open
+                    // DM thread first (the thread is in-panel,
+                    // not a separate screen); L2 always closes
+                    // the panel. The friend menu is a Dialog —
+                    // it takes Back itself and never reaches here.
+                    // Steam thread: B dismisses the keyboard
+                    // first when the chat field is focused, and
+                    // only then backs out of the thread.
+                    Key.ButtonB, Key.Back, Key.Escape -> {
+                        if (dmRecipient != null) DiscordSocial.closeDm()
+                        else if (steamChatRecipient != null) {
+                            if (steamChatInputFocused) {
+                                keyboardController?.hide()
+                                focusManager.clearFocus()
+                            } else SteamChat.closeChat()
+                        }
+                        else onClose()
+                        true
+                    }
+                    Key.ButtonL2 -> { onClose(); true }
+                    // B61: L1/R1 cycle the tabs HERE, in the
+                    // panel. The panel is a Dialog now, so its
+                    // window has focus and MainActivity
+                    // .onKeyDown (which used to cycle the tabs)
+                    // never fires while it is open — without
+                    // this, L1/R1 would do nothing. While the
+                    // friend menu Dialog is open the keys go to
+                    // that window instead, which is correct.
+                    Key.ButtonL1 -> { onTabSelected(tab.prev()); true }
+                    Key.ButtonR1 -> { onTabSelected(tab.next()); true }
+                    else -> false
+                }
+            }
+    ) {
+        // Scrim: tap anywhere outside the panel to close. B65:
+        // detectTapGestures, NOT the theme clickable — that wrapper
+        // is focusable and draws the focus ring at the node's
+        // bounds, so focus landing here drew a ring around the
+        // whole screen (Chris, Dec 11). A tap gesture creates no
+        // focus target at all.
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer { alpha = anim.value }
                 .background(Color(0x80080710))
-                .clickable(remember { MutableInteractionSource() }, null) { onClose() }
+                .pointerInput(Unit) { detectTapGestures { onClose() } }
         )
         BoxWithConstraints(Modifier.fillMaxSize()) {
         Column(
@@ -297,51 +360,25 @@ fun SocialPanel(
                 // scrim), the same way home tiles go see-through.
                 .background(Cc.Bg.copy(alpha = LocalTileAlpha.current), shape)
                 .border(1.dp, accent.copy(alpha = 0.38f), shape)
-                .clickable(remember { MutableInteractionSource() }, null) { }
+                // B65: tap absorber only — NOT the theme clickable.
+                // That wrapper is focusable and draws the focus ring
+                // at the node's bounds, so whenever focus stranded
+                // on the container (rows still loading, focused row
+                // left composition) the ring hugged the whole panel
+                // (Chris, Dec 11). detectTapGestures eats taps on
+                // the panel background so they don't reach the
+                // scrim, without creating a focus target. The plain
+                // focusable() below stays as the invisible focus
+                // anchor for empty/loading states — it draws no ring.
+                .pointerInput(Unit) { detectTapGestures { } }
                 .focusRequester(panelFocus)
                 .focusable()
                 // B64: track whether focus is anywhere inside the
                 // panel (hasFocus covers the container and its
                 // descendants) and whether it sits on the container
-                // itself (isFocused) — the retry effect above uses
-                // both to decide whether to re-place focus.
+                // itself (isFocused) — the watcher above uses both
+                // to decide whether to re-place focus.
                 .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (e.key) {
-                        // B59: B / Back / Escape back out of an open
-                        // DM thread first (the thread is in-panel,
-                        // not a separate screen); L2 always closes
-                        // the panel. The friend menu is a Dialog —
-                        // it takes Back itself and never reaches here.
-                        // Steam thread: B dismisses the keyboard
-                        // first when the chat field is focused, and
-                        // only then backs out of the thread.
-                        Key.ButtonB, Key.Back, Key.Escape -> {
-                            if (dmRecipient != null) DiscordSocial.closeDm()
-                            else if (steamChatRecipient != null) {
-                                if (steamChatInputFocused) {
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus()
-                                } else SteamChat.closeChat()
-                            }
-                            else onClose()
-                            true
-                        }
-                        Key.ButtonL2 -> { onClose(); true }
-                        // B61: L1/R1 cycle the tabs HERE, in the
-                        // panel. The panel is a Dialog now, so its
-                        // window has focus and MainActivity
-                        // .onKeyDown (which used to cycle the tabs)
-                        // never fires while it is open — without
-                        // this, L1/R1 would do nothing. While the
-                        // friend menu Dialog is open the keys go to
-                        // that window instead, which is correct.
-                        Key.ButtonL1 -> { onTabSelected(tab.prev()); true }
-                        Key.ButtonR1 -> { onTabSelected(tab.next()); true }
-                        else -> false
-                    }
-                }
                 .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
         ) {
             // Header: title + platform logo tabs.
@@ -467,6 +504,7 @@ fun SocialPanel(
                 Text("L2 · Friends", style = mono(11f, 500, Cc.Faint))
             }
         }
+    }
     }
     } // Dialog
 }
