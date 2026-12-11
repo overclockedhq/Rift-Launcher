@@ -5,7 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -41,6 +42,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -71,8 +73,8 @@ import com.overclocked.launcher.ui.theme.clickable
  * so D-pad focus CANNOT escape to the home/library content behind
  * it by construction. As an in-layout overlay it had no focus
  * boundary — no Dialog, no focusGroup, no focus-loss watcher —
- * and geometric focus search walked through the (clickable-only,
- * not focusable) scrim to tiles behind the 720dp panel whenever
+ * and geometric focus search walked through the scrim to tiles
+ * behind the 720dp panel whenever
  * the focused row left composition (tab switch to an empty list,
  * thread open/close, menu dismiss, refresh). The grow-open morph,
  * custom scrim and click-outside-to-close are re-expressed inside
@@ -242,6 +244,15 @@ fun SocialPanel(
         if (!panelHasFocus || containerFocused) {
             runCatching { activeFirstFocus().requestFocus() }
         }
+        // B65: one more attempt after the morph settles — the 120ms
+        // request can miss while the tab's rows are still loading,
+        // and with no further retry focus stayed wrong (giant ring,
+        // dead L1/R1/L2) for the whole open. Same guards.
+        kotlinx.coroutines.delay(380)
+        if (dmRecipient != null) return@LaunchedEffect
+        if (!panelHasFocus || containerFocused) {
+            runCatching { activeFirstFocus().requestFocus() }
+        }
     }
 
     // B61: Dialog (house wrapper from StickNav.kt — it installs
@@ -263,49 +274,33 @@ fun SocialPanel(
             dismissOnClickOutside = false,
         ),
     ) {
-        // Scrim: tap anywhere outside the panel to close.
+        // B65: the scrim must NEVER take D-pad focus. It used to be
+        // a house clickable — focusable, ring drawn at its own
+        // bounds — despite the old B61 note assuming otherwise.
+        // Whenever focus placement missed the first row, focus sat
+        // here or on the container (panel-sized ring) and L1/R1/L2
+        // went dead. Tap-to-close is a plain gesture detector now:
+        // no focus node, no ring, never a D-pad stop. Same fix in
+        // NotificationsPanel.
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer { alpha = anim.value }
                 .background(Color(0x80080710))
-                .clickable(remember { MutableInteractionSource() }, null) { onClose() }
+                .focusProperties { canFocus = false }
+                .pointerInput(Unit) { detectTapGestures { onClose() } }
         )
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 14.dp, start = 22.dp, bottom = 70.dp)
-                .width(720.dp)
-                .fillMaxHeight()
-                // Grow-open morph: clip to the rect lerping from the
-                // top-left seed pill to the full panel (same as the
-                // Notifications panel's morphRect).
-                .graphicsLayer {
-                    val (r, rad) = morphRect(anim.value, size.width, size.height)
-                    this.shape = object : androidx.compose.ui.graphics.Shape {
-                        override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
-                            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(rad)))
-                    }
-                    clip = true
-                }
-                // B63: the panel background follows the tile
-                // transparency setting too — the friend rows DID read
-                // it in B62, but they sit on this near-identical dark
-                // background, so their alpha was invisible against
-                // it. At 100% this is exactly the old solid panel;
-                // at 0% the home screen shows through (dimmed by the
-                // scrim), the same way home tiles go see-through.
-                .background(Cc.Bg.copy(alpha = LocalTileAlpha.current), shape)
-                .border(1.dp, accent.copy(alpha = 0.38f), shape)
-                .clickable(remember { MutableInteractionSource() }, null) { }
-                .focusRequester(panelFocus)
-                .focusable()
-                // B64: track whether focus is anywhere inside the
-                // panel (hasFocus covers the container and its
-                // descendants) and whether it sits on the container
-                // itself (isFocused) — the retry effect above uses
-                // both to decide whether to re-place focus.
-                .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
+        BoxWithConstraints(
+            Modifier.fillMaxSize()
+                // B65: the panel key handler lives HERE, on the root
+                // that contains the whole panel, not on the panel
+                // container. On the container it sat AFTER focusable()
+                // in the modifier chain — nested inside the focus
+                // node — so preview dispatch (root down to the
+                // focused node) never reached it while the container
+                // itself was focused: exactly Chris's "focus wrong →
+                // L1/R1 and L2 break, tap outside to close". From the
+                // root it fires no matter which row or the container
+                // holds focus.
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
@@ -342,6 +337,51 @@ fun SocialPanel(
                         else -> false
                     }
                 }
+        ) {
+        Column(
+            Modifier
+                .align(Alignment.TopStart)
+                .padding(top = 14.dp, start = 22.dp, bottom = 70.dp)
+                .width(720.dp)
+                .fillMaxHeight()
+                // Grow-open morph: clip to the rect lerping from the
+                // top-left seed pill to the full panel (same as the
+                // Notifications panel's morphRect).
+                .graphicsLayer {
+                    val (r, rad) = morphRect(anim.value, size.width, size.height)
+                    this.shape = object : androidx.compose.ui.graphics.Shape {
+                        override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
+                            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(rad)))
+                    }
+                    clip = true
+                }
+                // B63: the panel background follows the tile
+                // transparency setting too — the friend rows DID read
+                // it in B62, but they sit on this near-identical dark
+                // background, so their alpha was invisible against
+                // it. At 100% this is exactly the old solid panel;
+                // at 0% the home screen shows through (dimmed by the
+                // scrim), the same way home tiles go see-through.
+                .background(Cc.Bg.copy(alpha = LocalTileAlpha.current), shape)
+                .border(1.dp, accent.copy(alpha = 0.38f), shape)
+                // B65: tap absorber only — a plain gesture detector,
+                // NOT the house clickable. The clickable was focusable
+                // and drew the focus ring at the container's bounds,
+                // so any focus miss that landed here ringed the whole
+                // panel (Chris's screenshot). focusable() below still
+                // lets the container hold focus as the loading/empty
+                // fallback, it just draws no ring. Taps on empty panel
+                // area are consumed here so they never fall through
+                // to the scrim and close the panel.
+                .pointerInput(Unit) { detectTapGestures { } }
+                .focusRequester(panelFocus)
+                .focusable()
+                // B64: track whether focus is anywhere inside the
+                // panel (hasFocus covers the container and its
+                // descendants) and whether it sits on the container
+                // itself (isFocused) — the retry effect above uses
+                // both to decide whether to re-place focus.
+                .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
                 .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
         ) {
             // Header: title + platform logo tabs.

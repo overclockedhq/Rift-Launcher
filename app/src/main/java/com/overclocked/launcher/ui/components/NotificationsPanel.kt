@@ -8,8 +8,7 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import com.overclocked.launcher.ui.theme.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -55,6 +55,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
@@ -222,14 +223,51 @@ fun NotificationsPanel(
     androidx.compose.runtime.CompositionLocalProvider(
         com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled
     ) {
+    // B65: the scrim must NEVER take D-pad focus. It used to be a
+    // house clickable, which is focusable and draws the focus ring
+    // at its own bounds — so whenever focus placement missed the
+    // first row (or D-pad search wandered onto it), the ring was
+    // the whole screen and R2/B/Y went dead, because the key
+    // handler lived on the panel container, a sibling the preview
+    // dispatch never reaches from here. Tap-to-close is a plain
+    // gesture detector now: no focus node, no ring, never a D-pad
+    // stop. Same fix in SocialPanel.
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = anim.value }
             .background(Color(0x80080710))
-            .clickable(remember { MutableInteractionSource() }, null) { onClose() }
+            .focusProperties { canFocus = false }
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
     )
     var containerBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { containerBounds = it.boundsInRoot() }) {
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .onGloballyPositioned { containerBounds = it.boundsInRoot() }
+            // B65: the panel key handler lives HERE, on the root that
+            // contains the whole panel, not on the panel container.
+            // On the container it sat AFTER focusable() in the
+            // modifier chain — nested inside the focus node — so
+            // preview dispatch (root down to the focused node) never
+            // reached it while the container itself was focused, and
+            // R2/B/Y silently died in exactly the state Chris hit.
+            // From the root it fires no matter which row, button or
+            // the container holds focus. B62: the panel is a Dialog,
+            // so Activity-level onKeyDown never fires while it has
+            // focus — Y (clear all) and R2 (close) live in the panel
+            // so no key goes dead. L1/R1 have no job on this panel
+            // (no tabs), so they simply do nothing while it is open
+            // instead of cycling the home tabs behind it. B / Back /
+            // Escape close; the friend-menu Dialog rule does not
+            // apply here (no nested dialog).
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
+                    Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
+                    else -> false
+                }
+            }
+    ) {
         // v0.4.0: the panel's top-right corner IS the status pill's top-right
         // corner, so the panel docks to the pill and grows out of it.
         // B63: the pill itself is not drawn inside any more — the
@@ -271,7 +309,16 @@ fun NotificationsPanel(
                         style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
                     )
                 }
-                .clickable(remember { MutableInteractionSource() }, null) { }
+                // B65: tap absorber only — a plain gesture detector,
+                // NOT the house clickable. The clickable was focusable
+                // and drew the focus ring at the container's bounds,
+                // so the empty-state fallback (and any focus miss that
+                // landed here) ringed the whole panel. focusable()
+                // below still lets the container hold focus for the
+                // empty state, it just draws no ring. Taps on empty
+                // panel area are consumed here so they never fall
+                // through to the scrim and close the panel.
+                .pointerInput(Unit) { detectTapGestures { } }
                 .focusRequester(panelFocus)
                 .focusable()
                 // B64: track whether focus is anywhere inside the
@@ -280,23 +327,6 @@ fun NotificationsPanel(
                 // itself (isFocused) — the retry effect below uses
                 // both to decide whether to re-place focus.
                 .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    // B62: the panel is a Dialog now, so Activity-level
-                    // onKeyDown never fires while it has focus — Y
-                    // (clear all) and R2 (close) live HERE, on the
-                    // panel's own key handler, so no key goes dead.
-                    // L1/R1 have no job on this panel (no tabs), so
-                    // they simply do nothing while it is open instead
-                    // of cycling the home tabs behind it. B / Back /
-                    // Escape close; the friend-menu Dialog rule does
-                    // not apply here (no nested dialog).
-                    when (e.key) {
-                        Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
-                        Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
-                        else -> false
-                    }
-                }
                 .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
         ) {
             Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
@@ -347,8 +377,16 @@ fun NotificationsPanel(
                         modifier = Modifier.padding(bottom = 8.dp).ccClick(8.dp) { LauncherNotificationListener.clearAllNotifications() }.padding(4.dp),
                     )
                 }
+                // B65: attach firstRowFocus by the first note's key,
+                // not a `var first` captured in the LazyColumn lambda.
+                // The capture reset on every recomposition of the
+                // content lambda while items compose lazily, so the
+                // requester could end up on the wrong row, several
+                // rows, or none — and requestFocus() then failed
+                // silently, leaving focus wherever the system put it.
+                val firstKey = groups.values.firstOrNull()?.firstOrNull()
+                    ?.let { it.key.ifBlank { it.packageName + it.postedMs } }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    var first = true
                     groups.forEach { (pkg, list) ->
                         item(key = "h$pkg") {
                             // v0.4.3: the app name is the at-a-glance anchor —
@@ -357,8 +395,9 @@ fun NotificationsPanel(
                             Text(appLabel(context, pkg).uppercase(), style = sans(19f, 800, Cc.Ink), modifier = Modifier.padding(top = 6.dp))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
-                            val mod = if (first) Modifier.focusRequester(firstRowFocus) else Modifier
-                            first = false
+                            val mod = if (n.key.ifBlank { n.packageName + n.postedMs } == firstKey) {
+                                Modifier.focusRequester(firstRowFocus)
+                            } else Modifier
                             NoteRow(n, accent, mod, onOpen = { open(context, n); onClose() }, onDismiss = { LauncherNotificationListener.cancelNotification(n) })
                         }
                     }
@@ -408,6 +447,14 @@ fun NotificationsPanel(
     LaunchedEffect(granted, notes.isEmpty()) {
         if (previewProgress != null) return@LaunchedEffect
         kotlinx.coroutines.delay(120)
+        if (!panelHasFocus || containerFocused) {
+            runCatching { primaryFocusTarget().requestFocus() }
+        }
+        // B65: one more attempt after the morph settles. The 120ms
+        // request can still miss if the first row hasn't composed
+        // yet, and with no further retry focus stayed wrong for the
+        // whole open. Same guard — never yanks focus off a row.
+        kotlinx.coroutines.delay(380)
         if (!panelHasFocus || containerFocused) {
             runCatching { primaryFocusTarget().requestFocus() }
         }
