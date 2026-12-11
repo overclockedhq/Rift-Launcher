@@ -2,6 +2,7 @@ package com.overclocked.launcher.ui.screens
 
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -169,6 +172,11 @@ fun UnifiedHomeScreen(
     onFloatingButtonFocused: () -> Unit = {},
     // v0.2.3, bug 48: pass-through of focused-tile reports.
     onFocusedItem: (com.overclocked.launcher.ui.components.FocusedHomeItem?) -> Unit = {},
+    // Dock focus rescue: lets MainActivity request focus into the
+    // home content group directly when spatial search up from the
+    // dock finds nothing (sparse free-placement grid), so stick-up
+    // can never trap focus in the dock.
+    contentFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     // Drop geometry (v0.1.7, item 7): section tops in root coordinates,
@@ -327,6 +335,16 @@ fun UnifiedHomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                // Dock focus rescue: the content is one focus group
+                // MainActivity can request into directly (see
+                // contentFocusRequester). Directional search into
+                // and out of the group is unchanged — it still
+                // lands on the nearest tile.
+                .then(
+                    if (contentFocusRequester != null) {
+                        Modifier.focusRequester(contentFocusRequester).focusGroup()
+                    } else Modifier
+                )
                 .verticalScroll(scrollState, enabled = !dragInProgress)
                 .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp + gapBoost) // v0.2.3, bug 44

@@ -3,10 +3,7 @@ package com.overclocked.launcher
 import android.Manifest
 import android.app.Activity
 import android.graphics.ImageDecoder
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -1102,6 +1099,12 @@ fun LauncherApp(
     // dock item so stick-up returns to the content.
     val stripFocusRequester = remember { FocusRequester() }
     val homeFocusRequester = remember { FocusRequester() }
+    // Dock focus rescue: the home content is a focus group this
+    // requester can enter directly. The DPAD_UP interceptor falls
+    // back to it when spatial search up from the dock finds no
+    // tile (sparse free-placement grid), so focus can never trap
+    // in the dock waiting for a touch.
+    val homeContentFocusRequester = remember { FocusRequester() }
     var restoreDockFocusHome by remember { mutableStateOf(false) }
     var stripFocused by remember { mutableStateOf(false) }
     // v0.1.8, item 1: where focus currently lives — on the dock, or
@@ -1303,40 +1306,11 @@ fun LauncherApp(
     )
 
     // Load the installed-app list off the main thread; reload when a
-    // manual category override changes (overrides change categories)
-    // or when packages are installed/removed/updated (below), so All
-    // Apps never needs a Rift restart to notice a new app. The short
-    // delay coalesces bursts (an install fires ADDED then REPLACED);
-    // the first load (tick 0) is not delayed.
-    var appsRefreshTick by remember { mutableStateOf(0) }
-    LaunchedEffect(appCategoryOverrides, appsRefreshTick) {
-        if (appsRefreshTick > 0) delay(400)
+    // manual category override changes (overrides change categories).
+    LaunchedEffect(appCategoryOverrides) {
         installedApps = withContext(Dispatchers.IO) {
             repository.getInstalledApps(appCategoryOverrides)
         }
-    }
-    DisposableEffect(Unit) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                // An updated/removed app may have a new icon; drop the
-                // cached one so the reload re-renders it.
-                val changedPackage = intent?.data?.schemeSpecificPart
-                if (changedPackage != null &&
-                    intent.action != Intent.ACTION_PACKAGE_ADDED
-                ) {
-                    repository.invalidateAppIcon(changedPackage)
-                }
-                appsRefreshTick++
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_PACKAGE_ADDED)
-            addAction(Intent.ACTION_PACKAGE_REMOVED)
-            addAction(Intent.ACTION_PACKAGE_REPLACED)
-            addDataScheme("package")
-        }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     LaunchedEffect(Unit) {
         refreshClusterTune()
@@ -1363,17 +1337,6 @@ fun LauncherApp(
                 // fresh state on the Settings rows.
                 settingsRefreshTick++
                 scope.launch {
-                    // Safety net for the app list: if the launchable
-                    // package set changed while Rift was away (the
-                    // package receiver covers the live case), reload
-                    // All Apps. Names only — no icon work unless the
-                    // set actually changed.
-                    val currentPackages = withContext(Dispatchers.IO) {
-                        repository.launchablePackageNames()
-                    }
-                    if (currentPackages != installedApps.map { it.packageName }.toSet()) {
-                        appsRefreshTick++
-                    }
                     // Build 37: back from a game that applied its own drive mode: put the previous one back.
                     if (driveRestore.pending) {
                         val restore = driveRestore.consume(ClusterTune.currentDriveMode(context))
@@ -2493,21 +2456,13 @@ fun LauncherApp(
         runCatching { context.startActivity(intent) }
     }
 
-    /**
-     * System uninstall flow for a package (long-press → Uninstall).
-     * Needs REQUEST_DELETE_PACKAGES in the manifest: since Android 9
-     * the system silently drops the confirmation dialog without it
-     * (no exception — the tap just appears to do nothing).
-     */
+    /** System uninstall flow for a package (long-press → Uninstall). */
     fun uninstallApp(packageName: String) {
-        val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE).apply {
+        val intent = Intent(Intent.ACTION_DELETE).apply {
             data = Uri.parse("package:$packageName")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
-            .onFailure {
-                Toast.makeText(context, "Couldn't open the uninstaller", Toast.LENGTH_SHORT).show()
-            }
     }
 
     /** Opens a game's ROM file with whatever app handles it (long-press → Open file). */
@@ -2935,10 +2890,43 @@ fun LauncherApp(
                         if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
                         if (dockHasFocus || !homeContentHasFocus) {
                             homeFocusRequester.requestFocus()
-                            focusManager.moveFocus(FocusDirection.Up)
+                            if (!focusManager.moveFocus(FocusDirection.Up) && screen == Screen.HOME) {
+                                // Spatial search found nothing above
+                                // the dock — on home the free-placement
+                                // grid can leave the dock's column
+                                // empty all the way up, and re-running
+                                // the same search on every stick-up
+                                // trapped focus in the dock until a
+                                // touch (Chris, Dec 11). Request the
+                                // home content group directly instead:
+                                // deterministic, no search involved.
+                                runCatching { homeContentFocusRequester.requestFocus() }
+                            }
                             return@onPreviewKeyEvent true
                         }
                         false
+                    }
+                    // Stick-down into the dock: the mirror rescue.
+                    // Normal traversal runs first; only when it
+                    // finds nowhere down to go while focus is in
+                    // the content — the same sparse-grid dead end
+                    // in reverse — do we step in and land focus
+                    // on the Home dock item, so the dock is always
+                    // reachable by stick. Edit mode is excluded:
+                    // down there is tile navigation, not tab
+                    // navigation.
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return@onPreviewKeyEvent false
+                        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS) return@onPreviewKeyEvent false
+                        if (!dockVisible || homeEditing) return@onPreviewKeyEvent false
+                        if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
+                        if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
+                        if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
+                        if (!homeContentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
+                        if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
+                        homeFocusRequester.requestFocus()
+                        true
                     }
             ) {
                 // Home background (v0.1.3, item 4): the custom background
@@ -3082,6 +3070,7 @@ fun LauncherApp(
                                 dockPosition = dockPosition,
                                 onFloatingButtonFocused = { focusedHomeItem = null },
                                 onFocusedItem = { focusedHomeItem = it },
+                                contentFocusRequester = homeContentFocusRequester,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
