@@ -8,8 +8,7 @@ import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import com.overclocked.launcher.ui.theme.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +54,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,7 +134,7 @@ fun NotificationsPanel(
     // and the trailing LaunchedEffect below re-requested it on every
     // empty<->non-empty transition, yanking focus mid-navigation.
     // Now the container, the first row and the grant button each own
-    // theirs, and the retry below only places focus when the panel
+    // theirs, and the watcher below only places focus when the panel
     // has none (or it sits on the container, which is a dead end for
     // D-pad search — see the B63 note in DiscordFriendsTab).
     val panelFocus = remember { FocusRequester() }
@@ -171,7 +171,7 @@ fun NotificationsPanel(
             // encloses every candidate finds nothing. The container
             // is only the fallback when there is no row or button
             // (empty list). If the target isn't attached yet the
-            // request fails silently and the retry effect below
+            // request fails silently and the focus watcher below
             // re-places it.
             kotlinx.coroutines.delay(50)
             runCatching { primaryFocusTarget().requestFocus() }
@@ -222,11 +222,40 @@ fun NotificationsPanel(
     androidx.compose.runtime.CompositionLocalProvider(
         com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled
     ) {
+    // B65: the key handler lives on this root Box, not the panel
+    // container. Preview key events travel root -> focused node, so
+    // B / R2 / Y now work no matter which node inside the panel
+    // holds focus (same fix as the Social panel, Chris Dec 11).
+    Box(
+        Modifier.fillMaxSize()
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // B62: the panel is a Dialog now, so Activity-level
+                // onKeyDown never fires while it has focus — Y
+                // (clear all) and R2 (close) live HERE, on the
+                // panel's own key handler, so no key goes dead.
+                // L1/R1 have no job on this panel (no tabs), so
+                // they simply do nothing while it is open instead
+                // of cycling the home tabs behind it. B / Back /
+                // Escape close; the friend-menu Dialog rule does
+                // not apply here (no nested dialog).
+                when (e.key) {
+                    Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
+                    Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
+                    else -> false
+                }
+            }
+    ) {
+    // Scrim: tap anywhere outside the panel to close. B65:
+    // detectTapGestures, NOT the theme clickable — that wrapper is
+    // focusable and draws the focus ring at the node's bounds, so
+    // focus landing here drew a ring around the whole screen
+    // (Chris, Dec 11). A tap gesture creates no focus target.
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = anim.value }
             .background(Color(0x80080710))
-            .clickable(remember { MutableInteractionSource() }, null) { onClose() }
+            .pointerInput(Unit) { detectTapGestures { onClose() } }
     )
     var containerBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { containerBounds = it.boundsInRoot() }) {
@@ -271,32 +300,23 @@ fun NotificationsPanel(
                         style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
                     )
                 }
-                .clickable(remember { MutableInteractionSource() }, null) { }
+                // B65: tap absorber only — NOT the theme clickable
+                // (focusable + ring at panel bounds whenever focus
+                // stranded on the container; Chris, Dec 11).
+                // detectTapGestures eats taps on the panel
+                // background so they don't reach the scrim, without
+                // creating a focus target. The plain focusable()
+                // below stays as the invisible focus anchor for the
+                // empty state — it draws no ring.
+                .pointerInput(Unit) { detectTapGestures { } }
                 .focusRequester(panelFocus)
                 .focusable()
                 // B64: track whether focus is anywhere inside the
                 // panel (hasFocus covers the container and its
                 // descendants) and whether it sits on the container
-                // itself (isFocused) — the retry effect below uses
-                // both to decide whether to re-place focus.
+                // itself (isFocused) — the watcher below uses both
+                // to decide whether to re-place focus.
                 .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
-                .onPreviewKeyEvent { e ->
-                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    // B62: the panel is a Dialog now, so Activity-level
-                    // onKeyDown never fires while it has focus — Y
-                    // (clear all) and R2 (close) live HERE, on the
-                    // panel's own key handler, so no key goes dead.
-                    // L1/R1 have no job on this panel (no tabs), so
-                    // they simply do nothing while it is open instead
-                    // of cycling the home tabs behind it. B / Back /
-                    // Escape close; the friend-menu Dialog rule does
-                    // not apply here (no nested dialog).
-                    when (e.key) {
-                        Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
-                        Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
-                        else -> false
-                    }
-                }
                 .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
         ) {
             Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
@@ -347,8 +367,14 @@ fun NotificationsPanel(
                         modifier = Modifier.padding(bottom = 8.dp).ccClick(8.dp) { LauncherNotificationListener.clearAllNotifications() }.padding(4.dp),
                     )
                 }
+                // B65: first-row identity computed, not a mutated
+                // `var first` — LazyColumn item lambdas re-run on
+                // recomposition (every morph frame), so the flag
+                // could attach firstRowFocus to the wrong row or
+                // detach it mid-flight.
+                val firstNoteKey = groups.values.firstOrNull()?.firstOrNull()
+                    ?.let { it.key.ifBlank { it.packageName + it.postedMs } }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    var first = true
                     groups.forEach { (pkg, list) ->
                         item(key = "h$pkg") {
                             // v0.4.3: the app name is the at-a-glance anchor —
@@ -357,8 +383,7 @@ fun NotificationsPanel(
                             Text(appLabel(context, pkg).uppercase(), style = sans(19f, 800, Cc.Ink), modifier = Modifier.padding(top = 6.dp))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
-                            val mod = if (first) Modifier.focusRequester(firstRowFocus) else Modifier
-                            first = false
+                            val mod = if (n.key.ifBlank { n.packageName + n.postedMs } == firstNoteKey) Modifier.focusRequester(firstRowFocus) else Modifier
                             NoteRow(n, accent, mod, onOpen = { open(context, n); onClose() }, onDismiss = { LauncherNotificationListener.cancelNotification(n) })
                         }
                     }
@@ -394,22 +419,33 @@ fun NotificationsPanel(
         // that reason is gone with the pill itself.)
     }
     }
+    }
     } // Dialog
-    // B64: focus retry (same 120ms pattern as the Discord tab's B63
-    // retry): the 50ms open request can fire before the dialog window
-    // attaches and silently do nothing, and the first row may not be
-    // composed yet when it fires — so re-place focus ~120ms after
-    // the content settles. It fires only when the panel currently has
-    // no focus, or focus sits on the container (a dead end for D-pad
-    // search); it never yanks focus off a row or button the user is
-    // already on, and a notification arriving mid-navigation (notes
-    // 1 -> 2, isEmpty unchanged) doesn't restart it. Renders only:
-    // previewProgress pins the morph, so there is no window to focus.
-    LaunchedEffect(granted, notes.isEmpty()) {
-        if (previewProgress != null) return@LaunchedEffect
-        kotlinx.coroutines.delay(120)
-        if (!panelHasFocus || containerFocused) {
-            runCatching { primaryFocusTarget().requestFocus() }
+    // B65: focus watcher (replaces the B64 one-shot 120ms retry).
+    // The one-shot retry lost races Chris hit Dec 11: the first row
+    // not composed yet when it fired, or the focused row leaving
+    // composition later (dismissed, list replaced), stranded focus
+    // on the container/scrim with nothing left to re-place it. This
+    // loop re-checks while the panel is open and only acts when
+    // focus is nowhere in the panel or stranded on the container,
+    // so it never yanks focus off a row/button the user is on; a
+    // notification arriving mid-navigation changes nothing. Empty
+    // state: the target IS the container anchor (invisible, no
+    // ring), so the loop idles. Renders only: previewProgress pins
+    // the morph, so there is no window to focus.
+    LaunchedEffect(visible) {
+        if (!visible || previewProgress != null) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(90)
+            val target = primaryFocusTarget()
+            if (!panelHasFocus) {
+                val placed = runCatching { target.requestFocus(); true }.getOrDefault(false)
+                if (!placed) runCatching { panelFocus.requestFocus() }
+            } else if (containerFocused && target !== panelFocus) {
+                // Fails silently while the first row isn't composed
+                // yet; the next tick retries once it exists.
+                runCatching { target.requestFocus() }
+            }
         }
     }
 }
