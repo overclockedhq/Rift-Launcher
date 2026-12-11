@@ -1,5 +1,6 @@
 package com.overclocked.launcher.data
 
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -7,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pure-JVM tests for the Steam CM wire protocol ([SteamCmProtocol])
@@ -88,6 +90,75 @@ class SteamCmClientTest {
     @Test
     fun cmMessageParseRejectsShortBytes() {
         assertNull(SteamCmProtocol.parseCmMessage(byteArrayOf(1, 2, 3)))
+    }
+
+    @Test
+    fun serviceMethodResponseCompletesPendingJob() {
+        // Regression: real service responses arrive as EMsg 147
+        // (ServiceMethodResponse) with target_job_name WITHOUT a
+        // "_Response" suffix — node-steam-user appends that suffix
+        // locally, the CM never sends it. Dispatch used to require
+        // EMsg 146 + "_Response", so every GetRecentMessages /
+        // SendMessage response was silently dropped and the call
+        // timed out after 10s ("took too long").
+        val jobId = 4242L
+        val pending =
+            ConcurrentHashMap<Long, CompletableDeferred<SteamCmProtocol.CmMessage>>()
+        val deferred = CompletableDeferred<SteamCmProtocol.CmMessage>()
+        pending[jobId] = deferred
+        val frame = SteamCmProtocol.buildCmMessage(
+            SteamCmProtocol.EMSG_SERVICE_METHOD_RESPONSE,
+            SteamCmProtocol.CmHeader(
+                jobTarget = jobId,
+                targetJobName = "FriendMessages.SendMessage#1",
+            ),
+            byteArrayOf(1, 2, 3),
+        )
+        val msg = SteamCmProtocol.parseCmMessage(frame)
+        assertNotNull(msg)
+        msg!!
+        val route = SteamCmProtocol.routeInbound(msg)
+        assertEquals(SteamCmProtocol.InboundRoute.ServiceResponse(jobId), route)
+        // The same completion handleCmBytes performs for this route.
+        val job = (route as SteamCmProtocol.InboundRoute.ServiceResponse).job
+        assertTrue(pending.remove(job)?.complete(msg) == true)
+        assertTrue(deferred.isCompleted)
+        assertTrue(pending.isEmpty())
+    }
+
+    @Test
+    fun serviceMethodNotificationRoutesToIncomingOnly() {
+        // 146 is server→client notifications: IncomingMessage still
+        // routes to the incoming flow…
+        val notification = SteamCmProtocol.buildCmMessage(
+            SteamCmProtocol.EMSG_SERVICE_METHOD,
+            SteamCmProtocol.CmHeader(
+                targetJobName = "FriendMessagesClient.IncomingMessage#1",
+            ),
+            byteArrayOf(),
+        )
+        assertEquals(
+            SteamCmProtocol.InboundRoute.IncomingMessage,
+            SteamCmProtocol.routeInbound(
+                SteamCmProtocol.parseCmMessage(notification)!!,
+            ),
+        )
+        // …but a "_Response" name on 146 no longer completes a
+        // pending job — responses are 147, full stop.
+        val legacyShape = SteamCmProtocol.buildCmMessage(
+            SteamCmProtocol.EMSG_SERVICE_METHOD,
+            SteamCmProtocol.CmHeader(
+                jobTarget = 7L,
+                targetJobName = "FriendMessages.SendMessage#1_Response",
+            ),
+            byteArrayOf(),
+        )
+        assertEquals(
+            SteamCmProtocol.InboundRoute.Ignore,
+            SteamCmProtocol.routeInbound(
+                SteamCmProtocol.parseCmMessage(legacyShape)!!,
+            ),
+        )
     }
 
     @Test
