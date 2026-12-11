@@ -60,7 +60,16 @@ object SteamCmProtocol {
     const val PROTO_MASK = 0x80000000.toInt()
     const val EMSG_MULTI = 1
     const val EMSG_SERVICE_METHOD_CALL_FROM_CLIENT = 151
+    /** Server→client notifications only (e.g. IncomingMessage). */
     const val EMSG_SERVICE_METHOD = 146
+    /**
+     * Responses to our service calls. Real responses arrive as 147
+     * with target_job_name WITHOUT a "_Response" suffix — that
+     * suffix is appended locally by node-steam-user, never sent by
+     * the CM. Matching on 146 + "_Response" silently dropped every
+     * response (history/send/token-refresh all timed out).
+     */
+    const val EMSG_SERVICE_METHOD_RESPONSE = 147
     const val EMSG_CLIENT_HEARTBEAT = 703
     const val EMSG_CLIENT_LOGOFF = 706
     const val EMSG_CLIENT_LOGON_RESPONSE = 751
@@ -279,6 +288,38 @@ object SteamCmProtocol {
             eresult = hf.varint(13)?.toInt(),
         )
         return CmMessage(emsg, header, bytes.copyOfRange(8 + headerLen, bytes.size))
+    }
+
+    /** Where an inbound CM message goes. Pure routing, split out of
+     * the client's reader so the dispatch rules are JVM-testable —
+     * the 146/"_Response" mix-up that dropped every service
+     * response lived exactly here. */
+    sealed interface InboundRoute {
+        data object LogonResponse : InboundRoute
+
+        /** Complete the pending job with this id, unconditionally:
+         * a 147 is by definition the answer to that job. */
+        data class ServiceResponse(val job: Long) : InboundRoute
+
+        data object IncomingMessage : InboundRoute
+        data object Ignore : InboundRoute
+    }
+
+    fun routeInbound(msg: CmMessage): InboundRoute = when (msg.emsg) {
+        EMSG_CLIENT_LOGON_RESPONSE -> InboundRoute.LogonResponse
+        EMSG_SERVICE_METHOD_RESPONSE ->
+            InboundRoute.ServiceResponse(msg.header.jobTarget)
+        EMSG_SERVICE_METHOD ->
+            if (msg.header.targetJobName == "FriendMessagesClient.IncomingMessage#1") {
+                InboundRoute.IncomingMessage
+            } else {
+                // Other notifications (e.g. NotifyAckMessageEcho).
+                InboundRoute.Ignore
+            }
+        // ClientFriendMsgIncoming (5427) has no handler in modern
+        // clients — all live friend chat arrives via the unified
+        // notification above. Anything else is ignored.
+        else -> InboundRoute.Ignore
     }
 
     /** Unpacks a CMsgMulti body into its sub-messages (gunzipping
@@ -899,24 +940,38 @@ object SteamCmClient {
             for (sub in SteamCmProtocol.unpackMulti(msg.body)) handleCmBytes(sub)
             return
         }
-        when (msg.emsg) {
-            SteamCmProtocol.EMSG_CLIENT_LOGON_RESPONSE -> {
+        when (val route = SteamCmProtocol.routeInbound(msg)) {
+            SteamCmProtocol.InboundRoute.LogonResponse -> {
                 logonDeferred?.complete(msg)
             }
-            SteamCmProtocol.EMSG_SERVICE_METHOD -> {
-                val name = msg.header.targetJobName ?: return
-                if (name.endsWith("_Response")) {
-                    val job = msg.header.jobTarget
-                    pending.remove(job)?.complete(msg)
-                } else if (name == "FriendMessagesClient.IncomingMessage#1") {
-                    parseIncomingMessage(msg.body)?.let { _incoming.tryEmit(it) }
+            is SteamCmProtocol.InboundRoute.ServiceResponse -> {
+                if (pending.remove(route.job)?.complete(msg) != true) {
+                    // No pending job (already timed out, or a job we
+                    // never sent). Log emsg/job/name only — never
+                    // message content — so silent drops stay visible.
+                    Log.d(
+                        TAG,
+                        "cm unmatched service response emsg=${msg.emsg} " +
+                            "job=${route.job} name=${msg.header.targetJobName}",
+                    )
                 }
-                // Anything else (e.g. NotifyAckMessageEcho) is ignored.
             }
-            // ClientFriendMsgIncoming (5427) has no handler in modern
-            // clients — all live friend chat arrives via the unified
-            // notification above. Anything else is ignored.
-            else -> Unit
+            SteamCmProtocol.InboundRoute.IncomingMessage -> {
+                parseIncomingMessage(msg.body)?.let { _incoming.tryEmit(it) }
+            }
+            SteamCmProtocol.InboundRoute.Ignore -> {
+                if (msg.header.jobTarget != SteamCmProtocol.JOBID_NONE) {
+                    // Looks like a response to something but routed
+                    // nowhere — exactly the silent-drop shape that
+                    // hid the 147 bug. Plain notifications (no job)
+                    // stay unlogged to keep logcat quiet.
+                    Log.d(
+                        TAG,
+                        "cm ignored response-like emsg=${msg.emsg} " +
+                            "job=${msg.header.jobTarget} name=${msg.header.targetJobName}",
+                    )
+                }
+            }
         }
     }
 
