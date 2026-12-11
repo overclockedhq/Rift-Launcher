@@ -135,7 +135,7 @@ fun ArtworkScreen(
     selectedPlatforms: Set<String>,
     onSelectedPlatformsChanged: (Set<String>) -> Unit,
     onScrapeAll: () -> Unit,
-    /** B76: artwork types the bulk scraper skips ("BOX", "HERO", "LOGO", "SPINE"); the rest are on. */
+    /** B76: artwork types the bulk scraper skips ("BOX", "HERO", "LOGO", "SPINE"); the rest are on. "METADATA" is the game-info scrape (description, year, developer, publisher, genres, players) — off skips the standalone metadata fetch in the bulk scrape. */
     scrapeTypesOff: Set<String> = emptySet(),
     onScrapeTypesOffChanged: (Set<String>) -> Unit = {},
     onScrapeGame: (GameEntry) -> Unit,
@@ -411,7 +411,7 @@ fun ArtworkScreen(
                         color = OverclockedColors.TextPrimary
                     )
                     Text(
-                        "Box art is the portrait cover from SteamGridDB. ScreenScraper spines are coming soon; until then spines are drawn from the edge of the box art.",
+                        "Box art is the portrait cover from SteamGridDB. ScreenScraper spines are coming soon; until then spines are drawn from the edge of the box art. Metadata is the game info — description, year, developer, publisher, genres and players — fetched from the metadata sources.",
                         style = OverclockedTypography.bodyMedium,
                         color = OverclockedColors.TextMuted
                     )
@@ -421,7 +421,7 @@ fun ArtworkScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(bottom = 12.dp)
                     ) {
-                        listOf("BOX" to "Box art", "HERO" to "Heroes", "LOGO" to "Logos", "SPINE" to "Spines").forEach { (id, label) ->
+                        listOf("BOX" to "Box art", "HERO" to "Heroes", "LOGO" to "Logos", "SPINE" to "Spines", "METADATA" to "Metadata").forEach { (id, label) ->
                             ChoiceChip(
                                 label = label,
                                 selected = id !in scrapeTypesOff,
@@ -630,7 +630,11 @@ fun ArtworkScreen(
                 modifier = Modifier.focusOutline()
             ) {
                 Text(
-                    if (scraping) "Scraping…" else "Scrape all artwork",
+                    if (scraping) "Scraping…"
+                    else if ("METADATA" !in scrapeTypesOff &&
+                        listOf("BOX", "HERO", "LOGO", "SPINE").all { it in scrapeTypesOff }
+                    ) "Scrape metadata"
+                    else "Scrape all artwork",
                     style = OverclockedTypography.bodyMedium.copy(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold
