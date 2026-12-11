@@ -251,6 +251,9 @@ class LauncherRepository(private val context: Context) {
     private val updateLastSeenTagKey = stringPreferencesKey("update_last_seen_tag")
     private val updateLastSeenAssetUpdatedAtKey = stringPreferencesKey("update_last_seen_asset_updated_at")
     private val updateLastSeenVersionCodeKey = intPreferencesKey("update_last_seen_version_code")
+    // 0.5.2: full-screen update prompt nag control ("Later" snooze).
+    private val updatePromptDismissedVersionCodeKey = intPreferencesKey("update_prompt_dismissed_version_code")
+    private val updatePromptSnoozedUntilKey = longPreferencesKey("update_prompt_snoozed_until")
     private val notificationPermissionAskedKey = booleanPreferencesKey("notification_permission_asked")
     private val riftFolderPromptShownKey = booleanPreferencesKey("rift_folder_prompt_shown")
 
@@ -731,7 +734,9 @@ class LauncherRepository(private val context: Context) {
             lastCheckedAt = prefs[updateLastCheckedAtKey] ?: 0L,
             lastSeenTag = prefs[updateLastSeenTagKey],
             lastSeenAssetUpdatedAt = prefs[updateLastSeenAssetUpdatedAtKey],
-            lastSeenVersionCode = prefs[updateLastSeenVersionCodeKey]
+            lastSeenVersionCode = prefs[updateLastSeenVersionCodeKey],
+            promptDismissedVersionCode = prefs[updatePromptDismissedVersionCodeKey],
+            promptSnoozedUntil = prefs[updatePromptSnoozedUntilKey] ?: 0L
         )
     }
 
@@ -784,6 +789,18 @@ class LauncherRepository(private val context: Context) {
             else prefs.remove(updateLastSeenAssetUpdatedAtKey)
             if (versionCode != null) prefs[updateLastSeenVersionCodeKey] = versionCode
             else prefs.remove(updateLastSeenVersionCodeKey)
+        }
+    }
+
+    /**
+     * 0.5.2: records a "Later" dismissal of the full-screen update
+     * prompt — the prompt stays away for [versionCode] until
+     * [snoozedUntil] (24h), and a newer build pops immediately.
+     */
+    suspend fun recordUpdatePromptDismissal(versionCode: Int, snoozedUntil: Long) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[updatePromptDismissedVersionCodeKey] = versionCode
+            prefs[updatePromptSnoozedUntilKey] = snoozedUntil
         }
     }
 

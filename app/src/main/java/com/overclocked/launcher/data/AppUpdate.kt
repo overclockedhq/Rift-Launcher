@@ -72,8 +72,29 @@ object AppUpdate {
         val lastCheckedAt: Long = 0L,
         val lastSeenTag: String? = null,
         val lastSeenAssetUpdatedAt: String? = null,
-        val lastSeenVersionCode: Int? = null
+        val lastSeenVersionCode: Int? = null,
+        /** 0.5.2: build the user last dismissed the full-screen prompt for. */
+        val promptDismissedVersionCode: Int? = null,
+        /** 0.5.2: don't re-pop the prompt for that build before this time. */
+        val promptSnoozedUntil: Long = 0L
     )
+
+    /**
+     * 0.5.2: should the full-screen "update available" prompt pop for
+     * the latest seen build? Yes when auto-check is on, a newer build
+     * is known, and either it's newer than the build the user last
+     * dismissed (a fresh release always pops) or the 24h snooze from
+     * that dismissal has run out (so "Later" means "ask again
+     * tomorrow", not "never" and not "every launch").
+     */
+    fun shouldPrompt(prefs: UpdatePrefs, now: Long = System.currentTimeMillis()): Boolean {
+        if (!prefs.autoCheckEnabled) return false
+        val latest = prefs.lastSeenVersionCode ?: return false
+        if (latest <= BuildConfig.VERSION_CODE) return false
+        val dismissed = prefs.promptDismissedVersionCode ?: return true
+        if (latest > dismissed) return true
+        return now >= prefs.promptSnoozedUntil
+    }
 
     /** What the Settings Updates section shows. */
     data class UpdateState(
@@ -111,6 +132,7 @@ object AppUpdate {
     @Serializable
     private data class GhRelease(
         val tag_name: String = "",
+        val body: String? = null,
         val assets: List<GhAsset> = emptyList()
     )
 
@@ -149,6 +171,46 @@ object AppUpdate {
             connection?.disconnect()
         }
     }
+
+    /**
+     * 0.5.2: a short plain-text excerpt of the latest release notes
+     * for the full-screen prompt's "what's new" line. Best-effort:
+     * null on any failure, and the prompt simply omits the section.
+     * Markdown is stripped down to readable lines (headings, bullets,
+     * links, emphasis) and the result is capped so the prompt stays
+     * a prompt, not a changelog.
+     */
+    suspend fun fetchReleaseNotesExcerpt(maxChars: Int = 420): String? =
+        withContext(Dispatchers.IO) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = URL(API_URL).openConnection() as HttpURLConnection
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("User-Agent", "Rift-Launcher")
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val notes = json.decodeFromString<GhRelease>(body).body ?: return@withContext null
+                val lines = notes.lines()
+                    .map { line ->
+                        line.trim()
+                            .removePrefix("#").trim()
+                            .removePrefix("-").removePrefix("*").trim()
+                            .replace(Regex("""\[([^\]]+)]\([^)]*\)"""), "$1")
+                            .replace("**", "").replace("`", "")
+                    }
+                    .filter { it.isNotBlank() && !it.startsWith("http") }
+                val excerpt = lines.joinToString("\n• ", prefix = "• ")
+                if (excerpt.length <= maxChars) excerpt
+                else excerpt.take(maxChars).substringBeforeLast("\n").trimEnd() + "…"
+            } catch (e: Exception) {
+                Log.w(TAG, "Release notes fetch failed: ${e.message}")
+                null
+            } finally {
+                connection?.disconnect()
+            }
+        }
 
     private fun downloadToFile(
         url: String,
@@ -310,19 +372,26 @@ object AppUpdate {
 
     /**
      * App-start check: if auto-check is on and the last check was over
-     * 24h ago (or never), check now and notify if an update is out.
-     * This is what makes a fresh install of a version with this feature
-     * notice an available update right away, instead of waiting for
-     * WorkManager's first daily run.
+     * 24h ago (or never), check now. This is what makes a fresh
+     * install of a version with this feature notice an available
+     * update right away, instead of waiting for WorkManager's first
+     * daily run.
+     *
+     * 0.5.2: returns the result so the caller can pop the full-screen
+     * prompt — this only runs while Rift is in the foreground, so no
+     * system notification is posted here. The background worker
+     * still notifies (that's the path that fires while a game is in
+     * front; the prompt then appears when Rift is foregrounded).
+     * Null when no check ran (auto-check off or checked recently).
      */
-    suspend fun checkNowIfStale(context: Context, repository: LauncherRepository) {
+    suspend fun checkNowIfStale(
+        context: Context,
+        repository: LauncherRepository
+    ): UpdateCheckResult? {
         val prefs = repository.updatePrefs.first()
-        if (!prefs.autoCheckEnabled) return
-        if (System.currentTimeMillis() - prefs.lastCheckedAt < TimeUnit.HOURS.toMillis(24)) return
-        val result = runCatching { checkForUpdate(context, repository) }.getOrNull() ?: return
-        if (result.available && result.latestTag != null && result.latestVersionCode != null) {
-            notifyUpdateAvailable(context, result.latestTag, result.latestVersionCode)
-        }
+        if (!prefs.autoCheckEnabled) return null
+        if (System.currentTimeMillis() - prefs.lastCheckedAt < TimeUnit.HOURS.toMillis(24)) return null
+        return runCatching { checkForUpdate(context, repository) }.getOrNull()
     }
 
     // ---- Daily schedule ----

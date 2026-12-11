@@ -375,7 +375,9 @@ fun SettingsScreen(
     /** Notification "Download" action (v0.4.2): start the download
      * as soon as the Updates section opens. */
     updateAutoDownload: Boolean = false,
-    onUpdateAutoDownloadConsumed: () -> Unit = {}
+    onUpdateAutoDownloadConsumed: () -> Unit = {},
+    // 0.5.2: manual check found a newer build — pop the prompt.
+    onUpdateAvailable: (tag: String, versionCode: Int) -> Unit = { _, _ -> }
 ) {
     val accent = LocalAccentColor.current
     var showPerConsoleLinking by remember { mutableStateOf(false) }
@@ -1509,7 +1511,8 @@ fun SettingsScreen(
                             com.overclocked.launcher.ui.components.UpdatesCard(
                                 repository = repository,
                                 autoDownload = updateAutoDownload,
-                                onAutoDownloadConsumed = onUpdateAutoDownloadConsumed
+                                onAutoDownloadConsumed = onUpdateAutoDownloadConsumed,
+                                onUpdateAvailable = onUpdateAvailable
                             )
                         }
                     }
