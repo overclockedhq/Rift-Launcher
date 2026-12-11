@@ -46,6 +46,7 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.SteamApi
 import com.overclocked.launcher.data.SteamApi.SteamFriendsResult
 import com.overclocked.launcher.data.SteamAuth
+import com.overclocked.launcher.data.SteamChat
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 
 /**
@@ -54,9 +55,13 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
  * Signed out, it shows the Steam QR sign-in directly. Signed in, it
  * loads friends over Steam's OAuth endpoints (refreshing the access
  * token once if needed) on first composition and on Refresh. Tapping
- * a friend who is in a game calls [onLaunchSteamGame] with the Steam
- * App ID. [onSelfName] receives the user's persona name so callers can
- * cache it (Settings shows the name, never the raw SteamID64).
+ * a friend opens a chat thread ([SteamChatThread]) — the CM session
+ * connects while the thread is open and disconnects when it closes.
+ * A friend in a game is launched from the thread header instead of
+ * the row tap. [onSelfName] receives the user's persona name so
+ * callers can cache it (Settings shows the name, never the raw
+ * SteamID64). [onFriendsLoaded] fires on a successful friends load
+ * so the caller can refresh the home-tier unread counts.
  */
 @Composable
 fun SteamFriendsTab(
@@ -64,6 +69,17 @@ fun SteamFriendsTab(
     onSteamSignedIn: (steamId: String) -> Unit = {},
     onSelfName: (String) -> Unit = {},
     firstRowFocus: FocusRequester? = null,
+    chatRecipient: SteamApi.SteamFriend? = null,
+    chatMessages: List<SteamChat.SteamChatMessage> = emptyList(),
+    chatLoading: Boolean = false,
+    chatError: String? = null,
+    chatSending: Boolean = false,
+    unreadByFriend: Map<String, Int> = emptyMap(),
+    onOpenChat: (SteamApi.SteamFriend) -> Unit = {},
+    onCloseChat: () -> Unit = {},
+    onSendChatMessage: (String) -> Unit = {},
+    onRetryChat: () -> Unit = {},
+    onFriendsLoaded: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -106,8 +122,28 @@ fun SteamFriendsTab(
             }
         }
         result = r
-        if (r is SteamFriendsResult.Ok) r.selfName?.let(onSelfName)
+        if (r is SteamFriendsResult.Ok) {
+            r.selfName?.let(onSelfName)
+            onFriendsLoaded()
+        }
         loading = false
+    }
+
+    // An open chat thread replaces the whole tab, like Discord's DM
+    // thread does — Back backs out of it (see SocialPanel).
+    if (chatRecipient != null) {
+        SteamChatThread(
+            friend = chatRecipient,
+            messages = chatMessages,
+            loading = chatLoading,
+            error = chatError,
+            sending = chatSending,
+            onBack = onCloseChat,
+            onSend = onSendChatMessage,
+            onRetry = onRetryChat,
+            onLaunchSteamGame = onLaunchSteamGame,
+        )
+        return
     }
 
     Column(modifier.fillMaxWidth()) {
@@ -200,7 +236,8 @@ fun SteamFriendsTab(
                             SteamFriendRow(
                                 friend = friend,
                                 modifier = if (index == 0 && firstRowFocus != null) Modifier.focusRequester(firstRowFocus) else Modifier,
-                                onLaunchSteamGame = onLaunchSteamGame,
+                                unreadCount = unreadByFriend[friend.steamId] ?: 0,
+                                onOpenChat = onOpenChat,
                             )
                         }
                     }
@@ -236,23 +273,23 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
     }
 }
 
-/** One friend row: avatar, name, status dot + label, current game in coral. */
+/** One friend row: avatar, name, status dot + label, current game in coral.
+ * Tap opens a chat thread; a friend in a game is launched from the
+ * thread header instead. An unread count pill shows when the
+ * home-tier sessions check found unread messages from this friend. */
 @Composable
 private fun SteamFriendRow(
     friend: SteamApi.SteamFriend,
     modifier: Modifier = Modifier,
-    onLaunchSteamGame: (appId: String) -> Unit,
+    unreadCount: Int = 0,
+    onOpenChat: (SteamApi.SteamFriend) -> Unit,
 ) {
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier.fillMaxWidth()
             .background(Cc.Card2.copy(alpha = 0.55f), shape)
             .border(1.dp, Cc.Line, shape)
-            .ccClick(14.dp) {
-                // Only friends in a game are launchable; everyone else
-                // is a no-op tap (the row still takes focus).
-                if (friend.isInGame) onLaunchSteamGame(friend.gameId!!)
-            }
+            .ccClick(14.dp) { onOpenChat(friend) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -276,6 +313,16 @@ private fun SteamFriendRow(
                     )
                 }
             }
+        }
+        if (unreadCount > 0) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (unreadCount > 99) "99+" else unreadCount.toString(),
+                style = sans(11.5f, 800, Color.White),
+                modifier = Modifier
+                    .background(LocalAccentColor.current, Pill)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }
