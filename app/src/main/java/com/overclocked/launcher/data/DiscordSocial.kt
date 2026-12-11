@@ -297,8 +297,57 @@ object DiscordSocial {
     private val _dmSending = MutableStateFlow(false)
     val dmSending: StateFlow<Boolean> = _dmSending.asStateFlow()
 
-    /** Poll loop for live incoming messages while a DM is open. */
-    private var dmPollJob: kotlinx.coroutines.Job? = null
+    /**
+     * One incoming Discord DM that arrived while no thread for its
+     * sender is open — the Xbox-achievement-style toast in
+     * MainActivity shows it while the social panel is hidden.
+     * [receivedMs] is when Rift saw it (not the sent time), so the
+     * UI can drop a stale event instead of popping a toast for a
+     * message that arrived while the panel was open.
+     */
+    data class IncomingDmToast(
+        val messageId: String,
+        val friendId: String,
+        val friendName: String,
+        val preview: String,
+        val timestampMs: Long,
+        val receivedMs: Long,
+    )
+
+    private val _incomingDmToast = MutableStateFlow<IncomingDmToast?>(null)
+    val incomingDmToast: StateFlow<IncomingDmToast?> = _incomingDmToast.asStateFlow()
+
+    /** Message ids already raised as a toast (the native queue is
+     * drained, so each id is normally seen once — this is the
+     * belt-and-braces guard if the poll ever restarts). Capped so
+     * a long session can't grow it without bound. */
+    private val toastedMessageIds = mutableSetOf<String>()
+
+    /** Dismisses the toast (tap-to-open and the auto-dismiss both
+     * call this). */
+    fun dismissIncomingDmToast() {
+        _incomingDmToast.value = null
+    }
+
+    /** The friend behind [userId], if they are in the friends list. */
+    fun friendById(userId: String): DiscordFriend? =
+        _friends.value.firstOrNull { it.userId == userId }
+
+    /**
+     * Background poll for live incoming Discord DMs. It drains the
+     * native SetMessageCreatedCallback queue (see
+     * [DiscordNative.nativePollIncomingMessages]) every 2 s while
+     * the SDK session is live — it used to run only while a DM
+     * thread was open ([openDm] owned it), so a DM that arrived
+     * while the social panel was hidden sat in the native queue
+     * unseen. The poll routes by channel: a message for the open
+     * thread goes to the thread ([appendDmMessage]); any other
+     * incoming DM raises [_incomingDmToast] instead. Started by
+     * [startIncomingPoll] wherever the session comes live
+     * ([ensureDiscordReady], the link / restore outcome); stopped
+     * by [resetDiscord].
+     */
+    private var incomingPollJob: kotlinx.coroutines.Job? = null
 
     /** True when the stored link came from the native SDK AND the
      * account is linked — the only state in which the SDK session
@@ -558,6 +607,7 @@ object DiscordSocial {
                 }
             }
             startPresenceWatcher()
+            startIncomingPoll()
         }
     }
 
@@ -714,6 +764,7 @@ object DiscordSocial {
                         }
                         recordLinked(ctx, username, userId, viaSdk = true)
                         startPresenceWatcher()
+                        startIncomingPoll()
                         refreshFriends()
                         return@launch
                     }
@@ -1241,20 +1292,20 @@ object DiscordSocial {
                 .onFailure { Log.w(TAG, "nativeSetShowingChat failed: ${it.message}") }
         }
         loadDmHistory(friend)
-        dmPollJob?.cancel()
-        dmPollJob = scope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(2_000)
-                pollIncoming()
-            }
+        // The background poll ([startIncomingPoll]) already drains
+        // incoming messages — opening a thread only sets the
+        // recipient so the poll routes this sender's messages here.
+        // A DM that arrived while the panel was hidden also raised
+        // a toast; opening its thread clears that toast.
+        if (_incomingDmToast.value?.friendId == friend.userId) {
+            _incomingDmToast.value = null
         }
     }
 
-    /** Closes the open DM: stops the poll, clears the thread, and
-     * re-enables Discord notifications (SetShowingChat false). */
+    /** Closes the open DM: clears the thread and re-enables Discord
+     * notifications (SetShowingChat false). The background incoming
+     * poll keeps running — it belongs to the session, not the thread. */
     fun closeDm() {
-        dmPollJob?.cancel()
-        dmPollJob = null
         _dmRecipient.value = null
         _dmMessages.value = emptyList()
         _dmError.value = null
@@ -1350,20 +1401,86 @@ object DiscordSocial {
         }
     }
 
-    /** Drains the native incoming queue; keeps only messages for
-     * the open thread (recipientId == the thread's friend — the
-     * other party in a DM, both directions). */
+    /**
+     * Drains the native incoming queue. One poll serves both
+     * readers: a message whose channel ([DiscordMessage.recipientId])
+     * is the open thread goes to that thread ([appendDmMessage]);
+     * any other incoming DM raises a toast ([_incomingDmToast]) so
+     * the user sees it while the social panel is hidden. Own
+     * messages (sent from another device) and the first-message
+     * disclosure note never raise a toast. Message content is
+     * never logged — only the id when a sender can't be resolved.
+     */
     private fun pollIncoming() {
         if (!nativeInitialized) return
-        val friend = _dmRecipient.value ?: return
         val lines = runCatching { DiscordNative.nativePollIncomingMessages() }
             .getOrNull() ?: return
+        val openFriend = _dmRecipient.value
+        val selfId = (_linkState.value as? DiscordLinkState.Linked)?.userId
         for (raw in lines) {
-            val msg = parseDmMessage(raw, friend) ?: continue
-            if (msg.recipientId != friend.userId) continue
-            appendDmMessage(msg)
+            val fields = parseIncomingFields(raw) ?: continue
+            if (fields.disclosure) continue
+            if (fields.authorId == selfId) continue
+            // Open thread: the message belongs here.
+            if (openFriend != null && fields.recipientId == openFriend.userId) {
+                parseDmMessage(raw, openFriend)?.let { appendDmMessage(it) }
+                continue
+            }
+            // Any other DM: raise a toast for its sender.
+            val sender = friendById(fields.authorId) ?: run {
+                // The sender may have been added since the last
+                // friends refresh — the SDK read is a fast local
+                // call, so resolve synchronously and retry once.
+                refreshFriendsSdk()
+                friendById(fields.authorId)
+            }
+            if (sender == null) {
+                Log.w(TAG, "DM toast skipped: unknown sender ${fields.authorId} for ${fields.id}")
+                continue
+            }
+            if (!toastedMessageIds.add(fields.id)) continue
+            if (toastedMessageIds.size > 200) toastedMessageIds.clear()
+            val preview = fields.content
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(140)
+                .ifBlank { "New message" }
+            _incomingDmToast.value = IncomingDmToast(
+                messageId = fields.id,
+                friendId = sender.userId,
+                friendName = sender.username,
+                preview = preview,
+                timestampMs = fields.timestampMs,
+                receivedMs = System.currentTimeMillis(),
+            )
         }
     }
+
+    /** The raw fields of one native incoming message line (see
+     * messageToJson in the B73 glue). [parseDmMessage] builds the
+     * thread's [DiscordMessage] from the same line once the
+     * sender's friend is known. */
+    private data class IncomingFields(
+        val id: String,
+        val authorId: String,
+        val recipientId: String,
+        val content: String,
+        val timestampMs: Long,
+        val disclosure: Boolean,
+    )
+
+    private fun parseIncomingFields(raw: String): IncomingFields? =
+        runCatching {
+            val obj = json.parseToJsonElement(raw).jsonObject
+            IncomingFields(
+                id = obj["id"]?.jsonPrimitive?.content ?: return null,
+                authorId = obj["authorId"]?.jsonPrimitive?.content ?: return null,
+                recipientId = obj["recipientId"]?.jsonPrimitive?.content ?: return null,
+                content = obj["content"]?.jsonPrimitive?.content ?: return null,
+                timestampMs = obj["timestamp"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+                disclosure = obj["disclosure"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+            )
+        }.getOrNull()
 
     /** Appends a message unless its id is already in the thread
      * (own sends arrive both from the send callback and from
@@ -1455,6 +1572,27 @@ object DiscordSocial {
      * Silent no-op without usage access — the grant lives in the
      * existing setup flow; this never prompts for it.
      */
+    /**
+     * Starts the background incoming-DM poll (2 s cadence, same as
+     * the old DM-only poll). No-op unless the SDK session is
+     * messaging-ready — a presence-only or lite link has no native
+     * queue to drain — and unless the native client is up. Safe to
+     * call repeatedly; the old job is cancelled first. The poll
+     * keeps running while the session is live, not just while a
+     * thread is open, so DMs that arrive with the panel hidden
+     * still surface (see [pollIncoming]).
+     */
+    private fun startIncomingPoll() {
+        if (!isMessagingReady || !nativeInitialized) return
+        incomingPollJob?.cancel()
+        incomingPollJob = scope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(2_000)
+                pollIncoming()
+            }
+        }
+    }
+
     private fun startPresenceWatcher() {
         presenceWatcherJob?.cancel()
         presenceWatcherJob = scope.launch {
@@ -1543,8 +1681,14 @@ object DiscordSocial {
     fun resetDiscord(context: Context) {
         authPollJob?.cancel()
         presenceWatcherJob?.cancel()
-        // B59: closing the DM also stops its poll and re-enables
-        // Discord notifications (SetShowingChat false).
+        // The background incoming-DM poll stops here too — a reset
+        // session has no native queue to drain — and any toast
+        // showing for it goes away with it.
+        incomingPollJob?.cancel()
+        incomingPollJob = null
+        _incomingDmToast.value = null
+        // B59: closing the DM re-enables Discord notifications
+        // (SetShowingChat false).
         closeDm()
         linkedViaSdk = false
         sessionRestoreAttempted = false
@@ -1715,8 +1859,10 @@ object DiscordSocial {
         /**
          * B59: drains messages the SetMessageCreatedCallback queued
          * since the last poll (same JSON lines as
-         * [nativeGetMessages]). Non-blocking; Kotlin polls it while
-         * a DM thread is open.
+         * [nativeGetMessages]). Non-blocking; Kotlin polls it on a
+         * background loop while the session is live (see
+         * [startIncomingPoll]) — the open thread and the DM toast
+         * both read from this one drain.
          */
         external fun nativePollIncomingMessages(): Array<String>
 
