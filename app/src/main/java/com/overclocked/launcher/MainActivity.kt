@@ -125,6 +125,7 @@ import com.overclocked.launcher.data.DockAutoHide
 import com.overclocked.launcher.data.DockPosition
 import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.DockSize
+import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
@@ -148,6 +149,7 @@ import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
 import com.overclocked.launcher.ui.components.StatusBarContent
 import com.overclocked.launcher.ui.components.BatteryDetailSheet
+import com.overclocked.launcher.ui.components.DiscordDmToast
 import com.overclocked.launcher.ui.components.DriveModeUi
 import com.overclocked.launcher.ui.components.GamesDetailSheet
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
@@ -3778,6 +3780,45 @@ fun LauncherApp(
                                 settingsInitialPage = "SOCIAL"
                                 screen = Screen.SETTINGS
                             },
+                        )
+                    }
+                }
+
+                // Discord DM toast (Xbox-style): a DM that arrives
+                // while the social panel is hidden pops a card
+                // top-right, below the top bar. Tap opens the
+                // thread; it dismisses itself after 6 s. It never
+                // takes controller focus — the toast is touch-tap
+                // only, so the stick keeps working underneath.
+                // Stale events (arrived while the panel was open)
+                // are dropped instead of popping late.
+                val dmToast by DiscordSocial.incomingDmToast.collectAsState()
+                LaunchedEffect(dmToast?.messageId) {
+                    val toast = dmToast ?: return@LaunchedEffect
+                    kotlinx.coroutines.delay(6_000)
+                    if (DiscordSocial.incomingDmToast.value?.messageId == toast.messageId) {
+                        DiscordSocial.dismissIncomingDmToast()
+                    }
+                }
+                dmToast?.let { toast ->
+                    if (!socialPanelOpen &&
+                        System.currentTimeMillis() - toast.receivedMs < 10_000
+                    ) {
+                        DiscordDmToast(
+                            event = toast,
+                            accent = accent,
+                            visible = true,
+                            onOpen = {
+                                DiscordSocial.dismissIncomingDmToast()
+                                DiscordSocial.friendById(toast.friendId)?.let {
+                                    DiscordSocial.openDm(it)
+                                }
+                                socialTab = com.overclocked.launcher.ui.components.SocialTab.DISCORD
+                                socialPanelOpen = true
+                            },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 76.dp, end = 22.dp),
                         )
                     }
                 }
