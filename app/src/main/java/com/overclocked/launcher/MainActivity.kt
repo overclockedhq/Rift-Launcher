@@ -4256,6 +4256,13 @@ fun LauncherApp(
                     steamGridDbKey = steamGridDbKey,
                     onSteamGridDbKeyChanged = ::onSteamGridDbKeyChanged,
                     onTestApiKey = ::testApiKey,
+                    // Scrapers step: same metadata credentials state
+                    // Settings edits, so keys entered in setup are
+                    // the keys Settings shows (and vice versa).
+                    metadataCreds = metadataCreds,
+                    onMetadataCredsChanged = { creds ->
+                        scope.launch { repository.setMetadataCredentials(creds) }
+                    },
                     scrapingArtwork = scrapingArtwork,
                     scrapeProgress = scrapeProgress,
                     onScrapeAll = ::scrapeAllArtwork,
