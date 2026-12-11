@@ -440,6 +440,26 @@ fun SettingsScreen(
     val discordLinkState by DiscordSocial.linkState.collectAsState()
     val discordConnected = discordLinkState is DiscordLinkState.Linked
     val context = LocalContext.current
+    // 0.5.2 fingerprint fix: is the lock-screen accessibility service on?
+    // Re-checked on resume so returning from Android's accessibility
+    // settings flips the pill without leaving Settings.
+    var fingerprintAccessGranted by remember {
+        mutableStateOf(
+            com.overclocked.launcher.services.LockScreenAccessibilityService.isEnabled(context)
+        )
+    }
+    val settingsLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(settingsLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                fingerprintAccessGranted =
+                    com.overclocked.launcher.services.LockScreenAccessibilityService
+                        .isEnabled(context)
+            }
+        }
+        settingsLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val dataFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
     ) { uri -> onDataFolderPicked(uri) }
@@ -756,6 +776,27 @@ fun SettingsScreen(
                             description = "Lets the lock screen show notifications",
                             granted = notificationAccessGranted,
                             onClick = onOpenNotificationAccessSettings
+                        )
+                        // 0.5.2 fingerprint fix: Android switches the
+                        // fingerprint sensor off while a normal lock
+                        // screen covers the system lock. Granting this
+                        // lets Rift draw its lock screen in a way that
+                        // keeps fingerprint working. Optional — without
+                        // it, swipe up first, then use fingerprint.
+                        SettingPillRow(
+                            icon = Icons.Filled.Lock,
+                            label = "Fingerprint unlock",
+                            description = "Keeps fingerprint working while the Rift lock screen is showing. Android will warn about accessibility access — Rift only uses it to draw the lock screen and reads nothing on screen.",
+                            granted = fingerprintAccessGranted,
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                                        )
+                                    )
+                                }
+                            }
                         )
                         SettingValueRow(
                             icon = Icons.Filled.AddCircle,

@@ -201,6 +201,25 @@
                 android:value="Shows the custom lock screen when the display wakes" />
         </service>
 
+        <!-- Lock screen fingerprint fix (0.5.2): optional accessibility
+             service that draws the same lock screen as an overlay window
+             instead of an activity, so it does not cover the system
+             keyguard and fingerprint unlock stays armed while it shows.
+             Opt-in from Settings; reads nothing on screen. Without it,
+             LockScreenActivity is used exactly as before. -->
+        <service
+            android:name=".services.LockScreenAccessibilityService"
+            android:label="@string/lock_screen_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/lock_screen_accessibility_service" />
+        </service>
+
         <!-- Restart the lock-screen service after a reboot when the
              lock screen is enabled (best effort — the launcher also
              syncs it the first time home opens). -->

@@ -65,8 +65,10 @@ import com.overclocked.launcher.ui.theme.readableOn
  * before anything the user has typed):
  *
  * 1. Permissions — the v0.1.6 checklist, plus "Display over other
- *    apps" for the custom lock screen (v0.2.0, item 10) and the
- *    lock-screen note (item 11).
+ *    apps" for the custom lock screen (v0.2.0, item 10), the
+ *    lock-screen note (item 11), and the optional fingerprint
+ *    accessibility opt-in beside it (0.5.2, fingerprint devices
+ *    only).
  * 2. Language — what the launcher ships with (English only for now;
  *    the choice is stored so it applies when translations land).
  * 3. Profile name — the "Hello, [name]" greeting.
@@ -761,6 +763,90 @@ private fun WizardStepPermissions(
                     color = accent.readableOn(),
                     style = OverclockedTypography.labelLarge
                 )
+            }
+        }
+    }
+
+    // Fingerprint unlock (0.5.2): right beside the custom lock
+    // screen, per Chris. Android switches the fingerprint sensor
+    // off while a normal lock screen covers the system lock;
+    // granting Rift's accessibility service lets it draw the lock
+    // screen in a way that keeps fingerprint working. Optional and
+    // skippable — without it, swipe up first, then fingerprint.
+    // Hidden entirely on devices with no fingerprint hardware.
+    // Status re-reads on every recomposition, and the parent
+    // refreshes on resume, so returning from Android's
+    // accessibility settings flips the pill in place.
+    val context = LocalContext.current
+    val hasFingerprint = remember {
+        context.packageManager.hasSystemFeature(
+            android.content.pm.PackageManager.FEATURE_FINGERPRINT
+        )
+    }
+    if (hasFingerprint) {
+        val fingerprintGranted =
+            com.overclocked.launcher.services.LockScreenAccessibilityService
+                .isEnabled(context)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp)
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Fingerprint unlock",
+                        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary),
+                        modifier = Modifier.weight(1f)
+                    )
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .background(
+                                color = if (fingerprintGranted) OverclockedColors.Ok.copy(alpha = 0.18f)
+                                else OverclockedColors.Warn.copy(alpha = 0.18f),
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            if (fingerprintGranted) "✓ Granted" else "Not granted",
+                            style = OverclockedTypography.labelMedium,
+                            color = if (fingerprintGranted) OverclockedColors.Ok else OverclockedColors.Warn
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "If your device has a fingerprint sensor, this keeps fingerprint working while the Rift lock screen is showing. Android will warn about accessibility access — Rift only uses it to draw the lock screen and reads nothing on screen. Optional: skip it and swipe up first, then use your fingerprint.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                if (!fingerprintGranted) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                                    )
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent)
+                    ) {
+                        Text(
+                            "Open accessibility settings",
+                            color = accent.readableOn(),
+                            style = OverclockedTypography.labelLarge
+                        )
+                    }
+                }
             }
         }
     }

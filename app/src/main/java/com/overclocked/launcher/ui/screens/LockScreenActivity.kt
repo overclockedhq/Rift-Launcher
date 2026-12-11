@@ -129,7 +129,29 @@ class LockScreenActivity : ComponentActivity() {
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
         @Suppress("DEPRECATION") overridePendingTransition(0, 0)
         LockScreenCoordinator.register(this)
-        setContent { LockScreen() }
+        setContent {
+            LockScreenContent(
+                onClose = { finish() },
+                requestSystemUnlock = { onSuccess, onCancel ->
+                    val km = getSystemService(android.app.KeyguardManager::class.java)
+                    if (km == null) {
+                        false
+                    } else {
+                        km.requestDismissKeyguard(
+                            this,
+                            object : android.app.KeyguardManager.KeyguardDismissCallback() {
+                                override fun onDismissSucceeded() { onSuccess() }
+                                override fun onDismissCancelled() { onCancel() }
+                                override fun onDismissError() { onSuccess() }
+                            }
+                        )
+                        true
+                    }
+                },
+                useBackHandler = true,
+                dialogPicker = true,
+            )
+        }
     }
 
     override fun finish() {
@@ -170,8 +192,31 @@ class LockScreenActivity : ComponentActivity() {
     }
 }
 
+/**
+ * The lock screen itself, shared by both hosts (0.5.2 fingerprint fix):
+ * [LockScreenActivity] (fallback) and the accessibility overlay
+ * ([com.overclocked.launcher.services.LockScreenAccessibilityService],
+ * which leaves the keyguard uncovered so fingerprint stays armed).
+ *
+ * Host differences are exactly these parameters:
+ * - [onClose]: tear the host down after the slide-away animation
+ *   (activity finish / overlay window removal).
+ * - [requestSystemUnlock]: ask the system to show credential entry.
+ *   Returns true when the host handled it (activity); false when it
+ *   cannot (overlay — the content then slides away to reveal the system
+ *   keyguard, and any tapped game/notification runs after unlock).
+ * - [useBackHandler]: the overlay window has no back dispatcher; its
+ *   key handler routes Back/B through LockScreenCoordinator instead.
+ * - [dialogPicker]: a Compose Dialog cannot attach to an overlay
+ *   window, so the widget picker renders as an in-window panel there.
+ */
 @Composable
-private fun LockScreenActivity.LockScreen() {
+internal fun LockScreenContent(
+    onClose: () -> Unit,
+    requestSystemUnlock: (onSuccess: () -> Unit, onCancel: () -> Unit) -> Boolean,
+    useBackHandler: Boolean,
+    dialogPicker: Boolean,
+) {
     val context = LocalContext.current
     com.overclocked.launcher.ui.components.StickNavEffect()
     val scope = rememberCoroutineScope()
@@ -269,18 +314,25 @@ private fun LockScreenActivity.LockScreen() {
             val h = context.resources.displayMetrics.heightPixels.toFloat().coerceAtLeast(800f)
             dragOffset.animateTo(-h, tween(280, easing = androidx.compose.animation.core.FastOutLinearInEasing))
             afterUnlock()
-            finish()
+            onClose()
         }
     }
     fun dismiss(afterUnlock: () -> Unit = {}) {
         if (dismissing) return
         val km = context.getSystemService(android.app.KeyguardManager::class.java)
         if (km != null && km.isKeyguardLocked) {
-            km.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
-                override fun onDismissSucceeded() { revealAndFinish(afterUnlock) }
-                override fun onDismissCancelled() { scope.launch { dragOffset.animateTo(0f, tween(180)) } }
-                override fun onDismissError() { revealAndFinish(afterUnlock) }
-            })
+            val handled = requestSystemUnlock(
+                { revealAndFinish(afterUnlock) },
+                { scope.launch { dragOffset.animateTo(0f, tween(180)) } }
+            )
+            if (!handled) {
+                // Overlay host: slide away and reveal the system keyguard
+                // underneath (fingerprint / PIN). A tapped game or
+                // notification must not launch while still locked, so it
+                // waits for the actual unlock.
+                LockScreenCoordinator.runAfterUnlock(afterUnlock)
+                revealAndFinish {}
+            }
         } else {
             revealAndFinish(afterUnlock)
         }
@@ -293,7 +345,18 @@ private fun LockScreenActivity.LockScreen() {
         dismiss { context.startActivity(intent) }
     }
 
-    BackHandler { dismiss() }
+    if (useBackHandler) {
+        BackHandler { dismiss() }
+    }
+    // The overlay host routes Back / B here (no back dispatcher there).
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        LockScreenCoordinator.dismissRequest = { dismiss() }
+        onDispose {
+            if (LockScreenCoordinator.dismissRequest != null) {
+                LockScreenCoordinator.dismissRequest = null
+            }
+        }
+    }
 
     // Auto-unlock straight into the launcher as soon as the system keyguard
     // unlocks (e.g., via fingerprint sensor), without waiting for a swipe up.
@@ -345,89 +408,159 @@ private fun LockScreenActivity.LockScreen() {
                 if (lockPickerOpen) {
                     var selected by remember { mutableStateOf(lockWidgets) }
                     val accent = LocalAccentColor.current
-                    AlertDialog(
-                        onDismissRequest = { lockPickerOpen = false },
-                        title = {
-                            Text("Lock screen widgets", color = OverclockedColors.TextPrimary)
-                        },
-                        text = {
-                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                                Text(
-                                    "Which widgets appear on the lock screen, under the clock. The wallpaper stays visible above them.",
-                                    style = OverclockedTypography.bodyMedium,
-                                    color = OverclockedColors.TextMuted
+                    val savePicker = {
+                        scope.launch {
+                            repository.setLockScreenWidgets(selected)
+                        }
+                        lockPickerOpen = false
+                    }
+                    if (dialogPicker) {
+                        AlertDialog(
+                            onDismissRequest = { lockPickerOpen = false },
+                            title = {
+                                Text("Lock screen widgets", color = OverclockedColors.TextPrimary)
+                            },
+                            text = {
+                                LockWidgetPickerList(
+                                    selected = selected,
+                                    accent = accent,
+                                    onSelectedChange = { selected = it }
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                lockScreenWidgetOptions().forEach { (option, label) ->
-                                    val checked = selected.any {
-                                        it.type == option.type && it.target == option.target
+                            },
+                            confirmButton = {
+                                TextButton(onClick = savePicker) { Text("Save", color = accent) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { lockPickerOpen = false }) {
+                                    Text("Cancel", color = OverclockedColors.TextMuted)
+                                }
+                            },
+                            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+                            tonalElevation = 0.dp
+                        )
+                    } else {
+                        // Overlay host: a Dialog window cannot attach to the
+                        // accessibility overlay, so the same picker renders
+                        // as an in-window panel over a dimmed scrim.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .clickable { lockPickerOpen = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.72f)
+                                    .fillMaxHeight(0.82f)
+                                    .glass(
+                                        androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+                                        alpha = 0.92f
+                                    )
+                                    .clickable { }
+                                    .padding(24.dp)
+                            ) {
+                                Text(
+                                    "Lock screen widgets",
+                                    color = OverclockedColors.TextPrimary,
+                                    style = OverclockedTypography.headlineSmall
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    LockWidgetPickerList(
+                                        selected = selected,
+                                        accent = accent,
+                                        onSelectedChange = { selected = it }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { lockPickerOpen = false }) {
+                                        Text("Cancel", color = OverclockedColors.TextMuted)
                                     }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                selected = if (checked) {
-                                                    selected.filterNot {
-                                                        it.type == option.type &&
-                                                            it.target == option.target
-                                                    }
-                                                } else {
-                                                    selected + option.copy(
-                                                        position = selected.size
-                                                    )
-                                                }
-                                            }
-                                            .focusOutline(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = checked,
-                                            onCheckedChange = { isChecked ->
-                                                selected = if (isChecked) {
-                                                    selected + option.copy(
-                                                        position = selected.size
-                                                    )
-                                                } else {
-                                                    selected.filterNot {
-                                                        it.type == option.type &&
-                                                            it.target == option.target
-                                                    }
-                                                }
-                                            },
-                                            colors = CheckboxDefaults.colors(
-                                                checkedColor = accent
-                                            )
-                                        )
-                                        Text(
-                                            label,
-                                            style = OverclockedTypography.bodyLarge,
-                                            color = OverclockedColors.TextPrimary
-                                        )
-                                    }
+                                    TextButton(onClick = savePicker) { Text("Save", color = accent) }
                                 }
                             }
-                        },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                scope.launch {
-                                    repository.setLockScreenWidgets(selected)
-                                }
-                                lockPickerOpen = false
-                            }) { Text("Save", color = accent) }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { lockPickerOpen = false }) {
-                                Text("Cancel", color = OverclockedColors.TextMuted)
-                            }
-                        },
-                        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-                    )
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+
+/**
+ * The long-press widget picker list, shared by the activity's dialog and
+ * the overlay's in-window panel so both offer identical options.
+ */
+@Composable
+private fun LockWidgetPickerList(
+    selected: List<HomeWidget>,
+    accent: Color,
+    onSelectedChange: (List<HomeWidget>) -> Unit,
+) {
+    fun update(next: List<HomeWidget>) {
+        onSelectedChange(next)
+    }
+    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Text(
+                "Which widgets appear on the lock screen, under the clock. The wallpaper stays visible above them.",
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            lockScreenWidgetOptions().forEach { (option, label) ->
+                val checked = selected.any {
+                    it.type == option.type && it.target == option.target
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            update(if (checked) {
+                                selected.filterNot {
+                                    it.type == option.type &&
+                                        it.target == option.target
+                                }
+                            } else {
+                                selected + option.copy(
+                                    position = selected.size
+                                )
+                            })
+                        }
+                        .focusOutline(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        onCheckedChange = { isChecked ->
+                            update(if (isChecked) {
+                                selected + option.copy(
+                                    position = selected.size
+                                )
+                            } else {
+                                selected.filterNot {
+                                    it.type == option.type &&
+                                        it.target == option.target
+                                }
+                            })
+                        },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = accent
+                        )
+                    )
+                    Text(
+                        label,
+                        style = OverclockedTypography.bodyLarge,
+                        color = OverclockedColors.TextPrimary
+                    )
+                }
+            }
+        }
 }
 
 
