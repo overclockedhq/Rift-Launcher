@@ -1,28 +1,30 @@
-<!-- Steam logo, simplified for tab-icon size (v0.4.3, social panel).
-     The real mark is a piston ring with a connecting rod to a crank pin:
-     a ring, a diagonal rod out of its lower right, and a small filled
-     circle at the rod's end. Drawn as strokes + one filled circle so it
-     tints cleanly (fillColor white, tinted by the caller). -->
+<!-- Steam logo (piston ring + connecting rod + crank pin in a circle) for the social panel logo tabs.
+     Path data from simple-icons (CC0), unmodified; scaled to 85% so the
+     mark keeps the padding the old simplified placeholder had inside its
+     52dp tab chip. Fill is white; the caller tints it (Steam ink /
+     Discord blurple #5865F2 on the active tab, muted otherwise). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
-    <!-- Piston ring -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.2"
-        android:pathData="M15.5,9 A6,6 0 1,1 3.5,9 A6,6 0 1,1 15.5,9" />
-    <!-- Connecting rod: lower right of the ring to the crank pin -->
-    <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="2.2"
-        android:strokeLineCap="round"
-        android:pathData="M13.6,13.2 L18.2,17.8" />
-    <!-- Crank pin -->
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M21.4,18.4 A2.4,2.4 0 1,1 16.6,18.4 A2.4,2.4 0 1,1 21.4,18.4" />
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:scaleX="0.85"
+        android:scaleY="0.85">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M11.979 0C5.678 0 0.511 4.86 0.022 11.037l6.432 2.658c0.545 -0.371 1.203 -0.59 1.912 -0.59c0.063 0
+            0.125 0.004 0.188 0.006l2.861 -4.142V8.91c0 -2.495 2.028 -4.524 4.524 -4.524c2.494 0 4.524 2.031
+            4.524 4.527s-2.03 4.525 -4.524 4.525h-0.105l-4.076 2.911c0 0.052 0.004 0.105 0.004 0.159c0 1.875
+            -1.515 3.396 -3.39 3.396c-1.635 0 -3.016 -1.173 -3.331 -2.727L0.436 15.27C1.862 20.307 6.486 24
+            11.979 24c6.627 0 11.999 -5.373 11.999 -12S18.605 0 11.979 0ZM7.54 18.21l-1.473 -0.61c0.262 0.543
+            0.714 0.999 1.314 1.25c1.297 0.539 2.793 -0.076 3.332 -1.375c0.263 -0.63 0.264 -1.319 0.005
+            -1.949s-0.75 -1.121 -1.377 -1.383c-0.624 -0.26 -1.29 -0.249 -1.878 -0.03l1.523 0.63c0.956 0.4 1.409
+            1.5 1.009 2.455c-0.397 0.957 -1.497 1.41 -2.454 1.012H7.54Zm11.415 -9.303c0 -1.662 -1.353 -3.015
+            -3.015 -3.015c-1.665 0 -3.015 1.353 -3.015 3.015c0 1.665 1.35 3.015 3.015 3.015c1.663 0 3.015 -1.35
+            3.015 -3.015Zm-5.273 -0.005c0 -1.252 1.013 -2.266 2.265 -2.266c1.249 0 2.266 1.014 2.266 2.266c0
+            1.251 -1.017 2.265 -2.266 2.265c-1.253 0 -2.265 -1.014 -2.265 -2.265Z" />
+    </group>
 </vector>
