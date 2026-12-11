@@ -166,18 +166,18 @@ fun UpdatesCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Checks GitHub once a day and tells you when a new build is out. Installing is still up to you.",
+                "Checks GitHub for new builds and tells you when one is out. Installing is still up to you.",
                 style = sans(13.5f, 600, OverclockedColors.TextMuted)
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "Check for updates daily",
+                        "Check for updates automatically",
                         style = sans(14f, 800, OverclockedColors.TextPrimary)
                     )
                     Text(
-                        "Runs once a day in the background",
+                        "On launch, on wake, and daily in the background",
                         style = sans(12.5f, 600, OverclockedColors.TextMuted)
                     )
                 }

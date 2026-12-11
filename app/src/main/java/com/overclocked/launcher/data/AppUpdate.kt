@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -31,13 +33,25 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * In-app update checking (v0.4.2): the launcher checks the Rift-Launcher
- * GitHub releases once a day and tells the user when a newer build is
- * out. The install itself stays manual — Android makes the user confirm
- * via the system installer — so the notification is the point: no more
- * trips to GitHub to find out an update exists.
+ * GitHub releases and tells the user when a newer build is out. The
+ * install itself stays manual — Android makes the user confirm via the
+ * system installer — so the notification is the point: no more trips
+ * to GitHub to find out an update exists.
+ *
+ * When checks run: on launch, on returning to the foreground (device
+ * wake / back from a game), every few hours while Rift stays in the
+ * foreground, and once a day in the background via WorkManager for
+ * devices where Rift isn't opened. Battery: no wakelocks, no exact
+ * alarms, nothing wakes the device for a check — foreground triggers
+ * ride on activity the user already caused, the daily worker is
+ * inexact and network-constrained, offline triggers skip silently,
+ * and a minimum interval between network checks (plus an in-flight
+ * guard) debounces launch+wake double-fires. One small GitHub API
+ * request per check, far under the unauthenticated rate limit.
  *
  * How a newer build is detected: the GitHub API's /releases/latest
  * gives the tag and the APK asset's updated_at. The APK is downloaded
@@ -55,6 +69,17 @@ object AppUpdate {
     private const val NOTIFICATION_ID = 4102
     private const val UPDATE_DIR = "updates"
     private const val WORK_NAME = "rift-daily-update-check"
+
+    /**
+     * Minimum gap between automatic network checks, whatever the
+     * trigger (launch, wake/foreground return, foreground periodic,
+     * daily worker). Keeps frequent triggers from turning into
+     * frequent network use; the manual Settings check ignores it.
+     */
+    val MIN_CHECK_INTERVAL_MS: Long = TimeUnit.MINUTES.toMillis(45)
+
+    /** Debounces overlapping automatic triggers (launch + resume). */
+    private val autoCheckInFlight = AtomicBoolean(false)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -370,19 +395,31 @@ object AppUpdate {
             RiftStorage.commit(context, RiftStorage.Folder.UPDATES, name, target)
         }
 
+    /** True when a network with internet capability is up. */
+    private fun isOnline(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
+
     /**
-     * App-start check: if auto-check is on and the last check was over
-     * 24h ago (or never), check now. This is what makes a fresh
-     * install of a version with this feature notice an available
-     * update right away, instead of waiting for WorkManager's first
-     * daily run.
+     * Automatic check for the frequent foreground triggers (launch,
+     * wake / return to foreground, periodic while foreground): runs
+     * only when auto-check is on, the device is online, no other
+     * automatic check is in flight, and the last check was at least
+     * [MIN_CHECK_INTERVAL_MS] ago. Skips are silent and record
+     * nothing, so the next trigger retries — an offline launch never
+     * burns the interval.
      *
-     * 0.5.2: returns the result so the caller can pop the full-screen
+     * Returns the result so the caller can pop the full-screen
      * prompt — this only runs while Rift is in the foreground, so no
      * system notification is posted here. The background worker
      * still notifies (that's the path that fires while a game is in
      * front; the prompt then appears when Rift is foregrounded).
-     * Null when no check ran (auto-check off or checked recently).
+     * Null when no check ran. Callers should still re-evaluate the
+     * prompt after a null: an update found earlier may have become
+     * promptable (snooze expired) without a new network check.
      */
     suspend fun checkNowIfStale(
         context: Context,
@@ -390,8 +427,14 @@ object AppUpdate {
     ): UpdateCheckResult? {
         val prefs = repository.updatePrefs.first()
         if (!prefs.autoCheckEnabled) return null
-        if (System.currentTimeMillis() - prefs.lastCheckedAt < TimeUnit.HOURS.toMillis(24)) return null
-        return runCatching { checkForUpdate(context, repository) }.getOrNull()
+        if (System.currentTimeMillis() - prefs.lastCheckedAt < MIN_CHECK_INTERVAL_MS) return null
+        if (!isOnline(context)) return null
+        if (!autoCheckInFlight.compareAndSet(false, true)) return null
+        return try {
+            runCatching { checkForUpdate(context, repository) }.getOrNull()
+        } finally {
+            autoCheckInFlight.set(false)
+        }
     }
 
     // ---- Daily schedule ----

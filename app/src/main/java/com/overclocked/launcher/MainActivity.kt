@@ -972,12 +972,12 @@ fun LauncherApp(
     var settingsInitialPage by remember { mutableStateOf<String?>(null) }
     var updatePageRequest by remember { mutableStateOf(0) }
     var updateAutoDownload by remember { mutableStateOf(false) }
-    // 0.5.2 full-screen update prompt: (tag, versionCode) while shown.
-    // Shown when the daily check (app-start or background worker) has
-    // found a newer build and the nag rules allow it — see
-    // AppUpdate.shouldPrompt. Only ever set while Rift is foreground,
-    // so it never interrupts a game; a worker find surfaces here on
-    // the next resume.
+    // Full-screen update prompt: (tag, versionCode) while shown.
+    // Shown when an update check (launch, foreground return,
+    // periodic, or the daily worker) has found a newer build and
+    // the nag rules allow it — see AppUpdate.shouldPrompt. Only
+    // ever set while Rift is foreground, so it never interrupts a
+    // game; a worker find surfaces here on the next resume.
     var updatePrompt by remember { mutableStateOf<Pair<String, Int>?>(null) }
     fun maybeShowUpdatePrompt() {
         if (updatePrompt != null) return
@@ -1360,10 +1360,20 @@ fun LauncherApp(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hideSystemBars()
                 applyKeepScreenOn() // v0.2.3, bug 39
-                // 0.5.2: back in the foreground — if the daily worker
-                // found an update while a game was in front, the
-                // full-screen prompt pops now (snooze rules apply).
+                // Back in the foreground (device wake, back from a
+                // game): if the daily worker found an update while a
+                // game was in front, the full-screen prompt pops now
+                // (snooze rules apply). Then run a fresh check if the
+                // minimum interval has passed, and pop the prompt for
+                // anything it finds — a release that dropped while
+                // gaming surfaces here, not a day later. The check is
+                // debounced inside AppUpdate (45-min floor, offline
+                // skip), so resume storms cost no network.
                 maybeShowUpdatePrompt()
+                scope.launch {
+                    AppUpdate.checkNowIfStale(context, repository)
+                    maybeShowUpdatePrompt()
+                }
                 // Re-read the lock-screen grant states (v0.1.13) so
                 // returning from a system settings page shows the
                 // fresh state on the Settings rows.
@@ -1534,23 +1544,45 @@ fun LauncherApp(
         }
     }
 
-    // v0.4.2 (updates): the daily update check runs even when the
+    // Updates: the daily background check runs even when the
     // launcher isn't open (WorkManager survives reboots), so schedule
     // it once here; KEEP means an existing schedule is left alone.
     // The notification permission is asked once, the first time the
-    // app runs with auto-check on. And if the last check was over a
-    // day ago, check now so a fresh install notices an available
-    // update right away instead of waiting for the first daily run.
+    // app runs with auto-check on. On top of the daily floor, check
+    // right now on launch (45-min minimum interval inside AppUpdate)
+    // so a release that dropped since the last session pops the
+    // full-screen prompt immediately instead of waiting for the
+    // daily run. Foreground returns re-check in the ON_RESUME
+    // observer above; the loop below covers Rift left in the
+    // foreground for hours.
     LaunchedEffect(Unit) {
         AppUpdate.scheduleDailyCheck(context)
         AppUpdate.maybeRequestNotificationPermission(context, repository) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         AppUpdate.checkNowIfStale(context, repository)
-        // 0.5.2: pop the full-screen prompt if a newer build is known
-        // (just found above, or found earlier by the daily worker)
-        // and the snooze rules allow it.
+        // Pop the full-screen prompt if a newer build is known (just
+        // found above, or found earlier by the daily worker) and the
+        // snooze rules allow it.
         maybeShowUpdatePrompt()
+    }
+
+    // Periodic foreground check: every ~4h while Rift stays in the
+    // foreground (docked / idle on the home screen), check and pop
+    // the full-screen prompt for anything new. delay() holds no
+    // wakelock and never wakes the device — in Doze the timer simply
+    // resumes late, and the ON_RESUME check covers the wake. Cycles
+    // that land while a game is in front are skipped entirely; the
+    // prompt is only ever set while Rift is resumed, so it can never
+    // interrupt a game.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(java.util.concurrent.TimeUnit.HOURS.toMillis(4))
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                AppUpdate.checkNowIfStale(context, repository)
+                maybeShowUpdatePrompt()
+            }
+        }
     }
 
     // ROM folder picker (Storage Access Framework).
@@ -3951,9 +3983,9 @@ fun LauncherApp(
                     }
                 }
 
-                // Full-screen update prompt (0.5.2): pops when the
-                // daily check finds a newer build. Dialog window, so
-                // it sits above everything including the panels.
+                // Full-screen update prompt: pops when an update
+                // check finds a newer build. Dialog window, so it
+                // sits above everything including the panels.
                 updatePrompt?.let { (promptTag, promptVersionCode) ->
                     val dm = context.resources.displayMetrics
                     androidx.compose.runtime.CompositionLocalProvider(
