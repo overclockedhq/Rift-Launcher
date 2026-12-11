@@ -167,7 +167,7 @@ fun SocialPanel(
             // below and the Steam tab's own onPlaced placement
             // re-place it once the row exists.
             kotlinx.coroutines.delay(50)
-            if (!runCatching { activeFirstFocus().requestFocus() }.getOrDefault(false)) {
+            if (!runCatching { activeFirstFocus().requestFocus(); true }.getOrDefault(false)) {
                 runCatching { panelFocus.requestFocus() }
             }
             anim.animateTo(1f, tween(360, easing = EmphasizedDecelerate))
