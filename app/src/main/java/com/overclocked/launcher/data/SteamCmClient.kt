@@ -1055,7 +1055,7 @@ object SteamCmClient {
         return runCatching {
             val root = json.parseToJsonElement(jsonText)
             fun find(node: JsonElement): List<String>? {
-                when (node) {
+                return when (node) {
                     is JsonObject -> {
                         node["websockets"]?.let { w ->
                             val arr = (w as? JsonArray)
