@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,10 @@ fun SteamFriendsTab(
     var loading by remember { mutableStateOf(true) }
     var refreshTick by remember { mutableIntStateOf(0) }
     val accent = LocalAccentColor.current
+    // B64: one-shot guard for the first row's onPlaced placement
+    // below (the Discord tab's B59 pattern) — it resets when the tab
+    // leaves composition (tab switch), so re-entering re-places focus.
+    var listFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(tokens?.steamId, refreshTick) {
         if (tokens == null) {
@@ -191,6 +196,7 @@ fun SteamFriendsTab(
                     body = "Your Steam sign-in expired. Scan the code to sign in again",
                     buttonText = "Sign in again",
                     onButton = { SteamAuth.clearTokens(context) },
+                    focusRequester = firstRowFocus,
                 )
             }
             result is SteamFriendsResult.ProfileNotPublic -> {
@@ -199,6 +205,7 @@ fun SteamFriendsTab(
                     body = "Steam won't share this friends list. Set your profile and friends list to Public in Steam > Privacy, then refresh",
                     buttonText = "Refresh",
                     onButton = { refreshTick++ },
+                    focusRequester = firstRowFocus,
                 )
             }
             result is SteamFriendsResult.NetworkError -> {
@@ -207,6 +214,7 @@ fun SteamFriendsTab(
                     body = "Couldn't reach Steam. Check the connection",
                     buttonText = "Retry",
                     onButton = { refreshTick++ },
+                    focusRequester = firstRowFocus,
                 )
             }
             result is SteamFriendsResult.HttpError -> {
@@ -215,6 +223,7 @@ fun SteamFriendsTab(
                     body = "Steam returned HTTP ${(result as SteamFriendsResult.HttpError).code}",
                     buttonText = "Retry",
                     onButton = { refreshTick++ },
+                    focusRequester = firstRowFocus,
                 )
             }
             else -> {
@@ -226,6 +235,7 @@ fun SteamFriendsTab(
                         body = if (ok?.selfName != null) "No friends found for ${ok.selfName}." else "No friends found",
                         buttonText = "Refresh",
                         onButton = { refreshTick++ },
+                        focusRequester = firstRowFocus,
                     )
                 } else {
                     LazyColumn(
@@ -233,9 +243,31 @@ fun SteamFriendsTab(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         itemsIndexed(friends, key = { _, f -> f.steamId }) { index, friend ->
+                            // B64: place focus on the first row once
+                            // per tab entry, from its own onPlaced —
+                            // after layout, when its requester is
+                            // attached (the Discord tab's B59 pattern).
+                            // The panel's 50ms open request can't do
+                            // this: the rows only exist after the
+                            // friends load finishes. The one-shot guard
+                            // keeps refreshes and presence re-sorts from
+                            // yanking focus off the row the user is on.
+                            // A cached-friends instant load can still
+                            // fire onPlaced before the dialog window
+                            // attaches (the B63 hole) — the panel's
+                            // 120ms retry covers that.
+                            val rowMod = if (index == 0 && firstRowFocus != null) {
+                                Modifier.focusRequester(firstRowFocus)
+                                    .onPlaced {
+                                        if (!listFocused) {
+                                            listFocused = true
+                                            runCatching { firstRowFocus.requestFocus() }
+                                        }
+                                    }
+                            } else Modifier
                             SteamFriendRow(
                                 friend = friend,
-                                modifier = if (index == 0 && firstRowFocus != null) Modifier.focusRequester(firstRowFocus) else Modifier,
+                                modifier = rowMod,
                                 unreadCount = unreadByFriend[friend.steamId] ?: 0,
                                 onOpenChat = onOpenChat,
                             )
@@ -254,6 +286,11 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
     body: String,
     buttonText: String,
     onButton: () -> Unit,
+    // B64: the tab's first-row requester, carried on the primary
+    // button (the Discord tab's entryFocusMod pattern) so an empty
+    // or error state still has a focus target — otherwise focus
+    // sits on the panel container with nowhere to go.
+    focusRequester: FocusRequester? = null,
 ) {
     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -266,7 +303,8 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
             Spacer(Modifier.height(16.dp))
             Text(
                 buttonText, style = sans(13f, 800, Color.White),
-                modifier = Modifier.background(LocalAccentColor.current, Pill).ccClick(onClick = onButton)
+                modifier = (if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .background(LocalAccentColor.current, Pill).ccClick(onClick = onButton)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }

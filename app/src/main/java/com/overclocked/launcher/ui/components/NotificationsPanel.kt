@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -125,7 +126,30 @@ fun NotificationsPanel(
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
-    val firstFocus = remember { FocusRequester() }
+    // B64: one FocusRequester per focus target — the old single
+    // `firstFocus` was attached to the panel container AND to the
+    // first note row AND to the GrantCard button, so the open
+    // animation, the list and the grant card fought over one
+    // attachment (the same defect B59 fixed in the Social panel),
+    // and the trailing LaunchedEffect below re-requested it on every
+    // empty<->non-empty transition, yanking focus mid-navigation.
+    // Now the container, the first row and the grant button each own
+    // theirs, and the retry below only places focus when the panel
+    // has none (or it sits on the container, which is a dead end for
+    // D-pad search — see the B63 note in DiscordFriendsTab).
+    val panelFocus = remember { FocusRequester() }
+    val firstRowFocus = remember { FocusRequester() }
+    val grantFocus = remember { FocusRequester() }
+    // Whether focus is anywhere inside the panel (container or a
+    // descendant), and whether it sits on the container itself.
+    var panelHasFocus by remember { mutableStateOf(false) }
+    var containerFocused by remember { mutableStateOf(false) }
+    /** The node focus should land on for the current content. */
+    fun primaryFocusTarget(): FocusRequester = when {
+        !granted -> grantFocus
+        notes.isNotEmpty() -> firstRowFocus
+        else -> panelFocus
+    }
     val shape = RoundedCornerShape(28.dp)
 
     // v0.3.4/0.3.5: shared element morph out of the status pill. The panel
@@ -141,8 +165,16 @@ fun NotificationsPanel(
             // B62: the panel is a Dialog now — give its window a beat
             // to attach before placing focus (same 50ms pattern as
             // YContextMenu's first-row focus and the B61 social panel).
+            // B64: place focus on the first in-panel target for the
+            // current state (grant button / first note row), not on
+            // the container — D-pad search from a container that
+            // encloses every candidate finds nothing. The container
+            // is only the fallback when there is no row or button
+            // (empty list). If the target isn't attached yet the
+            // request fails silently and the retry effect below
+            // re-places it.
             kotlinx.coroutines.delay(50)
-            runCatching { firstFocus.requestFocus() }
+            runCatching { primaryFocusTarget().requestFocus() }
             anim.animateTo(1f, androidx.compose.animation.core.tween(360, easing = EmphasizedDecelerate))
         } else {
             anim.animateTo(0f, androidx.compose.animation.core.tween(280, easing = EmphasizedAccelerate))
@@ -240,8 +272,14 @@ fun NotificationsPanel(
                     )
                 }
                 .clickable(remember { MutableInteractionSource() }, null) { }
-                .focusRequester(firstFocus)
+                .focusRequester(panelFocus)
                 .focusable()
+                // B64: track whether focus is anywhere inside the
+                // panel (hasFocus covers the container and its
+                // descendants) and whether it sits on the container
+                // itself (isFocused) — the retry effect below uses
+                // both to decide whether to re-place focus.
+                .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     // B62: the panel is a Dialog now, so Activity-level
@@ -284,7 +322,7 @@ fun NotificationsPanel(
                 }
             ) {
             if (!granted) {
-                GrantCard(accent, Modifier.focusRequester(firstFocus)) {
+                GrantCard(accent, Modifier.focusRequester(grantFocus)) {
                     runCatching {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
@@ -319,7 +357,7 @@ fun NotificationsPanel(
                             Text(appLabel(context, pkg).uppercase(), style = sans(19f, 800, Cc.Ink), modifier = Modifier.padding(top = 6.dp))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
-                            val mod = if (first) Modifier.focusRequester(firstFocus) else Modifier
+                            val mod = if (first) Modifier.focusRequester(firstRowFocus) else Modifier
                             first = false
                             NoteRow(n, accent, mod, onOpen = { open(context, n); onClose() }, onDismiss = { LauncherNotificationListener.cancelNotification(n) })
                         }
@@ -357,7 +395,23 @@ fun NotificationsPanel(
     }
     }
     } // Dialog
-    LaunchedEffect(granted, notes.isEmpty()) { runCatching { firstFocus.requestFocus() } }
+    // B64: focus retry (same 120ms pattern as the Discord tab's B63
+    // retry): the 50ms open request can fire before the dialog window
+    // attaches and silently do nothing, and the first row may not be
+    // composed yet when it fires — so re-place focus ~120ms after
+    // the content settles. It fires only when the panel currently has
+    // no focus, or focus sits on the container (a dead end for D-pad
+    // search); it never yanks focus off a row or button the user is
+    // already on, and a notification arriving mid-navigation (notes
+    // 1 -> 2, isEmpty unchanged) doesn't restart it. Renders only:
+    // previewProgress pins the morph, so there is no window to focus.
+    LaunchedEffect(granted, notes.isEmpty()) {
+        if (previewProgress != null) return@LaunchedEffect
+        kotlinx.coroutines.delay(120)
+        if (!panelHasFocus || containerFocused) {
+            runCatching { primaryFocusTarget().requestFocus() }
+        }
+    }
 }
 
 /** Material 3 emphasized easing curves (v0.3.4 panel morph). */
