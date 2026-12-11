@@ -2990,21 +2990,52 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
+     * Rendered app icons by package, so refreshing the app list on a
+     * package install/remove doesn't re-render every 256px icon.
+     * Entries for uninstalled packages are evicted on each load;
+     * [invalidateAppIcon] drops one when its package is updated.
+     */
+    private val appIconCache =
+        java.util.concurrent.ConcurrentHashMap<String, androidx.compose.ui.graphics.ImageBitmap>()
+
+    /** Drop a package's cached icon (it was updated or removed). */
+    fun invalidateAppIcon(packageName: String) {
+        appIconCache.remove(packageName)
+    }
+
+    /**
+     * Just the launchable package names — the cheap change check the
+     * resume path runs before deciding the app list needs a reload.
+     * Runs on the calling thread — call from a coroutine.
+     */
+    fun launchablePackageNames(): Set<String> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return context.packageManager
+            .queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            .map { it.activityInfo.packageName }
+            .toSet()
+    }
+
+    /**
      * All launchable apps, sorted A–Z. Runs on the calling thread — call
      * from a coroutine. Each app carries its real icon (loaded via
-     * PackageManager) and its category: a manual override from
-     * [appCategoryOverrides] wins, otherwise the automatic guess.
+     * PackageManager, cached by package) and its category: a manual
+     * override from [appCategoryOverrides] wins, otherwise the
+     * automatic guess.
      */
     fun getInstalledApps(overrides: Map<String, AppCategory> = emptyMap()): List<InstalledApp> {
         val pm: PackageManager = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val resolveInfos: List<ResolveInfo> =
             pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
-        return resolveInfos
+        val apps = resolveInfos
             .map { info ->
                 val label = info.loadLabel(pm)?.toString() ?: info.activityInfo.packageName
                 val packageName = info.activityInfo.packageName
-                val icon = runCatching { info.loadIcon(pm)?.let { drawableToBitmap(it) } }.getOrNull()
+                val icon = appIconCache[packageName]
+                    ?: runCatching { info.loadIcon(pm)?.let { drawableToBitmap(it) } }
+                        .getOrNull()
+                        ?.also { appIconCache[packageName] = it }
                 InstalledApp(
                     packageName,
                     label,
@@ -3015,6 +3046,8 @@ class LauncherRepository(private val context: Context) {
             }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
+        appIconCache.keys.retainAll(apps.map { it.packageName }.toSet())
+        return apps
     }
 
     /**
