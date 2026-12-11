@@ -1102,6 +1102,12 @@ fun LauncherApp(
     // dock item so stick-up returns to the content.
     val stripFocusRequester = remember { FocusRequester() }
     val homeFocusRequester = remember { FocusRequester() }
+    // Dock focus rescue: the home content is a focus group this
+    // requester can enter directly. The DPAD_UP interceptor falls
+    // back to it when spatial search up from the dock finds no
+    // tile (sparse free-placement grid), so focus can never trap
+    // in the dock waiting for a touch.
+    val homeContentFocusRequester = remember { FocusRequester() }
     var restoreDockFocusHome by remember { mutableStateOf(false) }
     var stripFocused by remember { mutableStateOf(false) }
     // v0.1.8, item 1: where focus currently lives — on the dock, or
@@ -2935,10 +2941,43 @@ fun LauncherApp(
                         if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
                         if (dockHasFocus || !homeContentHasFocus) {
                             homeFocusRequester.requestFocus()
-                            focusManager.moveFocus(FocusDirection.Up)
+                            if (!focusManager.moveFocus(FocusDirection.Up) && screen == Screen.HOME) {
+                                // Spatial search found nothing above
+                                // the dock — on home the free-placement
+                                // grid can leave the dock's column
+                                // empty all the way up, and re-running
+                                // the same search on every stick-up
+                                // trapped focus in the dock until a
+                                // touch (Chris, Dec 11). Request the
+                                // home content group directly instead:
+                                // deterministic, no search involved.
+                                runCatching { homeContentFocusRequester.requestFocus() }
+                            }
                             return@onPreviewKeyEvent true
                         }
                         false
+                    }
+                    // Stick-down into the dock: the mirror rescue.
+                    // Normal traversal runs first; only when it
+                    // finds nowhere down to go while focus is in
+                    // the content — the same sparse-grid dead end
+                    // in reverse — do we step in and land focus
+                    // on the Home dock item, so the dock is always
+                    // reachable by stick. Edit mode is excluded:
+                    // down there is tile navigation, not tab
+                    // navigation.
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return@onPreviewKeyEvent false
+                        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS) return@onPreviewKeyEvent false
+                        if (!dockVisible || homeEditing) return@onPreviewKeyEvent false
+                        if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
+                        if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
+                        if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
+                        if (!homeContentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
+                        if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
+                        homeFocusRequester.requestFocus()
+                        true
                     }
             ) {
                 // Home background (v0.1.3, item 4): the custom background
@@ -3082,6 +3121,7 @@ fun LauncherApp(
                                 dockPosition = dockPosition,
                                 onFloatingButtonFocused = { focusedHomeItem = null },
                                 onFocusedItem = { focusedHomeItem = it },
+                                contentFocusRequester = homeContentFocusRequester,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
