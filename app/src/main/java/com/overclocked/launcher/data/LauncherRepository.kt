@@ -2575,16 +2575,29 @@ class LauncherRepository(private val context: Context) {
      * are updated, and subfolders that disappeared are unlinked.
      * Systems the user deliberately unlinked from the parent
      * ([parentUnlinkedSystems]) are never re-added. Returns the
-     * current matches (system → child folder URI) for [rescanRoms].
+     * current matches (system → child folder URI) for [rescanRoms],
+     * or null when the parent folder could not be read at all — in
+     * that case NOTHING is written: the saved link, the matched
+     * folders and the library all stay exactly as they were, so a
+     * boot-time scan that runs before the SD card mounts can no
+     * longer wipe the library and force a relink. An empty match
+     * result while systems were previously matched is treated the
+     * same way (a provider that answers before the volume is ready
+     * can report an empty folder); deliberately emptying the folder
+     * is handled by unlinking it in Settings.
      * Runs on Dispatchers.IO.
      */
-    suspend fun syncParentFolderMatches(): Map<GameSystem, String> = withContext(Dispatchers.IO) {
+    suspend fun syncParentFolderMatches(): Map<GameSystem, String>? = withContext(Dispatchers.IO) {
         val parentUriString = parentRomFolder.first() ?: return@withContext emptyMap()
         val treeUri = runCatching { Uri.parse(parentUriString) }.getOrNull()
             ?: return@withContext emptyMap()
         val matches = RomScanner.matchSubfolders(context, treeUri)
-        val currentFolders = romFolders.first().toMutableMap()
+            ?: return@withContext null
         val oldMatchedFolders = parentMatchedFolders.first().toMutableMap()
+        if (matches.isEmpty() && oldMatchedFolders.isNotEmpty()) {
+            return@withContext null
+        }
+        val currentFolders = romFolders.first().toMutableMap()
         val matched = oldMatchedFolders.keys.toMutableSet()
         val unlinked = parentUnlinkedSystems.first()
         var changed = false
@@ -2639,7 +2652,11 @@ class LauncherRepository(private val context: Context) {
 
     /**
      * Re-scans every linked ROM folder and persists the results.
-     * Runs on Dispatchers.IO — call from a coroutine. Returns the games found.
+     * Runs on Dispatchers.IO — call from a coroutine. Returns the games found,
+     * or null when the parent ROM folder could not be read (storage
+     * not mounted yet): the rescan is aborted and the previously
+     * scanned library is kept untouched, so the caller can retry
+     * once storage is ready instead of showing an empty library.
      * A folder that fails to scan (permission revoked, drive unplugged)
      * contributes nothing instead of failing the whole rescan.
      * The parent folder's subfolders are re-matched first, so a renamed
@@ -2657,8 +2674,8 @@ class LauncherRepository(private val context: Context) {
      * wins: it is never in [parentMatchedSystems], so it scans
      * through its own tree URI as before.
      */
-    suspend fun rescanRoms(): List<GameEntry> = withContext(Dispatchers.IO) {
-        val matches = syncParentFolderMatches()
+    suspend fun rescanRoms(): List<GameEntry>? = withContext(Dispatchers.IO) {
+        val matches = syncParentFolderMatches() ?: return@withContext null
         val folders = romFolders.first()
         val parentTreeUri = parentRomFolder.first()?.let {
             runCatching { Uri.parse(it) }.getOrNull()

@@ -772,6 +772,11 @@ fun LauncherApp(
     }
     var screen by remember { mutableStateOf(Screen.HOME) }
     var scanning by remember { mutableStateOf(false) }
+    // The saved ROM folder exists but its storage (SD card) is not
+    // readable yet — typically right after a reboot, before the card
+    // mounts. The library and link are kept; rescans retry until
+    // storage answers (see doRescan).
+    var romStorageWaiting by remember { mutableStateOf(false) }
     var didInitialScan by remember { mutableStateOf(false) }
     // Per-game emulator picker (long-press → Change emulator).
     var emulatorPickerGame by remember { mutableStateOf<GameEntry?>(null) }
@@ -1243,11 +1248,31 @@ fun LauncherApp(
         applyKeepScreenOn()
     }
 
+    // Rescan with a storage-wait retry: right after a reboot Rift
+    // (the home launcher) can run before the SD card mounts, and the
+    // saved ROM folder is unreadable for a bit. The repository keeps
+    // the link and library untouched in that case and returns null;
+    // retry every 15s (up to ~2 minutes) until storage answers, so
+    // the library comes back on its own — no relink needed.
+    var rescanRetryJob by remember { mutableStateOf<Job?>(null) }
     fun doRescan() {
-        scope.launch {
-            scanning = true
-            withContext(Dispatchers.IO) { repository.rescanRoms() }
-            scanning = false
+        rescanRetryJob?.cancel()
+        scope.launch { attemptRescan(0) }
+    }
+    suspend fun attemptRescan(attempt: Int) {
+        scanning = true
+        val result = withContext(Dispatchers.IO) { repository.rescanRoms() }
+        scanning = false
+        if (result == null) {
+            romStorageWaiting = true
+            if (attempt < 8) {
+                rescanRetryJob = scope.launch {
+                    delay(15_000)
+                    attemptRescan(attempt + 1)
+                }
+            }
+        } else {
+            romStorageWaiting = false
         }
     }
 
@@ -1493,9 +1518,13 @@ fun LauncherApp(
         }
     }
 
-    // One automatic rescan once the linked folders have loaded.
-    LaunchedEffect(romFolders) {
-        if (!didInitialScan && romFolders.isNotEmpty()) {
+    // One automatic rescan once the linked folders have loaded. A
+    // saved parent folder alone also triggers it: if an older build
+    // wiped the matched-folder entries on a boot-time scan, this
+    // rescan re-matches them from the surviving parent link instead
+    // of leaving the library empty until a manual relink.
+    LaunchedEffect(romFolders, parentRomFolder) {
+        if (!didInitialScan && (romFolders.isNotEmpty() || parentRomFolder != null)) {
             didInitialScan = true
             doRescan()
         }
@@ -3171,6 +3200,7 @@ fun LauncherApp(
                             games = visibleGames,
                             romFolders = romFolders,
                             parentRomFolder = parentRomFolder,
+                            romStorageWaiting = romStorageWaiting,
                             parentMatchedSystems = parentMatchedSystems,
                             emulatorChoices = emulatorChoices,
                             consoleDefaultEmulators = consoleDefaultEmulators,
