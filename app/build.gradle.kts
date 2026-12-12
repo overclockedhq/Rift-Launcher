@@ -138,7 +138,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.ui:ui-text-google-fonts")
     implementation("androidx.compose.material3:material3:1.3.0")
     // NOTE: material-icons-extended is deliberately NOT a dependency — it is a
     // huge artifact and dexing it OOMs the Gradle daemon on this memory-limited
