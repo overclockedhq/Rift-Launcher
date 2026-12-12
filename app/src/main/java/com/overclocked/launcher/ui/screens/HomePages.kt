@@ -2,6 +2,7 @@ package com.overclocked.launcher.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomePage
@@ -39,6 +42,7 @@ import com.overclocked.launcher.data.HomePageKind
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -75,21 +79,24 @@ fun HomePagesHost(
             Box(modifier = modifier) { pageContent(0) }
         }
         HomeLayoutMode.PAGES -> {
+            // currentPage may equal pageCount: the add-a-page ghost.
+            // RB steps onto it from the last page (RB again goes to
+            // the library), LB steps back off it.
             val pagerState = rememberPagerState(
-                initialPage = currentPage.coerceIn(0, pageCount - 1),
+                initialPage = currentPage.coerceIn(0, pageCount),
                 pageCount = { pageCount + 1 }
             )
             // LB/RB (MainActivity) and template adds move currentPage;
             // follow it. Swipes report back through settledPage.
             LaunchedEffect(currentPage, pageCount) {
-                val target = currentPage.coerceIn(0, pageCount - 1)
+                val target = currentPage.coerceIn(0, pageCount)
                 if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
             }
             LaunchedEffect(pagerState) {
                 snapshotFlow { pagerState.settledPage }
                     .distinctUntilChanged()
                     .collect { settled ->
-                        if (settled < pageCount && settled != currentPage) onPageChange(settled)
+                        if (settled != currentPage) onPageChange(settled)
                     }
             }
             Box(modifier = modifier) {
@@ -108,7 +115,7 @@ fun HomePagesHost(
                     current = pagerState.currentPage,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)
                 )
-                if (editing && currentPage > 0) {
+                if (editing && currentPage in 1 until pageCount) {
                     TextButton(
                         onClick = { onDeletePage(currentPage) },
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = 44.dp, end = 16.dp)
@@ -169,7 +176,7 @@ private fun AddPageGhost(onAddPage: (HomePageKind) -> Unit) {
         Card(
             shape = RoundedCornerShape(20.dp),
             colors = CardDefaults.cardColors(containerColor = OverclockedColors.Card),
-            modifier = Modifier.fillMaxWidth(0.7f)
+            modifier = Modifier.fillMaxWidth(0.86f)
         ) {
             Column(modifier = Modifier.padding(24.dp)) {
                 Text(
@@ -184,36 +191,277 @@ private fun AddPageGhost(onAddPage: (HomePageKind) -> Unit) {
                     color = OverclockedColors.TextMuted
                 )
                 Spacer(Modifier.height(16.dp))
-                AddPageOption(
-                    title = "Achievements page",
-                    subtitle = "Points and per-game progress widgets",
-                    onClick = { onAddPage(HomePageKind.ACHIEVEMENTS) }
-                )
-                AddPageOption(
-                    title = "Widgets page",
-                    subtitle = "Stats, quick settings and favorites widgets",
-                    onClick = { onAddPage(HomePageKind.WIDGETS) }
-                )
-                AddPageOption(
-                    title = "Blank page",
-                    subtitle = "Start empty — add apps, pictures and games",
-                    onClick = { onAddPage(HomePageKind.BLANK) }
-                )
+                AddPageTemplateCards(onAddPage)
             }
         }
     }
 }
 
+/**
+ * Add-a-page as a dialog, for the Y / edit-mode "Home layout &
+ * pages" menu — the ghost page alone was undiscoverable from
+ * scroll-down mode, where it never renders.
+ */
 @Composable
-private fun AddPageOption(title: String, subtitle: String, onClick: () -> Unit) {
-    TextButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().focusOutline()
+fun AddPageTemplateDialog(onAddPage: (HomePageKind) -> Unit, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(title, style = OverclockedTypography.titleMedium, color = OverclockedColors.TextPrimary)
-            Text(subtitle, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = OverclockedColors.Card),
+            modifier = Modifier.fillMaxWidth(0.86f)
+        ) {
+            Column(modifier = Modifier.padding(24.dp)) {
+                Text(
+                    "Add a page",
+                    style = OverclockedTypography.titleLarge,
+                    color = OverclockedColors.TextPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Templates just pre-load widgets — remove any tile, or the whole page, any time.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                Spacer(Modifier.height(16.dp))
+                AddPageTemplateCards { kind -> onAddPage(kind); onDismiss() }
+                Spacer(Modifier.height(12.dp))
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End).focusOutline()
+                ) {
+                    Text("Cancel", color = OverclockedColors.TextMuted)
+                }
+            }
         }
     }
-    Spacer(Modifier.height(8.dp))
+}
+
+/** The three templates as separate outlined square cards. */
+@Composable
+private fun AddPageTemplateCards(onAddPage: (HomePageKind) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        AddPageOption(
+            title = "Achievements",
+            subtitle = "Points and per-game progress widgets",
+            modifier = Modifier.weight(1f),
+            onClick = { onAddPage(HomePageKind.ACHIEVEMENTS) }
+        )
+        AddPageOption(
+            title = "Widgets",
+            subtitle = "Stats, quick settings and favorites widgets",
+            modifier = Modifier.weight(1f),
+            onClick = { onAddPage(HomePageKind.WIDGETS) }
+        )
+        AddPageOption(
+            title = "Blank",
+            subtitle = "Start empty — add apps, pictures and games",
+            modifier = Modifier.weight(1f),
+            onClick = { onAddPage(HomePageKind.BLANK) }
+        )
+    }
+}
+
+@Composable
+private fun AddPageOption(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = modifier
+            .height(148.dp)
+            .clip(shape)
+            .background(OverclockedColors.CardElevated)
+            .border(1.5.dp, accent.copy(alpha = 0.65f), shape)
+            .clickable { onClick() }
+            .focusOutline()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                "+",
+                style = OverclockedTypography.titleLarge,
+                color = accent
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                title,
+                style = OverclockedTypography.titleMedium,
+                color = OverclockedColors.TextPrimary
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                subtitle,
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted
+            )
+        }
+    }
+}
+
+/**
+ * Pages overview (long-press home background in Pages / Scroll
+ * right, or Y -> Home -> Pages overview): every page pulled back
+ * side by side as a thumbnail of its tile layout. Tap / A a page
+ * to jump to it, x deletes (caller confirms when non-empty; page
+ * 1 and the only page can't be deleted), B / tap-out exits.
+ * D-pad moves between thumbnails and their x buttons.
+ */
+@Composable
+fun PagesOverviewDialog(
+    pages: List<HomePage>,
+    currentPage: Int,
+    tileCells: List<List<Pair<Int, Int>>>,
+    onSelectPage: (Int) -> Unit,
+    onDeletePage: (Int) -> Unit,
+    onAddPage: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = OverclockedColors.Card),
+            modifier = Modifier.fillMaxWidth(0.92f)
+        ) {
+            Column(modifier = Modifier.padding(24.dp)) {
+                Text(
+                    "Pages",
+                    style = OverclockedTypography.titleLarge,
+                    color = OverclockedColors.TextPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Pick a page to jump to it. x deletes a page.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    pages.forEachIndexed { index, page ->
+                        val shape = RoundedCornerShape(16.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(220.dp)
+                                .height(176.dp)
+                                .clip(shape)
+                                .background(OverclockedColors.CardElevated)
+                                .border(
+                                    if (index == currentPage) 2.dp else 1.dp,
+                                    if (index == currentPage) accent
+                                    else Color.White.copy(alpha = 0.14f),
+                                    shape
+                                )
+                                .clickable { onSelectPage(index); onDismiss() }
+                                .focusOutline()
+                                .padding(14.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Text(
+                                    page.name,
+                                    style = OverclockedTypography.titleMedium,
+                                    color = OverclockedColors.TextPrimary,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    if (index == currentPage) "Current page"
+                                    else "Page ${index + 1}",
+                                    style = OverclockedTypography.bodyMedium,
+                                    color = OverclockedColors.TextMuted
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                // Miniature of the tile layout.
+                                Box(modifier = Modifier.fillMaxWidth().height(84.dp)) {
+                                    tileCells.getOrNull(index).orEmpty().forEach { (col, row) ->
+                                        Box(
+                                            modifier = Modifier
+                                                .padding(
+                                                    start = (col.coerceIn(0, 5) * 30).dp,
+                                                    top = (row.coerceIn(0, 5) * 13).dp
+                                                )
+                                                .size(width = 26.dp, height = 10.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(accent.copy(alpha = 0.55f))
+                                        )
+                                    }
+                                }
+                            }
+                            if (index > 0 && pages.size > 1) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                        .clickable { onDeletePage(index) }
+                                        .focusOutline(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "×",
+                                        style = OverclockedTypography.titleMedium,
+                                        color = OverclockedColors.TextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    // Add-a-page card at the end of the row.
+                    val addShape = RoundedCornerShape(16.dp)
+                    Box(
+                        modifier = Modifier
+                            .width(160.dp)
+                            .height(176.dp)
+                            .clip(addShape)
+                            .background(OverclockedColors.CardElevated)
+                            .border(1.5.dp, accent.copy(alpha = 0.65f), addShape)
+                            .clickable { onAddPage(); onDismiss() }
+                            .focusOutline()
+                            .padding(14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                "+",
+                                style = OverclockedTypography.titleLarge,
+                                color = accent
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Add page",
+                                style = OverclockedTypography.titleMedium,
+                                color = OverclockedColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End).focusOutline()
+                ) {
+                    Text("Close", color = OverclockedColors.TextMuted)
+                }
+            }
+        }
+    }
 }
