@@ -1527,8 +1527,11 @@ class LauncherRepository(private val context: Context) {
     ): Boolean {
         if (statKey !in listOf("battery", "storage", "games")) return false
         val widgets = homeWidgets.first()
-        if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey }) return false
-        val inStrip = statsStripVisible.first() && statKey in statOrder.first() && statKey !in hiddenStats.first()
+        // Per page, like every other widget: a stat on page 1 must
+        // not silently block adding it on page 2. The strip only
+        // renders on page 1, so it only blocks there.
+        if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey && it.page == page }) return false
+        val inStrip = page == 0 && statsStripVisible.first() && statKey in statOrder.first() && statKey !in hiddenStats.first()
         if (inStrip) return false
         val size = sizeOverride ?: statSizes.first()[statKey] ?: TileSize(2f / 6f, 80f)
         val w = HomeWidget(
@@ -2496,12 +2499,14 @@ class LauncherRepository(private val context: Context) {
         val pageCount = homePages.first().size
         val targetPage = widget.page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         // One-max types (v0.1.12: DEVICE_VISUAL and JUMP_BACK_IN join
-        // CLOCK and PLAYTIME — one device visual and one jump-back-in
-        // card on the home screen, like one clock).
+        // CLOCK and PLAYTIME) — one per PAGE since 0.5.5 pages: the
+        // picker enables these entries per page, so a global dedup
+        // made Add silently do nothing on page 2+ when the widget
+        // already existed on page 1 (Chris, Pages mode).
         if ((widget.type == HomeWidgetType.CLOCK || widget.type == HomeWidgetType.PLAYTIME ||
                 widget.type == HomeWidgetType.DEVICE_VISUAL ||
                 widget.type == HomeWidgetType.JUMP_BACK_IN) &&
-            current.any { it.type == widget.type }
+            current.any { it.type == widget.type && it.page == targetPage }
         ) return
         if (current.any { it.type == widget.type && it.target == widget.target && it.page == targetPage }) return
         // Picker placement: existing tiles take the cells the live
@@ -2525,19 +2530,25 @@ class LauncherRepository(private val context: Context) {
                 } ?: existing
             }
         } else current
+        // Same widget on another page would reuse its id (clock,
+        // favorites, game-...): ids must stay unique or layout
+        // bookkeeping keyed by id conflates the copies.
+        val uniqueWidget = if (current.any { it.id == widget.id }) {
+            widget.copy(id = "${widget.id}-p$targetPage-${System.currentTimeMillis()}")
+        } else widget
         val placed = when {
-            placement != null -> widget.copy(
+            placement != null -> uniqueWidget.copy(
                 position = base.size, page = targetPage,
                 gridCol = clampGridCol(placement.col, widget.size.spanCols()),
                 gridRow = placement.row.coerceAtLeast(0)
             )
             widget.gridCol >= 0 && widget.gridRow >= 0 ->
-                widget.copy(position = base.size, page = targetPage)
+                uniqueWidget.copy(position = base.size, page = targetPage)
             else -> {
                 val bottomRow = base.filter { it.page == targetPage }.maxOfOrNull {
                     if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0
                 } ?: 0
-                widget.copy(position = base.size, page = targetPage, gridCol = 0, gridRow = bottomRow)
+                uniqueWidget.copy(position = base.size, page = targetPage, gridCol = 0, gridRow = bottomRow)
             }
         }
         val pinnedCurrent = pinnedItems.first()
@@ -3361,8 +3372,29 @@ class LauncherRepository(private val context: Context) {
         val size = 256
         val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(bitmap)
-        drawable.setBounds(0, 0, size, size)
-        drawable.draw(canvas)
+        if (drawable is android.graphics.drawable.AdaptiveIconDrawable) {
+            // Adaptive layers are a 108dp canvas meant to be masked
+            // to the center 72dp. Drawing them into plain square
+            // bounds leaves the circle-masked artwork floating in
+            // transparent corners — the circle-inside-a-square look
+            // on All Apps tiles. Expand the bounds by the mask
+            // inset (18/108 each side) so the artwork fills the
+            // frame edge to edge; AppIconTile's squircle clip then
+            // shapes it exactly like the tile back. No distortion:
+            // uniform scale, center crop of the safe zone.
+            val inset = size / 4
+            drawable.background?.let {
+                it.setBounds(-inset, -inset, size + inset, size + inset)
+                it.draw(canvas)
+            }
+            drawable.foreground?.let {
+                it.setBounds(-inset, -inset, size + inset, size + inset)
+                it.draw(canvas)
+            }
+        } else {
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(canvas)
+        }
         return bitmap.asImageBitmap()
     }
 

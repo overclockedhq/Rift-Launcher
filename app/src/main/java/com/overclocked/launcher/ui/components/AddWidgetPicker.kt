@@ -1276,6 +1276,8 @@ private fun HomePreview(
         val rowHeightDp = HOME_GRID_ROW_DP * scale
         val gridHeightDp = (bottomRow + 2) * rowHeightDp
         val scrollState = rememberScrollState()
+        val hScrollState = rememberScrollState()
+        val viewportWidthPx = with(density) { maxWidth.toPx() }
 
         // Keep the ghost on screen while it is moved with the D-pad.
         LaunchedEffect(ghostRow, placing) {
@@ -1289,6 +1291,24 @@ private fun HomePreview(
                 ghostBottomPx > scrollState.value + viewportHeightPx - marginPx ->
                     scrollState.animateScrollTo(
                         (ghostBottomPx - viewportHeightPx + marginPx).roundToInt().coerceAtLeast(0)
+                    )
+            }
+        }
+
+        // Scroll right: the preview canvas scrolls right with the
+        // ghost, so placement anywhere along the page is reachable
+        // with the D-pad / stick, not just the visible slice.
+        LaunchedEffect(ghostCol, placing, layoutMode) {
+            if (!placing || layoutMode != HomeLayoutMode.SCROLL_RIGHT) return@LaunchedEffect
+            val ghostLeftPx = with(density) { (sidePadDp + ghostCol * cellWidthDp).dp.toPx() }
+            val ghostRightPx = ghostLeftPx + with(density) { (ghostSpan * cellWidthDp).dp.toPx() }
+            val marginPx = with(density) { 48.dp.toPx() }
+            when {
+                ghostLeftPx < hScrollState.value + marginPx ->
+                    hScrollState.animateScrollTo((ghostLeftPx - marginPx).roundToInt().coerceAtLeast(0))
+                ghostRightPx > hScrollState.value + viewportWidthPx - marginPx ->
+                    hScrollState.animateScrollTo(
+                        (ghostRightPx - viewportWidthPx + marginPx).roundToInt().coerceAtLeast(0)
                     )
             }
         }
@@ -1314,7 +1334,7 @@ private fun HomePreview(
                 .fillMaxSize()
                 .then(
                     if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
-                        Modifier.horizontalScroll(rememberScrollState())
+                        Modifier.horizontalScroll(hScrollState)
                     } else Modifier
                 )
         ) {

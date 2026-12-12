@@ -1266,7 +1266,11 @@ val LocalAppArtwork = androidx.compose.runtime.staticCompositionLocalOf<Map<Stri
 /** v0.3.0: an app's real icon, or a lettered tile in a color derived from its name. */
 @Composable
 fun AppIconTile(label: String, icon: androidx.compose.ui.graphics.ImageBitmap?, size: Dp, modifier: Modifier = Modifier, packageName: String? = null) {
-    val shape = RoundedCornerShape(size * 0.28f)
+    // Squircle matching the All Apps tile back (18dp radius at the
+    // 72dp icon size): icon and tile read as one shape, no
+    // circle-inside-a-square. Shared by All Apps, pinned app
+    // tiles and the picker, so they all match.
+    val shape = RoundedCornerShape(size * 0.25f)
     // Build 35: a SteamGridDB picture chosen for this app replaces its icon.
     val custom = rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, packageName?.let { LocalAppArtwork.current[it] }, maxDim = 384)
     if (custom != null) {
@@ -1274,7 +1278,11 @@ fun AppIconTile(label: String, icon: androidx.compose.ui.graphics.ImageBitmap?, 
         return
     }
     if (icon != null) {
-        Image(icon, label, modifier = modifier.size(size).clip(shape))
+        Image(
+            icon, label,
+            modifier = modifier.size(size).clip(shape),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+        )
         return
     }
     val hues = listOf(0xFF2E4A6B, 0xFF8A2F3A, 0xFF1F5C66, 0xFF2F5B3A, 0xFF6B4A2E, 0xFF4A3A6B, 0xFF6B2E55, 0xFF3A4652)
