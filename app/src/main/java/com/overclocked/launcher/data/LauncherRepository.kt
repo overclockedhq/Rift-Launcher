@@ -2509,7 +2509,10 @@ class LauncherRepository(private val context: Context) {
                 widget.type == HomeWidgetType.STORAGE ||
                 widget.type == HomeWidgetType.UPDATES ||
                 widget.type == HomeWidgetType.BATTERY_FORECAST ||
-                widget.type == HomeWidgetType.TODAY_SESSION) &&
+                widget.type == HomeWidgetType.TODAY_SESSION ||
+                widget.type == HomeWidgetType.THERMALS ||
+                widget.type == HomeWidgetType.QUICK_TOGGLES ||
+                widget.type == HomeWidgetType.RECENT_CAPTURES) &&
             current.any { it.type == widget.type && it.page == targetPage }
         ) return
         if (current.any { it.type == widget.type && it.target == widget.target && it.page == targetPage }) return

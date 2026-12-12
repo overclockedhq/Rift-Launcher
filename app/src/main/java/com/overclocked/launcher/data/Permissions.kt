@@ -22,12 +22,17 @@ import com.overclocked.launcher.services.LauncherNotificationListener
  * - Do Not Disturb access: the R2 Do Not Disturb toggle.
  * - Bluetooth (BLUETOOTH_CONNECT): the R2 Bluetooth toggle.
  *
- * Deliberately NOT listed: storage / media permissions — backgrounds,
- * GIF live wallpapers, photos and ROM folders all go through the
- * system file picker (SAF), which grants per-file access with no
- * runtime permission. POST_NOTIFICATIONS (v0.4.2) is declared in the
- * manifest for the update alert; the launcher posts no other
- * notifications of its own.
+ * Backgrounds, GIF live wallpapers, photos and ROM folders go
+ * through the system file picker (SAF), which grants per-file
+ * access with no runtime permission. POST_NOTIFICATIONS (v0.4.2)
+ * is declared in the manifest for the update alert; the launcher
+ * posts no other notifications of its own.
+ *
+ * 0.5.6 exception: the Recent captures home widget reads the
+ * user's screenshots and screen recordings from MediaStore, which
+ * needs READ_MEDIA_IMAGES / READ_MEDIA_VIDEO. Those are NOT part
+ * of the setup flow — they are requested only when the widget
+ * itself is tapped, with the rationale written on the widget.
  */
 object Permissions {
 
@@ -68,6 +73,20 @@ object Permissions {
     fun hasBluetoothConnect(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
+
+    /** READ_MEDIA_IMAGES (0.5.6 Recent captures widget: screenshot thumbnails). */
+    fun hasMediaImagesAccess(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** READ_MEDIA_VIDEO (0.5.6 Recent captures widget: screen-recording thumbnails). */
+    fun hasMediaVideoAccess(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /** Both media grants the Recent captures widget asks for. */
+    fun hasMediaAccess(context: Context): Boolean =
+        hasMediaImagesAccess(context) && hasMediaVideoAccess(context)
 
     /** System page where notification access is granted. */
     fun notificationAccessIntent(): Intent =

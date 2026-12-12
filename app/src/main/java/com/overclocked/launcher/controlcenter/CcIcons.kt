@@ -81,4 +81,14 @@ object CcIcons {
     val Refresh = icon("refresh", listOf("M20 12a8 8 0 1 1-2.3-5.6", "M20 3v5h-5"))
     val Battery = icon("battery", listOf(rect(2f, 7f, 18f, 10f, 2.5f), "M22 11v2"), listOf(rect(5f, 10f, 7f, 4f, 1f)))
     val Clock = icon("clock", listOf(circle(12f, 12f, 9f), "M12 7v5l3.5 2"))
+
+    // 0.5.6 home widgets, part 2 (thermals / quick toggles / captures).
+    val Thermometer = icon(
+        "thermo",
+        listOf("M10 13.6V5a2 2 0 1 1 4 0v8.6a4.5 4.5 0 1 1-4 0z", "M12 9v7")
+    )
+    val Sliders = icon(
+        "sliders",
+        listOf("M4 7h9M17 7h3M4 17h3M11 17h9", circle(15f, 7f, 2.2f), circle(9f, 17f, 2.2f))
+    )
 }

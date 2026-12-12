@@ -5,6 +5,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -12,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.overclocked.launcher.ui.theme.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -30,13 +36,16 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,7 +54,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -57,9 +69,22 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.controlcenter.CcStats
+import com.overclocked.launcher.controlcenter.LiveStats
+import com.overclocked.launcher.controlcenter.OdinControl
+import com.overclocked.launcher.controlcenter.ThermalLevel
+import com.overclocked.launcher.controlcenter.ThermalsTracker
+import com.overclocked.launcher.controlcenter.batteryTempC
+import com.overclocked.launcher.controlcenter.fanLabel
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.thermalLevel
 import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.BatterySample
@@ -74,7 +99,9 @@ import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.HOME_GRID_ROW_DP
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RecentCaptures
 import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.TileSize
@@ -173,6 +200,10 @@ fun HomeWidgetsSection(
     // open the update prompt), owned by MainActivity.
     updateState: AppUpdate.UpdateState = AppUpdate.UpdateState(),
     onTapUpdates: () -> Unit = {},
+    // 0.5.6: the Recent captures widget's photo-access request,
+    // owned by MainActivity (root-registered launcher, like the
+    // Bluetooth permission).
+    onRequestMediaPermission: () -> Unit = {},
     // v0.1.7, item 7 (v0.2.2, item 26: STAT only, and only when
     // dragged clear up ONTO the stats strip — see
     // [statEscapeAboveLocalYPx]): a STAT widget dragged up out of
@@ -808,6 +839,39 @@ fun HomeWidgetsSection(
                         TodaySessionWidgetCard(
                             size = size, widget = widget, playtime = playtime,
                             onLongPress = { onPickUp(widget) },
+                            onFocused = {
+                                onFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                            }
+                        )
+                    }
+                    // 0.5.6: CPU / GPU / battery temps with the
+                    // throttling status; tap opens the control
+                    // center, where the same stats live.
+                    HomeWidgetType.THERMALS -> frame { size ->
+                        ThermalsWidgetCard(
+                            size = size, editing = editing,
+                            onTap = { if (!editing) onOpenQuickSettings() },
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    // 0.5.6: profile, fan, radios and brightness
+                    // toggled in place (the QUICK_SETTINGS widget
+                    // only glances and opens the panel).
+                    HomeWidgetType.QUICK_TOGGLES -> frame { size ->
+                        QuickTogglesWidgetCard(
+                            size = size, driveModeUi = driveModeUi,
+                            editing = editing,
+                            onOpenPanel = { if (!editing) onOpenQuickSettings() },
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    // 0.5.6: latest screenshots and clips; the card
+                    // reports focus so Y can share / set wallpaper.
+                    HomeWidgetType.RECENT_CAPTURES -> frame { size ->
+                        RecentCapturesWidgetCard(
+                            size = size, editing = editing,
+                            onLongPress = { onPickUp(widget) },
+                            onRequestPermission = onRequestMediaPermission,
                             onFocused = {
                                 onFocusedItem(FocusedHomeItem(widgetId = widget.id))
                             }
@@ -2212,6 +2276,692 @@ private fun TodaySessionWidgetCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Battery temperature in °C from the sticky battery intent, or null. */
+internal fun readBatteryTempC(context: Context): Int? {
+    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+    val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1) ?: -1
+    return batteryTempC(tenths)
+}
+
+/** Temp value color: yellow from 85 °C, red from 95 °C (the thermalLevel thresholds). */
+private fun tempValueColor(temp: Int?): Color = when {
+    temp == null -> OverclockedColors.TextMuted
+    temp >= 95 -> WidgetRed
+    temp >= 85 -> WidgetYellow
+    else -> OverclockedColors.TextPrimary
+}
+
+/**
+ * 0.5.6: CPU / GPU / battery temperatures with the throttling
+ * status. CPU and GPU temps come from the control center's
+ * LiveStats sampler (the same CcStats the panel shows — no second
+ * sensor path); battery temp from the sticky battery intent. The
+ * status is the worse of PowerManager's thermal status and the
+ * CPU temperature thresholds ([thermalLevel]), so it never
+ * understates the heat. "Peak this session" is the highest CPU
+ * temp since the Rift process started ([ThermalsTracker], fed by
+ * this loop and the control center's). A missing sensor shows
+ * "—", never an invented number. Refreshes every 2 seconds while
+ * composed; tap opens the control center.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ThermalsWidgetCard(
+    size: TileSize,
+    editing: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    var stats by remember { mutableStateOf(CcStats()) }
+    var batteryTemp by remember { mutableStateOf<Int?>(null) }
+    var thermalStatus by remember { mutableStateOf(0) }
+    var peak by remember { mutableStateOf(ThermalsTracker.peakCpuTemp) }
+    LaunchedEffect(Unit) {
+        val live = LiveStats(context.applicationContext)
+        while (true) {
+            val sampled = withContext(Dispatchers.IO) {
+                runCatching { live.sample() }.getOrNull()
+            }
+            if (sampled != null) {
+                stats = sampled
+                ThermalsTracker.record(sampled.cpuTemp)
+                peak = ThermalsTracker.peakCpuTemp
+            }
+            batteryTemp = readBatteryTempC(context)
+            thermalStatus = runCatching {
+                (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .currentThermalStatus
+            }.getOrDefault(0)
+            delay(2000)
+        }
+    }
+    val level = thermalLevel(thermalStatus, stats.cpuTemp)
+    val (statusLabel, statusColor) = when (level) {
+        ThermalLevel.OK -> "No throttling" to WidgetGreen
+        ThermalLevel.WARM -> "Warm" to WidgetYellow
+        ThermalLevel.THROTTLING -> "Throttling" to WidgetRed
+    }
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(
+                com.overclocked.launcher.controlcenter.CcIcons.Thermometer, "THERMALS"
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(7.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(statusColor)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        statusLabel,
+                        style = mono(10.5f, 600, statusColor),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                ThermalStat("CPU", stats.cpuTemp, Modifier.weight(1f))
+                ThermalStat("GPU", stats.gpuTemp, Modifier.weight(1f))
+                ThermalStat("BATTERY", batteryTemp, Modifier.weight(1f))
+            }
+            if (!compact) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Peak this session",
+                        style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        peak?.let { "$it°C" } ?: "—",
+                        style = mono(12f, 700, WidgetYellow),
+                        maxLines = 1
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                WidgetBar((peak ?: 0) / 100f, WidgetYellow)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    "100°C scale",
+                    style = mono(9f, 500, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThermalStat(label: String, temp: Int?, modifier: Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            temp?.let { "$it°C" } ?: "—",
+            style = mono(22f, 700, tempValueColor(temp)),
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            label,
+            style = mono(9.5f, 600, OverclockedColors.TextMuted, 0.14f),
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Next brightness step for the Quick toggles chip: 25 / 50 / 75 /
+ * 100 %, wrapping to 25 past the top. A current value between
+ * steps moves to the next step above it (with 2 points of slack
+ * so 74 % still lands on 75, not 100).
+ */
+internal fun nextBrightnessStep(currentPct: Int): Int {
+    val steps = listOf(25, 50, 75, 100)
+    return steps.firstOrNull { it > currentPct + 2 } ?: 25
+}
+
+/** Current screen brightness as a percent, or null when unreadable. */
+internal fun readBrightnessPct(context: Context): Int? = runCatching {
+    (Settings.System.getInt(
+        context.contentResolver, Settings.System.SCREEN_BRIGHTNESS
+    ) / 255f * 100).roundToInt()
+}.getOrNull()
+
+/**
+ * 0.5.6: performance profile, fan, radios and brightness toggled
+ * in place — distinct from the QUICK_SETTINGS widget, which only
+ * glances at state and opens the panel. Every action reuses the
+ * control center's own machinery and rules:
+ *
+ * - Profile chips apply ClusterTune drive modes through the same
+ *   [DriveModeUi] the Performance widget uses (Chill / Balanced /
+ *   Sport / Beast). When ClusterTune is not ready, a profile tap
+ *   opens the panel, where its ClusterTune section explains why.
+ * - The fan chip cycles the AYN fan modes (Off / Quiet / Smart /
+ *   Sport) through OdinControl with read-back, exactly like the
+ *   panel's fan control, including the write-settings route when
+ *   the device refuses.
+ * - Wi-Fi / Bluetooth / Airplane open the same system panels the
+ *   control center opens — modern Android does not let apps flip
+ *   radios directly, and this widget does not pretend otherwise.
+ * - Brightness cycles 25 / 50 / 75 / 100 % through
+ *   Settings.System like the panel's slider (manual mode first,
+ *   write-settings route when not granted).
+ *
+ * Chips are individually focusable for D-pad/stick navigation;
+ * tapping the card body (outside the chips) opens the full
+ * control center. Long-press keeps the house behavior (pick the
+ * tile up for editing), so it does not open the panel.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickTogglesWidgetCard(
+    size: TileSize,
+    driveModeUi: DriveModeUi?,
+    editing: Boolean,
+    onOpenPanel: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) }
+    // Poll only while the launcher is on screen, like the Quick
+    // settings widget.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(Unit) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) { delay(2_000); tick++ }
+        }
+    }
+    @Suppress("UNUSED_EXPRESSION") tick
+    val wifi = wifiEnabled(context)
+    val bluetooth = bluetoothEnabled(context)
+    val airplane = airplaneEnabled(context)
+    val fan = OdinControl.readInt(context, OdinControl.Key.FAN_MODE)
+    val brightnessPct = readBrightnessPct(context)
+
+    fun openSettings(intent: Intent) {
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    fun openWriteSettings() {
+        openSettings(
+            Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                android.net.Uri.parse("package:" + context.packageName)
+            )
+        )
+    }
+    fun cycleFan() {
+        // The AYN fan modes the panel offers (ControlCenterPanel).
+        val order = listOf(0, 1, 4, 5)
+        val next = order[(order.indexOf(fan ?: 4) + 1) % order.size]
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                OdinControl.writeInt(context, OdinControl.Key.FAN_MODE, next)
+            }
+            if (result.ok) {
+                withContext(Dispatchers.IO) { OdinControl.notifyFanUi(context) }
+            } else if (result.needsWritePermission) {
+                openWriteSettings()
+            }
+            tick++
+        }
+    }
+    fun cycleBrightness() {
+        if (!Settings.System.canWrite(context)) {
+            openWriteSettings()
+            return
+        }
+        val next = nextBrightnessStep(brightnessPct ?: 50)
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    Settings.System.putInt(
+                        context.contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                    )
+                    Settings.System.putInt(
+                        context.contentResolver,
+                        Settings.System.SCREEN_BRIGHTNESS,
+                        (next * 255 / 100).coerceIn(1, 255)
+                    )
+                }
+            }
+            tick++
+        }
+    }
+
+    val clusterReady = driveModeUi?.status is ClusterTune.Status.Ready
+    val profileNote = when {
+        driveModeUi == null -> "ClusterTune profile unavailable — tap a profile for the panel"
+        !clusterReady -> "ClusterTune not ready — tap a profile for the panel"
+        driveModeUi.currentMode == null -> "Custom ClusterTune tuning"
+        else -> null
+    }
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onOpenPanel, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(
+                com.overclocked.launcher.controlcenter.CcIcons.Sliders, "QUICK TOGGLES"
+            ) {
+                Text(
+                    "Tap for panel",
+                    style = mono(10f, 500, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ClusterTune.DriveMode.entries.forEach { mode ->
+                    ToggleChip(
+                        label = mode.label,
+                        icon = null,
+                        on = clusterReady && driveModeUi?.currentMode == mode,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (!editing) {
+                                val ui = driveModeUi
+                                if (ui != null && clusterReady && !ui.applying) {
+                                    ui.onApply(mode)
+                                } else {
+                                    onOpenPanel()
+                                }
+                            }
+                        },
+                        onLongPress = onLongPress
+                    )
+                }
+                ToggleChip(
+                    label = if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
+                    icon = null,
+                    on = fan != null && fan != 0,
+                    modifier = Modifier.weight(1.2f),
+                    onClick = {
+                        if (!editing) {
+                            if (fan == null) onOpenPanel() else cycleFan()
+                        }
+                    },
+                    onLongPress = onLongPress
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToggleChip(
+                    label = "Wi-Fi",
+                    icon = com.overclocked.launcher.controlcenter.CcIcons.Wifi,
+                    on = wifi,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (!editing) {
+                            openSettings(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                        }
+                    },
+                    onLongPress = onLongPress
+                )
+                ToggleChip(
+                    label = "Bluetooth",
+                    icon = com.overclocked.launcher.controlcenter.CcIcons.Bluetooth,
+                    on = bluetooth,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (!editing) {
+                            openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        }
+                    },
+                    onLongPress = onLongPress
+                )
+                ToggleChip(
+                    label = "Airplane",
+                    icon = com.overclocked.launcher.controlcenter.CcIcons.Plane,
+                    on = airplane,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (!editing) {
+                            openSettings(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+                        }
+                    },
+                    onLongPress = onLongPress
+                )
+                ToggleChip(
+                    label = brightnessPct?.let { "$it%" } ?: "—",
+                    icon = com.overclocked.launcher.controlcenter.CcIcons.Sun,
+                    on = false,
+                    modifier = Modifier.weight(1f),
+                    onClick = { if (!editing) cycleBrightness() },
+                    onLongPress = onLongPress
+                )
+            }
+            if (profileNote != null && !compact) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    profileNote,
+                    style = sans(11f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/** One quick-toggle chip: accent fill when on, dark with a border when off. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ToggleChip(
+    label: String,
+    icon: ImageVector?,
+    on: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val fg = if (on) accent.readableOn() else OverclockedColors.TextPrimary
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (on) accent else OverclockedColors.CardElevated)
+            .border(
+                1.dp,
+                if (on) accent else Color.White.copy(alpha = 0.08f),
+                RoundedCornerShape(999.dp)
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .focusOutline()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (icon != null) {
+            Icon(
+                icon, null,
+                tint = if (on) fg else OverclockedColors.TextMuted,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+        }
+        Text(
+            label,
+            style = sans(11.5f, 800, fg),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * 0.5.6: the latest screenshots and screen recordings (see
+ * [RecentCaptures] for the folders read). Thumbnails come from
+ * ContentResolver.loadThumbnail — no image library is bundled.
+ * Tap a thumbnail (or the card body) to open that capture in the
+ * user's viewer; Y offers Share and Set as wallpaper for the
+ * latest shot (this card reports focus so Y can find it).
+ *
+ * Photo access is requested only from this widget: without the
+ * grant the card explains itself and a tap asks. The grant state
+ * is re-read on every resume, so returning from the system dialog
+ * fills the strip without a restart.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecentCapturesWidgetCard(
+    size: TileSize,
+    editing: Boolean,
+    onLongPress: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onFocused: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var granted by remember { mutableStateOf(Permissions.hasMediaAccess(context)) }
+    var captures by remember { mutableStateOf<List<RecentCaptures.Capture>>(emptyList()) }
+    var weekCount by remember { mutableStateOf(0) }
+    var thumbs by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
+    var loaded by remember { mutableStateOf(false) }
+
+    fun refresh() {
+        granted = Permissions.hasMediaAccess(context)
+        scope.launch {
+            val latest = withContext(Dispatchers.IO) { RecentCaptures.latest(context, 4) }
+            val week = withContext(Dispatchers.IO) { RecentCaptures.countThisWeek(context) }
+            val loadedThumbs = withContext(Dispatchers.IO) {
+                latest.mapNotNull { capture ->
+                    runCatching {
+                        context.contentResolver.loadThumbnail(
+                            capture.uri, android.util.Size(320, 200), null
+                        ).asImageBitmap()
+                    }.getOrNull()?.let { capture.uri.toString() to it }
+                }.toMap()
+            }
+            captures = latest
+            weekCount = week
+            thumbs = loadedThumbs
+            loaded = true
+        }
+    }
+    LaunchedEffect(Unit) { refresh() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = {
+                    if (!editing) {
+                        when {
+                            !granted -> onRequestPermission()
+                            captures.isNotEmpty() ->
+                                RecentCaptures.openCapture(context, captures.first())
+                        }
+                    }
+                },
+                onLongClick = onLongPress
+            )
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(
+                com.overclocked.launcher.controlcenter.CcIcons.Cam, "RECENT CAPTURES"
+            ) {
+                if (granted) {
+                    Text(
+                        "This week: $weekCount",
+                        style = mono(10.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            when {
+                !granted -> {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            com.overclocked.launcher.controlcenter.CcIcons.Cam, null,
+                            tint = LocalAccentColor.current,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "Tap to allow photo access",
+                            style = sans(13.5f, 800, OverclockedColors.TextPrimary),
+                            maxLines = 1
+                        )
+                        if (!compact) {
+                            Text(
+                                "Rift shows your screenshots and clips here. Nothing leaves the device.",
+                                style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                                maxLines = 2,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+                !loaded -> Text(
+                    "Looking for captures…",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+                captures.isEmpty() -> Text(
+                    "No captures yet — screenshots and clips land here.",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        captures.forEach { capture ->
+                            CaptureThumb(
+                                capture = capture,
+                                thumb = thumbs[capture.uri.toString()],
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    if (!editing) {
+                                        RecentCaptures.openCapture(context, capture)
+                                    }
+                                },
+                                onLongPress = onLongPress,
+                                onFocused = onFocused
+                            )
+                        }
+                        repeat(4 - captures.size) {
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .aspectRatio(16f / 10f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(OverclockedColors.CardElevated.copy(alpha = 0.5f))
+                            )
+                        }
+                    }
+                    if (!compact) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            "Last shot ${RecentCaptures.captureAgoLabel(captures.first().dateAddedMs)}" +
+                                " · tap a shot to open · Y to share or set wallpaper",
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CaptureThumb(
+    capture: RecentCaptures.Capture,
+    thumb: ImageBitmap?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .aspectRatio(16f / 10f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(OverclockedColors.CardElevated)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        contentAlignment = Alignment.Center
+    ) {
+        if (thumb != null) {
+            Image(
+                bitmap = thumb,
+                contentDescription = if (capture.isVideo) "Screen recording" else "Screenshot",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Icon(
+                com.overclocked.launcher.controlcenter.CcIcons.Cam, null,
+                tint = OverclockedColors.TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        if (capture.isVideo) {
+            val duration = RecentCaptures.durationLabel(capture.durationMs)
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    if (duration.isEmpty()) "▶" else "▶ $duration",
+                    style = mono(8.5f, 700, Color.White),
+                    maxLines = 1
+                )
             }
         }
     }

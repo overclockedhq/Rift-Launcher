@@ -80,8 +80,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.controlcenter.CcStats
 import com.overclocked.launcher.controlcenter.LiveStats
+import com.overclocked.launcher.controlcenter.OdinControl
+import com.overclocked.launcher.controlcenter.ThermalLevel
+import com.overclocked.launcher.controlcenter.ThermalsTracker
+import com.overclocked.launcher.controlcenter.fanLabel
+import com.overclocked.launcher.controlcenter.thermalLevel
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.AppUpdate
@@ -98,8 +106,10 @@ import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomePlacement
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
+import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.PinnedItem
 import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RecentCaptures
 import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.StockWallpaper
 import com.overclocked.launcher.data.StockWallpapers
@@ -264,6 +274,9 @@ fun AddWidgetPickerSheet(
     onAddUpdates: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddBatteryForecast: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddTodaySession: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddThermals: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddQuickToggles: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddRecentCaptures: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -372,6 +385,24 @@ fun AddWidgetPickerSheet(
                 "updates", "Updates", "Rift and emulator updates at a glance. Tap to check.",
                 ::squareSize,
                 enabled = widgets.none { it.type == HomeWidgetType.UPDATES },
+                disabledText = "Already on this page"
+            ),
+            PickerEntry(
+                "thermals", "Thermals", "CPU, GPU and battery temps with throttling status and session peak.",
+                ::wideSize,
+                enabled = widgets.none { it.type == HomeWidgetType.THERMALS },
+                disabledText = "Already on this page"
+            ),
+            PickerEntry(
+                "quick-toggles", "Quick toggles", "Performance profile, fan, radios and brightness — toggled in place.",
+                ::wideSize,
+                enabled = widgets.none { it.type == HomeWidgetType.QUICK_TOGGLES },
+                disabledText = "Already on this page"
+            ),
+            PickerEntry(
+                "captures", "Recent captures", "Your latest screenshots and clips, one tap to open or share.",
+                ::wideSize,
+                enabled = widgets.none { it.type == HomeWidgetType.RECENT_CAPTURES },
                 disabledText = "Already on this page"
             ),
             PickerEntry(
@@ -523,6 +554,9 @@ fun AddWidgetPickerSheet(
                     "updates" -> onAddUpdates(size, placement)
                     "battery-forecast" -> onAddBatteryForecast(size, placement)
                     "today" -> onAddTodaySession(size, placement)
+                    "thermals" -> onAddThermals(size, placement)
+                    "quick-toggles" -> onAddQuickToggles(size, placement)
+                    "captures" -> onAddRecentCaptures(size, placement)
                 }
                 onDismiss()
             }
@@ -1648,6 +1682,9 @@ private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Fl
             HomeWidgetType.UPDATES -> "UPDATES"
             HomeWidgetType.BATTERY_FORECAST -> "BATTERY"
             HomeWidgetType.TODAY_SESSION -> "TODAY"
+            HomeWidgetType.THERMALS -> "THERMALS"
+            HomeWidgetType.QUICK_TOGGLES -> "QUICK TOGGLES"
+            HomeWidgetType.RECENT_CAPTURES -> "CAPTURES"
         }
     }
     Column(
@@ -1846,6 +1883,9 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
         "updates" -> UpdatesPreview(data, fs, fillHeight)
         "battery-forecast" -> BatteryForecastPreview(data, fs, fillHeight)
         "today" -> TodayPreview(data, fs, fillHeight)
+        "thermals" -> ThermalsPreview(data, fs, fillHeight)
+        "quick-toggles" -> QuickTogglesPreview(data, fs, fillHeight)
+        "captures" -> CapturesPreview(fs, fillHeight)
         "quick" -> QuickPreview(fs, fillHeight)
         "ach-points" -> AchievementPointsPreview(data, fs, fillHeight)
         "ach-game" -> {
@@ -3218,5 +3258,283 @@ private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                 }
             }
         }
+    }
+}
+
+/**
+ * 0.5.6: live preview of the Thermals widget — the picker's live
+ * CcStats (the same LiveStats sample the Performance preview
+ * reads), the battery temperature, and the same worst-of-two
+ * throttling status the home card resolves.
+ */
+@Composable
+private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    val stats = data.stats
+    val batteryTemp = readBatteryTempC(context)
+    val thermalStatus = runCatching {
+        (context.getSystemService(android.content.Context.POWER_SERVICE)
+            as android.os.PowerManager).currentThermalStatus
+    }.getOrDefault(0)
+    val level = thermalLevel(thermalStatus, stats.cpuTemp)
+    val (statusLabel, statusColor) = when (level) {
+        ThermalLevel.OK -> "No throttling" to MockGreen
+        ThermalLevel.WARM -> "Warm" to MockYellow
+        ThermalLevel.THROTTLING -> "Throttling" to MockRed
+    }
+    val peak = ThermalsTracker.peakCpuTemp
+    MockWidgetCard("Thermals", null, fs, fillHeight) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size((fs * 0.65f).dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
+            )
+            Spacer(Modifier.width((fs * 0.5f).dp))
+            Text(statusLabel, style = mono(fs * 1.25f, 600, statusColor), maxLines = 1)
+        }
+        Spacer(Modifier.height((fs * 0.9f).dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            PreviewThermalStat("CPU", stats.cpuTemp, fs, Modifier.weight(1f))
+            PreviewThermalStat("GPU", stats.gpuTemp, fs, Modifier.weight(1f))
+            PreviewThermalStat("BATTERY", batteryTemp, fs, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height((fs * 0.9f).dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Peak this session",
+                style = sans(fs * 1.35f, 600, MockMuted),
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                peak?.let { "$it°C" } ?: "—",
+                style = mono(fs * 1.4f, 700, MockYellow),
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.height((fs * 0.4f).dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height((fs * 0.7f).dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.14f))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(((peak ?: 0) / 100f).coerceIn(0f, 1f))
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MockYellow)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewThermalStat(label: String, temp: Int?, fs: Float, modifier: Modifier) {
+    val color = when {
+        temp == null -> MockMuted
+        temp >= 95 -> MockRed
+        temp >= 85 -> MockYellow
+        else -> MockText
+    }
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            temp?.let { "$it°C" } ?: "—",
+            style = mono(fs * 2.6f, 700, color),
+            maxLines = 1
+        )
+        Text(
+            label,
+            style = mono(fs * 1.05f, 600, MockFaint, 0.14f),
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * 0.5.6: live preview of the Quick toggles widget — the real
+ * ClusterTune mode, fan mode, radio states and brightness the
+ * home card will show. The chips here are render-only; the home
+ * card's chips toggle in place.
+ */
+@Composable
+private fun QuickTogglesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    val currentMode = data.driveModeUi?.currentMode
+    val fan = OdinControl.readInt(context, OdinControl.Key.FAN_MODE)
+    val brightness = readBrightnessPct(context)
+    MockWidgetCard("Quick toggles", null, fs, fillHeight) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
+        ) {
+            ClusterTune.DriveMode.entries.forEach { mode ->
+                PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f))
+            }
+            PreviewChip(
+                if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
+                fan != null && fan != 0, fs, Modifier.weight(1.2f)
+            )
+        }
+        Spacer(Modifier.height((fs * 0.7f).dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
+        ) {
+            PreviewChip("Wi-Fi", wifiEnabled(context), fs, Modifier.weight(1f))
+            PreviewChip("Bluetooth", bluetoothEnabled(context), fs, Modifier.weight(1f))
+            PreviewChip("Airplane", airplaneEnabled(context), fs, Modifier.weight(1f))
+            PreviewChip(
+                brightness?.let { "$it%" } ?: "—", false, fs, Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewChip(label: String, on: Boolean, fs: Float, modifier: Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (on) MockCoral else Color.White.copy(alpha = 0.05f))
+            .border(
+                1.dp,
+                if (on) MockCoral else Color.White.copy(alpha = 0.08f),
+                RoundedCornerShape(999.dp)
+            )
+            .padding(horizontal = (fs * 0.8f).dp, vertical = (fs * 0.7f).dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = sans(fs * 1.25f, 800, if (on) Color.White else MockText),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * 0.5.6: preview of the Recent captures widget. With photo access
+ * granted it shows the real latest thumbnails; without it, it
+ * shows placeholder gradient tiles and says the captures will
+ * land there once access is allowed on the widget.
+ */
+@Composable
+private fun CapturesPreview(fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    val granted = Permissions.hasMediaAccess(context)
+    val captures by produceState(
+        initialValue = emptyList<RecentCaptures.Capture>(), granted
+    ) {
+        value = if (granted) {
+            withContext(Dispatchers.IO) { RecentCaptures.latest(context, 4) }
+        } else {
+            emptyList()
+        }
+    }
+    val weekCount by produceState(initialValue = 0, granted) {
+        value = if (granted) {
+            withContext(Dispatchers.IO) { RecentCaptures.countThisWeek(context) }
+        } else {
+            0
+        }
+    }
+    val thumbs by produceState(
+        initialValue = emptyMap<String, ImageBitmap>(), captures
+    ) {
+        value = withContext(Dispatchers.IO) {
+            captures.mapNotNull { capture ->
+                runCatching {
+                    context.contentResolver.loadThumbnail(
+                        capture.uri, android.util.Size(320, 200), null
+                    ).asImageBitmap()
+                }.getOrNull()?.let { capture.uri.toString() to it }
+            }.toMap()
+        }
+    }
+    MockWidgetCard(
+        "Recent captures",
+        if (granted) "This week: $weekCount" else null,
+        fs, fillHeight
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy((fs * 0.8f).dp)
+        ) {
+            if (granted && captures.isNotEmpty()) {
+                captures.forEach { capture ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .aspectRatio(16f / 10f)
+                            .clip(RoundedCornerShape((fs * 0.8f).dp))
+                            .background(MockCard2)
+                    ) {
+                        thumbs[capture.uri.toString()]?.let { thumb ->
+                            Image(
+                                bitmap = thumb,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        if (capture.isVideo) {
+                            val duration = RecentCaptures.durationLabel(capture.durationMs)
+                            Box(
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding((fs * 0.4f).dp)
+                                    .clip(RoundedCornerShape((fs * 0.4f).dp))
+                                    .background(Color.Black.copy(alpha = 0.65f))
+                                    .padding(horizontal = (fs * 0.4f).dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    if (duration.isEmpty()) "▶" else "▶ $duration",
+                                    style = mono(fs * 1f, 700, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+                repeat(4 - captures.size) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .aspectRatio(16f / 10f)
+                            .clip(RoundedCornerShape((fs * 0.8f).dp))
+                            .background(MockCard2.copy(alpha = 0.5f))
+                    )
+                }
+            } else {
+                CoverGradients.take(4).forEach { gradient ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .aspectRatio(16f / 10f)
+                            .clip(RoundedCornerShape((fs * 0.8f).dp))
+                            .background(Brush.linearGradient(gradient))
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height((fs * 0.8f).dp))
+        Text(
+            when {
+                !granted ->
+                    "Your screenshots and clips will show here — tap the widget to allow photo access"
+                captures.isEmpty() -> "No captures yet — screenshots and clips land here."
+                else ->
+                    "Last shot ${RecentCaptures.captureAgoLabel(captures.first().dateAddedMs)}" +
+                        " · tap a shot to open"
+            },
+            style = sans(fs * 1.35f, 500, MockMuted),
+            maxLines = 2
+        )
     }
 }

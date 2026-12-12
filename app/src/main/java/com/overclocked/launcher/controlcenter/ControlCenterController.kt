@@ -87,6 +87,9 @@ class ControlCenterController(
         scope.launch {
             while (isActive) {
                 val s = withContext(Dispatchers.IO) { runCatching { stats.sample() }.getOrNull() }
+                // 0.5.6: the Thermals home widget's "peak this session"
+                // tracks from every sampler, not just its own loop.
+                ThermalsTracker.record(s?.cpuTemp)
                 ui = ui.copy(stats = s ?: ui.stats, clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()))
                 delay(2000)
             }
