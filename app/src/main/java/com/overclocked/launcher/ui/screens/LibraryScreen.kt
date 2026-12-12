@@ -441,7 +441,11 @@ fun LibraryScreen(
                 // hash); Milestones stays exactly as it was.
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     com.overclocked.launcher.ui.components.AchievementsTab(
-                        games = games
+                        games = games,
+                        gameArtwork = gameArtwork,
+                        gameHeroArtwork = gameHeroArtwork,
+                        gameLogoArtwork = gameLogoArtwork,
+                        playtime = playtime
                     )
                 }
             } else {

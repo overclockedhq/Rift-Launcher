@@ -291,6 +291,12 @@ object RetroAchievements {
         val unlocked: Boolean,
         /** Date earned ("2024-01-02T…"), or null while locked. */
         val earnedDate: String? = null,
+        /** Badge image name; the art lives at media.retroachievements.org/Badge/<name>.png (locked: <name>_lock.png). */
+        val badgeName: String? = null,
+        /** How many players have earned this (rarity numerator). */
+        val numAwarded: Int = 0,
+        /** The site's display order for the set. */
+        val displayOrder: Int = 0,
     )
 
     /** A game's set, with the signed-in user's progress on it. */
@@ -298,6 +304,8 @@ object RetroAchievements {
         val gameId: Int,
         val title: String,
         val achievements: List<RaAchievement>,
+        /** Distinct players of the game (rarity denominator); 0 when RA did not say. */
+        val numDistinctPlayers: Int = 0,
     ) {
         val unlockedCount: Int get() = achievements.count { it.unlocked }
         val totalPoints: Int get() = achievements.sumOf { it.points }
@@ -628,12 +636,20 @@ object RetroAchievements {
                         points = a.optInt("Points", 0),
                         unlocked = !earned.isNullOrBlank(),
                         earnedDate = earned?.takeIf { it.isNotBlank() },
+                        badgeName = a.optString("BadgeName").takeIf { it.isNotBlank() },
+                        numAwarded = a.optInt("NumAwarded", 0),
+                        displayOrder = a.optInt("DisplayOrder", 0),
                     )
                 }
             }
             // DisplayOrder is the site's order; fall back to ID.
             // (DateEarned is a plain string here — no parsing needed.)
-            RaGameProgress(gameId = gameId, title = title, achievements = list.sortedBy { it.id })
+            RaGameProgress(
+                gameId = gameId,
+                title = title,
+                achievements = list.sortedWith(compareBy({ it.displayOrder }, { it.id })),
+                numDistinctPlayers = obj.optInt("NumDistinctPlayers", 0),
+            )
         }.onFailure { Log.w(TAG, "could not parse RA game progress: ${it.message}") }.getOrNull()
     }
 
