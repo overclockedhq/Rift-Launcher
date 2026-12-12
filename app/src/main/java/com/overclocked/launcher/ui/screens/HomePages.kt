@@ -99,11 +99,19 @@ fun HomePagesHost(
                 val target = currentPage.coerceIn(0, pageCount)
                 if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
             }
+            // rememberUpdatedState: keying this effect on pagerState
+            // alone captured the FIRST currentPage forever, so after
+            // an external jump the tracker compared against a stale
+            // page and stopped reporting real swipes — currentPage
+            // (and with it the add-widget target page) drifted from
+            // the page on screen after the first add.
+            val currentPageState by rememberUpdatedState(currentPage)
+            val onPageChangeState by rememberUpdatedState(onPageChange)
             LaunchedEffect(pagerState) {
                 snapshotFlow { pagerState.settledPage }
                     .distinctUntilChanged()
                     .collect { settled ->
-                        if (settled != currentPage) onPageChange(settled)
+                        if (settled != currentPageState) onPageChangeState(settled)
                     }
             }
             Box(modifier = modifier) {

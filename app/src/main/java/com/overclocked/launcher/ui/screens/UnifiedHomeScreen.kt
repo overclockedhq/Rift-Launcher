@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -161,6 +162,13 @@ fun UnifiedHomeScreen(
     bottomClearance: Dp = 0.dp,
     /** Render-test hook: start scrolled to the last row, above the dock. */
     previewScrollToEnd: Boolean = false,
+    /**
+     * Pages / Scroll right are fixed-height: the page must not
+     * vertical-scroll (Chris, Dec 11 — the canvas kept scrolling
+     * down and bugging out in those modes). Scroll down keeps the
+     * original scrolling column exactly as-is.
+     */
+    verticalScrollEnabled: Boolean = true,
     dockHidden: Boolean = false,
     onStatToWidget: (String, Int, Int) -> Unit = { _, _, _ -> },
     onWidgetEscapeAbove: (HomeWidget) -> Unit = {},
@@ -313,8 +321,8 @@ fun UnifiedHomeScreen(
         // scrolls under it. The scrolled distance is banked into
         // the compensation, so frames keep the tile under the
         // finger and the drop math still lands in the right cell.
-        LaunchedEffect(dragInProgress) {
-            if (!dragInProgress) return@LaunchedEffect
+        LaunchedEffect(dragInProgress, verticalScrollEnabled) {
+            if (!dragInProgress || !verticalScrollEnabled) return@LaunchedEffect
             val edgePx = with(density) { 96.dp.toPx() }
             val stepPx = with(density) { 14.dp.toPx() }
             while (true) {
@@ -345,7 +353,14 @@ fun UnifiedHomeScreen(
                         Modifier.focusRequester(contentFocusRequester).focusGroup()
                     } else Modifier
                 )
-                .verticalScroll(scrollState, enabled = !dragInProgress)
+                // Fixed-height modes get no scrollable at all (not
+                // just a disabled one): a disabled scrollable still
+                // lets focus bring-into-view drag the page down.
+                .then(
+                    if (verticalScrollEnabled) {
+                        Modifier.verticalScroll(scrollState, enabled = !dragInProgress)
+                    } else Modifier.clipToBounds()
+                )
                 .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp + gapBoost) // v0.2.3, bug 44
         ) {
