@@ -1255,10 +1255,8 @@ fun LauncherApp(
     // retry every 15s (up to ~2 minutes) until storage answers, so
     // the library comes back on its own — no relink needed.
     var rescanRetryJob by remember { mutableStateOf<Job?>(null) }
-    fun doRescan() {
-        rescanRetryJob?.cancel()
-        scope.launch { attemptRescan(0) }
-    }
+    // Declared before doRescan: Kotlin local functions are not hoisted,
+    // so a call above the declaration is an unresolved reference.
     suspend fun attemptRescan(attempt: Int) {
         scanning = true
         val result = withContext(Dispatchers.IO) { repository.rescanRoms() }
@@ -1274,6 +1272,10 @@ fun LauncherApp(
         } else {
             romStorageWaiting = false
         }
+    }
+    fun doRescan() {
+        rescanRetryJob?.cancel()
+        scope.launch { attemptRescan(0) }
     }
 
     suspend fun refreshClusterTune() {
