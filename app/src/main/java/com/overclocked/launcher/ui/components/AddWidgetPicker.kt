@@ -1278,13 +1278,13 @@ private fun HomePreview(
         val scrollState = rememberScrollState()
         val hScrollState = rememberScrollState()
         val viewportWidthPx = with(density) { maxWidth.toPx() }
-        // Captured here: inside the Row below, maxWidth needs an
-        // explicit receiver and won't resolve bare.
-        val previewWidth = maxWidth
 
         // Keep the ghost on screen while it is moved with the D-pad.
-        LaunchedEffect(ghostRow, placing) {
-            if (!placing) return@LaunchedEffect
+        // Vertical follow is Scroll down only: Pages / Scroll right
+        // previews are fixed-height like the real pages, and the
+        // ghost row is clamped to the rows that fit (below).
+        LaunchedEffect(ghostRow, placing, layoutMode) {
+            if (!placing || layoutMode != HomeLayoutMode.SCROLL_DOWN) return@LaunchedEffect
             val ghostTopPx = with(density) { (ghostRow * rowHeightDp).dp.toPx() }
             val ghostBottomPx = ghostTopPx + with(density) { (ghostRows * rowHeightDp).dp.toPx() }
             val marginPx = with(density) { 72.dp.toPx() }
@@ -1316,6 +1316,20 @@ private fun HomePreview(
             }
         }
 
+        // Fixed-height modes: the ghost cannot be placed below the
+        // fold of the page. Clamp its row to the rows that fit the
+        // preview height (top/bottom padding + stats strip), so
+        // D-pad down stops at the last visible row instead of
+        // walking the ghost off-screen.
+        LaunchedEffect(ghostRow, layoutMode, maxHeight, ghostRows) {
+            if (layoutMode == HomeLayoutMode.SCROLL_DOWN) return@LaunchedEffect
+            val stripApproxDp = if (statsStripVisible) 76f * scale else 0f
+            val rowsThatFit = ((maxHeight.value - 44f - stripApproxDp) / rowHeightDp)
+                .toInt().coerceAtLeast(1)
+            val maxGhostRow = (rowsThatFit - ghostRows).coerceAtLeast(0)
+            if (ghostRow > maxGhostRow) onGhostCellState(ghostColState, maxGhostRow)
+        }
+
         HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize())
 
         // The mockup's dotted grid over the wallpaper.
@@ -1345,7 +1359,15 @@ private fun HomePreview(
             modifier = Modifier
                 .width(pageWidthDp.dp)
                 .fillMaxHeight()
-                .verticalScroll(scrollState)
+                // Mirror the real canvas: only Scroll down scrolls
+                // vertically. In Scroll right the Row's horizontal
+                // scroll owns finger drags (the vertical scrollable
+                // used to steal them, so the preview only ever
+                // scrolled down — Chris, Dec 11).
+                .verticalScroll(
+                    scrollState,
+                    enabled = layoutMode == HomeLayoutMode.SCROLL_DOWN
+                )
                 .padding(start = sidePadDp.dp, end = sidePadDp.dp, top = 16.dp, bottom = 28.dp)
         ) {
             // The stats strip, fixed above the grid on the real home.
@@ -1494,12 +1516,15 @@ private fun HomePreview(
             }
         }
         if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
-            // The next page peeking in from the right, like the
-            // real scroll-right canvas. Placement stays on the
-            // page being edited; this is context, not a drop target.
+            // The next page beside the edited page, like the real
+            // scroll-right canvas. Full page width (not a sliver)
+            // so the preview has a real horizontal scroll range:
+            // finger-drag or move the ghost right and the canvas
+            // scrolls right with it. Placement stays on the page
+            // being edited; this is context, not a drop target.
             Box(
                 modifier = Modifier
-                    .width((previewWidth.value * 0.16f).dp)
+                    .width(pageWidthDp.dp)
                     .fillMaxHeight()
                     .padding(start = 10.dp, top = 16.dp, bottom = 28.dp)
                     .clip(RoundedCornerShape(16.dp))

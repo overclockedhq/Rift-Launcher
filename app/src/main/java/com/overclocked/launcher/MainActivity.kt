@@ -3382,6 +3382,9 @@ fun LauncherApp(
                                 onFloatingButtonFocused = { focusedHomeItem = null },
                                 onFocusedItem = { focusedHomeItem = it },
                                 contentFocusRequester = homeContentFocusRequester,
+                                // Pages / Scroll right: fixed-height
+                                // page, no vertical scrolling.
+                                verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
                                 modifier = Modifier.fillMaxSize()
                             )
                             }
