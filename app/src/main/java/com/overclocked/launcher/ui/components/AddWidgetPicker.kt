@@ -1433,6 +1433,8 @@ private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Fl
             HomeWidgetType.JUMP_BACK_IN -> "JUMP BACK IN"
             HomeWidgetType.DRIVE_MODES -> "PERFORMANCE"
             HomeWidgetType.FAVORITES -> "FAVORITES"
+            HomeWidgetType.ACHIEVEMENT_GAME -> "ACHIEVEMENTS"
+            HomeWidgetType.ACHIEVEMENT_POINTS -> "ACHIEVEMENT POINTS"
         }
     }
     Column(
