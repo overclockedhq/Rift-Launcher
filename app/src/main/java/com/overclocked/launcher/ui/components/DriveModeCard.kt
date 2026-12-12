@@ -252,7 +252,7 @@ fun DriveModeCardBody(
             // instead of going silent.
             Column(modifier = Modifier.padding(if (small) 8.dp else 12.dp)) {
                 if (!tiny) {
-                    Kicker("Performance ClusterTune")
+                    WidgetTitle("Performance ClusterTune")
                     Spacer(modifier = Modifier.height(if (small) 4.dp else 8.dp))
                 }
                 // v0.3.0: the redesign's segmented track. The mode pills
@@ -306,7 +306,7 @@ fun DriveModeCardBody(
             }
         } else {
             Column(modifier = Modifier.padding(16.dp)) {
-                Kicker("Performance ClusterTune")
+                WidgetTitle("Performance ClusterTune")
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -84,6 +85,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -141,6 +144,7 @@ import com.overclocked.launcher.data.EmulatorCatalog
 import com.overclocked.launcher.data.GpuChip
 import com.overclocked.launcher.data.GpuDetect
 import com.overclocked.launcher.ui.components.Kicker
+import com.overclocked.launcher.ui.components.PillButton
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
@@ -380,9 +384,13 @@ fun SettingsScreen(
     onUpdateAvailable: (tag: String, versionCode: Int) -> Unit = { _, _ -> }
 ) {
     val accent = LocalAccentColor.current
-    var showPerConsoleLinking by remember { mutableStateOf(false) }
-    var romFoldersExpanded by remember { mutableStateOf(false) }
-    var perConsoleExpanded by remember { mutableStateOf(false) }
+    // Position memory: Settings unmounts when a sub-screen (Platforms,
+    // Artwork) opens, so the page, expanded sections and scroll spots
+    // below are rememberSaveable — Back lands exactly where Chris left,
+    // not back at the top category.
+    var showPerConsoleLinking by rememberSaveable { mutableStateOf(false) }
+    var romFoldersExpanded by rememberSaveable { mutableStateOf(false) }
+    var perConsoleExpanded by rememberSaveable { mutableStateOf(false) }
     var profileDialogOpen by remember { mutableStateOf(false) }
     var uiSizeDialogOpen by remember { mutableStateOf(false) }
     var accentCustomDialogOpen by remember { mutableStateOf(false) }
@@ -409,7 +417,37 @@ fun SettingsScreen(
     // there is no landing page any more — the first category is
     // selected by default and Back leaves Settings (MainActivity's
     // own BackHandler returns Home from any non-home screen).
-    var page by remember { mutableStateOf(SettingsPage.entries.firstOrNull { it.name == initialPage } ?: SettingsPage.CUSTOMIZATION) }
+    var page by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.Saver<SettingsPage, String>(
+            save = { it.name },
+            restore = { name -> SettingsPage.entries.firstOrNull { it.name == name } ?: SettingsPage.CUSTOMIZATION }
+        )
+    ) { mutableStateOf(SettingsPage.entries.firstOrNull { it.name == initialPage } ?: SettingsPage.CUSTOMIZATION) }
+    // Per-page detail-pane scroll, encoded "PAGE=px;PAGE=px" so it
+    // survives leaving Settings and coming back.
+    var savedDetailScroll by rememberSaveable { mutableStateOf("") }
+    val detailScroll = remember(page) {
+        ScrollState(
+            savedDetailScroll.split(";").firstOrNull { it.startsWith(page.name + "=") }
+                ?.substringAfter("=")?.toIntOrNull() ?: 0
+        )
+    }
+    LaunchedEffect(page, detailScroll) {
+        snapshotFlow { detailScroll.value }.collect { value ->
+            val others = savedDetailScroll.split(";")
+                .filter { it.isNotEmpty() && !it.startsWith(page.name + "=") }
+            savedDetailScroll = (others + (page.name + "=" + value)).joinToString(";")
+        }
+    }
+    // Focus restore for the Platforms row after returning from it.
+    val platformsRowFocus = remember { FocusRequester() }
+    var restorePlatformsFocus by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(restorePlatformsFocus) {
+        if (restorePlatformsFocus) {
+            runCatching { platformsRowFocus.requestFocus() }
+            restorePlatformsFocus = false
+        }
+    }
     // v0.4.2 (updates): the notification deep link re-targets About
     // even when Settings is already open on another page.
     LaunchedEffect(pageRequestCount) {
@@ -509,7 +547,7 @@ fun SettingsScreen(
             // so About is never cut off. The version line stays pinned below it.
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(
-                    androidx.compose.foundation.rememberScrollState(if (initialPage == "ABOUT") Int.MAX_VALUE / 2 else 0)
+                    rememberSaveable(saver = ScrollState.Saver) { ScrollState(if (initialPage == "ABOUT") Int.MAX_VALUE / 2 else 0) }
                 )
             ) {
                 SettingsPage.entries.forEach { entry ->
@@ -531,14 +569,14 @@ fun SettingsScreen(
         }
 
         // ---- Right detail pane: the selected category's options.
-        // The scroll position resets per category (v0.1.10, item 6):
-        // opening a category always starts at its top.
+        // Scroll position is remembered per category (and across
+        // leaving Settings), so Back returns to the exact spot.
         key(page) {
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(detailScroll)
                     .padding(top = 56.dp, end = 20.dp, bottom = 20.dp + bottomClearance)
             ) {
                 // v0.3.0: the page title moved up beside "Settings"; the
@@ -979,7 +1017,11 @@ fun SettingsScreen(
                             title = "Platforms",
                             description = "Manage linked platforms",
                             value = if (romFolders.isEmpty()) "Manage platforms" else "${romFolders.size} linked",
-                            onClick = onOpenPlatforms
+                            onClick = {
+                                restorePlatformsFocus = true
+                                onOpenPlatforms()
+                            },
+                            modifier = Modifier.focusRequester(platformsRowFocus)
                         )
                         SettingValueRow(
                             icon = Icons.Filled.List,
@@ -1083,13 +1125,11 @@ fun SettingsScreen(
                                 }
                             }
                             Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(onClick = { showPerConsoleLinking = !showPerConsoleLinking }) {
-                                Text(
-                                    if (showPerConsoleLinking) "Hide single-console linking" else "Link a single console folder instead (unusual layouts)",
-                                    style = OverclockedTypography.labelMedium,
-                                    color = accent
-                                )
-                            }
+                            PillButton(
+                                text = if (showPerConsoleLinking) "Hide single-console linking" else "Link a single console folder instead (unusual layouts)",
+                                onClick = { showPerConsoleLinking = !showPerConsoleLinking },
+                                textColor = accent
+                            )
                             if (showPerConsoleLinking) {
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
@@ -1105,13 +1145,12 @@ fun SettingsScreen(
                                 )
                             }
                             Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(onClick = onRescan, enabled = !scanning) {
-                                Text(
-                                    if (scanning) "Scanning…" else "Rescan all folders",
-                                    style = OverclockedTypography.labelMedium,
-                                    color = accent
-                                )
-                            }
+                            PillButton(
+                                text = if (scanning) "Scanning…" else "Rescan all folders",
+                                onClick = onRescan,
+                                textColor = accent,
+                                enabled = !scanning
+                            )
                         }
                         // Per-console settings — expands inline to the full UI.
                         SettingExpandRow(
@@ -1168,8 +1207,7 @@ fun SettingsScreen(
                                             Spacer(modifier = Modifier.height(8.dp))
                                             Text(
                                                 if (system == GameSystem.PC) "Default front-end" else "Default emulator",
-                                                style = OverclockedTypography.labelSmall,
-                                                color = OverclockedColors.TextMuted
+                                                style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextMuted)
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1188,8 +1226,7 @@ fun SettingsScreen(
                                                         Text(
                                                             text = emulator,
                                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                            style = OverclockedTypography.labelMedium,
-                                                            color = if (selected) accent.readableOn() else OverclockedColors.TextPrimary
+                                                            style = com.overclocked.launcher.controlcenter.sans(12.5f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
                                                         )
                                                     }
                                                 }
@@ -1197,8 +1234,7 @@ fun SettingsScreen(
                                             Spacer(modifier = Modifier.height(10.dp))
                                             Text(
                                                 "Drive mode",
-                                                style = OverclockedTypography.labelSmall,
-                                                color = OverclockedColors.TextMuted
+                                                style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextMuted)
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1214,8 +1250,7 @@ fun SettingsScreen(
                                                     Text(
                                                         text = "Default",
                                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                        style = OverclockedTypography.labelMedium,
-                                                        color = if (defaultSelected) accent.readableOn() else OverclockedColors.TextPrimary
+                                                        style = com.overclocked.launcher.controlcenter.sans(12.5f, 800, if (defaultSelected) accent.readableOn() else OverclockedColors.TextPrimary)
                                                     )
                                                 }
                                                 ClusterTune.DriveMode.entries.forEach { mode ->
@@ -1233,8 +1268,7 @@ fun SettingsScreen(
                                                         Text(
                                                             text = mode.label,
                                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                            style = OverclockedTypography.labelMedium,
-                                                            color = if (selected) accent.readableOn() else OverclockedColors.TextPrimary
+                                                            style = com.overclocked.launcher.controlcenter.sans(12.5f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
                                                         )
                                                     }
                                                 }
@@ -1242,8 +1276,7 @@ fun SettingsScreen(
                                             Spacer(modifier = Modifier.height(10.dp))
                                             Text(
                                                 "Artwork",
-                                                style = OverclockedTypography.labelSmall,
-                                                color = OverclockedColors.TextMuted
+                                                style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextMuted)
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1636,9 +1669,11 @@ fun SettingsScreen(
                         steps = 7,
                         colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
                     )
-                    TextButton(onClick = { draft = LauncherRepository.DEFAULT_UI_SCALE }) {
-                        Text("Reset to standard", style = OverclockedTypography.labelMedium, color = accent)
-                    }
+                    PillButton(
+                        text = "Reset to standard",
+                        onClick = { draft = LauncherRepository.DEFAULT_UI_SCALE },
+                        textColor = accent
+                    )
                 }
             },
             confirmButton = {
@@ -1855,12 +1890,13 @@ fun SettingsScreen(
                     ) {
                         Text(
                             focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Following accent",
-                            style = OverclockedTypography.labelMedium,
-                            color = OverclockedColors.TextMuted
+                            style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted)
                         )
-                        TextButton(onClick = { onFocusOutlineColorChanged(null) }) {
-                            Text("Follow accent", style = OverclockedTypography.labelMedium, color = accent)
-                        }
+                        PillButton(
+                            text = "Follow accent",
+                            onClick = { onFocusOutlineColorChanged(null) },
+                            textColor = accent
+                        )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
@@ -2073,14 +2109,18 @@ fun SettingsScreen(
                                     val selected = homeBackground.customImageUri == null &&
                                         homeBackground.gifUri == null && homeBackground.builtIn == bg
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        // Square swatch with a hairline frame
+                                        // so each color reads as a polished
+                                        // tile, not a bare jagged circle.
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(10.dp))
                                                 .background(color)
-                                                .then(
-                                                    if (selected) Modifier.border(2.dp, Color.White, CircleShape)
-                                                    else Modifier
+                                                .border(
+                                                    if (selected) 2.dp else 1.dp,
+                                                    if (selected) Color.White else Color.White.copy(alpha = 0.14f),
+                                                    RoundedCornerShape(10.dp)
                                                 )
                                                 .clickable {
                                                     onBuiltInBackgroundSelected(bg)
@@ -2089,11 +2129,17 @@ fun SettingsScreen(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             if (selected) {
-                                                Text("✓", color = Color.White, style = OverclockedTypography.labelMedium)
+                                                Text("✓", style = com.overclocked.launcher.controlcenter.sans(14f, 800, Color.White))
                                             }
                                         }
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(bg.label, style = OverclockedTypography.labelSmall, color = OverclockedColors.TextMuted)
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        Text(
+                                            bg.label,
+                                            style = com.overclocked.launcher.controlcenter.sans(
+                                                11f, 700,
+                                                if (selected) OverclockedColors.TextPrimary else OverclockedColors.TextMuted
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -2734,13 +2780,14 @@ private fun SettingCard(
     title: String,
     description: String,
     onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.components.GlassFill),
         border = com.overclocked.launcher.ui.theme.TileBorder,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(bottom = 10.dp)
             .then(
@@ -2794,10 +2841,11 @@ private fun SettingValueRow(
     title: String,
     description: String,
     value: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
-    SettingCard(icon = icon, title = title, description = description, onClick = onClick) {
+    SettingCard(icon = icon, title = title, description = description, onClick = onClick, modifier = modifier) {
         Text(
             value,
             style = OverclockedTypography.bodyMedium.copy(fontWeight = FontWeight.Bold),

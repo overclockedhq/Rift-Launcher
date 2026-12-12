@@ -17,7 +17,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +30,7 @@ import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameSystem
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.ui.components.Kicker
+import com.overclocked.launcher.ui.components.PillButton
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
@@ -218,13 +218,17 @@ fun PlatformsScreen(
                                         )
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(onClick = { onReplaceFolder(system, folderUri) }) {
-                                        Text("Change", color = accent, style = OverclockedTypography.labelLarge)
-                                    }
-                                    TextButton(onClick = { onRemoveFolder(system, folderUri) }) {
-                                        Text("Remove", color = OverclockedColors.Bad, style = OverclockedTypography.labelLarge)
-                                    }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    PillButton(
+                                        text = "Change",
+                                        onClick = { onReplaceFolder(system, folderUri) },
+                                        textColor = accent
+                                    )
+                                    PillButton(
+                                        text = "Remove",
+                                        onClick = { onRemoveFolder(system, folderUri) },
+                                        textColor = OverclockedColors.Bad
+                                    )
                                 }
                             }
                         }

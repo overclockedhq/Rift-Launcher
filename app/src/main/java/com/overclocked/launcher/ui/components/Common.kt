@@ -124,6 +124,55 @@ fun Kicker(text: String, color: Color? = null) {
 }
 
 /**
+ * Home-widget title in the newer house font (Manrope ExtraBold, the
+ * sans() style the polished surfaces use) instead of the mono kicker.
+ * Widget titles read as headings, not kickers.
+ */
+@Composable
+fun WidgetTitle(text: String, color: Color = OverclockedColors.TextPrimary) {
+    Text(
+        text = text,
+        style = com.overclocked.launcher.controlcenter.sans(13f, 800, color),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/**
+ * Pill-shaped action button in the house style (the segmented-pill /
+ * emulator-chip look): filled rounded pill, hairline border, Manrope
+ * ExtraBold label, focus ring via the house clickable wrapper. Use
+ * instead of a bare TextButton where the action should look tappable.
+ */
+@Composable
+fun PillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    textColor: Color = OverclockedColors.TextPrimary,
+    containerColor: Color = Color(0xB324232B),
+    enabled: Boolean = true
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(containerColor, RoundedCornerShape(999.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled) { onClick() }.focusOutline()
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            style = com.overclocked.launcher.controlcenter.sans(
+                12.5f, 800, if (enabled) textColor else OverclockedColors.TextMuted
+            ),
+            maxLines = 1
+        )
+    }
+}
+
+/**
  * A text field whose cursor never jumps (v0.2.0, items 1 + 3).
  *
  * The setup wizard's profile-name and API-key fields used to be
@@ -1238,7 +1287,7 @@ fun StatCard(
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
-                Kicker(kicker)
+                WidgetTitle(kicker)
                 Spacer(modifier = Modifier.height(2.dp))
                 // A stat can be dragged down to one small square: the value
                 // ellipsizes instead of spilling out of the card.
@@ -1333,7 +1382,7 @@ fun DeviceVisual(device: ShowroomDevice, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Kicker("Device")
+            WidgetTitle("Device")
             Text("AYN ".takeIf { device == ShowroomDevice.ODIN_3 }.orEmpty() + device.label, style = com.overclocked.launcher.controlcenter.sans(17f, 800, OverclockedColors.TextPrimary), maxLines = 1)
             Text("Your handheld, front and center. Pick the device in Settings.", style = com.overclocked.launcher.controlcenter.sans(10.5f, 600, OverclockedColors.TextMuted), maxLines = 2)
         }
