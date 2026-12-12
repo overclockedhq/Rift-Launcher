@@ -137,6 +137,8 @@ import com.overclocked.launcher.data.GamesViewMode
 import com.overclocked.launcher.data.MetadataAggregator
 import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.offeredOrNull
+import com.overclocked.launcher.data.HomeLayoutMode
+import com.overclocked.launcher.data.HomePageKind
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
@@ -165,6 +167,7 @@ import com.overclocked.launcher.ui.screens.LibraryScreen
 import com.overclocked.launcher.ui.screens.PlatformsScreen
 import com.overclocked.launcher.ui.screens.SettingsScreen
 import com.overclocked.launcher.ui.screens.SetupScreen
+import com.overclocked.launcher.ui.screens.HomePagesHost
 import com.overclocked.launcher.ui.screens.UnifiedHomeScreen
 import com.overclocked.launcher.ui.theme.FocusOutlineIndication
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -529,6 +532,14 @@ fun LauncherApp(
     // only by the one-time migration in the repository, never here.
     val pinnedItems by repository.pinnedItems.collectAsState(initial = emptyList())
     val homeWidgets by repository.homeWidgets.collectAsState(initial = emptyList())
+    // 0.5.5 home pages: layout mode + pages (page 0 = original home).
+    val homeLayoutMode by repository.homeLayoutMode.collectAsState(initial = HomeLayoutMode.SCROLL_DOWN)
+    val homePages by repository.homePages.collectAsState(initial = emptyList())
+    var currentHomePage by remember { mutableStateOf(0) }
+    LaunchedEffect(homeLayoutMode, homePages.size) {
+        if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
+        else currentHomePage = currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+    }
     val emulatorChoices by repository.emulatorChoices.collectAsState(initial = emptyMap())
     val uiScale by repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
     // v0.3.4, item 1: start from the stored accent (a short blocking read, the
@@ -954,6 +965,7 @@ fun LauncherApp(
 
     /** One place that means "home": home screen, sheets gone. */
     fun goHome() {
+        currentHomePage = 0
         screen = Screen.HOME
         emulatorPickerGame = null
         statDetail = null
@@ -1036,6 +1048,9 @@ fun LauncherApp(
             // v0.4.3: while the social panel is open, L1/R1 cycle its
             // Steam / Discord tabs instead of the main tabs.
             if (socialPanelOpen) socialTab = socialTab.next()
+            else if (screen == Screen.HOME && homeLayoutMode == HomeLayoutMode.PAGES &&
+                currentHomePage < homePages.size - 1
+            ) currentHomePage += 1
             else cycleTab(+1)
         }
     }
@@ -1043,6 +1058,9 @@ fun LauncherApp(
     LaunchedEffect(prevCount) {
         if (prevCount > 0) {
             if (socialPanelOpen) socialTab = socialTab.prev()
+            else if (screen == Screen.HOME && homeLayoutMode == HomeLayoutMode.PAGES &&
+                currentHomePage > 0
+            ) currentHomePage -= 1
             else cycleTab(-1)
         }
     }
@@ -1723,7 +1741,8 @@ fun LauncherApp(
                         label = "Photo",
                         target = uri.toString(),
                         position = 0,
-                        size = pendingPhotoSize
+                        size = pendingPhotoSize,
+                        page = currentHomePage
                     )
                 )
             }
@@ -2613,7 +2632,7 @@ fun LauncherApp(
                     type = HomeWidgetType.CLOCK,
                     label = "Clock",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2627,7 +2646,7 @@ fun LauncherApp(
                     type = HomeWidgetType.GAME,
                     label = game.title,
                     target = game.id,
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     // v0.1.5, item 18: pinned games land as a small SQUARE
                     // tile by default, resizable bigger afterwards. The
                     // add-widget picker passes its S / M / L choice here.
@@ -2644,7 +2663,7 @@ fun LauncherApp(
                     type = HomeWidgetType.APP,
                     label = app.label,
                     target = app.packageName,
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2658,7 +2677,7 @@ fun LauncherApp(
                     type = HomeWidgetType.PLAYTIME,
                     label = "Playtime",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2672,7 +2691,7 @@ fun LauncherApp(
                     type = HomeWidgetType.DRIVE_MODES,
                     label = "Drive modes",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2686,7 +2705,7 @@ fun LauncherApp(
                     type = HomeWidgetType.QUICK_SETTINGS,
                     label = "Quick settings",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2702,7 +2721,7 @@ fun LauncherApp(
                     type = HomeWidgetType.HERO,
                     label = game.title,
                     target = game.id,
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2719,7 +2738,7 @@ fun LauncherApp(
                     type = HomeWidgetType.DEVICE_VISUAL,
                     label = "Device visual",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2734,7 +2753,7 @@ fun LauncherApp(
                     type = HomeWidgetType.JUMP_BACK_IN,
                     label = "Jump back in",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
@@ -2751,10 +2770,79 @@ fun LauncherApp(
                     type = HomeWidgetType.FAVORITES,
                     label = "Favorites",
                     target = "",
-                    position = 0,
+                    position = 0, page = currentHomePage,
                     size = size
                 )
             )
+        }
+    }
+
+    /**
+     * 0.5.5 home pages: add a page from the ghost page. Templates
+     * pre-load ordinary widgets on the new page — every tile can be
+     * removed in edit mode, and the page itself can be deleted.
+     * Tile sizes/cells use the existing home grid unchanged.
+     */
+    fun addHomePage(kind: HomePageKind) {
+        scope.launch {
+            val page = repository.addHomePage(kind)
+            val tiles = mutableListOf<HomeWidget>()
+            when (kind) {
+                HomePageKind.ACHIEVEMENTS -> {
+                    tiles += HomeWidget(
+                        id = "ach-points-$page", type = HomeWidgetType.ACHIEVEMENT_POINTS,
+                        label = "Achievement points", target = "", position = 0,
+                        size = TileSize(0.5f, 192f), gridCol = 0, gridRow = 0, page = page
+                    )
+                    val raGames = visibleGames.filter {
+                        com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
+                    }.take(8)
+                    raGames.forEachIndexed { i, game ->
+                        tiles += HomeWidget(
+                            id = "ach-game-$page-${game.id}",
+                            type = HomeWidgetType.ACHIEVEMENT_GAME,
+                            label = game.title, target = game.id, position = 0,
+                            size = TileSize(1f / 3f, 192f),
+                            gridCol = if (i == 0) 3 else (i - 1) % 3 * 2,
+                            gridRow = if (i == 0) 0 else 2 + (i - 1) / 3 * 2,
+                            page = page
+                        )
+                    }
+                }
+                HomePageKind.WIDGETS -> {
+                    tiles += HomeWidget(
+                        id = "page-stat-battery-$page", type = HomeWidgetType.STAT,
+                        label = "Battery", target = "battery", position = 0,
+                        size = TileSize(1f / 3f, 192f), gridCol = 0, gridRow = 0, page = page
+                    )
+                    tiles += HomeWidget(
+                        id = "page-stat-storage-$page", type = HomeWidgetType.STAT,
+                        label = "Storage", target = "storage", position = 0,
+                        size = TileSize(1f / 3f, 192f), gridCol = 2, gridRow = 0, page = page
+                    )
+                    tiles += HomeWidget(
+                        id = "page-stat-games-$page", type = HomeWidgetType.STAT,
+                        label = "Games", target = "games", position = 0,
+                        size = TileSize(1f / 3f, 192f), gridCol = 4, gridRow = 0, page = page
+                    )
+                    tiles += HomeWidget(
+                        id = "page-quick-settings-$page", type = HomeWidgetType.QUICK_SETTINGS,
+                        label = "Quick settings", target = "", position = 0,
+                        size = TileSize(0.5f, 192f), gridCol = 0, gridRow = 2, page = page
+                    )
+                    tiles += HomeWidget(
+                        id = "page-favorites-$page", type = HomeWidgetType.FAVORITES,
+                        label = "Favorites", target = "", position = 0,
+                        size = TileSize(0.5f, 192f), gridCol = 3, gridRow = 2, page = page
+                    )
+                }
+                else -> Unit
+            }
+            repository.addHomeWidgets(tiles)
+            if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
+                repository.setHomeLayoutMode(HomeLayoutMode.PAGES)
+            }
+            currentHomePage = page
         }
     }
 
@@ -3108,22 +3196,37 @@ fun LauncherApp(
                             // widgets now, so there is no style to switch
                             // between. The greeting, stats strip, drive-mode
                             // card, widgets flow and pinned row all live here.
+                            HomePagesHost(
+                                mode = homeLayoutMode,
+                                pages = homePages,
+                                currentPage = currentHomePage,
+                                onPageChange = { currentHomePage = it },
+                                editing = homeEditing,
+                                onAddPage = ::addHomePage,
+                                onDeletePage = { index ->
+                                    scope.launch {
+                                        repository.deleteHomePage(index)
+                                        currentHomePage = (index - 1).coerceAtLeast(0)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            ) { homePage ->
                             UnifiedHomeScreen(
                                 device = showroomDevice,
                                 games = visibleGames,
-                                pinnedItems = pinnedItems,
-                                widgets = homeWidgets,
+                                pinnedItems = pinnedItems.filter { it.page == homePage },
+                                widgets = homeWidgets.filter { it.page == homePage },
                                 apps = installedApps,
                                 playtime = playtime,
                                 jumpBackInGame = jumpBackInGame,
                                 driveModeUi = driveModeUi,
-                                statsStripVisible = statsStripVisible,
+                                statsStripVisible = statsStripVisible && homePage == 0,
                                 hiddenStats = hiddenStats,
                                 statSizes = statSizes,
                                 statOrder = statOrder,
                                 batterySamples = batterySamples,
                                 driveModeCompact = driveModeCompact,
-                                driveModeVisible = driveModeVisible,
+                                driveModeVisible = driveModeVisible && homePage == 0,
                                 driveModeSize = driveModeSize,
                                 driveModeAtTop = driveModeAtTop,
                                 onToggleDriveModePosition = {
@@ -3196,6 +3299,7 @@ fun LauncherApp(
                                 contentFocusRequester = homeContentFocusRequester,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            }
                         }
                         Screen.LIBRARY -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
                             LibraryScreen(
@@ -3432,6 +3536,10 @@ fun LauncherApp(
                             dockPosition = dockPosition,
                             onDockPositionSelected = { position ->
                                 scope.launch { repository.setDockPosition(position) }
+                            },
+                            homeLayoutMode = homeLayoutMode,
+                            onHomeLayoutModeSelected = { mode ->
+                                scope.launch { repository.setHomeLayoutMode(mode) }
                             },
                             // v0.2.0, item 9: labels under the dock
                             // icons, on every dock size.
@@ -4451,12 +4559,12 @@ fun LauncherApp(
                     // at the bottom of the grid, not in a fixed top section.
                     onAddStatsStrip = { size ->
                         scope.launch {
-                            repository.addStatWidget("storage", size)
-                            repository.addStatWidget("games", size)
+                            repository.addStatWidget("storage", size, currentHomePage)
+                            repository.addStatWidget("games", size, currentHomePage)
                         }
                     },
                     onAddBattery = { size ->
-                        scope.launch { repository.addStatWidget("battery", size) }
+                        scope.launch { repository.addStatWidget("battery", size, currentHomePage) }
                     },
                     onAddDriveModes = ::addDriveModesWidget,
                     onDismiss = { addWidgetPickerOpen = false }
