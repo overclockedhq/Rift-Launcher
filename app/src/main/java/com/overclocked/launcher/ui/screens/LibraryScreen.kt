@@ -188,6 +188,9 @@ fun LibraryScreen(
     games: List<GameEntry>,
     romFolders: Map<String, List<String>>,
     parentRomFolder: String?,
+    // Saved ROM folder exists but its storage is not readable yet
+    // (SD card still mounting after a reboot); a retry is pending.
+    romStorageWaiting: Boolean = false,
     parentMatchedSystems: Set<String> = emptySet(),
     emulatorChoices: Map<String, String>,
     consoleDefaultEmulators: Map<String, String> = emptyMap(),
@@ -504,17 +507,24 @@ fun LibraryScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                "No ROM folders linked yet",
+                                if (romStorageWaiting) "Waiting for storage…" else "No ROM folders linked yet",
                                 style = OverclockedTypography.titleMedium,
                                 color = OverclockedColors.TextPrimary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                "Link one parent ROM folder above and its subfolders are matched " +
-                                    "to systems automatically. The standard ES-DE layout, one " +
-                                    "subfolder per system. The library is built from the scan; " +
-                                    "titles come from the filenames, and artwork comes from the " +
-                                    "SteamGridDB scrape in Settings once a key is set.",
+                                if (romStorageWaiting) {
+                                    "Your ROM folder is linked, but its storage isn't ready yet " +
+                                        "(the SD card can take a bit to mount after a restart). " +
+                                        "Your library is kept as-is and will refresh on its own — " +
+                                        "no need to relink anything."
+                                } else {
+                                    "Link one parent ROM folder above and its subfolders are matched " +
+                                        "to systems automatically. The standard ES-DE layout, one " +
+                                        "subfolder per system. The library is built from the scan; " +
+                                        "titles come from the filenames, and artwork comes from the " +
+                                        "SteamGridDB scrape in Settings once a key is set."
+                                },
                                 style = OverclockedTypography.bodyMedium,
                                 color = OverclockedColors.TextMuted
                             )
@@ -529,14 +539,20 @@ fun LibraryScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
-                                "Folders linked, no games found yet",
+                                if (romStorageWaiting) "Waiting for storage…" else "Folders linked, no games found yet",
                                 style = OverclockedTypography.titleMedium,
                                 color = OverclockedColors.TextPrimary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                "Your linked folders contain no game files the launcher recognises. " +
-                                    "Check the folder contents, or tap Rescan above.",
+                                if (romStorageWaiting) {
+                                    "Your ROM folder is linked, but its storage isn't ready yet " +
+                                        "(the SD card can take a bit to mount after a restart). " +
+                                        "The library will refresh on its own — no need to relink anything."
+                                } else {
+                                    "Your linked folders contain no game files the launcher recognises. " +
+                                        "Check the folder contents, or tap Rescan above."
+                                },
                                 style = OverclockedTypography.bodyMedium,
                                 color = OverclockedColors.TextMuted
                             )

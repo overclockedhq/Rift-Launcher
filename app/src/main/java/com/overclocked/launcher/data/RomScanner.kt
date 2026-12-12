@@ -220,13 +220,20 @@ object RomScanner {
      * then enumerates the game files INSIDE each matched subfolder —
      * see [LauncherRepository.rescanRoms] — so linking just the parent
      * folder is enough for every console's games to appear.
+     *
+     * Returns null when the folder could not be READ at all (SD card
+     * not mounted yet after a reboot, DocumentsProvider not ready,
+     * permission hiccup) — that is NOT the same as an empty folder,
+     * and callers must not treat it as "every subfolder disappeared".
+     * An empty map means the folder was read fine and simply holds
+     * no system subfolders.
      */
-    fun matchSubfolders(context: Context, treeUri: Uri): Map<GameSystem, String> {
+    fun matchSubfolders(context: Context, treeUri: Uri): Map<GameSystem, String>? {
         val result = mutableMapOf<GameSystem, String>()
         try {
-            val authority = treeUri.authority ?: return emptyMap()
+            val authority = treeUri.authority ?: return null
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
-            val directChildren = listChildDirs(context, treeUri, rootId)
+            val directChildren = listChildDirs(context, treeUri, rootId) ?: return null
             // Direct subfolders first — they win over nested matches.
             for ((docId, name) in directChildren) {
                 val system = matchSystem(name) ?: continue
@@ -236,7 +243,8 @@ object RomScanner {
             // One level deeper, for a wrapper folder (e.g. `roms/`).
             for ((docId, name) in directChildren) {
                 if (matchSystem(name) != null) continue
-                for ((nestedId, nestedName) in listChildDirs(context, treeUri, docId)) {
+                val nestedChildren = listChildDirs(context, treeUri, docId) ?: return null
+                for ((nestedId, nestedName) in nestedChildren) {
                     val system = matchSystem(nestedName) ?: continue
                     if (system in result) continue
                     result[system] = DocumentsContract.buildTreeDocumentUri(authority, nestedId).toString()
@@ -244,16 +252,21 @@ object RomScanner {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Parent folder match failed ($treeUri): ${e.message}")
+            return null
         }
         return result
     }
 
-    /** Direct subfolders of one document id: (documentId, displayName). */
+    /**
+     * Direct subfolders of one document id: (documentId, displayName).
+     * Null when the listing could not be read (null cursor) — see
+     * [matchSubfolders] for why that distinction matters.
+     */
     private fun listChildDirs(
         context: Context,
         treeUri: Uri,
         parentId: String
-    ): List<Pair<String, String>> {
+    ): List<Pair<String, String>>? {
         val out = mutableListOf<Pair<String, String>>()
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
         val cursor = context.contentResolver.query(
@@ -264,7 +277,7 @@ object RomScanner {
                 DocumentsContract.Document.COLUMN_MIME_TYPE
             ),
             null, null, null
-        ) ?: return out
+        ) ?: return null
         cursor.use {
             val idIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
             val nameIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
