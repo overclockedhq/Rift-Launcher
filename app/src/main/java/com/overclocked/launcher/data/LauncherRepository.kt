@@ -2505,7 +2505,11 @@ class LauncherRepository(private val context: Context) {
         // already existed on page 1 (Chris, Pages mode).
         if ((widget.type == HomeWidgetType.CLOCK || widget.type == HomeWidgetType.PLAYTIME ||
                 widget.type == HomeWidgetType.DEVICE_VISUAL ||
-                widget.type == HomeWidgetType.JUMP_BACK_IN) &&
+                widget.type == HomeWidgetType.JUMP_BACK_IN ||
+                widget.type == HomeWidgetType.STORAGE ||
+                widget.type == HomeWidgetType.UPDATES ||
+                widget.type == HomeWidgetType.BATTERY_FORECAST ||
+                widget.type == HomeWidgetType.TODAY_SESSION) &&
             current.any { it.type == widget.type && it.page == targetPage }
         ) return
         if (current.any { it.type == widget.type && it.target == widget.target && it.page == targetPage }) return

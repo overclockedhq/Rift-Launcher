@@ -39,6 +39,29 @@ class PlaySessionsTest {
         assertEquals(15 * min, PlaySessions.foregroundMs(events, emu, 0, 20 * min))
     }
 
+    // 0.5.6: the Today widget's per-day bucket.
+    @Test fun dayBucketAccumulatesWithinADayAndResetsOnANewDay() {
+        val dayMs = 86_400_000L
+        val dayOne = 20_000 * dayMs + 12 * 60 * min
+        var entry = PlaySessions.apply(null, 30 * min, dayOne)
+        assertEquals(30, entry.dayMinutes)
+        assertEquals(30, entry.dayLongestMinutes)
+        assertEquals(20_000L, entry.dayEpochDay)
+
+        entry = PlaySessions.apply(entry, 10 * min, dayOne + 60 * min)
+        assertEquals(40, entry.dayMinutes)
+        assertEquals(30, entry.dayLongestMinutes)
+        assertEquals(40, entry.totalMinutes)
+
+        // Next day: the bucket resets, the total keeps growing.
+        entry = PlaySessions.apply(entry, 5 * min, dayOne + dayMs)
+        assertEquals(5, entry.dayMinutes)
+        assertEquals(5, entry.dayLongestMinutes)
+        assertEquals(20_001L, entry.dayEpochDay)
+        assertEquals(45, entry.totalMinutes)
+        assertEquals(30, entry.longestSessionMinutes)
+    }
+
     @Test fun intervalIsClippedToSessionWindow() {
         val events = listOf(Event(RESUMED, 0, emu), Event(PAUSED, 50 * min, emu))
         assertEquals(30 * min, PlaySessions.foregroundMs(events, emu, 20 * min, 60 * min))

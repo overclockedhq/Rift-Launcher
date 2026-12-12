@@ -141,6 +141,10 @@ fun UnifiedHomeScreen(
     onResizePinned: (PinnedItem, TileSize) -> Unit = { _, _ -> },
     onPickUpStat: (String) -> Unit = {},
     onTapStat: (String) -> Unit = {},
+    // 0.5.6: pass-through for the Updates home widget.
+    updateState: com.overclocked.launcher.data.AppUpdate.UpdateState =
+        com.overclocked.launcher.data.AppUpdate.UpdateState(),
+    onTapUpdates: () -> Unit = {},
     onRemoveStat: (String) -> Unit = {},
     onResizeStat: (String, TileSize) -> Unit = { _, _ -> },
     onMoveStat: (String, Int) -> Unit = { _, _ -> },
@@ -454,6 +458,8 @@ fun UnifiedHomeScreen(
                     quickSettingsToggles = quickSettingsToggles,
                     batterySamples = batterySamples,
                     onTapStat = onTapStat,
+                    updateState = updateState,
+                    onTapUpdates = onTapUpdates,
                     onWidgetEscapeAbove = onWidgetEscapeAbove,
                     statEscapeAboveLocalYPx = statEscapeAboveLocalYPx,
                     device = device,

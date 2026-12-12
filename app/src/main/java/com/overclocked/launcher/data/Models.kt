@@ -460,6 +460,18 @@ data class PinnedItem(
  *   in the library), one tap to launch. [target] is unused (one
  *   max); the game is resolved at render time, so it always points
  *   at what was played last.
+ * - STORAGE (0.5.6): internal + SD card space with a near-full
+ *   warning. [target] is unused (one max per page); tap opens the
+ *   storage detail sheet.
+ * - UPDATES (0.5.6): Rift + emulator update status. [target] is
+ *   unused (one max per page); tap checks / opens the update prompt.
+ * - BATTERY_FORECAST (0.5.6): charge level with a time-left (or
+ *   time-to-full) estimate from the recorded battery samples.
+ *   [target] is unused (one max per page); tap opens the battery
+ *   detail sheet.
+ * - TODAY_SESSION (0.5.6): today's playtime against a daily goal.
+ *   [target] is the goal in whole minutes ("150" by default),
+ *   cycled from the Y menu (one max per page).
  *
  * [position] is the order in the widgets section; [size] is a
  * continuous width fraction + height (v0.1.4, corner-drag resize).
@@ -479,7 +491,7 @@ enum class GamesWidgetStyle(val label: String) {
     OFF("Off")
 }
 
-enum class HomeWidgetType { CLOCK, PHOTO, GAME, APP, PLAYTIME, QUICK_SETTINGS, STAT, HERO, DEVICE_VISUAL, JUMP_BACK_IN, DRIVE_MODES, FAVORITES, ACHIEVEMENT_GAME, ACHIEVEMENT_POINTS }
+enum class HomeWidgetType { CLOCK, PHOTO, GAME, APP, PLAYTIME, QUICK_SETTINGS, STAT, HERO, DEVICE_VISUAL, JUMP_BACK_IN, DRIVE_MODES, FAVORITES, ACHIEVEMENT_GAME, ACHIEVEMENT_POINTS, STORAGE, UPDATES, BATTERY_FORECAST, TODAY_SESSION }
 
 @Serializable
 data class HomeWidget(
@@ -573,7 +585,15 @@ data class PlaytimeEntry(
     /** v0.4.5 (wave 1): epoch-day numbers (epochMs / 86400000) this target was played on, last 90 days. */
     val playedDays: List<Long> = emptyList(),
     /** v0.4.5 (wave 1): longest single session in whole minutes. */
-    val longestSessionMinutes: Int = 0
+    val longestSessionMinutes: Int = 0,
+    /** 0.5.6: minutes played on [dayEpochDay] (the Today widget's
+     *  daily bucket — per-day minutes were never stored before). */
+    val dayMinutes: Int = 0,
+    /** 0.5.6: longest single session on [dayEpochDay], whole minutes. */
+    val dayLongestMinutes: Int = 0,
+    /** 0.5.6: epoch-day number (epochMs / 86400000, the same day
+     *  numbering as [playedDays]) the day bucket belongs to. */
+    val dayEpochDay: Long = 0
 )
 
 /**
