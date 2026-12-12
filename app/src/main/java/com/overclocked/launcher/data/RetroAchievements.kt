@@ -236,6 +236,8 @@ object RetroAchievements {
     fun signOut(context: Context) {
         runCatching { encryptedPrefs(context.applicationContext)?.edit()?.clear()?.apply() }
         _username.value = null
+        summaryCache = null
+        summaryCacheAtMs = 0L
         progressCache.clear()
         gameListCache.clear()
         md5Cache.clear()
@@ -404,6 +406,218 @@ object RetroAchievements {
             progressCache[gameId] = progress
             ResolveResult.Ok(progress)
         }
+
+
+    // ---- 0.5.6: next-unlock widget support ----
+
+    /** Account totals from API_GetUserSummary (the sign-in call). */
+    data class RaUserSummary(
+        val totalPoints: Int? = null,
+        val rank: Int? = null
+    )
+
+    @Volatile
+    private var summaryCache: RaUserSummary? = null
+
+    @Volatile
+    private var summaryCacheAtMs: Long = 0L
+
+    /**
+     * The signed-in user's TotalPoints / Rank from
+     * API_GetUserSummary — the same endpoint [signIn] validates
+     * against, parsed for the two fields the next-unlock widget
+     * shows. Cached in memory for 30 minutes so the widget never
+     * hammers the RA API; returns the stale copy (or null) when a
+     * refresh fails. Rank arrives as a number or a numeric string
+     * depending on the account, so both shapes parse.
+     */
+    suspend fun userSummary(context: Context): RaUserSummary? =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            summaryCache?.let {
+                if (now - summaryCacheAtMs < 30 * 60_000L) return@withContext it
+            }
+            val creds = loadCredentials(context) ?: return@withContext null
+            val (user, key) = creds
+            val result = get(
+                "$BASE/API_GetUserSummary.php?z=${encode(user)}&y=${encode(key)}&u=${encode(user)}"
+            )
+            val body = (result as? GetResult.Ok)?.body ?: return@withContext summaryCache
+            val parsed = runCatching {
+                val obj = JSONObject(body)
+                val points = obj.optInt("TotalPoints", -1).takeIf { it >= 0 }
+                val rank = obj.optInt("Rank", -1).takeIf { it > 0 }
+                    ?: obj.optString("Rank").toIntOrNull()?.takeIf { it > 0 }
+                RaUserSummary(totalPoints = points, rank = rank)
+            }.getOrNull() ?: return@withContext summaryCache
+            summaryCache = parsed
+            summaryCacheAtMs = now
+            parsed
+        }
+
+    /**
+     * Resolves every RA-capable game in [games] in order, reporting
+     * each result as it lands — Loading first, then the real
+     * result. This is the Achievements tab's own loop, shared so
+     * the tab, the points widget and the next-unlock widget all
+     * read through the one [resolveGame] path (and its caches)
+     * instead of growing a second fetch cadence.
+     */
+    suspend fun resolveMatched(
+        context: Context,
+        games: List<GameEntry>,
+        onEach: (GameEntry, ResolveResult) -> Unit
+    ) {
+        val raGames = games.filter {
+            RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null
+        }
+        for (game in raGames) {
+            onEach(game, ResolveResult.Loading)
+            onEach(game, resolveGame(context, game))
+        }
+    }
+
+    /** Matched (game, progress) pairs only, via [resolveMatched]. */
+    suspend fun matchedProgress(
+        context: Context,
+        games: List<GameEntry>
+    ): List<Pair<GameEntry, RaGameProgress>> {
+        val matched = mutableListOf<Pair<GameEntry, RaGameProgress>>()
+        resolveMatched(context, games) { game, result ->
+            if (result is ResolveResult.Ok) matched += game to result.progress
+        }
+        return matched
+    }
+
+    /** One game's closest unearned achievement (see [closestUnlock]). */
+    data class RaNextUnlock(
+        val game: GameEntry,
+        val progress: RaGameProgress,
+        val achievement: RaAchievement
+    )
+
+    /**
+     * The next unlock to chase. Heuristic: among matched games
+     * that still have an unearned achievement, take the game with
+     * the highest completion fraction (unlocked / set size; ties
+     * go to the most recently played), then that game's unearned
+     * achievement with the lowest display order — the next one in
+     * the set's own order — breaking ties toward the higher
+     * NumAwarded (more players have it, so it is the easier get).
+     * Null when every matched set is complete (or none matched).
+     */
+    fun closestUnlock(
+        matched: List<Pair<GameEntry, RaGameProgress>>,
+        lastPlayedMs: (String) -> Long
+    ): RaNextUnlock? {
+        val candidates = matched.filter { (_, progress) ->
+            progress.achievements.isNotEmpty() &&
+                progress.achievements.any { !it.unlocked }
+        }
+        if (candidates.isEmpty()) return null
+        val (game, progress) = candidates.maxWithOrNull(
+            compareBy(
+                { pair: Pair<GameEntry, RaGameProgress> ->
+                    pair.second.unlockedCount.toFloat() /
+                        pair.second.achievements.size.toFloat()
+                },
+                { pair: Pair<GameEntry, RaGameProgress> -> lastPlayedMs(pair.first.id) }
+            )
+        ) ?: return null
+        val next = progress.achievements
+            .filter { !it.unlocked }
+            .sortedWith(
+                compareBy<RaAchievement> { it.displayOrder }
+                    .thenByDescending { it.numAwarded }
+                    .thenBy { it.id }
+            )
+            .firstOrNull() ?: return null
+        return RaNextUnlock(game, progress, next)
+    }
+
+    /** Earned dates as calendar days (the date part of DateEarned). */
+    fun earnedDays(progress: List<RaGameProgress>): Set<java.time.LocalDate> =
+        progress.flatMap { it.achievements }
+            .filter { it.unlocked }
+            .mapNotNull { ach ->
+                ach.earnedDate?.take(10)?.let { raw ->
+                    runCatching { java.time.LocalDate.parse(raw) }.getOrNull()
+                }
+            }
+            .toSet()
+
+    /**
+     * Consecutive days with at least one unlock, ending today —
+     * or yesterday, so a streak is not called broken before the
+     * day is over. 0 when neither today nor yesterday has one.
+     */
+    fun unlockStreakDays(
+        days: Set<java.time.LocalDate>,
+        today: java.time.LocalDate = java.time.LocalDate.now()
+    ): Int {
+        var cursor = when {
+            today in days -> today
+            today.minusDays(1) in days -> today.minusDays(1)
+            else -> return 0
+        }
+        var streak = 0
+        while (cursor in days) {
+            streak++
+            cursor = cursor.minusDays(1)
+        }
+        return streak
+    }
+
+    /**
+     * "2h ago" / "3d ago" for the most recent unlock across
+     * [progress], or null when nothing is unlocked yet. DateEarned
+     * is an ISO-ish timestamp; when only the date parses, the
+     * label falls back to whole days ("today", "yesterday").
+     */
+    fun lastUnlockAgoLabel(
+        progress: List<RaGameProgress>,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
+        val stamps = progress.flatMap { it.achievements }
+            .filter { it.unlocked }
+            .mapNotNull { it.earnedDate?.takeIf { raw -> raw.isNotBlank() } }
+        if (stamps.isEmpty()) return null
+        val latestMs = stamps.mapNotNull { raw ->
+            runCatching {
+                val cleaned = raw.trim().replace(' ', 'T').take(19)
+                java.time.LocalDateTime.parse(cleaned)
+                    .atZone(java.time.ZoneId.systemDefault())
+                    .toInstant().toEpochMilli()
+            }.getOrNull()
+        }.maxOrNull()
+        if (latestMs != null) {
+            val mins = (nowMs - latestMs) / 60_000L
+            return when {
+                mins < 1 -> "just now"
+                mins < 60 -> "${mins}m ago"
+                mins < 60 * 24 -> "${mins / 60}h ago"
+                else -> "${mins / (60 * 24)}d ago"
+            }
+        }
+        val latestDay = stamps.mapNotNull { raw ->
+            runCatching { java.time.LocalDate.parse(raw.take(10)) }.getOrNull()
+        }.maxOrNull() ?: return null
+        val days = java.time.temporal.ChronoUnit.DAYS.between(
+            latestDay, java.time.LocalDate.now()
+        )
+        return when {
+            days <= 0L -> "today"
+            days == 1L -> "yesterday"
+            else -> "${days}d ago"
+        }
+    }
+
+    /** Badge art URL — the same media path the Achievements tab loads. */
+    fun badgeUrl(badgeName: String?, unlocked: Boolean): String? {
+        val name = badgeName?.takeIf { it.isNotBlank() } ?: return null
+        val key = if (unlocked) name else name + "_lock"
+        return "https://media.retroachievements.org/Badge/$key.png"
+    }
 
     /**
      * One console's game list: hash → RA game ID plus the title

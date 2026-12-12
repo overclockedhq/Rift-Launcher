@@ -293,6 +293,14 @@ fun LibraryScreen(
     libraryViewMode: GamesViewMode = GamesViewMode.GRID,
     onLibraryViewModeSelected: (GamesViewMode) -> Unit = {},
     bottomClearance: Dp = 0.dp,
+    // 0.5.6: the next-unlock widget opens this screen on the
+    // Achievements page, on one game's detail. The request is
+    // applied when it arrives; the focus id clears itself once
+    // the tab has opened that game.
+    requestedSubTab: LibrarySubTab? = null,
+    onRequestedSubTabConsumed: () -> Unit = {},
+    achievementsFocusGameId: String? = null,
+    onAchievementsFocusConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -309,6 +317,14 @@ fun LibraryScreen(
     // v0.4.5 (wave 1): the All Games tab has two pages inside it —
     // Games and Milestones — switched by the top bar or a swipe.
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
+    // 0.5.6: honor a widget's request to land on a sub-tab,
+    // then consume it so a later visit starts on Games again.
+    LaunchedEffect(requestedSubTab) {
+        requestedSubTab?.let {
+            subTab = it
+            onRequestedSubTabConsumed()
+        }
+    }
     // v0.4.5 (wave 1): the game the Y detail menu is open over.
     var detailGame by remember { mutableStateOf<GameEntry?>(null) }
     // B72 (Wave 2): the game the FULL detail screen is open over —
@@ -448,7 +464,9 @@ fun LibraryScreen(
                         gameArtwork = gameArtwork,
                         gameHeroArtwork = gameHeroArtwork,
                         gameLogoArtwork = gameLogoArtwork,
-                        playtime = playtime
+                        playtime = playtime,
+                        focusGameId = achievementsFocusGameId,
+                        onFocusConsumed = onAchievementsFocusConsumed
                     )
                 }
             } else {

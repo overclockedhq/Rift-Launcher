@@ -2512,7 +2512,11 @@ class LauncherRepository(private val context: Context) {
                 widget.type == HomeWidgetType.TODAY_SESSION ||
                 widget.type == HomeWidgetType.THERMALS ||
                 widget.type == HomeWidgetType.QUICK_TOGGLES ||
-                widget.type == HomeWidgetType.RECENT_CAPTURES) &&
+                widget.type == HomeWidgetType.RECENT_CAPTURES ||
+                widget.type == HomeWidgetType.RA_NEXT_UNLOCK ||
+                widget.type == HomeWidgetType.UP_NEXT ||
+                widget.type == HomeWidgetType.PICK_FOR_ME ||
+                widget.type == HomeWidgetType.FREE_THIS_WEEK) &&
             current.any { it.type == widget.type && it.page == targetPage }
         ) return
         if (current.any { it.type == widget.type && it.target == widget.target && it.page == targetPage }) return

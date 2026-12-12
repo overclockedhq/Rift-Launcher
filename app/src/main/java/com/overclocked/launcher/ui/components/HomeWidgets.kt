@@ -10,6 +10,9 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.Settings
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -115,6 +118,8 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -204,6 +209,14 @@ fun HomeWidgetsSection(
     // owned by MainActivity (root-registered launcher, like the
     // Bluetooth permission).
     onRequestMediaPermission: () -> Unit = {},
+    // 0.5.6: the next-unlock widget's tap — open the Achievements
+    // tab (on the given game when there is one). MainActivity
+    // routes signed-out taps to Settings instead.
+    onOpenAchievements: (String?) -> Unit = {},
+    // 0.5.6: persist a widget target change from inside the card
+    // (the Pick for me widget's draw / reroll), via the same
+    // retargetHomeWidget path the Today goal uses.
+    onRetargetWidget: (HomeWidget, String, String) -> Unit = { _, _, _ -> },
     // v0.1.7, item 7 (v0.2.2, item 26: STAT only, and only when
     // dragged clear up ONTO the stats strip — see
     // [statEscapeAboveLocalYPx]): a STAT widget dragged up out of
@@ -872,6 +885,61 @@ fun HomeWidgetsSection(
                             size = size, editing = editing,
                             onLongPress = { onPickUp(widget) },
                             onRequestPermission = onRequestMediaPermission,
+                            onFocused = {
+                                onFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                            }
+                        )
+                    }
+                    // 0.5.6: closest RA unlock across matched sets;
+                    // tap opens the Achievements tab on that game.
+                    HomeWidgetType.RA_NEXT_UNLOCK -> frame { size ->
+                        RaNextUnlockWidgetCard(
+                            size = size, games = games, playtime = playtime,
+                            editing = editing,
+                            onOpenAchievements = onOpenAchievements,
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = {
+                                onFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                            }
+                        )
+                    }
+                    // 0.5.6: the pinned backlog queue (max 3, in the
+                    // widget target); rows launch like GAME tiles.
+                    HomeWidgetType.UP_NEXT -> frame { size ->
+                        UpNextWidgetCard(
+                            size = size, widget = widget, games = games,
+                            playtime = playtime, gameArtwork = gameArtwork,
+                            editing = editing,
+                            onLaunchGame = onLaunchGame,
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = {
+                                onFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                            }
+                        )
+                    }
+                    // 0.5.6: one weighted-random pick, persisted in
+                    // the widget target; reroll redraws in place.
+                    HomeWidgetType.PICK_FOR_ME -> frame { size ->
+                        PickForMeWidgetCard(
+                            size = size, widget = widget, games = games,
+                            playtime = playtime, gameArtwork = gameArtwork,
+                            editing = editing,
+                            onLaunchGame = onLaunchGame,
+                            onRetarget = { target, label ->
+                                onRetargetWidget(widget, target, label)
+                            },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = {
+                                onFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                            }
+                        )
+                    }
+                    // 0.5.6: Overclocked Weekly's FreeGG picks;
+                    // rows open their claim pages in the browser.
+                    HomeWidgetType.FREE_THIS_WEEK -> frame { size ->
+                        FreeThisWeekWidgetCard(
+                            size = size, editing = editing,
+                            onLongPress = { onPickUp(widget) },
                             onFocused = {
                                 onFocusedItem(FocusedHomeItem(widgetId = widget.id))
                             }
@@ -2961,6 +3029,931 @@ private fun CaptureThumb(
                     if (duration.isEmpty()) "▶" else "▶ $duration",
                     style = mono(8.5f, 700, Color.White),
                     maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 0.5.6 home widgets, part 3 (next unlock / up next / pick for
+ * me / free this week). Same house rules as parts 1-2: status
+ * colors are the mockup's, the primary accent follows the user's
+ * Settings accent (LocalAccentColor), and every number shown is
+ * real data or an honest empty state — no invented beat-times,
+ * no fake deadlines.
+ */
+
+/** Up next queue ids from a widget target ("id1,id2,id3", max 3). */
+internal fun parseUpNextTarget(target: String): List<String> =
+    target.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        .distinct().take(3)
+
+/** The target string for an up next queue (max 3, order kept). */
+internal fun upNextTarget(ids: List<String>): String =
+    ids.distinct().take(3).joinToString(",")
+
+/**
+ * The queue the picker pre-selects: games already started, most
+ * recently played first (continue playing), then unplayed games
+ * in library order. Max 3.
+ */
+internal fun upNextDefaults(
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>
+): List<GameEntry> {
+    val started = games
+        .filter { (playtime["game:${it.id}"]?.totalMinutes ?: 0) > 0 }
+        .sortedByDescending { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+    val unplayed = games.filter { (playtime["game:${it.id}"]?.totalMinutes ?: 0) <= 0 }
+    return (started + unplayed).take(3)
+}
+
+/** "played today" / "played 2d ago" / "" when never played. */
+internal fun playtimeAgoLabel(
+    epochMs: Long,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    if (epochMs <= 0L) return ""
+    val days = (nowMs - epochMs) / 86_400_000L
+    return when {
+        days <= 0L -> "played today"
+        days == 1L -> "played yesterday"
+        days < 7L -> "played ${days}d ago"
+        days < 30L -> "played ${days / 7}w ago"
+        else -> "played a while ago"
+    }
+}
+
+/**
+ * An up next row's sub-line: system plus real playtime. The
+ * mockup's "~9h left" needs beat-time data Rift does not have,
+ * so progress reads as time in plus last played — never a
+ * fabricated estimate.
+ */
+internal fun upNextSub(
+    game: GameEntry,
+    entry: PlaytimeEntry?,
+    nowMs: Long = System.currentTimeMillis()
+): String {
+    val minutes = entry?.totalMinutes ?: 0
+    if (minutes <= 0) return "${game.system.label} · not started"
+    val ago = playtimeAgoLabel(entry?.lastPlayedEpochMs ?: 0L, nowMs)
+    return buildString {
+        append(game.system.label)
+        append(" · ")
+        append(formatPlaytime(minutes))
+        append(" in")
+        if (ago.isNotEmpty()) {
+            append(" · ")
+            append(ago)
+        }
+    }
+}
+
+/** Pick-for-me target: "gameId", or "gameId|unplayed" in unplayed-only mode. */
+internal fun parsePickTarget(target: String): Pair<String?, Boolean> {
+    val parts = target.split("|")
+    val id = parts.getOrNull(0)?.trim()?.takeIf { it.isNotEmpty() }
+    return id to (parts.getOrNull(1)?.trim() == "unplayed")
+}
+
+/** The target string for a pick (see [parsePickTarget]). */
+internal fun pickTarget(gameId: String?, unplayedOnly: Boolean): String =
+    (gameId ?: "") + if (unplayedOnly) "|unplayed" else ""
+
+/** Pick weight by time already sunk: untouched games win most often. */
+internal fun pickWeight(totalMinutes: Int): Int = when {
+    totalMinutes <= 0 -> 4
+    totalMinutes < 60 -> 3
+    totalMinutes < 600 -> 2
+    else -> 1
+}
+
+/**
+ * A weighted random pick from the library: unplayed games weigh
+ * most, heavily played least. The single most recently played
+ * game sits out when the pool has anyone else (it is already on
+ * Jump back in), and [excludeId] (the current pick, on reroll)
+ * sits out too when possible, so a reroll never repeats itself.
+ * Null when the pool is empty.
+ */
+internal fun pickForMeGame(
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    unplayedOnly: Boolean,
+    excludeId: String?,
+    random: kotlin.random.Random
+): GameEntry? {
+    var pool = if (unplayedOnly) {
+        games.filter { (playtime["game:${it.id}"]?.totalMinutes ?: 0) <= 0 }
+    } else {
+        games
+    }
+    if (pool.isEmpty()) return null
+    if (pool.size > 1) {
+        val mostRecent = pool.maxByOrNull {
+            playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L
+        }
+        if (mostRecent != null &&
+            (playtime["game:${mostRecent.id}"]?.lastPlayedEpochMs ?: 0L) > 0L
+        ) {
+            pool = pool.filter { it.id != mostRecent.id }
+        }
+    }
+    if (pool.size > 1 && excludeId != null) {
+        pool = pool.filter { it.id != excludeId }
+    }
+    if (pool.isEmpty()) return null
+    val totalWeight = pool.sumOf {
+        pickWeight(playtime["game:${it.id}"]?.totalMinutes ?: 0)
+    }
+    var roll = random.nextInt(totalWeight)
+    for (game in pool) {
+        roll -= pickWeight(playtime["game:${game.id}"]?.totalMinutes ?: 0)
+        if (roll < 0) return game
+    }
+    return pool.last()
+}
+
+/** A pick row's sub-line: system plus playtime (or "not started"). */
+internal fun pickSub(game: GameEntry, entry: PlaytimeEntry?): String {
+    val minutes = entry?.totalMinutes ?: 0
+    return if (minutes <= 0) "${game.system.label} · not started"
+    else "${game.system.label} · ${formatPlaytime(minutes)} played"
+}
+
+/** Cover thumb for the part-3 widgets: real art, else a letter tile. */
+@Composable
+private fun WidgetGameThumb(game: GameEntry, artPath: String?, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bitmap = rememberArtworkBitmap(context, artPath, maxDim = 256)
+    val gradients = listOf(
+        listOf(Color(0xFF7C3AED), Color(0xFFDB2777)),
+        listOf(Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
+        listOf(Color(0xFFF59E0B), Color(0xFFB91C1C)),
+        listOf(Color(0xFF10B981), Color(0xFF065F46)),
+        listOf(Color(0xFFFF8585), Color(0xFF6D28D9))
+    )
+    val gradient = gradients[(game.title.hashCode() and 0x7fffffff) % gradients.size]
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(gradient)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = game.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                game.title.take(1).uppercase(),
+                style = sans(15f, 800, Color.White),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+// RA badge art for the next-unlock thumb, keyed by badge URL.
+// Same media path the Achievements tab loads (its loader is
+// private to that file; the URL rule is shared via
+// RetroAchievements.badgeUrl).
+private val widgetRaBadgeCache = object : android.util.LruCache<String, ImageBitmap>(128) {}
+
+@Composable
+private fun rememberWidgetRaBadge(badgeName: String?, unlocked: Boolean): ImageBitmap? {
+    val url = com.overclocked.launcher.data.RetroAchievements.badgeUrl(badgeName, unlocked)
+        ?: return null
+    var bitmap by remember(url) { mutableStateOf(widgetRaBadgeCache.get(url)) }
+    LaunchedEffect(url) {
+        if (bitmap != null) return@LaunchedEffect
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val connection = URL(url).openConnection() as HttpURLConnection
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 10_000
+                try {
+                    if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                        null
+                    } else {
+                        connection.inputStream.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            widgetRaBadgeCache.put(url, loaded)
+            bitmap = loaded
+        }
+    }
+    return bitmap
+}
+
+/**
+ * 0.5.6: the closest RetroAchievements unlock across the matched
+ * sets (see RetroAchievements.closestUnlock for the heuristic),
+ * with the account's total points and rank from
+ * API_GetUserSummary. Progress comes through the same
+ * resolveGame path and caches the Achievements tab uses, so the
+ * widget adds no extra fetch cadence. Tap opens the
+ * Achievements tab on that game (MainActivity routes signed-out
+ * taps to Settings → Accounts instead). Footer parts (last
+ * unlock, streak, rank) appear only when real data backs them.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RaNextUnlockWidgetCard(
+    size: TileSize,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    editing: Boolean,
+    onOpenAchievements: (String?) -> Unit,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit
+) {
+    val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    var matched by remember(username) {
+        mutableStateOf<List<Pair<GameEntry, com.overclocked.launcher.data.RetroAchievements.RaGameProgress>>?>(null)
+    }
+    var summary by remember(username) {
+        mutableStateOf<com.overclocked.launcher.data.RetroAchievements.RaUserSummary?>(null)
+    }
+    LaunchedEffect(username, games) {
+        if (username == null) {
+            matched = null
+            summary = null
+            return@LaunchedEffect
+        }
+        summary = com.overclocked.launcher.data.RetroAchievements.userSummary(context)
+        matched = com.overclocked.launcher.data.RetroAchievements.matchedProgress(context, games)
+    }
+    val next = matched?.let { pairs ->
+        com.overclocked.launcher.data.RetroAchievements.closestUnlock(pairs) { id ->
+            playtime["game:$id"]?.lastPlayedEpochMs ?: 0L
+        }
+    }
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = { if (!editing) onOpenAchievements(next?.game?.id) },
+                onLongClick = onLongPress
+            )
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(
+                com.overclocked.launcher.controlcenter.CcIcons.Trophy, "RETROACHIEVEMENTS"
+            ) {
+                summary?.totalPoints?.let { points ->
+                    Text(
+                        "%,d pts".format(java.util.Locale.US, points),
+                        style = mono(11f, 700, accent),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            when {
+                username == null -> Text(
+                    "Sign in to RetroAchievements in Settings",
+                    style = sans(13f, 700, OverclockedColors.TextPrimary),
+                    maxLines = 2
+                )
+                matched == null -> Text(
+                    "Checking your sets…",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+                matched.isNullOrEmpty() -> Text(
+                    "No matched achievement sets yet — games with RetroAchievements sets show up here.",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+                next == null -> Text(
+                    "Every matched set is complete. Nice work.",
+                    style = sans(13f, 700, OverclockedColors.TextPrimary),
+                    maxLines = 2
+                )
+                else -> {
+                    val achievement = next.achievement
+                    val progress = next.progress
+                    val badge = rememberWidgetRaBadge(achievement.badgeName, achievement.unlocked)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(Color(0xFFE8B93E), Color(0xFF9A6B12))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (badge != null) {
+                                Image(
+                                    bitmap = badge,
+                                    contentDescription = achievement.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    "RA",
+                                    style = mono(14f, 800, Color(0xFF2A1D04)),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Closest unlock: \"${achievement.title}\"",
+                                style = sans(14.5f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${next.game.title} · ${progress.unlockedCount} of ${progress.achievements.size} in set",
+                                style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "${achievement.points} pts",
+                            style = mono(12f, 700, accent),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    WidgetBar(
+                        if (progress.achievements.isNotEmpty()) {
+                            progress.unlockedCount.toFloat() /
+                                progress.achievements.size.toFloat()
+                        } else {
+                            0f
+                        },
+                        accent
+                    )
+                    if (!compact) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val allProgress = matched.orEmpty().map { it.second }
+                        val footerParts = buildList {
+                            com.overclocked.launcher.data.RetroAchievements
+                                .lastUnlockAgoLabel(allProgress)
+                                ?.let { add("Last unlock $it") }
+                            val streak = com.overclocked.launcher.data.RetroAchievements
+                                .unlockStreakDays(
+                                    com.overclocked.launcher.data.RetroAchievements
+                                        .earnedDays(allProgress)
+                                )
+                            if (streak >= 2) add("$streak-day streak")
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (footerParts.isEmpty()) {
+                                    "${allProgress.size} matched sets"
+                                } else {
+                                    footerParts.joinToString(" · ")
+                                },
+                                style = sans(11f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            summary?.rank?.let { rank ->
+                                Text(
+                                    "Rank #%,d".format(java.util.Locale.US, rank),
+                                    style = mono(11f, 600, OverclockedColors.TextMuted),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 0.5.6: the user's backlog queue — up to 3 pinned games, stored
+ * as comma-separated ids in the widget target. Rows launch
+ * through the same onLaunchGame path the GAME and JUMP_BACK_IN
+ * tiles use; Y (via the focus report) opens Edit queue. Sub-lines
+ * show real playtime and last played — Rift has no beat-time
+ * data, so nothing here estimates hours left.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun UpNextWidgetCard(
+    size: TileSize,
+    widget: HomeWidget,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    editing: Boolean,
+    onLaunchGame: (GameEntry) -> Unit,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit
+) {
+    val queue = parseUpNextTarget(widget.target)
+        .mapNotNull { id -> games.firstOrNull { it.id == id } }
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(
+                com.overclocked.launcher.controlcenter.CcIcons.ListIcon, "UP NEXT"
+            ) {
+                Text(
+                    "${queue.size} pinned",
+                    style = mono(10.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (queue.isEmpty()) {
+                Text(
+                    if (widget.target.isBlank()) {
+                        "Pin up to 3 games — Y to edit."
+                    } else {
+                        "Queued games left your library — Y to edit."
+                    },
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+            } else {
+                queue.take(if (compact) 2 else 3).forEach { game ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .combinedClickable(
+                                onClick = { if (!editing) onLaunchGame(game) },
+                                onLongClick = onLongPress
+                            )
+                            .onFocusChanged { if (it.isFocused) onFocused() }
+                            .focusOutline()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WidgetGameThumb(
+                            game = game,
+                            artPath = gameArtwork[game.id],
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                game.title,
+                                style = sans(13.5f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                upNextSub(game, playtime["game:${game.id}"]),
+                                style = sans(11f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 0.5.6: one weighted-random pick from the library (see
+ * [pickForMeGame]). The pick persists in the widget target
+ * ("gameId", or "gameId|unplayed" in unplayed-only mode, toggled
+ * from the Y menu) so it survives recomposition and restarts;
+ * Reroll redraws through the same retarget path the Today
+ * widget's goal uses. The mockup's session-length filter needs
+ * beat-time data Rift does not have, so it is not faked — the
+ * unplayed-only toggle is the filter instead.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PickForMeWidgetCard(
+    size: TileSize,
+    widget: HomeWidget,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    editing: Boolean,
+    onLaunchGame: (GameEntry) -> Unit,
+    onRetarget: (String, String) -> Unit,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val (targetId, unplayedOnly) = parsePickTarget(widget.target)
+    var pickId by remember(widget.id) { mutableStateOf(targetId) }
+    // Keep the stored pick honest: adopt the target's game when
+    // it is still in the pool, otherwise draw (and persist) a
+    // fresh one — first compose, a Y-menu mode toggle, or the
+    // picked game leaving the library all land here.
+    LaunchedEffect(widget.target, games, playtime) {
+        val current = games.firstOrNull { it.id == targetId }
+        val currentValid = current != null &&
+            (!unplayedOnly ||
+                (playtime["game:${current.id}"]?.totalMinutes ?: 0) <= 0)
+        if (currentValid) {
+            pickId = targetId
+        } else {
+            val drawn = pickForMeGame(
+                games, playtime, unplayedOnly,
+                excludeId = null, random = kotlin.random.Random.Default
+            )
+            pickId = drawn?.id
+            if (drawn != null) {
+                onRetarget(pickTarget(drawn.id, unplayedOnly), widget.label)
+            }
+        }
+    }
+    val pick = games.firstOrNull { it.id == pickId }
+    fun reroll() {
+        val drawn = pickForMeGame(
+            games, playtime, unplayedOnly,
+            excludeId = pickId, random = kotlin.random.Random.Default
+        ) ?: return
+        pickId = drawn.id
+        onRetarget(pickTarget(drawn.id, unplayedOnly), widget.label)
+    }
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = { if (!editing && pick != null) onLaunchGame(pick) },
+                onLongClick = onLongPress
+            )
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(
+                com.overclocked.launcher.controlcenter.CcIcons.Dice, "PICK FOR ME"
+            ) {
+                if (unplayedOnly) {
+                    Text(
+                        "Unplayed only",
+                        style = mono(10f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            when {
+                games.isEmpty() -> Text(
+                    "No games yet — link a ROM folder to get a pick.",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+                pick == null -> Text(
+                    if (unplayedOnly) {
+                        "No unplayed games left — Y to include played games."
+                    } else {
+                        "Rolling…"
+                    },
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WidgetGameThumb(
+                            game = pick,
+                            artPath = gameArtwork[pick.id],
+                            modifier = Modifier.size(if (compact) 36.dp else 44.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                pick.title,
+                                style = sans(14.5f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                pickSub(pick, playtime["game:${pick.id}"]),
+                                style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accent)
+                                .combinedClickable(
+                                    onClick = { if (!editing) onLaunchGame(pick) },
+                                    onLongClick = onLongPress
+                                )
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                .focusOutline()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                "▶ Play this",
+                                style = sans(12f, 800, accent.readableOn()),
+                                maxLines = 1
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(OverclockedColors.CardElevated)
+                                .combinedClickable(
+                                    onClick = { if (!editing) reroll() },
+                                    onLongClick = onLongPress
+                                )
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                .focusOutline()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                "↻ Reroll",
+                                style = sans(12f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 0.5.6: this week's free-to-keep picks — Overclocked Weekly's
+ * FreeGG section, parsed from the newsletter and cached for 12
+ * hours (see FreeThisWeek). A row tap opens its FreeGG claim
+ * page; the header and footer open the newsletter issue. A
+ * stale cache keeps showing with its Updated date; no cache and
+ * no network is the tap-to-retry state. Parse failures land in
+ * the same honest states — this card never invents a pick.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FreeThisWeekWidgetCard(
+    size: TileSize,
+    editing: Boolean,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit
+) {
+    val context = LocalContext.current
+    var state by remember {
+        mutableStateOf<com.overclocked.launcher.data.FreeThisWeek.FreeWeekState?>(null)
+    }
+    var reloadTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reloadTick) {
+        state = com.overclocked.launcher.data.FreeThisWeek.load(
+            context, forceRefresh = reloadTick > 0
+        )
+    }
+    fun openUrl(url: String) {
+        if (editing || url.isBlank()) return
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(context, "Couldn't open that link", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val current = state
+    val picks = current?.picks.orEmpty()
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = {
+                    if (!editing) {
+                        if (current?.failed == true) reloadTick++
+                        else if (current != null) openUrl(current.issueUrl)
+                    }
+                },
+                onLongClick = onLongPress
+            )
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .combinedClickable(
+                        onClick = { if (current != null) openUrl(current.issueUrl) },
+                        onLongClick = onLongPress
+                    )
+                    .onFocusChanged { if (it.isFocused) onFocused() }
+                    .focusOutline()
+            ) {
+                NewWidgetHeader(
+                    com.overclocked.launcher.controlcenter.CcIcons.Gift, "FREE THIS WEEK"
+                ) {
+                    com.overclocked.launcher.data.FreeThisWeek.endsLabel(picks)?.let { label ->
+                        Text(
+                            label,
+                            style = mono(10.5f, 700, WidgetYellow),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            when {
+                current == null -> Text(
+                    "Loading this week's picks…",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+                current.failed -> Text(
+                    "Couldn't load this week's picks — tap to retry",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+                picks.isEmpty() -> Text(
+                    "No free picks in this week's issue.",
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+                else -> {
+                    picks.take(if (compact) 2 else 3).forEach { pick ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .combinedClickable(
+                                    onClick = { openUrl(pick.claimUrl) },
+                                    onLongClick = onLongPress
+                                )
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                .focusOutline()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val gradients = listOf(
+                                listOf(Color(0xFF7C3AED), Color(0xFFDB2777)),
+                                listOf(Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
+                                listOf(Color(0xFFF59E0B), Color(0xFFB91C1C)),
+                                listOf(Color(0xFF10B981), Color(0xFF065F46)),
+                                listOf(Color(0xFFFF8585), Color(0xFF6D28D9))
+                            )
+                            val gradient = gradients[
+                                (pick.title.hashCode() and 0x7fffffff) % gradients.size
+                            ]
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush
+                                            .linearGradient(gradient)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    pick.title.take(1).uppercase(),
+                                    style = sans(15f, 800, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    pick.title,
+                                    style = sans(13.5f, 800, OverclockedColors.TextPrimary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    buildString {
+                                        append(pick.store.ifBlank { "FreeGG" })
+                                        pick.price?.let {
+                                            append(" · normally $")
+                                            append(it)
+                                        }
+                                        com.overclocked.launcher.data.FreeThisWeek
+                                            .untilShortLabel(pick)
+                                            ?.let {
+                                                append(" · ")
+                                                append(it)
+                                            }
+                                    },
+                                    style = sans(11f, 600, OverclockedColors.TextMuted),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(WidgetGreen)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "FREE",
+                                    style = mono(9.5f, 800, Color(0xFF08130D)),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .combinedClickable(
+                        onClick = { if (current != null) openUrl(current.issueUrl) },
+                        onLongClick = onLongPress
+                    )
+                    .onFocusChanged { if (it.isFocused) onFocused() }
+                    .focusOutline()
+            ) {
+                Text(
+                    buildString {
+                        append("Picks from FreeGG (freegg.gg) · Overclocked Weekly")
+                        if (current?.stale == true) {
+                            val updated = com.overclocked.launcher.data.FreeThisWeek
+                                .updatedLabel(current.fetchedAtMs)
+                            if (updated.isNotEmpty()) {
+                                append(" · ")
+                                append(updated)
+                            }
+                        }
+                    },
+                    style = sans(10.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
