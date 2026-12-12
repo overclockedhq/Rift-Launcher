@@ -403,7 +403,13 @@ private fun StatsSection(ui: CcUi, a: CcActions, edit: Boolean) {
                                 Cc.Ok,
                                 s.fps?.toString() ?: "–",
                                 "FPS",
-                                "${s.displayRefreshHz} Hz",
+                                // Honest sublabel: game frames vs Rift's own UI
+                                // cadence vs no real source (panel Hz only).
+                                when (s.fpsSource) {
+                                    FpsSource.GAME_FRAMES -> "game · ${s.displayRefreshHz} Hz"
+                                    FpsSource.LAUNCHER_UI -> "launcher UI"
+                                    null -> "${s.displayRefreshHz} Hz panel"
+                                },
                                 ring, inner, gv
                             )
                         }
@@ -472,7 +478,18 @@ private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
     val accent = ui.accent
     val s = ui.stats
     @Composable fun ram() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.RAM) }, a = a, section = CcSection.RAM, highlighted = ui.editHighlight == "RAM", picked = ui.pickedSection == CcSection.RAM) {
-        BarCard("RAM", "%.1f / %.0f GB".format(s.ramUsedGb, s.ramTotalGb), if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f, accent)
+        BarCard(
+            "RAM",
+            "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb, s.ramTotalGb, if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb * 100 else 0f),
+            if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f,
+            accent,
+            // Page cache is reclaimable, so it stays out of the headline;
+            // shown so the number reconciles with DroidDeck-style readouts
+            // that count cache as used.
+            detail = if (s.ramCachedGb > 0.05f && s.ramTotalGb > 0)
+                "+ %.1f GB cache · %.0f%% with cache".format(s.ramCachedGb, (s.ramUsedGb + s.ramCachedGb) / s.ramTotalGb * 100)
+            else null,
+        )
     }
     @Composable fun bat() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.BATTERY) }, a = a, section = CcSection.BATTERY, highlighted = ui.editHighlight == "BATTERY", picked = ui.pickedSection == CcSection.BATTERY) {
         BarCard("Battery", "${s.batteryPct}%" + (s.batteryNote?.let { " · $it" } ?: ""), s.batteryPct / 100f, accent)
@@ -535,7 +552,7 @@ private fun androidx.compose.foundation.layout.RowScope.Gauge(
 }
 
 @Composable
-private fun BarCard(name: String, num: String, frac: Float, accent: Color) {
+private fun BarCard(name: String, num: String, frac: Float, accent: Color, detail: String? = null) {
     Column(
         Modifier.fillMaxWidth()
             .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
@@ -557,6 +574,10 @@ private fun BarCard(name: String, num: String, frac: Float, accent: Color) {
                 )
             }
         )
+        if (detail != null) {
+            Spacer(Modifier.height(5.dp))
+            Text(detail, style = mono(10.5f, 600, Cc.Muted))
+        }
     }
 }
 

@@ -122,7 +122,14 @@ object OdinControl {
         Regex("^settings put system [a-zA-Z_]+ [0-9.,]+$"),
         Regex("^am broadcast -a settings\\.notify\\.update\\.fan\\.ui\\.action$"),
         Regex("^cat /proc/stat$"),
+        Regex("^cat /proc/meminfo$"),
         Regex("^cat /sys/class/kgsl/kgsl-3d0/gpu_busy_percentage$"),
+        // Real foreground FPS: SurfaceFlinger per-layer frame timestamps.
+        // The layer name is validated against the parsed layer list and
+        // SfFrameStats.isSafeLayerName before it reaches this shape.
+        Regex("^dumpsys SurfaceFlinger --latency$"),
+        Regex("^dumpsys SurfaceFlinger --latency \"[A-Za-z0-9 ._/#\\[\\]-]{1,220}\"$"),
+        Regex("^dumpsys window windows$"),
     )
 
     @Synchronized

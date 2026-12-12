@@ -58,9 +58,10 @@ import kotlin.math.roundToInt
  * control-center DataStore ([CcConfig]), so the overlay reappears where
  * the user left it.
  *
- * Reuses [LiveStats] — no duplicate metric readers. The FPS value comes
- * from the warm [FpsSampler] cache, so it shows the moment the pill
- * opens instead of waiting for a fresh sampling window.
+ * Reuses [LiveStats] — no duplicate metric readers. FPS comes from
+ * SurfaceFlinger layer timestamps for the foreground app (the warm
+ * [FpsSampler] cache only covers Rift's own UI); with no real source
+ * the pill shows "—" rather than the panel refresh rate.
  */
 class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)

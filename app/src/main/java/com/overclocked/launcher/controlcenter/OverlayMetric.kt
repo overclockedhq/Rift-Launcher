@@ -25,7 +25,11 @@ enum class OverlayMetric(val label: String, val shortLabel: String) {
         BATTERY -> "${stats.batteryPct}%"
         CPU_LOAD -> stats.cpuLoad?.let { "$it%" }
         GPU_LOAD -> stats.gpuLoad?.let { "$it%" }
-        RAM -> if (stats.ramTotalGb > 0) "%.1f/%.0f GB".format(stats.ramUsedGb, stats.ramTotalGb) else null
+        // Headline excludes reclaimable page cache (MemTotal − MemAvailable);
+        // the control-center RAM card shows the with-cache figure too.
+        RAM -> if (stats.ramTotalGb > 0) "%.1f/%.0f GB · %.0f%%".format(
+            stats.ramUsedGb, stats.ramTotalGb, stats.ramUsedGb / stats.ramTotalGb * 100,
+        ) else null
         BATTERY_WATTS -> stats.batteryWatts?.let { "%.1f W".format(it) }
     }
 

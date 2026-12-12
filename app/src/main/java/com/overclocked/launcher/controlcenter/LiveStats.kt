@@ -18,9 +18,9 @@ class LiveStats(private val context: Context) {
     private var gpuZones: List<File>? = null
     private var lastIdle = 0L
     private var lastTotal = 0L
-    private var lastPageFlips = -1L
-    private var lastPageFlipNs = 0L
-    private var lastFps: Int? = null
+    private var sfLayer: String? = null
+    private var sfLayerResolvedAtMs = 0L
+    private var sfMisses = 0
 
     private fun readText(f: File): String? = runCatching { f.readText().trim() }.getOrNull()
 
@@ -65,7 +65,24 @@ class LiveStats(private val context: Context) {
         return hz.coerceIn(30, 240)
     }
 
-    private fun screenFps(): Int? {
+    /**
+     * Real frame rate, in priority order:
+     * 1. SurfaceFlinger per-layer frame timestamps for the foreground
+     *    app (via AYN's PServer) — the game's actual presented frames.
+     * 2. A sysfs measured_fps node, when the kernel exposes one.
+     * 3. [FpsSampler]'s Choreographer count — but ONLY while Rift's own
+     *    UI is in the foreground. Choreographer ticks on Rift's vsync
+     *    cadence, so over a game it reports the panel refresh (120 Hz)
+     *    no matter how fast the game renders; that was the "120 FPS in
+     *    RDR2 at 43 fps" bug. The old SurfaceFlinger page-flip counter
+     *    path was removed: it counted compositor presents (the overlay
+     *    itself keeps those at vsync) and its PServer command was never
+     *    whitelisted, so it never ran.
+     * With no real source the value stays null and the UI shows "—"
+     * next to the panel's Hz, never a refresh rate labelled as FPS.
+     */
+    private fun screenFps(): Pair<Int?, FpsSource?> {
+        sfFps()?.let { return it to FpsSource.GAME_FRAMES }
         val sysfsNodes = listOf(
             "/sys/class/drm/sde-crtc-0/measured_fps",
             "/sys/class/drm/card0/sde-crtc-0/measured_fps",
@@ -73,41 +90,50 @@ class LiveStats(private val context: Context) {
             "/sys/kernel/debug/dri/0/sde-crtc-0/measured_fps",
         )
         for (node in sysfsNodes) {
-            val raw = readText(File(node)) ?: OdinControl.pserverRead("cat $node")
+            val raw = readText(File(node))
             if (!raw.isNullOrBlank()) {
                 val match = Regex("([0-9]+(?:\\.[0-9]+)?)").find(raw)
                 val parsed = match?.groupValues?.get(1)?.toFloatOrNull()?.roundToInt()
-                if (parsed != null && parsed in 1..240) return parsed
+                if (parsed != null && parsed in 1..240) return parsed to FpsSource.GAME_FRAMES
             }
         }
-        // v0.4.2: the process-wide warm sampler (started when the launcher
-        // opens) — a value is ready the moment the panel opens instead of
-        // waiting for a fresh 500 ms window. The stable 500 ms value wins;
-        // the estimate (first few frames) covers the first ~50 ms.
-        FpsSampler.latestFps?.let { return it }
-        FpsSampler.latestEstimate?.let { return it }
-        val parcel = OdinControl.pserverRead("service call SurfaceFlinger 1013")
-        if (!parcel.isNullOrBlank()) {
-            val hexMatch = Regex("Parcel\\(\\s*[0-9a-fA-F]+\\s+([0-9a-fA-F]+)").find(parcel)
-            val flips = hexMatch?.groupValues?.get(1)?.toLongOrNull(16)
-            if (flips != null) {
-                val nowNs = System.nanoTime()
-                if (lastPageFlips >= 0 && nowNs > lastPageFlipNs) {
-                    val dtSec = (nowNs - lastPageFlipNs) / 1_000_000_000.0
-                    val delta = flips - lastPageFlips
-                    if (delta >= 0 && dtSec >= 0.2) {
-                        lastFps = (delta / dtSec).roundToInt().coerceIn(0, 240)
-                    }
-                }
-                lastPageFlips = flips
-                lastPageFlipNs = nowNs
-                if (lastFps != null) return lastFps
-            }
+        if (riftUiForeground()) {
+            FpsSampler.start()
+            (FpsSampler.latestFps ?: FpsSampler.latestEstimate)?.let { return it to FpsSource.LAUNCHER_UI }
         }
-        // Last resort: make sure the warm sampler is running (a no-op
-        // once started) and return whatever it has so far.
-        FpsSampler.start()
-        return FpsSampler.latestFps ?: FpsSampler.latestEstimate
+        return null to null
+    }
+
+    /** True while one of Rift's activities (launcher or control center) is the foreground UI. */
+    private fun riftUiForeground(): Boolean {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return false
+        val mine = am.runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() } ?: return false
+        return mine.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private fun sfFps(): Int? {
+        if (OdinControl.pserver() == null) return null
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (sfLayer == null || nowMs - sfLayerResolvedAtMs > 5_000) {
+            val layersDump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency") ?: return null
+            val focused = OdinControl.pserverRead("dumpsys window windows")
+                ?.let { SfFrameStats.parseFocusedPackage(it) }
+            sfLayer = SfFrameStats.chooseLayer(
+                SfFrameStats.parseLayerList(layersDump), focused, context.packageName,
+            )
+            sfLayerResolvedAtMs = nowMs
+            sfMisses = 0
+        }
+        val layer = sfLayer?.takeIf { SfFrameStats.isSafeLayerName(it) } ?: return null
+        val dump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency \"$layer\"") ?: return null
+        val fps = SfFrameStats.fpsFromLatency(dump, System.nanoTime())
+        if (fps == null) {
+            // Wrong/stale layer (app switched, surface recreated): re-resolve soon.
+            if (++sfMisses >= 3) { sfLayer = null; sfMisses = 0 }
+        } else {
+            sfMisses = 0
+        }
+        return fps
     }
 
     fun sample(): CcStats {
@@ -147,16 +173,26 @@ class LiveStats(private val context: Context) {
                 if (mins in 1..(48 * 60)) hm(mins.toLong()) else null
             } else null
         }
+        // RAM from /proc/meminfo (same source DroidDeck reads): headline
+        // used excludes reclaimable page cache (MemTotal − MemAvailable,
+        // like Android Settings); the cache figure is carried separately
+        // so the panel can show the DroidDeck-style total too. Falls back
+        // to ActivityManager.MemoryInfo when meminfo is unreadable.
+        val ram = (readText(File("/proc/meminfo")) ?: OdinControl.pserverRead("cat /proc/meminfo"))
+            ?.let { SfFrameStats.parseMeminfo(it) }
+        val (fps, fpsSource) = screenFps()
         return CcStats(
             cpuTemp = maxTemp(cpuZones),
             gpuTemp = maxTemp(gpuZones),
             cpuLoad = cpuLoad(),
             gpuLoad = gpuLoad(),
             fanPct = null, // no verified fan-duty source on the Odin 3 yet
-            fps = screenFps(),
+            fps = fps,
+            fpsSource = fpsSource,
             displayRefreshHz = displayRefreshHz(),
-            ramUsedGb = (mi.totalMem - mi.availMem) / gb,
-            ramTotalGb = mi.totalMem / gb,
+            ramUsedGb = ram?.usedGb ?: (mi.totalMem - mi.availMem) / gb,
+            ramTotalGb = ram?.totalGb ?: mi.totalMem / gb,
+            ramCachedGb = ram?.cachedGb ?: 0f,
             batteryPct = pct.coerceIn(0, 100),
             batteryNote = note,
             batteryWatts = watts,
