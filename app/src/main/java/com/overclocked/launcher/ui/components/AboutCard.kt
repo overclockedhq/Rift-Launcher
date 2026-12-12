@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DeviceSnapshot
 import com.overclocked.launcher.data.DeviceInfo
 import com.overclocked.launcher.data.formatGb
@@ -55,7 +56,7 @@ fun AboutCard(modifier: Modifier = Modifier, preview: DeviceSnapshot? = null) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "Version ${info.launcherVersion}",
-                    style = sans(20f, 800, OverclockedColors.TextPrimary)
+                    style = riftTitle(20f, 800, OverclockedColors.TextPrimary)
                 )
                 Text(
                     "Build ${info.launcherCode}",
@@ -81,7 +82,7 @@ fun AboutCard(modifier: Modifier = Modifier, preview: DeviceSnapshot? = null) {
             Column(Modifier.padding(16.dp)) {
                 Text("THIS DEVICE", style = sans(11f, 800, accent))
                 Spacer(Modifier.height(6.dp))
-                Text(info.deviceName, style = sans(18f, 800, OverclockedColors.TextPrimary))
+                Text(info.deviceName, style = riftTitle(18f, 800, OverclockedColors.TextPrimary))
                 Spacer(Modifier.height(10.dp))
                 InfoRow("Chip", info.chip)
                 InfoRow("GPU", info.gpu ?: "Unknown")

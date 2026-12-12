@@ -72,6 +72,7 @@ import com.overclocked.launcher.controlcenter.ccClick
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.services.LauncherNotificationListener
 import com.overclocked.launcher.services.PostedNotification
 import java.text.SimpleDateFormat
@@ -326,7 +327,7 @@ fun NotificationsPanel(
                         alpha = a; translationY = (1f - a) * 14.dp.toPx()
                     }
                 ) {
-                    Text("Notifications", style = sans(26f, 800, Cc.Ink, 1.1f))
+                    Text("Notifications", style = riftTitle(26f, 800, Cc.Ink, 1.1f))
                     Spacer(Modifier.height(4.dp))
                     Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(12.5f, 600, Cc.Muted))
                 }
@@ -354,7 +355,7 @@ fun NotificationsPanel(
                             CcIcon(CcIcons.Bell, Cc.Muted, 24.dp)
                         }
                         Spacer(Modifier.height(12.dp))
-                        Text("You're all caught up", style = sans(16f, 800))
+                        Text("You're all caught up", style = riftTitle(16f, 800))
                         Text("New notifications will show up here.", style = sans(12.5f, 600, Cc.Muted))
                     }
                 }
@@ -380,7 +381,7 @@ fun NotificationsPanel(
                             // v0.4.3: the app name is the at-a-glance anchor —
                             // bigger, bold, and bright (was a small muted mono kicker).
                             // Chris feedback: +25% again (15 → 19sp).
-                            Text(appLabel(context, pkg).uppercase(), style = sans(19f, 800, Cc.Ink), modifier = Modifier.padding(top = 6.dp))
+                            Text(appLabel(context, pkg).uppercase(), style = riftTitle(19f, 800, Cc.Ink), modifier = Modifier.padding(top = 6.dp))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
                             val mod = if (n.key.ifBlank { n.packageName + n.postedMs } == firstNoteKey) Modifier.focusRequester(firstRowFocus) else Modifier
@@ -522,7 +523,7 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
             // 11.5 → 13.5sp and regular weight (was 600) so the bold app
             // name above stands out at a glance.
             // Chris feedback: +25% again (title 15 → 19sp, body 13.5 → 17sp).
-            Text(n.title.ifBlank { "Notification" }, style = sans(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(n.title.ifBlank { "Notification" }, style = riftTitle(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (n.text.isNotBlank()) Text(n.text, style = sans(17f, 400, Cc.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))

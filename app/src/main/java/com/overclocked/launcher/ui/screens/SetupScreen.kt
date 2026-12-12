@@ -273,7 +273,7 @@ fun SetupScreen(
     ) {
         Text(
             text = if (isFirstRun) "First-run setup" else "Setup wizard",
-            style = com.overclocked.launcher.controlcenter.sans(26f, 800, OverclockedColors.TextPrimary)
+            style = com.overclocked.launcher.controlcenter.riftTitle(26f, 800, OverclockedColors.TextPrimary)
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
@@ -407,7 +407,7 @@ private fun WizardStepLanguage(
     val accent = LocalAccentColor.current
     Text(
         "Pick a language",
-        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
@@ -426,7 +426,7 @@ private fun WizardStepLanguage(
             val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
             Text(
                 text = label,
-                style = com.overclocked.launcher.controlcenter.sans(16f, 800, OverclockedColors.TextPrimary),
+                style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary),
                 modifier = Modifier
                     .then(if (on) Modifier.glow(accent.copy(alpha = 0.35f), 14.dp, shape) else Modifier)
                     .background(androidx.compose.ui.graphics.Color(0xFF1E1D24), shape)
@@ -452,7 +452,7 @@ private fun WizardStepProfileName(
 ) {
     Text(
         "Profile name",
-        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
@@ -481,7 +481,7 @@ private fun WizardStepRomFolder(
     val accent = LocalAccentColor.current
     Text(
         "ROM folder",
-        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
@@ -525,7 +525,7 @@ private fun WizardStepDataFolder(
     val accent = LocalAccentColor.current
     Text(
         "Launcher data folder",
-        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
@@ -611,7 +611,7 @@ private fun WizardStepScrapers(
 
     Text(
         "Scrapers",
-        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
@@ -868,7 +868,7 @@ private fun ScraperCard(
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 title,
-                style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+                style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -925,7 +925,7 @@ private fun WizardStepPermissions(
     val accent = LocalAccentColor.current
     Text(
         "Permissions",
-        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
@@ -956,7 +956,7 @@ private fun WizardStepPermissions(
                 ) {
                     Text(
                         item.title,
-                        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary),
+                        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary),
                         modifier = Modifier.weight(1f)
                     )
                     // v0.2.0, item 7: the mockup's permission pills —
@@ -1015,7 +1015,7 @@ private fun WizardStepPermissions(
             ) {
                 Text(
                     "Custom lock screen",
-                    style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary),
+                    style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary),
                     modifier = Modifier.weight(1f)
                 )
                 androidx.compose.foundation.layout.Box(
@@ -1093,7 +1093,7 @@ private fun WizardStepPermissions(
                 ) {
                     Text(
                         "Fingerprint unlock",
-                        style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary),
+                        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary),
                         modifier = Modifier.weight(1f)
                     )
                     androidx.compose.foundation.layout.Box(

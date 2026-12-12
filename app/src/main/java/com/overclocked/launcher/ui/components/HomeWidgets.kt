@@ -440,7 +440,7 @@ fun HomeWidgetsSection(
                                             val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
                                             WidgetTitle("Now playing · ${game.system.label}")
                                             Spacer(modifier = Modifier.height(4.dp))
-                                            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(26f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(game.title, style = com.overclocked.launcher.controlcenter.riftTitle(26f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                             Text(
                                                 buildString {
                                                     append(game.system.label); append(" · via "); append(game.system.defaultEmulator)
@@ -710,7 +710,7 @@ fun HomeWidgetsSection(
                                         Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
                                     ) {
                                         if (game != null) {
-                                            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(16f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                            Text(game.title, style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                             Text(
                                                 when {
                                                     game.id.startsWith("app:") -> "Android game"

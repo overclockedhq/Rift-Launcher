@@ -55,6 +55,7 @@ import com.overclocked.launcher.controlcenter.PanelSide
 import com.overclocked.launcher.controlcenter.PanelWidth
 import com.overclocked.launcher.controlcenter.ScreenshotService
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
@@ -251,7 +252,7 @@ private fun CpSlider(title: String, description: String, value: Float, onChange:
     CpCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { CpTitle(title, description) }
-            Text("${(value * 100).roundToInt()}%", style = sans(18f, 800, OverclockedColors.TextPrimary))
+            Text("${(value * 100).roundToInt()}%", style = riftTitle(18f, 800, OverclockedColors.TextPrimary))
         }
         Spacer(Modifier.height(10.dp))
         Box(
@@ -362,7 +363,7 @@ fun ControlPanelSettings(cfg: CcConfig, perms: CcPerms, actions: CcPanelActions)
 /** First-run setup: the control center step (permissions, on/off, AYN side bar, beta notice). */
 @Composable
 fun ControlCenterSetupStep(cfg: CcConfig, perms: CcPerms, actions: CcPanelActions) {
-    Text("Control center", style = sans(22f, 800, OverclockedColors.TextPrimary))
+    Text("Control center", style = riftTitle(22f, 800, OverclockedColors.TextPrimary))
     Spacer(Modifier.height(4.dp))
     Text(
         "Rift's control center slides in over any game for performance, fan, brightness and quick tiles. " +

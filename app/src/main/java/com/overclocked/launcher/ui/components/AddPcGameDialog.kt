@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 
@@ -46,7 +47,7 @@ fun AddPcGameDialog(
             Column(Modifier.padding(22.dp)) {
                 Text("STEAM / PC", style = sans(11f, 800, accent))
                 Spacer(Modifier.height(4.dp))
-                Text("Add PC game", style = sans(20f, 800, OverclockedColors.TextPrimary))
+                Text("Add PC game", style = riftTitle(20f, 800, OverclockedColors.TextPrimary))
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Games you add with \"Add to home screen\" in GameNative or GameHub appear here on their own. " +

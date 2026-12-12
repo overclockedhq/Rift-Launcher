@@ -1294,7 +1294,7 @@ internal fun ConsoleGamesMenu(
                         )
                         Text(
                             headerTitle ?: "${system?.label} games",
-                            style = com.overclocked.launcher.controlcenter.sans(22f, 800, OverclockedColors.TextPrimary)
+                            style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
                         )
                         Text(
                             if (effectiveLayout == GamesViewMode.COVER_FLOW) "${games.size} games · tap one for details"
@@ -2339,7 +2339,7 @@ internal fun EmulatorPickerContent(
         ) {
             Kicker("Game details · ${game.system.label}")
             Spacer(modifier = Modifier.height(8.dp))
-            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(26f, 800, OverclockedColors.TextPrimary))
+            Text(game.title, style = com.overclocked.launcher.controlcenter.riftTitle(26f, 800, OverclockedColors.TextPrimary))
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 "${game.system.label} · via ${rememberedEmulator ?: "$consoleDefaultEmulator (console default)"}",
@@ -2403,7 +2403,7 @@ internal fun EmulatorPickerContent(
                             ) {
                                 Text(k.uppercase(), style = com.overclocked.launcher.controlcenter.mono(9.5f, 600, accent, 0.12f), maxLines = 1)
                                 Spacer(Modifier.height(4.dp))
-                                Text(v, style = com.overclocked.launcher.controlcenter.sans(16f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(v, style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             }
                         }
                         if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -2522,7 +2522,7 @@ private fun ConsolePlaceholder(system: GameSystem?) {
     else androidx.compose.ui.graphics.Brush.verticalGradient(colors)
     Box(Modifier.fillMaxSize().background(brush), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.Transparent, Color.Black.copy(alpha = 0.25f)))))
-        Text(name, style = com.overclocked.launcher.controlcenter.sans(18f, 800, Color.White), maxLines = 1)
+        Text(name, style = com.overclocked.launcher.controlcenter.riftTitle(18f, 800, Color.White), maxLines = 1)
     }
 }
 

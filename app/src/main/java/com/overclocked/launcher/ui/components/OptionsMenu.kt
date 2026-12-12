@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -98,7 +99,7 @@ fun OptionsMenuContent(
             Column(Modifier.weight(1f)) {
                 Kicker("Options")
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(title, style = sans(20f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                Text(title, style = riftTitle(20f, 800, OverclockedColors.TextPrimary), maxLines = 1)
                 subtitle?.let {
                     Text(it, style = sans(11.5f, 600, OverclockedColors.TextMuted), maxLines = 1)
                 }

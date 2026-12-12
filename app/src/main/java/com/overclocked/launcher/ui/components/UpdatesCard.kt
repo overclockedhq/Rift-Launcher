@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.overclocked.launcher.BuildConfig
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -162,7 +163,7 @@ fun UpdatesCard(
             Spacer(Modifier.height(4.dp))
             Text(
                 "Current version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
-                style = sans(16f, 800, OverclockedColors.TextPrimary)
+                style = riftTitle(16f, 800, OverclockedColors.TextPrimary)
             )
             Spacer(Modifier.height(4.dp))
             Text(

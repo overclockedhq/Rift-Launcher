@@ -2979,7 +2979,7 @@ fun LauncherApp(
         com.overclocked.launcher.ui.components.AlertDialog(
             onDismissRequest = { scope.launch { repository.setRiftFolderPromptShown() } },
             containerColor = androidx.compose.ui.graphics.Color(0xFF1C1B21),
-            title = { Text("Set up your Rift Launcher folder", style = com.overclocked.launcher.controlcenter.sans(17f, 800, OverclockedColors.TextPrimary)) },
+            title = { Text("Set up your Rift Launcher folder", style = com.overclocked.launcher.controlcenter.riftTitle(17f, 800, OverclockedColors.TextPrimary)) },
             text = {
                 Text(
                     "Rift 0.5.0 keeps everything it downloads in one folder you can see: emulators, drivers, live wallpapers, SteamGridDB and ScreenScraper artwork, and more, each in its own subfolder. " +
