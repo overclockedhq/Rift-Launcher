@@ -63,6 +63,15 @@
          feature actually uses it. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+    <!-- 0.5.6 Recent captures widget: reads the user's own
+         screenshots (Pictures/Screenshots, Pictures/Rift) and
+         screen recordings (Movies/Rift) from MediaStore to show
+         thumbnails on home. Runtime permissions on Android 13+ —
+         requested in-app only when the widget is tapped, with the
+         rationale on the widget itself; nothing is read before
+         the grant and nothing leaves the device. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
 
     <!-- Package visibility: ClusterTune API provider (see research/clustertune.md).
          Required to call content://com.aure.clustertune.api once the API v1
