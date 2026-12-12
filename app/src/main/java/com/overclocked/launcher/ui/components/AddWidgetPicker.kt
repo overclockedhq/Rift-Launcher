@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -91,6 +92,7 @@ import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.HOME_GRID_ROW_DP
 import com.overclocked.launcher.data.HomeBackground
+import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomePlacement
 import com.overclocked.launcher.data.HomeWidgetType
@@ -229,6 +231,13 @@ fun AddWidgetPickerSheet(
     gameHeroArtwork: Map<String, String> = emptyMap(),
     batterySamples: List<BatterySample> = emptyList(),
     homeBackground: HomeBackground = HomeBackground(),
+    // The layout the preview must mirror: mode + which page is
+    // being edited. Without these the preview always showed the
+    // scroll-down home, even in Scroll right / Pages.
+    layoutMode: HomeLayoutMode = HomeLayoutMode.SCROLL_DOWN,
+    pageIndex: Int = 0,
+    pageCount: Int = 1,
+    pageName: String = "Home",
     onBuiltInBackgroundSelected: (BuiltInBackground) -> Unit = {},
     onStockBackgroundSelected: (String, BackgroundTarget) -> Unit = { _, _ -> },
     onAddClock: (TileSize, HomePlacement) -> Unit,
@@ -670,7 +679,14 @@ fun AddWidgetPickerSheet(
                         ) {
                             Text("PREVIEW · ", style = mono(11f, 500, MockMuted, 0.16f))
                             Text(
-                                if (placing) "PLACING — MOVE IT WHERE YOU WANT IT" else "YOUR HOME SCREEN",
+                                if (placing) "PLACING — MOVE IT WHERE YOU WANT IT"
+                                else when (layoutMode) {
+                                    HomeLayoutMode.SCROLL_DOWN -> "YOUR HOME SCREEN"
+                                    HomeLayoutMode.SCROLL_RIGHT ->
+                                        "SCROLL RIGHT · PAGE ${pageIndex + 1} OF $pageCount · ${pageName.uppercase()}"
+                                    HomeLayoutMode.PAGES ->
+                                        "PAGE ${pageIndex + 1} OF $pageCount · ${pageName.uppercase()}"
+                                },
                                 style = mono(11f, 700, MockText, 0.16f)
                             )
                             Spacer(Modifier.weight(1f))
@@ -698,6 +714,9 @@ fun AddWidgetPickerSheet(
                             ghostSpan = ghostSpan,
                             ghostRows = ghostRows,
                             placing = placing,
+                            layoutMode = layoutMode,
+                            pageIndex = pageIndex,
+                            pageCount = pageCount,
                             onGhostCell = { col, row -> setGhostCell(col, row) },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
@@ -1096,14 +1115,34 @@ private fun previewHomeTiles(
         }
         return true
     }
+    fun firstFreeCell(startCol: Int, startRow: Int, span: Int, rows: Int): Pair<Int, Int> {
+        var r = startRow.coerceAtLeast(0)
+        while (r < startRow + 256) {
+            var c = if (r == startRow) clampGridCol(startCol, span) else 0
+            while (c + span <= HOME_GRID_COLUMNS) {
+                if (footprintFree(c, r, span, rows)) return c to r
+                c++
+            }
+            r++
+        }
+        return 0 to ((occupied.maxOfOrNull { it.second } ?: -1) + 1)
+    }
     val tiles = mutableListOf<PreviewHomeTile>()
     var cursorRow = 0
     widgets.sortedBy { it.position }.forEach { widget ->
-        val cell = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
-            widget.gridCol to widget.gridRow
+        val span = widget.size.spanCols()
+        val rows = widget.size.gridRows()
+        val stored = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
+            clampGridCol(widget.gridCol, span) to widget.gridRow
         } else {
             0 to cursorRow
         }
+        // Stored cells can overlap or sit off-grid if an older
+        // build wrote them that way — the preview (whose cells get
+        // persisted on confirm) must show a layout that is safe
+        // to write back, never the mangled one.
+        val cell = if (footprintFree(stored.first, stored.second, span, rows)) stored
+            else firstFreeCell(stored.first, stored.second, span, rows)
         occupy(cell.first, cell.second, widget.size.spanCols(), widget.size.gridRows())
         cursorRow = cell.second + widget.size.gridRows() + 1
         tiles += PreviewHomeTile(
@@ -1121,23 +1160,8 @@ private fun previewHomeTiles(
         } else {
             0 to 0
         }
-        var cell = stored
-        if (!footprintFree(stored.first, stored.second, span, rows)) {
-            var found: Pair<Int, Int>? = null
-            var r = stored.second
-            while (found == null && r < stored.second + 256) {
-                var c = if (r == stored.second) stored.first else 0
-                while (c + span <= HOME_GRID_COLUMNS) {
-                    if (footprintFree(c, r, span, rows)) {
-                        found = c to r
-                        break
-                    }
-                    c++
-                }
-                r++
-            }
-            cell = found ?: (0 to ((occupied.maxOfOrNull { it.second } ?: -1) + 1))
-        }
+        val cell = if (footprintFree(stored.first, stored.second, span, rows)) stored
+            else firstFreeCell(stored.first, stored.second, span, rows)
         occupy(cell.first, cell.second, span, rows)
         tiles += PreviewHomeTile(
             key = "pinned:${item.packageName}", storeKey = item.packageName, pinned = true,
@@ -1214,6 +1238,9 @@ private fun HomePreview(
     ghostSpan: Int,
     ghostRows: Int,
     placing: Boolean,
+    layoutMode: HomeLayoutMode = HomeLayoutMode.SCROLL_DOWN,
+    pageIndex: Int = 0,
+    pageCount: Int = 1,
     onGhostCell: (Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1235,12 +1262,22 @@ private fun HomePreview(
         // Uniform miniature of the real home: same grid, same tile
         // sizes, same spacing, scaled by pane width / screen width.
         val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
-        val scale = (maxWidth.value / screenWidthDp).coerceIn(0.2f, 1f)
+        // Mirror the real canvas per mode: Scroll right lays pages
+        // side by side at 92% of the screen width with the next
+        // page peeking in (HomePagesHost), Pages is one full page,
+        // Scroll down is the original full-width column. The page
+        // being edited keeps the exact grid/sizing/spacing either
+        // way — only the canvas around it changes.
+        val pageFraction = if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) 0.92f else 1f
+        val pageWidthDp = maxWidth.value * pageFraction
+        val scale = (pageWidthDp / screenWidthDp).coerceIn(0.2f, 1f)
         val sidePadDp = 20f * scale
-        val cellWidthDp = (maxWidth.value - 40f * scale) / HOME_GRID_COLUMNS
+        val cellWidthDp = (pageWidthDp - 40f * scale) / HOME_GRID_COLUMNS
         val rowHeightDp = HOME_GRID_ROW_DP * scale
         val gridHeightDp = (bottomRow + 2) * rowHeightDp
         val scrollState = rememberScrollState()
+        val hScrollState = rememberScrollState()
+        val viewportWidthPx = with(density) { maxWidth.toPx() }
 
         // Keep the ghost on screen while it is moved with the D-pad.
         LaunchedEffect(ghostRow, placing) {
@@ -1254,6 +1291,24 @@ private fun HomePreview(
                 ghostBottomPx > scrollState.value + viewportHeightPx - marginPx ->
                     scrollState.animateScrollTo(
                         (ghostBottomPx - viewportHeightPx + marginPx).roundToInt().coerceAtLeast(0)
+                    )
+            }
+        }
+
+        // Scroll right: the preview canvas scrolls right with the
+        // ghost, so placement anywhere along the page is reachable
+        // with the D-pad / stick, not just the visible slice.
+        LaunchedEffect(ghostCol, placing, layoutMode) {
+            if (!placing || layoutMode != HomeLayoutMode.SCROLL_RIGHT) return@LaunchedEffect
+            val ghostLeftPx = with(density) { (sidePadDp + ghostCol * cellWidthDp).dp.toPx() }
+            val ghostRightPx = ghostLeftPx + with(density) { (ghostSpan * cellWidthDp).dp.toPx() }
+            val marginPx = with(density) { 48.dp.toPx() }
+            when {
+                ghostLeftPx < hScrollState.value + marginPx ->
+                    hScrollState.animateScrollTo((ghostLeftPx - marginPx).roundToInt().coerceAtLeast(0))
+                ghostRightPx > hScrollState.value + viewportWidthPx - marginPx ->
+                    hScrollState.animateScrollTo(
+                        (ghostRightPx - viewportWidthPx + marginPx).roundToInt().coerceAtLeast(0)
                     )
             }
         }
@@ -1274,9 +1329,19 @@ private fun HomePreview(
             }
         }
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
+                .then(
+                    if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
+                        Modifier.horizontalScroll(hScrollState)
+                    } else Modifier
+                )
+        ) {
+        Column(
+            modifier = Modifier
+                .width(pageWidthDp.dp)
+                .fillMaxHeight()
                 .verticalScroll(scrollState)
                 .padding(start = sidePadDp.dp, end = sidePadDp.dp, top = 16.dp, bottom = 28.dp)
         ) {
@@ -1422,6 +1487,56 @@ private fun HomePreview(
                             maxLines = 1
                         )
                     }
+                }
+            }
+        }
+        if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
+            // The next page peeking in from the right, like the
+            // real scroll-right canvas. Placement stays on the
+            // page being edited; this is context, not a drop target.
+            Box(
+                modifier = Modifier
+                    .width((maxWidth.value * 0.16f).dp)
+                    .fillMaxHeight()
+                    .padding(start = 10.dp, top = 16.dp, bottom = 28.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MockCard.copy(alpha = 0.55f))
+                    .border(1.dp, MockLine, RoundedCornerShape(16.dp))
+                    .padding(12.dp)
+            ) {
+                Text(
+                    if (pageIndex + 1 < pageCount) "NEXT PAGE →" else "ADD A PAGE →",
+                    style = mono(10f, 700, MockMuted, 0.14f),
+                    maxLines = 2
+                )
+            }
+        }
+        }
+        if (layoutMode == HomeLayoutMode.PAGES) {
+            // Page frame + dots, like the real Pages home, so it
+            // reads as one page of several — not a scroll column.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp)
+                    .border(1.5.dp, MockCoral.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                repeat(pageCount.coerceAtLeast(1)) { index ->
+                    Box(
+                        modifier = Modifier
+                            .size(if (index == pageIndex) 8.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (index == pageIndex) MockCoral
+                                else Color.White.copy(alpha = 0.35f)
+                            )
+                    )
                 }
             }
         }

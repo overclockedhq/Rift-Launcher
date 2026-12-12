@@ -1538,6 +1538,10 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         repository.migrateFreePlacement()
         repository.migrateStandardGrid()
+        // Self-heal any home layout an older build mangled (tiles
+        // on a nonexistent page, off-grid, or overlapping) — writes
+        // back only when something actually changed.
+        repository.repairHomeLayout()
         repository.migrateHomeStylesToWidgets()
         // v0.3.1: the ClusterTune card becomes a free widget (same spot).
         repository.migrateDriveModeToWidget()
@@ -4810,9 +4814,21 @@ fun LauncherApp(
                     apps = installedApps,
                     // Placement preview shows the page being edited
                     // (0.5.5 pages): its tiles only, strip/drive card
-                    // only where they actually render (page 1).
-                    widgets = homeWidgets.filter { it.page == currentHomePage },
-                    pinnedItems = pinnedItems.filter { it.page == currentHomePage },
+                    // only where they actually render (page 1). The
+                    // add-a-page ghost index clamps to the last real
+                    // page so the preview never edits a phantom page.
+                    widgets = homeWidgets.filter {
+                        it.page == currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+                    },
+                    pinnedItems = pinnedItems.filter {
+                        it.page == currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+                    },
+                    layoutMode = homeLayoutMode,
+                    pageIndex = currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0)),
+                    pageCount = homePages.size.coerceAtLeast(1),
+                    pageName = homePages.getOrNull(
+                        currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+                    )?.name ?: "Home",
                     statsStripVisible = statsStripVisible && currentHomePage == 0,
                     hiddenStats = hiddenStats,
                     statOrder = statOrder,

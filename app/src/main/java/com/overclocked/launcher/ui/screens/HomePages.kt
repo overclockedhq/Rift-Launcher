@@ -28,11 +28,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
@@ -44,6 +50,8 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -128,10 +136,45 @@ fun HomePagesHost(
         HomeLayoutMode.SCROLL_RIGHT -> {
             BoxWithConstraints(modifier = modifier) {
                 val pageWidth = maxWidth * 0.92f
+                val scrollState = rememberScrollState()
+                val density = LocalDensity.current
+                val pageWidthPx = with(density) { pageWidth.toPx() }
+                val currentPageState by rememberUpdatedState(currentPage)
+                // Report the page actually on screen. Without this
+                // currentPage stayed wherever Pages mode left it, so
+                // Add widget edited (and reflowed) the wrong page
+                // while the user was looking at another one.
+                LaunchedEffect(scrollState, pageWidthPx, pageCount) {
+                    snapshotFlow { scrollState.value }
+                        .distinctUntilChanged()
+                        .collect { offset ->
+                            if (pageWidthPx > 0f) {
+                                val page = (offset / pageWidthPx).roundToInt()
+                                    .coerceIn(0, pageCount - 1)
+                                if (page != currentPageState) onPageChange(page)
+                            }
+                        }
+                }
+                // Follow external jumps (overview, template add) and
+                // land on the current page when the mode is entered,
+                // without fighting the user's own scrolling.
+                var landed by remember { mutableStateOf(false) }
+                LaunchedEffect(currentPage, pageWidthPx) {
+                    if (pageWidthPx <= 0f) return@LaunchedEffect
+                    val target = (currentPage.coerceIn(0, pageCount - 1) * pageWidthPx).roundToInt()
+                    if (!landed) {
+                        landed = true
+                        if (scrollState.value != target) scrollState.scrollTo(target)
+                    } else if (!scrollState.isScrollInProgress &&
+                        abs(scrollState.value - target) > pageWidthPx / 2
+                    ) {
+                        scrollState.animateScrollTo(target)
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalScroll(scrollState)
                 ) {
                     for (page in 0 until pageCount) {
                         Box(modifier = Modifier.width(pageWidth).fillMaxHeight()) {
