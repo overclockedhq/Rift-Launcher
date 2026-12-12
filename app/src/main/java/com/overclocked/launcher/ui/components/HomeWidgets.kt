@@ -4,6 +4,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import android.content.Context
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -32,25 +35,37 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.size
 import com.overclocked.launcher.controlcenter.glow
+import com.overclocked.launcher.controlcenter.mono
+import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.BatterySample
+import com.overclocked.launcher.data.DownloadsHub
+import com.overclocked.launcher.data.EmulatorCatalog
+import com.overclocked.launcher.data.EmulatorLiveState
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
@@ -68,9 +83,14 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.tileCardColor
 import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.readableOn
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 /**
@@ -149,6 +169,10 @@ fun HomeWidgetsSection(
     quickSettingsToggles: List<String> = com.overclocked.launcher.data.QuickSettingsToggleDefaults.ALL.toList(),
     batterySamples: List<BatterySample> = emptyList(),
     onTapStat: (String) -> Unit = {},
+    // 0.5.6: the Updates widget's Rift state + tap action (check /
+    // open the update prompt), owned by MainActivity.
+    updateState: AppUpdate.UpdateState = AppUpdate.UpdateState(),
+    onTapUpdates: () -> Unit = {},
     // v0.1.7, item 7 (v0.2.2, item 26: STAT only, and only when
     // dragged clear up ONTO the stats strip — see
     // [statEscapeAboveLocalYPx]): a STAT widget dragged up out of
@@ -749,6 +773,44 @@ fun HomeWidgetsSection(
                         AchievementPointsWidgetCard(
                             size = size, games = games,
                             onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    // 0.5.6: storage space per volume; tap opens the
+                    // storage detail sheet like the storage stat tile.
+                    HomeWidgetType.STORAGE -> frame { size ->
+                        StorageWidgetCard(
+                            size = size, games = games,
+                            onTap = { if (!editing) onTapStat("storage") },
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    // 0.5.6: Rift + emulator update status; tap
+                    // checks or opens the update prompt.
+                    HomeWidgetType.UPDATES -> frame { size ->
+                        UpdatesWidgetCard(
+                            size = size, updateState = updateState, editing = editing,
+                            onTap = onTapUpdates,
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    // 0.5.6: charge level + time-left forecast; tap
+                    // opens the battery detail sheet.
+                    HomeWidgetType.BATTERY_FORECAST -> frame { size ->
+                        BatteryForecastWidgetCard(
+                            size = size, batterySamples = batterySamples,
+                            onTap = { if (!editing) onTapStat("battery") },
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
+                    // 0.5.6: today's playtime vs a daily goal; the
+                    // card reports focus so Y can cycle the goal.
+                    HomeWidgetType.TODAY_SESSION -> frame { size ->
+                        TodaySessionWidgetCard(
+                            size = size, widget = widget, playtime = playtime,
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = {
+                                onFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                            }
                         )
                     }
                 }
@@ -1434,6 +1496,723 @@ private fun AchievementPointsWidgetCard(
                 style = OverclockedTypography.bodyMedium,
                 color = OverclockedColors.TextMuted
             )
+        }
+    }
+}
+
+/**
+ * 0.5.6 home widgets (Storage, Updates, Battery forecast, Today).
+ * Status colors are the approved mockup's; the primary accent
+ * follows the user's Settings accent (LocalAccentColor), like
+ * every other home widget, instead of the mockup's fixed pink.
+ */
+private val WidgetGreen = Color(0xFF4CC38A)
+private val WidgetYellow = Color(0xFFE5C158)
+private val WidgetRed = Color(0xFFE5484D)
+private val WidgetBlue = Color(0xFF6BA8E8)
+private val WidgetRingTrack = Color(0xFF33313F)
+
+/** Icon + mono kicker header shared by the 0.5.6 widgets. */
+@Composable
+private fun NewWidgetHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    right: @Composable () -> Unit = {}
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = LocalAccentColor.current, modifier = Modifier.size(16.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            title,
+            style = mono(10f, 600, LocalAccentColor.current, 0.14f),
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        right()
+    }
+}
+
+/** Thin usage bar shared by the 0.5.6 widgets. */
+@Composable
+private fun WidgetBar(fraction: Float, color: Color) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(OverclockedColors.CardElevated)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(color)
+        )
+    }
+}
+
+/**
+ * 0.5.6: internal + SD card space from the same volume read the
+ * storage detail sheet uses ([storageVolumes]). A volume at 85%+
+ * used turns its bar (and the header status) yellow. The footer
+ * counts games per system — GameEntry carries no file size, and
+ * per-file SAF length queries across a whole library are slow and
+ * unreliable, so the footer says "Most games", never invented GB.
+ * Tap opens the storage detail sheet, like the storage stat tile.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun StorageWidgetCard(
+    size: TileSize,
+    games: List<GameEntry>,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    var volumes by remember { mutableStateOf(storageVolumes(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            volumes = storageVolumes(context)
+        }
+    }
+    fun usedFraction(v: VolumeStats): Float =
+        if (v.total > 0) v.used.toFloat() / v.total.toFloat() else 0f
+    val internal = volumes.firstOrNull { it.primary } ?: volumes.firstOrNull()
+    val external = volumes.firstOrNull { it.removable }
+        ?: volumes.firstOrNull { !it.primary }
+    val shown = listOfNotNull(external, internal)
+    val worst = shown.maxByOrNull { usedFraction(it) }
+    val worstFull = worst != null && usedFraction(worst) >= 0.85f
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Disk, "STORAGE") {
+                Text(
+                    if (worstFull && worst != null) {
+                        val name = if (worst === external) "SD" else "Internal"
+                        "$name ${(usedFraction(worst) * 100).roundToInt()}% full"
+                    } else {
+                        "${formatGb(shown.sumOf { it.free })} free"
+                    },
+                    style = mono(
+                        10.5f, 600,
+                        if (worstFull) WidgetYellow else OverclockedColors.TextMuted
+                    ),
+                    maxLines = 1
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            if (external != null) {
+                StorageVolumeRow(
+                    label = if (external.removable) "SD card" else external.label,
+                    volume = external,
+                    barColor = if (usedFraction(external) >= 0.85f) WidgetYellow else accent
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            if (internal != null) {
+                StorageVolumeRow(
+                    label = "Internal",
+                    volume = internal,
+                    barColor = if (usedFraction(internal) >= 0.85f) WidgetYellow else WidgetBlue
+                )
+            }
+            if (external == null && !compact) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "No SD card",
+                    style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+            }
+            if (!compact) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val topSystems = games.groupingBy { it.system.label }.eachCount()
+                    .entries.sortedByDescending { it.value }.take(2)
+                Text(
+                    if (topSystems.isEmpty()) "No games yet — link a ROM folder"
+                    else "Most games: " + topSystems.joinToString(" · ") { "${it.key} · ${it.value}" },
+                    style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorageVolumeRow(label: String, volume: VolumeStats, barColor: Color) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            style = sans(12.5f, 700, OverclockedColors.TextPrimary),
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            "${formatGb(volume.free)} free",
+            style = mono(11f, 500, OverclockedColors.TextMuted),
+            maxLines = 1
+        )
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    WidgetBar(
+        if (volume.total > 0) volume.used.toFloat() / volume.total.toFloat() else 0f,
+        barColor
+    )
+}
+
+/** Leading dotted-numeric version parts ("v1.8.1-beta" -> [1, 8, 1]), or null. */
+internal fun parseVersionParts(raw: String): List<Int>? {
+    val cleaned = raw.trim().removePrefix("v").removePrefix("V")
+    val match = Regex("^[0-9]+(\\.[0-9]+)*").find(cleaned) ?: return null
+    return match.value.split(".").mapNotNull { it.toIntOrNull() }.takeIf { it.isNotEmpty() }
+}
+
+/**
+ * True only when both versions parse as dotted numbers and the
+ * latest is strictly newer — anything unparseable is "unknown",
+ * never claimed as an update.
+ */
+internal fun isNewerVersion(latest: String, installed: String): Boolean {
+    val l = parseVersionParts(latest) ?: return false
+    val i = parseVersionParts(installed) ?: return false
+    val n = maxOf(l.size, i.size)
+    for (idx in 0 until n) {
+        val lv = l.getOrElse(idx) { 0 }
+        val iv = i.getOrElse(idx) { 0 }
+        if (lv != iv) return lv > iv
+    }
+    return false
+}
+
+internal data class EmulatorUpdate(val name: String, val tag: String)
+
+/**
+ * Installed emulators whose latest Downloads-hub release tag is a
+ * newer dotted version than the installed app's versionName. The
+ * hub's cached states are the source; until the Downloads page has
+ * refreshed once there are no states and this returns empty.
+ */
+internal fun emulatorUpdates(
+    context: Context,
+    states: Map<String, EmulatorLiveState>
+): List<EmulatorUpdate> {
+    if (states.isEmpty()) return emptyList()
+    val pm = context.packageManager
+    return EmulatorCatalog.entries.mapNotNull { entry ->
+        val state = states[entry.id] ?: return@mapNotNull null
+        if (state.tag.isBlank()) return@mapNotNull null
+        val installed = listOfNotNull(entry.packageName, entry.altPackageName)
+            .firstNotNullOfOrNull { pkg ->
+                runCatching {
+                    pm.getPackageInfo(
+                        pkg,
+                        android.content.pm.PackageManager.PackageInfoFlags.of(0)
+                    ).versionName
+                }.getOrNull()
+            } ?: return@mapNotNull null
+        if (isNewerVersion(state.tag, installed)) {
+            EmulatorUpdate(entry.name, state.tag)
+        } else null
+    }
+}
+
+/** "just now" / "5m ago" / "2h ago" / "3d ago" for a check time. */
+internal fun checkedAgoLabel(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (epochMs <= 0L) return "never"
+    val mins = (nowMs - epochMs) / 60_000L
+    return when {
+        mins < 1 -> "just now"
+        mins < 60 -> "${mins}m ago"
+        mins < 60 * 24 -> "${mins / 60}h ago"
+        else -> "${mins / (60 * 24)}d ago"
+    }
+}
+
+/**
+ * 0.5.6: Rift update state (the same repository flow the Settings
+ * Updates section reads) plus emulator updates from the Downloads
+ * hub's cached release tags vs installed versions. Drivers have no
+ * installed-state source in the app, so there is no driver row.
+ * Tap opens the update prompt when a Rift update is ready, and
+ * otherwise runs a check (MainActivity owns both, like UpdatesCard).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun UpdatesWidgetCard(
+    size: TileSize,
+    updateState: AppUpdate.UpdateState,
+    editing: Boolean,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val emuStates by DownloadsHub.emulatorStates(context)
+        .collectAsState(initial = emptyMap())
+    val emuUpdates by produceState(
+        initialValue = emptyList<EmulatorUpdate>(), emuStates
+    ) {
+        value = withContext(Dispatchers.IO) { emulatorUpdates(context, emuStates) }
+    }
+    var checking by remember { mutableStateOf(false) }
+    LaunchedEffect(updateState.lastCheckedAt) { checking = false }
+    LaunchedEffect(checking) {
+        if (checking) {
+            delay(25_000)
+            checking = false
+        }
+    }
+    val riftAvailable = updateState.available
+    val count = (if (riftAvailable) 1 else 0) + emuUpdates.size
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = {
+                    if (!editing) {
+                        if (!riftAvailable) checking = true
+                        onTap()
+                    }
+                },
+                onLongClick = onLongPress
+            )
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Refresh, "UPDATES") {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (count > 0) accent else OverclockedColors.CardElevated)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        "$count",
+                        style = mono(
+                            11f, 700,
+                            if (count > 0) accent.readableOn() else OverclockedColors.TextMuted
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            UpdateRow(
+                name = "Rift",
+                status = when {
+                    checking -> "Checking…"
+                    riftAvailable -> {
+                        val tag = updateState.latestTag?.let { AppUpdate.displayTag(it) }
+                        "${tag ?: "New build"} — ready"
+                    }
+                    updateState.lastCheckedAt > 0 ->
+                        "Up to date · checked ${checkedAgoLabel(updateState.lastCheckedAt)}"
+                    else -> "Not checked yet — tap to check"
+                },
+                statusColor = if (riftAvailable) WidgetGreen else OverclockedColors.TextMuted
+            )
+            if (!compact) {
+                if (emuUpdates.isNotEmpty()) {
+                    emuUpdates.take(2).forEach { update ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        UpdateRow(
+                            name = update.name,
+                            status = "${AppUpdate.displayTag(update.tag)} available",
+                            statusColor = WidgetGreen
+                        )
+                    }
+                    if (emuUpdates.size > 2) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "+${emuUpdates.size - 2} more in Downloads",
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    UpdateRow(
+                        name = "Emulators",
+                        status = if (emuStates.isEmpty()) "Open Downloads to check versions"
+                        else "Up to date",
+                        statusColor = OverclockedColors.TextMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateRow(name: String, status: String, statusColor: Color) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            name,
+            style = sans(13f, 800, OverclockedColors.TextPrimary),
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            status,
+            style = sans(12f, 600, statusColor),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * Drain rate in %/hour from the recorded samples: discharging
+ * segments only (level flat or falling, gaps of at most 45
+ * minutes so a charge in between breaks the segment), over the
+ * last 6 hours. Null until at least 2% dropped across 30+
+ * discharging minutes — no invented numbers.
+ */
+internal fun batteryDrainRatePerHour(
+    samples: List<BatterySample>,
+    nowMs: Long = System.currentTimeMillis()
+): Double? {
+    val window = samples.filter { it.epochMs >= nowMs - 6 * 3_600_000L }
+        .sortedBy { it.epochMs }
+    if (window.size < 2) return null
+    var drop = 0
+    var spanMs = 0L
+    for (i in 1 until window.size) {
+        val a = window[i - 1]
+        val b = window[i]
+        val gap = b.epochMs - a.epochMs
+        if (gap <= 0 || gap > 45 * 60_000L) continue
+        if (b.level > a.level) continue
+        if (a.level >= 100 && b.level >= 100) continue
+        drop += a.level - b.level
+        spanMs += gap
+    }
+    if (drop < 2 || spanMs < 30 * 60_000L) return null
+    val rate = drop / (spanMs / 3_600_000.0)
+    return rate.takeIf { it in 0.5..60.0 }
+}
+
+/**
+ * Charge rate in %/hour from rising segments in the recorded
+ * samples (last 24 hours, same segment rules as the drain rate).
+ * Null until at least 2% gained across 30+ charging minutes.
+ */
+internal fun batteryChargeRatePerHour(
+    samples: List<BatterySample>,
+    nowMs: Long = System.currentTimeMillis()
+): Double? {
+    val window = samples.filter { it.epochMs >= nowMs - 24 * 3_600_000L }
+        .sortedBy { it.epochMs }
+    if (window.size < 2) return null
+    var rise = 0
+    var spanMs = 0L
+    for (i in 1 until window.size) {
+        val a = window[i - 1]
+        val b = window[i]
+        val gap = b.epochMs - a.epochMs
+        if (gap <= 0 || gap > 45 * 60_000L) continue
+        if (b.level <= a.level) continue
+        rise += b.level - a.level
+        spanMs += gap
+    }
+    if (rise < 2 || spanMs < 30 * 60_000L) return null
+    val rate = rise / (spanMs / 3_600_000.0)
+    return rate.takeIf { it in 1.0..200.0 }
+}
+
+/** Clock time ("9:42 PM") the battery would be full at the given charge rate. */
+private fun fullByLabel(level: Int, chargeRatePerHour: Double): String {
+    val minutes = ((100 - level) / chargeRatePerHour * 60).roundToInt()
+    val at = LocalDateTime.ofInstant(
+        Instant.ofEpochMilli(System.currentTimeMillis() + minutes * 60_000L),
+        ZoneId.systemDefault()
+    )
+    return at.format(DateTimeFormatter.ofPattern("h:mm a"))
+}
+
+/**
+ * 0.5.6: charge level with a forecast. Time left comes from the
+ * drain rate in the recorded battery samples (discharging segments
+ * only); time to full from BatteryManager's own estimate, falling
+ * back to the samples' charge rate. Watts come from the control
+ * center's LiveStats sampler. Anything unknown says so ("Learning
+ * your drain…") instead of inventing a number. Refreshes every
+ * 30 seconds while composed; tap opens the battery detail sheet.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun BatteryForecastWidgetCard(
+    size: TileSize,
+    batterySamples: List<BatterySample>,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    var level by remember { mutableStateOf(batteryPercent(context)) }
+    var charging by remember { mutableStateOf(isBatteryCharging(context)) }
+    var watts by remember { mutableStateOf<Float?>(null) }
+    var chargeRemainingMs by remember { mutableStateOf(-1L) }
+    LaunchedEffect(Unit) {
+        val live = com.overclocked.launcher.controlcenter.LiveStats(context.applicationContext)
+        while (true) {
+            level = batteryPercent(context)
+            charging = isBatteryCharging(context)
+            watts = withContext(Dispatchers.IO) {
+                runCatching { live.sample().batteryWatts }.getOrNull()
+            }
+            chargeRemainingMs = runCatching {
+                val bm = context.getSystemService(Context.BATTERY_SERVICE)
+                    as android.os.BatteryManager
+                bm.computeChargeTimeRemaining()
+            }.getOrDefault(-1L)
+            delay(30_000)
+        }
+    }
+    val drainRate = if (!charging) batteryDrainRatePerHour(batterySamples) else null
+    val chargeRate = batteryChargeRatePerHour(batterySamples)
+    val minutesLeft = drainRate?.let { (level / it * 60).roundToInt() }
+    val minutesToFull = when {
+        chargeRemainingMs > 0 -> (chargeRemainingMs / 60_000L).toInt()
+        chargeRate != null && level < 100 -> ((100 - level) / chargeRate * 60).roundToInt()
+        else -> null
+    }
+    val barColor = when {
+        level < 12 -> WidgetRed
+        level < 25 -> WidgetYellow
+        else -> WidgetGreen
+    }
+    val compact = size.heightDp < 140f
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Battery, "BATTERY") {
+                if (charging) {
+                    Text(
+                        "Charging",
+                        style = mono(10.5f, 600, WidgetGreen),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "$level%",
+                    style = mono(
+                        (size.heightDp * 0.2f).coerceIn(24f, 40f), 700,
+                        OverclockedColors.TextPrimary
+                    ),
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    when {
+                        charging && minutesToFull != null ->
+                            "≈${formatPlaytime(minutesToFull)} to full"
+                        charging -> "Charging…"
+                        minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
+                        else -> "Learning your drain…"
+                    },
+                    style = sans(12.5f, 700, OverclockedColors.TextMuted),
+                    maxLines = 2
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            WidgetBar(level / 100f, barColor)
+            if (!compact) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val wattsText = watts?.let {
+                        if (charging) "Charging at %.1fW".format(it)
+                        else "Drawing %.1fW".format(it)
+                    }
+                    if (wattsText != null) {
+                        Text(
+                            wattsText,
+                            style = mono(11f, 500, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (!charging) {
+                        Text(
+                            if (chargeRate != null && level < 100) {
+                                "full by ${fullByLabel(level, chargeRate)} if plugged in now"
+                            } else "Plug in to see full-by estimate",
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 0.5.6: today's playtime against a daily goal. Minutes come from
+ * the per-day bucket PlaySessions.apply maintains (per-day minutes
+ * were never stored before 0.5.6, so today only counts sessions
+ * that ended after the update); games touched today also counts
+ * playedDays, which older sessions already recorded. The goal
+ * lives in the widget's target (minutes, 150 by default) and the
+ * Y menu cycles it — this card reports focus so Y can find it.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TodaySessionWidgetCard(
+    size: TileSize,
+    widget: HomeWidget,
+    playtime: Map<String, PlaytimeEntry>,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    var tick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            tick += 1
+        }
+    }
+    // Same epoch-day numbering PlaySessions stores (epochMs / 86400000).
+    val today = remember(tick) { System.currentTimeMillis() / 86_400_000L }
+    val goal = widget.target.toIntOrNull()?.takeIf { it > 0 } ?: 150
+    val minutes = playtime.values.filter { it.dayEpochDay == today }.sumOf { it.dayMinutes }
+    val gamesToday = playtime.values.count { today in it.playedDays || it.dayEpochDay == today }
+    val longestToday = playtime.values.filter { it.dayEpochDay == today }
+        .maxOfOrNull { it.dayLongestMinutes } ?: 0
+    val fraction = if (goal > 0) minutes.toFloat() / goal.toFloat() else 0f
+    val compact = size.heightDp < 140f
+    val ringSize = (size.heightDp * 0.42f).coerceIn(44f, 84f).dp
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(14.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Clock, "TODAY") {
+                if (fraction >= 1f) {
+                    Text(
+                        "Goal reached",
+                        style = mono(10.5f, 600, WidgetGreen),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier.size(ringSize),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val sw = size.minDimension * 0.13f
+                        drawCircle(
+                            WidgetRingTrack,
+                            radius = size.minDimension / 2 - sw / 2,
+                            style = Stroke(sw)
+                        )
+                        drawArc(
+                            color = accent,
+                            startAngle = -90f,
+                            sweepAngle = 360f * fraction.coerceIn(0f, 1f),
+                            useCenter = false,
+                            topLeft = Offset(sw / 2, sw / 2),
+                            size = Size(size.width - sw, size.height - sw),
+                            style = Stroke(sw, cap = StrokeCap.Round)
+                        )
+                    }
+                    Text(
+                        "${(fraction.coerceIn(0f, 1f) * 100).roundToInt()}%",
+                        style = mono(
+                            (ringSize.value * 0.22f).coerceIn(9f, 13f), 700,
+                            OverclockedColors.TextPrimary
+                        ),
+                        maxLines = 1
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        formatPlaytime(minutes),
+                        style = mono(
+                            (size.heightDp * 0.16f).coerceIn(20f, 32f), 700,
+                            OverclockedColors.TextPrimary
+                        ),
+                        maxLines = 1
+                    )
+                    if (!compact) {
+                        Text(
+                            buildString {
+                                append("of ${formatPlaytime(goal)} goal")
+                                if (gamesToday > 0) {
+                                    append(" · $gamesToday ${if (gamesToday == 1) "game" else "games"}")
+                                }
+                                if (longestToday > 0) {
+                                    append(" · longest ${formatPlaytime(longestToday)}")
+                                }
+                            },
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 2
+                        )
+                        if (minutes == 0 && gamesToday == 0) {
+                            Text(
+                                "No sessions yet today",
+                                style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

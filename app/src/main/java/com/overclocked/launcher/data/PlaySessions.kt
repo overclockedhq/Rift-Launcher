@@ -61,13 +61,24 @@ object PlaySessions {
         val today = nowMs / 86_400_000L
         val days = (prev.playedDays + today).distinct()
             .filter { it >= today - 89 }.sorted()
+        // 0.5.6: the daily bucket behind the Today widget. The
+        // minutes added here are the same whole minutes the total
+        // gains, so the day bucket always sums with the total; a
+        // session is attributed to the day it ended on (the same
+        // day [playedDays] records). A new day resets the bucket.
+        val addedMinutes = seconds / 60
+        val sessionMinutes = (playedMs / 60_000).toInt()
+        val sameDay = prev.dayEpochDay == today
         return prev.copy(
-            totalMinutes = prev.totalMinutes + seconds / 60,
+            totalMinutes = prev.totalMinutes + addedMinutes,
             carrySeconds = seconds % 60,
             lastPlayedEpochMs = nowMs,
             sessions = prev.sessions + 1,
             playedDays = days,
-            longestSessionMinutes = maxOf(prev.longestSessionMinutes, (playedMs / 60_000).toInt())
+            longestSessionMinutes = maxOf(prev.longestSessionMinutes, sessionMinutes),
+            dayMinutes = if (sameDay) prev.dayMinutes + addedMinutes else addedMinutes,
+            dayLongestMinutes = if (sameDay) maxOf(prev.dayLongestMinutes, sessionMinutes) else sessionMinutes,
+            dayEpochDay = today
         )
     }
 

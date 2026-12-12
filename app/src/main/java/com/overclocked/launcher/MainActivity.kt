@@ -156,6 +156,7 @@ import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
 import com.overclocked.launcher.ui.components.StatusBarContent
 import com.overclocked.launcher.ui.components.BatteryDetailSheet
+import com.overclocked.launcher.ui.components.formatPlaytime
 import com.overclocked.launcher.ui.components.DiscordDmToast
 import com.overclocked.launcher.ui.components.DriveModeUi
 import com.overclocked.launcher.ui.components.GamesDetailSheet
@@ -624,6 +625,9 @@ fun LauncherApp(
     val consoleDefaultEmulators by repository.consoleDefaultEmulators.collectAsState(initial = emptyMap())
     val consoleDriveModes by repository.consoleDriveModes.collectAsState(initial = emptyMap())
     val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
+    // 0.5.6: Rift update state for the Updates home widget (the
+    // same flow the Settings Updates section reads).
+    val updateState by repository.updateState.collectAsState(initial = AppUpdate.UpdateState())
     val statsStripVisible by repository.statsStripVisible.collectAsState(initial = true)
     val hiddenStats by repository.hiddenStats.collectAsState(initial = emptySet())
     val statSizes by repository.statSizes.collectAsState(initial = emptyMap())
@@ -2845,6 +2849,108 @@ fun LauncherApp(
         }
     }
 
+    /** 0.5.6: storage space per volume (one per page). */
+    fun addStorageWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "storage",
+                    type = HomeWidgetType.STORAGE,
+                    label = "Storage",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: Rift + emulator update status (one per page). */
+    fun addUpdatesWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "updates",
+                    type = HomeWidgetType.UPDATES,
+                    label = "Updates",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: battery level + time-left forecast (one per page). */
+    fun addBatteryForecastWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "battery-forecast",
+                    type = HomeWidgetType.BATTERY_FORECAST,
+                    label = "Battery forecast",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: today's playtime vs a daily goal (one per page). */
+    fun addTodaySessionWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "today-session",
+                    type = HomeWidgetType.TODAY_SESSION,
+                    label = "Today",
+                    // The daily goal in minutes; Y cycles it.
+                    target = "150",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /**
+     * 0.5.6: the Updates widget's tap. A ready Rift update opens
+     * the full-screen update prompt (the same flow a manual
+     * Settings check uses); otherwise it runs a Rift check — a
+     * find pops the prompt — and refreshes the Downloads hub's
+     * emulator versions.
+     */
+    fun checkUpdatesFromWidget() {
+        if (updateState.available) {
+            val tag = updateState.latestTag
+            val versionCode = updateState.latestVersionCode
+            if (tag != null && versionCode != null) {
+                updatePrompt = tag to versionCode
+                return
+            }
+        }
+        scope.launch {
+            val result = runCatching {
+                AppUpdate.checkForUpdate(context, repository)
+            }.getOrNull()
+            if (result != null && result.available &&
+                result.latestTag != null && result.latestVersionCode != null
+            ) {
+                updatePrompt = result.latestTag to result.latestVersionCode
+            }
+        }
+        scope.launch {
+            runCatching {
+                com.overclocked.launcher.data.DownloadsHub.refreshAll(context, force = true)
+            }
+        }
+    }
+
     /**
      * 0.5.5 home pages: add a page from the ghost page. Templates
      * pre-load ordinary widgets on the new page — every tile can be
@@ -3337,6 +3443,8 @@ fun LauncherApp(
                                 },
                                 onPickUpStat = ::pickUpStat,
                                 onTapStat = { statDetail = it },
+                                updateState = updateState,
+                                onTapUpdates = ::checkUpdatesFromWidget,
                                 onRemoveStat = onRemoveStat,
                                 onResizeStat = { statKey, size ->
                                     scope.launch { repository.setStatSize(statKey, size) }
@@ -4639,6 +4747,27 @@ fun LauncherApp(
                                 androidx.compose.material.icons.Icons.Filled.Star
                             ) { retargetAchievementWidget = widget }
                         )
+                    } ?: emptyList()) + (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.TODAY_SESSION
+                    }?.let { widget ->
+                        // 0.5.6: cycle the Today widget's daily goal
+                        // (stored in its target, in minutes).
+                        val goals = listOf(60, 120, 150, 180, 300)
+                        val currentGoal = widget.target.toIntOrNull() ?: 150
+                        val nextGoal = goals[(goals.indexOf(currentGoal) + 1).mod(goals.size)]
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Today goal: ${formatPlaytime(currentGoal)} (tap for ${formatPlaytime(nextGoal)})",
+                                com.overclocked.launcher.controlcenter.CcIcons.Clock
+                            ) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id, nextGoal.toString(), widget.label
+                                    )
+                                }
+                            }
+                        )
                     } ?: emptyList()) + listOf(
                         com.overclocked.launcher.ui.components.YMenuRow(
                             "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
@@ -4844,6 +4973,7 @@ fun LauncherApp(
                     gameArtwork = gameArtwork,
                     gameHeroArtwork = gameHeroArtwork,
                     batterySamples = batterySamples,
+                    updateState = updateState,
                     homeBackground = homeBackground,
                     onBuiltInBackgroundSelected = { bg ->
                         scope.launch { repository.setBuiltInBackground(bg) }
@@ -4887,6 +5017,10 @@ fun LauncherApp(
                     onAddDriveModes = ::addDriveModesWidget,
                     onAddAchievementPoints = ::addAchievementPointsWidget,
                     onAddAchievementGame = ::addAchievementGameWidget,
+                    onAddStorage = ::addStorageWidget,
+                    onAddUpdates = ::addUpdatesWidget,
+                    onAddBatteryForecast = ::addBatteryForecastWidget,
+                    onAddTodaySession = ::addTodaySessionWidget,
                     onDismiss = { addWidgetPickerOpen = false }
                 )
             }

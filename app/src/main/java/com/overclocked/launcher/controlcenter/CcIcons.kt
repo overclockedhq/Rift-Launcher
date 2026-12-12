@@ -75,4 +75,10 @@ object CcIcons {
     // Metrics overlay pill (v0.4.2): padlock for the lock button, check for the picker.
     val Lock = icon("lock", listOf("M8 10.5V7.5a4 4 0 0 1 8 0v3", rect(5f, 10.5f, 14f, 10.5f, 2f)))
     val Check = icon("check", listOf("M4.5 12.5l5 5 10-11"))
+
+    // 0.5.6 home widgets (storage / updates / battery forecast / today).
+    val Disk = icon("disk", listOf(rect(3f, 4f, 18f, 7f, 2f), rect(3f, 13f, 18f, 7f, 2f), "M6.5 7.5h.01M6.5 16.5h.01"))
+    val Refresh = icon("refresh", listOf("M20 12a8 8 0 1 1-2.3-5.6", "M20 3v5h-5"))
+    val Battery = icon("battery", listOf(rect(2f, 7f, 18f, 10f, 2.5f), "M22 11v2"), listOf(rect(5f, 10f, 7f, 4f, 1f)))
+    val Clock = icon("clock", listOf(circle(12f, 12f, 9f), "M12 7v5l3.5 2"))
 }
