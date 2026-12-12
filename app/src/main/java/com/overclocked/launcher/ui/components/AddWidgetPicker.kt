@@ -1278,6 +1278,9 @@ private fun HomePreview(
         val scrollState = rememberScrollState()
         val hScrollState = rememberScrollState()
         val viewportWidthPx = with(density) { maxWidth.toPx() }
+        // Captured here: inside the Row below, maxWidth needs an
+        // explicit receiver and won't resolve bare.
+        val previewWidth = maxWidth
 
         // Keep the ghost on screen while it is moved with the D-pad.
         LaunchedEffect(ghostRow, placing) {
@@ -1496,7 +1499,7 @@ private fun HomePreview(
             // page being edited; this is context, not a drop target.
             Box(
                 modifier = Modifier
-                    .width((maxWidth.value * 0.16f).dp)
+                    .width((previewWidth.value * 0.16f).dp)
                     .fillMaxHeight()
                     .padding(start = 10.dp, top = 16.dp, bottom = 28.dp)
                     .clip(RoundedCornerShape(16.dp))
