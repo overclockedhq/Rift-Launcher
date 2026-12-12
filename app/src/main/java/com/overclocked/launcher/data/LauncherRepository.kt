@@ -1432,13 +1432,13 @@ class LauncherRepository(private val context: Context) {
      * the fixed strip above everything. No-op if it is already in the strip
      * or already a widget.
      */
-    suspend fun addStatWidget(statKey: String) {
+    suspend fun addStatWidget(statKey: String, sizeOverride: TileSize? = null) {
         if (statKey !in listOf("battery", "storage", "games")) return
         val widgets = homeWidgets.first()
         if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey }) return
         val inStrip = statsStripVisible.first() && statKey in statOrder.first() && statKey !in hiddenStats.first()
         if (inStrip) return
-        val size = statSizes.first()[statKey] ?: TileSize(2f / 6f, 80f)
+        val size = sizeOverride ?: statSizes.first()[statKey] ?: TileSize(2f / 6f, 80f)
         val w = HomeWidget(
             id = java.util.UUID.randomUUID().toString(),
             type = HomeWidgetType.STAT,
