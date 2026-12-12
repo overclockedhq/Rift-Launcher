@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -1060,7 +1061,7 @@ private fun AchInspector(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("${achievement.points} pts", style = sans(13f, 800, AchInk), maxLines = 1)
-                achRarity(progress, achievement)?.let { rarity ->
+                achRarity(progress, achievement)?.let { rarity: Int ->
                     Text("$rarity% of players", style = sans(13f, 500, AchMuted), maxLines = 1)
                 }
                 if (achievement.unlocked) {
