@@ -3,6 +3,10 @@ package com.overclocked.launcher.ui.components
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -31,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -39,6 +45,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.BuildConfig
@@ -68,6 +75,13 @@ import kotlinx.coroutines.withContext
  * Box so B works from every focus state, and scrim/card tap handling
  * via detectTapGestures — never the theme clickable, which is
  * focusable and drew the giant ring. Focus lands on "Download now".
+ *
+ * The what's-new notes scroll three ways (Chris, Dec 11): touch drag
+ * and the right stick (StickNav's wheel scroll, via the shared Dialog
+ * wrapper) through verticalScroll, and D-pad / left stick by focusing
+ * the notes box (up from the buttons) and pressing up/down — at the
+ * bottom edge, down hands focus back to the buttons, which stay
+ * pinned below the scroll area and always visible.
  */
 @Composable
 fun UpdatePrompt(
@@ -85,6 +99,9 @@ fun UpdatePrompt(
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
     var error by remember { mutableStateOf(false) }
     val downloadFocus = remember { FocusRequester() }
+    val notesScroll = rememberScrollState()
+    var notesFocused by remember { mutableStateOf(false) }
+    val notesStepPx = with(LocalDensity.current) { 140.dp.toPx() }
 
     // What's-new excerpt, best-effort — the prompt shows immediately
     // and the notes fill in when they land (or never, offline).
@@ -173,19 +190,20 @@ fun UpdatePrompt(
                 Modifier
                     .align(Alignment.Center)
                     .width(760.dp)
+                    .heightIn(max = 830.dp)
                     .background(OverclockedColors.Card, RoundedCornerShape(24.dp))
                     .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
                     // Tap absorber only — not focusable, no ring.
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .padding(horizontal = 40.dp, vertical = 36.dp)
+                    .padding(horizontal = 36.dp, vertical = 28.dp)
             ) {
                 Text("RIFT UPDATE", style = sans(12f, 800, accent))
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     "A new Rift is ready",
                     style = sans(34f, 800, OverclockedColors.TextPrimary)
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     "Version ${AppUpdate.displayTag(tag)} (build $versionCode) is out — " +
                         "you're on ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}). " +
@@ -193,16 +211,82 @@ fun UpdatePrompt(
                     style = sans(15f, 600, OverclockedColors.TextMuted)
                 )
                 notes?.let { excerpt ->
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(14.dp))
                     Text("WHAT'S NEW", style = sans(11f, 800, accent))
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        excerpt,
-                        style = sans(13.5f, 600, OverclockedColors.TextPrimary)
-                    )
+                    Spacer(Modifier.height(4.dp))
+                    // Scrollable notes: touch drag and the right stick
+                    // (wheel scroll from StickNav) ride verticalScroll;
+                    // D-pad / left stick focus this box (up from the
+                    // buttons) and step it with up/down. At either edge
+                    // the key is left unconsumed so focus moves on —
+                    // down at the bottom lands back on the buttons.
+                    Box(Modifier.weight(1f, fill = false)) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    if (notesFocused) accent.copy(alpha = 0.55f)
+                                    else Color.Transparent,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .onFocusChanged { notesFocused = it.isFocused }
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type != KeyEventType.KeyDown) {
+                                        return@onPreviewKeyEvent false
+                                    }
+                                    when (e.key) {
+                                        Key.DirectionDown -> {
+                                            if (!notesScroll.canScrollForward) {
+                                                false
+                                            } else {
+                                                scope.launch {
+                                                    notesScroll.scrollBy(notesStepPx)
+                                                }
+                                                true
+                                            }
+                                        }
+                                        Key.DirectionUp -> {
+                                            if (!notesScroll.canScrollBackward) {
+                                                false
+                                            } else {
+                                                scope.launch {
+                                                    notesScroll.scrollBy(-notesStepPx)
+                                                }
+                                                true
+                                            }
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .focusable()
+                                .verticalScroll(notesScroll)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                excerpt,
+                                style = sans(
+                                    13.5f, 600, OverclockedColors.TextPrimary, 1.35f
+                                )
+                            )
+                        }
+                        if (notesScroll.canScrollForward) {
+                            Text(
+                                "Scroll for more",
+                                style = sans(11f, 700, OverclockedColors.TextMuted),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .background(
+                                        OverclockedColors.Card.copy(alpha = 0.88f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
                 if (downloading) {
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(16.dp))
                     val progress = downloadProgress
                     if (progress != null) {
                         LinearProgressIndicator(
@@ -230,13 +314,13 @@ fun UpdatePrompt(
                     }
                 }
                 if (error) {
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         "Couldn't download the update — check your connection and try again.",
                         style = sans(13f, 600, OverclockedColors.TextMuted)
                     )
                 }
-                Spacer(Modifier.height(28.dp))
+                Spacer(Modifier.height(18.dp))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -271,7 +355,7 @@ fun UpdatePrompt(
                         )
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
                 Text(
                     "Later snoozes this for a day. You can also update anytime in Settings → About.",
                     style = sans(12f, 600, OverclockedColors.TextMuted)
