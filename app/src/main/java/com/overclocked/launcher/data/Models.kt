@@ -103,6 +103,31 @@ fun TileSize.boxQuantized(): TileSize =
 /** Clamp a grid column so a tile of [spanCols] columns fits on the grid. */
 fun clampGridCol(col: Int, spanCols: Int): Int =
     col.coerceIn(0, (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0))
+
+/**
+ * How many whole grid rows fit on one fixed-height home page
+ * (Pages / Scroll right): screen height minus the home column's
+ * real chrome — 48dp top padding, the stats strip zone (88dp
+ * incl. its gaps) when visible, the drive-mode card zone (96dp)
+ * when visible, the 16dp spacer above the widgets flow, 20dp
+ * bottom padding and the floating dock clearance. Placement in
+ * the fixed modes is bounded by this: a tile may never be pushed
+ * below it, because the page cannot scroll down to reveal it.
+ * The add-widget preview uses the same numbers, scaled, so what
+ * fits in the preview is exactly what fits on the page.
+ */
+fun homePageRowCapacity(
+    screenHeightDp: Float,
+    statsStripVisible: Boolean,
+    driveModeVisible: Boolean,
+    bottomClearanceDp: Float
+): Int {
+    val chrome = 48f +
+        (if (statsStripVisible) 88f else 0f) +
+        (if (driveModeVisible) 96f else 0f) +
+        16f + 20f + bottomClearanceDp
+    return ((screenHeightDp - chrome) / HOME_GRID_ROW_DP).toInt().coerceAtLeast(1)
+}
 /**
  * Home styles (v0.1.0–v0.1.11) — RETIRED in v0.1.12. The three styles
  * are no longer a setting: their signature elements live on as
