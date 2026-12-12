@@ -214,7 +214,7 @@ object EmulatorLaunch {
     /**
      * hakuX (original Xbox, com.rfandango.haku_x): exported
      * LauncherActivity, "the entry for frontends' launches" per its
-     * manifest — VIEW with file/content data URI (*/*) plus a rom_path
+     * manifest — VIEW with file/content data URI (star-slash-star) plus a rom_path
      * extra carrying the absolute path. ISO/XISO only, no BIOS needed
      * since 1.0.0. Source: rfandango/hakuX manifest, verified
      * Dec 11, 2026.
@@ -299,7 +299,7 @@ object EmulatorLaunch {
         val marker = markerContent?.trim()?.uppercase()
             ?.takeIf { Regex("^[A-Z]{4}[0-9]{5}$").matches(it) }
         if (marker != null) return marker
-        return Regex("\b([A-Z]{4})[-_]?(\d{5})\b").find(name.uppercase())
+        return Regex("\\b([A-Z]{4})[-_]?(\\d{5})\\b").find(name.uppercase())
             ?.let { it.groupValues[1] + it.groupValues[2] }
     }
 
