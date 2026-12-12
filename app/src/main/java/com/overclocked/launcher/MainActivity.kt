@@ -138,7 +138,9 @@ import com.overclocked.launcher.data.MetadataAggregator
 import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.offeredOrNull
 import com.overclocked.launcher.data.HomeWidget
+import com.overclocked.launcher.data.HomePlacement
 import com.overclocked.launcher.data.HomeWidgetType
+import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.MetadataFetcher
@@ -1255,8 +1257,6 @@ fun LauncherApp(
     // retry every 15s (up to ~2 minutes) until storage answers, so
     // the library comes back on its own — no relink needed.
     var rescanRetryJob by remember { mutableStateOf<Job?>(null) }
-    // Declared before doRescan: Kotlin local functions are not hoisted,
-    // so a call above the declaration is an unresolved reference.
     suspend fun attemptRescan(attempt: Int) {
         scanning = true
         val result = withContext(Dispatchers.IO) { repository.rescanRoms() }
@@ -1706,6 +1706,9 @@ fun LauncherApp(
     // The size picked in the add-widget picker, applied when the
     // photo lands (the system picker runs in between).
     var pendingPhotoSize by remember { mutableStateOf(TileSize(1f, 120f)) }
+    // The placement chosen in the picker, applied when the photo lands;
+    // cancelling the system picker writes nothing (no reflow either).
+    var pendingPhotoPlacement by remember { mutableStateOf<HomePlacement?>(null) }
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1724,13 +1727,16 @@ fun LauncherApp(
                         target = uri.toString(),
                         position = 0,
                         size = pendingPhotoSize
-                    )
+                    ),
+                    pendingPhotoPlacement
                 )
+                pendingPhotoPlacement = null
             }
         }
     }
-    fun pickPhoto(size: TileSize = TileSize(1f, 120f)) {
+    fun pickPhoto(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         pendingPhotoSize = size
+        pendingPhotoPlacement = placement
         photoPicker.launch(arrayOf("image/*"))
     }
 
@@ -2605,7 +2611,7 @@ fun LauncherApp(
     }
 
     // Home-widget adds (from the add-widgets picker).
-    fun addClockWidget(size: TileSize = TileSize(1f, 120f)) {
+    fun addClockWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2615,11 +2621,12 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
-    fun addGameWidget(game: GameEntry, size: TileSize = TileSize(0.12f, 96f)) {
+    fun addGameWidget(game: GameEntry, size: TileSize = TileSize(0.12f, 96f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2632,11 +2639,12 @@ fun LauncherApp(
                     // tile by default, resizable bigger afterwards. The
                     // add-widget picker passes its S / M / L choice here.
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
-    fun addAppWidget(app: InstalledApp, size: TileSize = TileSize(1f, 120f)) {
+    fun addAppWidget(app: InstalledApp, size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2646,11 +2654,12 @@ fun LauncherApp(
                     target = app.packageName,
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
-    fun addPlaytimeWidget(size: TileSize = TileSize(1f, 120f)) {
+    fun addPlaytimeWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2660,11 +2669,12 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
-    fun addDriveModesWidget(size: TileSize = TileSize(1f, 96f)) {
+    fun addDriveModesWidget(size: TileSize = TileSize(1f, 96f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2674,11 +2684,12 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
-    fun addQuickSettingsWidget(size: TileSize = TileSize(1f, 120f)) {
+    fun addQuickSettingsWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2688,13 +2699,14 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
     // Hero widget (v0.1.8, item 12a): the Now Playing hero card for
     // one game, addable on ANY home style. Full-width, hero-sized.
-    fun addHeroWidget(game: GameEntry, size: TileSize = TileSize(1f, 160f)) {
+    fun addHeroWidget(game: GameEntry, size: TileSize = TileSize(1f, 160f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2704,14 +2716,15 @@ fun LauncherApp(
                     target = game.id,
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
 
     // v0.1.12, item 1: the Showroom signature elements as widgets.
     // One of each at most — addHomeWidget dedups them.
-    fun addDeviceVisualWidget(size: TileSize = TileSize(1f, 160f)) {
+    fun addDeviceVisualWidget(size: TileSize = TileSize(1f, 160f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2721,12 +2734,13 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
 
-    fun addJumpBackInWidget(size: TileSize = TileSize(1f, 120f)) {
+    fun addJumpBackInWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2736,14 +2750,15 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
 
     // The Favorites widget (favorite games and apps on one shelf).
     // One at most, like the clock: addHomeWidget dedups by target.
-    fun addFavoritesWidget(size: TileSize = TileSize(4f / 6f, 288f)) {
+    fun addFavoritesWidget(size: TileSize = TileSize(4f / 6f, 288f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -2753,7 +2768,8 @@ fun LauncherApp(
                     target = "",
                     position = 0,
                     size = size
-                )
+                ),
+                placement
             )
         }
     }
@@ -4418,6 +4434,7 @@ fun LauncherApp(
                     games = visibleGames,
                     apps = installedApps,
                     widgets = homeWidgets,
+                    pinnedItems = pinnedItems,
                     statsStripVisible = statsStripVisible,
                     hiddenStats = hiddenStats,
                     statOrder = statOrder,
@@ -4449,14 +4466,22 @@ fun LauncherApp(
                     onAddQuickSettings = ::addQuickSettingsWidget,
                     // v0.3.1: stats and ClusterTune come back as free widgets
                     // at the bottom of the grid, not in a fixed top section.
-                    onAddStatsStrip = { size ->
+                    onAddStatsStrip = { size, placement ->
                         scope.launch {
-                            repository.addStatWidget("storage", size)
-                            repository.addStatWidget("games", size)
+                            // The ghost covered both stat tiles side by
+                            // side; games sits right of storage when
+                            // storage was actually added, else it takes
+                            // the ghost cell itself.
+                            val storageAdded = repository.addStatWidget("storage", size, placement)
+                            repository.addStatWidget(
+                                "games", size,
+                                if (storageAdded) placement.copy(col = placement.col + size.spanCols())
+                                else placement
+                            )
                         }
                     },
-                    onAddBattery = { size ->
-                        scope.launch { repository.addStatWidget("battery", size) }
+                    onAddBattery = { size, placement ->
+                        scope.launch { repository.addStatWidget("battery", size, placement) }
                     },
                     onAddDriveModes = ::addDriveModesWidget,
                     onDismiss = { addWidgetPickerOpen = false }

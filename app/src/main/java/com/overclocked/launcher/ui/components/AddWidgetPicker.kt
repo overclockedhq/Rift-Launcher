@@ -1,9 +1,12 @@
 package com.overclocked.launcher.ui.components
 
 import android.widget.Toast
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,12 +37,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,8 +69,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,15 +88,20 @@ import com.overclocked.launcher.data.BatterySample
 import com.overclocked.launcher.data.BuiltInBackground
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.HOME_GRID_COLUMNS
+import com.overclocked.launcher.data.HOME_GRID_ROW_DP
 import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeWidget
+import com.overclocked.launcher.data.HomePlacement
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
+import com.overclocked.launcher.data.PinnedItem
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.StockWallpaper
 import com.overclocked.launcher.data.StockWallpapers
 import com.overclocked.launcher.data.TileSize
+import com.overclocked.launcher.data.clampGridCol
 import com.overclocked.launcher.data.gridRows
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.ui.theme.clickable
@@ -105,10 +118,13 @@ import kotlin.math.roundToInt
  * Widget picker with live previews, built to the approved mockup
  * (rift-widget-picker-mockup): a scrollable list on the left where
  * every widget renders a live mini preview of itself, and a bigger
- * preview on the right dropped into the current home screen (current
- * wallpaper, shelf, dock) inside a dashed slot with its grid
- * footprint labelled. S / M / L (or LB / RB) resize the slot in
- * place, A adds, B backs out. There is no wallpaper switcher in the
+ * preview on the right: the user's actual home layout (every
+ * existing widget and pinned app at its real grid cell, scrollable)
+ * with the new widget as a dashed ghost that can be moved around
+ * the grid before confirming — existing tiles reflow live to make
+ * room, Android/iOS style. S / M / L (or LB / RB) resize the ghost
+ * in place, A starts placing then confirms, B backs out (nothing is
+ * written until confirm, so cancelling restores the layout). There is no wallpaper switcher in the
  * picker header: the Wallpaper settings pill opens the wallpaper
  * settings right there (live wallpaper previews grid, plain colors
  * along the bottom), picking applies to the home preview behind it,
@@ -199,6 +215,7 @@ fun AddWidgetPickerSheet(
     games: List<GameEntry>,
     apps: List<InstalledApp>,
     widgets: List<HomeWidget>,
+    pinnedItems: List<PinnedItem> = emptyList(),
     statsStripVisible: Boolean,
     hiddenStats: Set<String> = emptySet(),
     statOrder: List<String> = listOf("storage", "games"),
@@ -214,19 +231,19 @@ fun AddWidgetPickerSheet(
     homeBackground: HomeBackground = HomeBackground(),
     onBuiltInBackgroundSelected: (BuiltInBackground) -> Unit = {},
     onStockBackgroundSelected: (String, BackgroundTarget) -> Unit = { _, _ -> },
-    onAddClock: (TileSize) -> Unit,
-    onPickPhoto: (TileSize) -> Unit,
-    onAddGame: (GameEntry, TileSize) -> Unit,
-    onAddHero: (GameEntry, TileSize) -> Unit = { _, _ -> },
-    onAddDeviceVisual: (TileSize) -> Unit = {},
-    onAddJumpBackIn: (TileSize) -> Unit = {},
-    onAddFavorites: (TileSize) -> Unit = {},
-    onAddApp: (InstalledApp, TileSize) -> Unit,
-    onAddPlaytime: (TileSize) -> Unit,
-    onAddStatsStrip: (TileSize) -> Unit,
-    onAddDriveModes: (TileSize) -> Unit = {},
-    onAddQuickSettings: (TileSize) -> Unit = {},
-    onAddBattery: (TileSize) -> Unit = {},
+    onAddClock: (TileSize, HomePlacement) -> Unit,
+    onPickPhoto: (TileSize, HomePlacement) -> Unit,
+    onAddGame: (GameEntry, TileSize, HomePlacement) -> Unit,
+    onAddHero: (GameEntry, TileSize, HomePlacement) -> Unit = { _, _, _ -> },
+    onAddDeviceVisual: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddJumpBackIn: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddFavorites: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddApp: (InstalledApp, TileSize, HomePlacement) -> Unit,
+    onAddPlaytime: (TileSize, HomePlacement) -> Unit,
+    onAddStatsStrip: (TileSize, HomePlacement) -> Unit,
+    onAddDriveModes: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddQuickSettings: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddBattery: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -327,6 +344,45 @@ fun AddWidgetPickerSheet(
     var subIndex by remember { mutableIntStateOf(0) }
     val entry = entries[selectedIndex.coerceIn(0, entries.lastIndex)]
 
+    // Placement preview: the real home tiles (widgets + pinned apps
+    // at their real cells) and the ghost widget's cell on the same
+    // grid. The ghost starts appended below everything — where adds
+    // used to land — never forced to the top; move it with the
+    // D-pad / stick or by dragging it in the preview, and existing
+    // tiles reflow live to make room. Nothing is written until
+    // confirm, so B / cancel restores the original layout exactly.
+    val homeTiles = remember(widgets, pinnedItems) { previewHomeTiles(widgets, pinnedItems) }
+    val homeBottomRow = homeTiles.maxOfOrNull { it.row + it.rows } ?: 0
+    var placing by remember { mutableStateOf(false) }
+    var ghostCol by remember { mutableIntStateOf(0) }
+    var ghostRow by remember { mutableIntStateOf(homeBottomRow) }
+    val ghostSize = entry.sizeFor(sizeIndex)
+    // The stats entry adds storage + games side by side, so its
+    // ghost covers both footprints when both are missing.
+    val ghostSpan = if (entry.id == "stats") {
+        (ghostSize.spanCols() *
+            listOf("storage", "games").count { !statOnHome(it) }.coerceAtLeast(1))
+            .coerceAtMost(HOME_GRID_COLUMNS)
+    } else ghostSize.spanCols()
+    val ghostRows = ghostSize.gridRows()
+    LaunchedEffect(ghostSpan) { ghostCol = clampGridCol(ghostCol, ghostSpan) }
+    fun setGhostCell(col: Int, row: Int) {
+        placing = true
+        ghostCol = clampGridCol(col, ghostSpan)
+        ghostRow = row.coerceIn(0, homeBottomRow + 4)
+    }
+    fun currentPlacement(): HomePlacement {
+        val cells = reflowHomeTiles(homeTiles, ghostCol, ghostRow, ghostSpan, ghostRows)
+        return HomePlacement(
+            col = ghostCol,
+            row = ghostRow,
+            shiftedWidgets = homeTiles.filter { !it.pinned }
+                .associate { it.storeKey to (cells[it.key] ?: (it.col to it.row)) },
+            shiftedPinned = homeTiles.filter { it.pinned }
+                .associate { it.storeKey to (cells[it.key] ?: (it.col to it.row)) }
+        )
+    }
+
     // Live stats for the Performance preview, sampled off the main
     // thread while the picker is open (the control center sampler).
     var stats by remember { mutableStateOf(CcStats()) }
@@ -369,42 +425,62 @@ fun AddWidgetPickerSheet(
     fun selectEntry(index: Int) {
         selectedIndex = index
         sizeIndex = entries[index].defaultSizeIndex
+        placing = false
+        ghostCol = 0
+        ghostRow = homeBottomRow
     }
 
-    fun addSelected() {
+    fun confirmAdd() {
         if (wallpaperOpen) return
         val size = entry.sizeFor(sizeIndex)
+        val placement = currentPlacement()
         when (step) {
-            PickerStep.GAME -> subGames.getOrNull(subIndex)?.let { onAddGame(it, size); onDismiss() }
-            PickerStep.HERO -> subGames.getOrNull(subIndex)?.let { onAddHero(it, size); onDismiss() }
-            PickerStep.APP -> subApps.getOrNull(subIndex)?.let { onAddApp(it, size); onDismiss() }
+            PickerStep.GAME -> subGames.getOrNull(subIndex)?.let { onAddGame(it, size, placement); onDismiss() }
+            PickerStep.HERO -> subGames.getOrNull(subIndex)?.let { onAddHero(it, size, placement); onDismiss() }
+            PickerStep.APP -> subApps.getOrNull(subIndex)?.let { onAddApp(it, size, placement); onDismiss() }
             PickerStep.MAIN -> {
                 if (!entry.enabled) return
-                entry.step?.let { target ->
-                    subIndex = 0
-                    step = target
-                    return
-                }
                 when (entry.id) {
-                    "clock" -> onAddClock(size)
-                    "jump" -> onAddJumpBackIn(size)
-                    "favorites" -> onAddFavorites(size)
-                    "playtime" -> onAddPlaytime(size)
-                    "performance" -> onAddDriveModes(size)
-                    "device" -> onAddDeviceVisual(size)
-                    "photo" -> onPickPhoto(size)
-                    "stats" -> onAddStatsStrip(size)
-                    "battery" -> onAddBattery(size)
-                    "quick" -> onAddQuickSettings(size)
+                    "clock" -> onAddClock(size, placement)
+                    "jump" -> onAddJumpBackIn(size, placement)
+                    "favorites" -> onAddFavorites(size, placement)
+                    "playtime" -> onAddPlaytime(size, placement)
+                    "performance" -> onAddDriveModes(size, placement)
+                    "device" -> onAddDeviceVisual(size, placement)
+                    "photo" -> onPickPhoto(size, placement)
+                    "stats" -> onAddStatsStrip(size, placement)
+                    "battery" -> onAddBattery(size, placement)
+                    "quick" -> onAddQuickSettings(size, placement)
                 }
                 onDismiss()
             }
         }
     }
 
+    // A / the action button: first press starts placing (move the
+    // ghost in the preview), second press confirms at that cell.
+    // Game / hero / app entries pick their target first, as before.
+    fun primaryAction() {
+        if (wallpaperOpen) return
+        if (step == PickerStep.MAIN) {
+            if (!entry.enabled) return
+            entry.step?.let { target ->
+                subIndex = 0
+                step = target
+                return
+            }
+        } else if (subCount == 0) return
+        if (!placing) {
+            placing = true
+            return
+        }
+        confirmAdd()
+    }
+
     fun back() {
         when {
             wallpaperOpen -> wallpaperOpen = false
+            placing -> placing = false
             step != PickerStep.MAIN -> step = PickerStep.MAIN
             else -> onDismiss()
         }
@@ -424,6 +500,15 @@ fun AddWidgetPickerSheet(
                         (event.key == Key.ButtonA || event.key == Key.ButtonB ||
                             event.key == Key.Enter || event.key == Key.NumPadEnter)
                     ) return@onPreviewKeyEvent true
+                    if (placing && !wallpaperOpen) {
+                        when (event.key) {
+                            Key.DirectionLeft -> { setGhostCell(ghostCol - 1, ghostRow); return@onPreviewKeyEvent true }
+                            Key.DirectionRight -> { setGhostCell(ghostCol + 1, ghostRow); return@onPreviewKeyEvent true }
+                            Key.DirectionUp -> { setGhostCell(ghostCol, ghostRow - 1); return@onPreviewKeyEvent true }
+                            Key.DirectionDown -> { setGhostCell(ghostCol, ghostRow + 1); return@onPreviewKeyEvent true }
+                            else -> Unit
+                        }
+                    }
                     when (event.key) {
                         Key.ButtonB, Key.Escape -> { back(); true }
                         Key.ButtonL1 -> {
@@ -435,12 +520,12 @@ fun AddWidgetPickerSheet(
                             true
                         }
                         Key.ButtonA, Key.Enter, Key.NumPadEnter -> {
-                            // A / Enter adds from the list (the mockup's
-                            // Enter-to-add); on the header, size and
-                            // wallpaper controls the focused control
-                            // handles its own activation.
-                            if (!wallpaperOpen && (focusZone == FocusZone.LIST || focusZone == FocusZone.ADD)) {
-                                addSelected()
+                            // A / Enter: start placing from the list,
+                            // then confirm at the ghost's cell; on the
+                            // header, size and wallpaper controls the
+                            // focused control handles its own activation.
+                            if (!wallpaperOpen && (placing || focusZone == FocusZone.LIST || focusZone == FocusZone.ADD)) {
+                                primaryAction()
                                 true
                             } else false
                         }
@@ -556,7 +641,10 @@ fun AddWidgetPickerSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("PREVIEW · ", style = mono(11f, 500, MockMuted, 0.16f))
-                            Text("YOUR HOME SCREEN", style = mono(11f, 700, MockText, 0.16f))
+                            Text(
+                                if (placing) "PLACING — MOVE IT WHERE YOU WANT IT" else "YOUR HOME SCREEN",
+                                style = mono(11f, 700, MockText, 0.16f)
+                            )
                             Spacer(Modifier.weight(1f))
                             WallpaperSettingsButton(
                                 refocus = !wallpaperOpen,
@@ -573,6 +661,16 @@ fun AddWidgetPickerSheet(
                             sizeIndex = sizeIndex,
                             data = data,
                             homeBackground = homeBackground,
+                            tiles = homeTiles,
+                            statsStripVisible = statsStripVisible,
+                            hiddenStats = hiddenStats,
+                            statOrder = statOrder,
+                            ghostCol = ghostCol,
+                            ghostRow = ghostRow,
+                            ghostSpan = ghostSpan,
+                            ghostRows = ghostRows,
+                            placing = placing,
+                            onGhostCell = { col, row -> setGhostCell(col, row) },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                         Box(Modifier.fillMaxWidth().height(1.dp).background(MockLine))
@@ -614,17 +712,18 @@ fun AddWidgetPickerSheet(
                             Spacer(Modifier.width(14.dp))
                             AddButton(
                                 label = when {
-                                    step != PickerStep.MAIN -> "Add to home"
-                                    !entry.enabled -> entry.disabledText ?: "Add to home"
+                                    placing && entry.id == "photo" && step == PickerStep.MAIN -> "Pick a photo"
+                                    placing -> "Add here"
+                                    step != PickerStep.MAIN -> "Place on home"
+                                    !entry.enabled -> entry.disabledText ?: "Place on home"
                                     entry.step == PickerStep.APP -> "Pick an app"
                                     entry.step != null -> "Pick a game"
-                                    entry.id == "photo" -> "Pick a photo"
-                                    else -> "Add to home"
+                                    else -> "Place on home"
                                 },
                                 enabled = step != PickerStep.MAIN || entry.enabled,
                                 controllerType = controllerType,
                                 onFocused = { focusZone = FocusZone.ADD },
-                                onClick = { addSelected() }
+                                onClick = { primaryAction() }
                             )
                         }
                     }
@@ -638,12 +737,12 @@ fun AddWidgetPickerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    HintKey("D-pad ↑↓", "Browse widgets")
+                    HintKey("D-pad ↑↓", if (placing) "Move widget" else "Browse widgets")
                     HintKey(
                         "${controllerType.leftBumper} / ${controllerType.rightBumper}",
                         "Change size"
                     )
-                    HintKey(controllerType.bottomButton, "Add widget")
+                    HintKey(controllerType.bottomButton, if (placing) "Add here" else "Place widget")
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -655,7 +754,11 @@ fun AddWidgetPickerSheet(
                         ButtonChip(controllerType.rightButton, MockRed, Color(0xFF3D0606))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            if (step == PickerStep.MAIN) "Back to home" else "Back to widgets",
+                            when {
+                                placing -> "Cancel placement"
+                                step == PickerStep.MAIN -> "Back to home"
+                                else -> "Back to widgets"
+                            },
                             style = sans(12.5f, 500, MockMuted)
                         )
                     }
@@ -931,9 +1034,139 @@ private fun AddButton(
 }
 
 /**
- * The right side: the current home screen (wallpaper, status bar,
- * device pill, shelf, dock) with the selected widget dropped into a
- * dashed slot at its grid footprint.
+ * One existing home tile in the placement preview: a stored widget or
+ * a pinned app, at the exact cell the real home renders it (stored
+ * cell, or the derived cell for never-placed tiles; pinned apps
+ * resolved against widget cells exactly like
+ * UnifiedHomeScreen.mergePinnedIntoFlow). [key] is unique in the
+ * preview; [storeKey] is the id / package the repository knows.
+ */
+private class PreviewHomeTile(
+    val key: String,
+    val storeKey: String,
+    val pinned: Boolean,
+    val col: Int,
+    val row: Int,
+    val span: Int,
+    val rows: Int,
+    val widget: HomeWidget?,
+    val pinnedItem: PinnedItem?
+)
+
+private fun previewHomeTiles(
+    widgets: List<HomeWidget>,
+    pinnedItems: List<PinnedItem>
+): List<PreviewHomeTile> {
+    val occupied = mutableSetOf<Pair<Int, Int>>()
+    fun occupy(col: Int, row: Int, span: Int, rows: Int) {
+        for (c in col until col + span) for (r in row until row + rows) occupied += c to r
+    }
+    fun footprintFree(col: Int, row: Int, span: Int, rows: Int): Boolean {
+        if (col < 0 || row < 0 || col + span > HOME_GRID_COLUMNS) return false
+        for (c in col until col + span) for (r in row until row + rows) {
+            if ((c to r) in occupied) return false
+        }
+        return true
+    }
+    val tiles = mutableListOf<PreviewHomeTile>()
+    var cursorRow = 0
+    widgets.sortedBy { it.position }.forEach { widget ->
+        val cell = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
+            widget.gridCol to widget.gridRow
+        } else {
+            0 to cursorRow
+        }
+        occupy(cell.first, cell.second, widget.size.spanCols(), widget.size.gridRows())
+        cursorRow = cell.second + widget.size.gridRows() + 1
+        tiles += PreviewHomeTile(
+            key = "widget:${widget.id}", storeKey = widget.id, pinned = false,
+            col = cell.first, row = cell.second,
+            span = widget.size.spanCols(), rows = widget.size.gridRows(),
+            widget = widget, pinnedItem = null
+        )
+    }
+    pinnedItems.sortedBy { it.position }.forEach { item ->
+        val span = item.size.spanCols()
+        val rows = item.size.gridRows()
+        val stored = if (item.gridCol >= 0 && item.gridRow >= 0) {
+            item.gridCol to item.gridRow
+        } else {
+            0 to 0
+        }
+        var cell = stored
+        if (!footprintFree(stored.first, stored.second, span, rows)) {
+            var found: Pair<Int, Int>? = null
+            var r = stored.second
+            while (found == null && r < stored.second + 256) {
+                var c = if (r == stored.second) stored.first else 0
+                while (c + span <= HOME_GRID_COLUMNS) {
+                    if (footprintFree(c, r, span, rows)) {
+                        found = c to r
+                        break
+                    }
+                    c++
+                }
+                r++
+            }
+            cell = found ?: (0 to ((occupied.maxOfOrNull { it.second } ?: -1) + 1))
+        }
+        occupy(cell.first, cell.second, span, rows)
+        tiles += PreviewHomeTile(
+            key = "pinned:${item.packageName}", storeKey = item.packageName, pinned = true,
+            col = cell.first, row = cell.second, span = span, rows = rows,
+            widget = null, pinnedItem = item
+        )
+    }
+    return tiles
+}
+
+/**
+ * Live reflow, Android/iOS style: the ghost widget keeps the cell it
+ * is moved to, and every existing tile keeps its column and is
+ * pushed straight down below anything it would overlap — cascading,
+ * so dragging the ghost to the top pushes the whole home down by the
+ * ghost's height with no overlaps and no fighting to place it. Tiles
+ * the ghost does not touch keep their exact cell, gaps included.
+ * Returns each tile's final cell by preview key.
+ */
+private fun reflowHomeTiles(
+    tiles: List<PreviewHomeTile>,
+    ghostCol: Int,
+    ghostRow: Int,
+    ghostSpan: Int,
+    ghostRows: Int
+): Map<String, Pair<Int, Int>> {
+    // Placed footprints: col, row, span, rows. The ghost goes first.
+    val placed = mutableListOf(intArrayOf(ghostCol, ghostRow, ghostSpan, ghostRows))
+    val cells = mutableMapOf<String, Pair<Int, Int>>()
+    tiles.sortedWith(compareBy({ it.row }, { it.col })).forEach { tile ->
+        var row = tile.row
+        while (true) {
+            val blockers = placed.filter { rect ->
+                tile.col < rect[0] + rect[2] && rect[0] < tile.col + tile.span &&
+                    row < rect[1] + rect[3] && rect[1] < row + tile.rows
+            }
+            if (blockers.isEmpty()) break
+            row = blockers.maxOf { it[1] + it[3] }
+        }
+        placed += intArrayOf(tile.col, row, tile.span, tile.rows)
+        cells[tile.key] = tile.col to row
+    }
+    return cells
+}
+
+/**
+ * The right side: the user's ACTUAL home screen — stats strip, then
+ * every existing widget and pinned app at its real grid cell, on the
+ * real 6-column / 96dp-row grid with the real 20dp side padding and
+ * 4dp tile inset, scaled uniformly to the preview pane — scrollable
+ * up and down like the vertical home. The new widget is a dashed
+ * ghost on that grid: move it with the D-pad / stick or drag it with
+ * a finger, existing tiles reflow live to make room, and confirming
+ * persists exactly what the preview shows. (The old preview was a
+ * fabricated mock — status bar, device pill, first-five-games shelf,
+ * dock — that never received the existing layout at all, which is
+ * why things looked dropped and the new widget sat at the top.)
  */
 @Composable
 private fun HomePreview(
@@ -944,15 +1177,61 @@ private fun HomePreview(
     sizeIndex: Int,
     data: PreviewData,
     homeBackground: HomeBackground,
+    tiles: List<PreviewHomeTile>,
+    statsStripVisible: Boolean,
+    hiddenStats: Set<String>,
+    statOrder: List<String>,
+    ghostCol: Int,
+    ghostRow: Int,
+    ghostSpan: Int,
+    ghostRows: Int,
+    placing: Boolean,
+    onGhostCell: (Int, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val tileSize = entry.sizeFor(sizeIndex)
-    val cols = tileSize.spanCols()
-    val rows = tileSize.gridRows()
+    val density = LocalDensity.current
+    val ghostColState by rememberUpdatedState(ghostCol)
+    val ghostRowState by rememberUpdatedState(ghostRow)
+    val onGhostCellState by rememberUpdatedState(onGhostCell)
+    val cells = remember(tiles, ghostCol, ghostRow, ghostSpan, ghostRows) {
+        reflowHomeTiles(tiles, ghostCol, ghostRow, ghostSpan, ghostRows)
+    }
+    val bottomRow = maxOf(
+        ghostRow + ghostRows,
+        tiles.maxOfOrNull { tile -> (cells[tile.key]?.second ?: tile.row) + tile.rows } ?: 0
+    )
+
     BoxWithConstraints(modifier = modifier.clip(RoundedCornerShape(0.dp))) {
-        val boxMaxHeight = maxHeight
+        val viewportHeightPx = with(density) { maxHeight.toPx() }
+        // Uniform miniature of the real home: same grid, same tile
+        // sizes, same spacing, scaled by pane width / screen width.
+        val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
+        val scale = (maxWidth.value / screenWidthDp).coerceIn(0.2f, 1f)
+        val sidePadDp = 20f * scale
+        val cellWidthDp = (maxWidth.value - 40f * scale) / HOME_GRID_COLUMNS
+        val rowHeightDp = HOME_GRID_ROW_DP * scale
+        val gridHeightDp = (bottomRow + 2) * rowHeightDp
+        val scrollState = rememberScrollState()
+
+        // Keep the ghost on screen while it is moved with the D-pad.
+        LaunchedEffect(ghostRow, placing) {
+            if (!placing) return@LaunchedEffect
+            val ghostTopPx = with(density) { (ghostRow * rowHeightDp).dp.toPx() }
+            val ghostBottomPx = ghostTopPx + with(density) { (ghostRows * rowHeightDp).dp.toPx() }
+            val marginPx = with(density) { 72.dp.toPx() }
+            when {
+                ghostTopPx < scrollState.value + marginPx ->
+                    scrollState.animateScrollTo((ghostTopPx - marginPx).roundToInt().coerceAtLeast(0))
+                ghostBottomPx > scrollState.value + viewportHeightPx - marginPx ->
+                    scrollState.animateScrollTo(
+                        (ghostBottomPx - viewportHeightPx + marginPx).roundToInt().coerceAtLeast(0)
+                    )
+            }
+        }
+
         HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize())
+
         // The mockup's dotted grid over the wallpaper.
         Canvas(Modifier.fillMaxSize().alpha(0.35f)) {
             val stepPx = 34.dp.toPx()
@@ -966,93 +1245,121 @@ private fun HomePreview(
                 y += stepPx
             }
         }
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Status bar: time left, Wi-Fi and battery right.
-            var now by remember { mutableStateOf(LocalDateTime.now()) }
-            LaunchedEffect(Unit) {
-                while (true) {
-                    delay(20000)
-                    now = LocalDateTime.now()
-                }
-            }
-            val timeText = now.format(DateTimeFormatter.ofPattern("h:mm a"))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(timeText, style = mono(12.5f, 500, Color.White.copy(alpha = 0.92f)))
-                Spacer(Modifier.weight(1f))
-                Text("Wi-Fi", style = mono(12.5f, 500, Color.White.copy(alpha = 0.92f)))
-                Spacer(Modifier.width(14.dp))
-                val battery = batteryPercent(context)
-                Text("$battery%", style = mono(12.5f, 500, Color.White.copy(alpha = 0.92f)))
-                Spacer(Modifier.width(6.dp))
-                Box(
-                    Modifier
-                        .size(width = 26.dp, height = 12.dp)
-                        .border(1.5.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(3.5.dp))
-                        .padding(1.5.dp)
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth((battery.coerceIn(0, 100)) / 100f)
-                            .clip(RoundedCornerShape(1.5.dp))
-                            .background(MockGreen)
-                    )
-                }
-            }
-            // The existing-device pill.
-            val freeGb = formatGb(storageStats().second)
-            Row(modifier = Modifier.padding(horizontal = 18.dp)) {
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(start = sidePadDp.dp, end = sidePadDp.dp, top = 16.dp, bottom = 28.dp)
+        ) {
+            // The stats strip, fixed above the grid on the real home.
+            val stripStats = if (statsStripVisible) statOrder.filter { it !in hiddenStats } else emptyList()
+            if (stripStats.isNotEmpty()) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x730A0A0E))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((8f * scale).dp)
                 ) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(MockGreen))
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        "${data.device.label} · ${batteryPercent(context)}% · $freeGb free",
-                        style = sans(12.5f, 600, MockText),
-                        maxLines = 1
-                    )
+                    stripStats.forEach { stat ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape((12f * scale + 4f).dp))
+                                .background(MockCard.copy(alpha = 0.92f))
+                                .border(1.dp, MockLine, RoundedCornerShape((12f * scale + 4f).dp))
+                                .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp)
+                        ) {
+                            Text(
+                                when (stat) {
+                                    "battery" -> "BATTERY"
+                                    "storage" -> "STORAGE"
+                                    else -> "GAMES"
+                                },
+                                style = mono((10f * scale).coerceAtLeast(8f), 500, MockMuted, 0.14f),
+                                maxLines = 1
+                            )
+                            Text(
+                                when (stat) {
+                                    "battery" -> "${batteryPercent(context)}%"
+                                    "storage" -> "${formatGb(storageStats().second)} free"
+                                    else -> "${data.games.size} in library"
+                                },
+                                style = sans((15f * scale).coerceAtLeast(11f), 700, MockText),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
+                Spacer(Modifier.height((16f * scale).dp))
             }
-            // The dashed slot with the widget inside.
-            val slotWidthFraction = (cols / 6f).coerceIn(0.16f, 1f)
-            val slotHeight = when {
-                rows >= 3 -> 250.dp
-                rows == 2 -> 190.dp
-                else -> 130.dp
-            }.coerceAtMost(boxMaxHeight * 0.54f)
-            val pop = remember(entry.id, step, sizeIndex, subGame?.id, subApp?.packageName) {
-                androidx.compose.animation.core.Animatable(0.96f)
-            }
-            LaunchedEffect(pop) {
-                pop.animateTo(1f, androidx.compose.animation.core.tween(220))
-            }
+
+            // The home grid itself. Tapping a cell moves the ghost
+            // there; dragging the ghost moves it cell by cell.
             Box(
-                modifier = Modifier.fillMaxWidth().padding(top = 22.dp),
-                contentAlignment = Alignment.Center
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(gridHeightDp.dp)
+                    .pointerInput(cellWidthDp, rowHeightDp) {
+                        detectTapGestures { offset ->
+                            val col = (offset.x / cellWidthDp.dp.toPx()).toInt()
+                            val row = (offset.y / rowHeightDp.dp.toPx()).toInt()
+                            onGhostCellState(col, row)
+                        }
+                    }
             ) {
+                tiles.forEach { tile ->
+                    key(tile.key) {
+                        val cell = cells[tile.key] ?: (tile.col to tile.row)
+                        val animX by animateDpAsState((cell.first * cellWidthDp).dp, label = "tileX")
+                        val animY by animateDpAsState((cell.second * rowHeightDp).dp, label = "tileY")
+                        Box(
+                            modifier = Modifier
+                                .offset(x = animX, y = animY)
+                                .width((tile.span * cellWidthDp).dp)
+                                .height((tile.rows * rowHeightDp).dp)
+                                .padding((4f * scale).dp)
+                        ) {
+                            ExistingTileCard(tile, data, scale)
+                        }
+                    }
+                }
+
+                // The ghost: the new widget in its dashed slot.
+                var dragAccX by remember { mutableStateOf(0f) }
+                var dragAccY by remember { mutableStateOf(0f) }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(slotWidthFraction * 0.94f)
-                        .graphicsLayer {
-                            scaleX = pop.value
-                            scaleY = pop.value
-                            alpha = 0.4f + 0.6f * ((pop.value - 0.96f) / 0.04f).coerceIn(0f, 1f)
+                        .offset(x = (ghostCol * cellWidthDp).dp, y = (ghostRow * rowHeightDp).dp)
+                        .width((ghostSpan * cellWidthDp).dp)
+                        .height((ghostRows * rowHeightDp).dp)
+                        .pointerInput(cellWidthDp, rowHeightDp) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragAccX = 0f
+                                    dragAccY = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    dragAccX += dragAmount.x
+                                    dragAccY += dragAmount.y
+                                    val cellPx = cellWidthDp.dp.toPx()
+                                    val rowPx = rowHeightDp.dp.toPx()
+                                    val dCol = (dragAccX / cellPx).roundToInt()
+                                    val dRow = (dragAccY / rowPx).roundToInt()
+                                    if (dCol != 0 || dRow != 0) {
+                                        onGhostCellState(ghostColState + dCol, ghostRowState + dRow)
+                                        dragAccX -= dCol * cellPx
+                                        dragAccY -= dRow * rowPx
+                                    }
+                                }
+                            )
                         }
+                        .padding((4f * scale).dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(slotHeight)
-                            .clip(RoundedCornerShape(22.dp))
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(16.dp))
                             .background(MockCoral.copy(alpha = 0.10f))
                             .drawWithContent {
                                 drawContent()
@@ -1061,7 +1368,7 @@ private fun HomePreview(
                                     color = MockCoralBright,
                                     topLeft = Offset(sw / 2, sw / 2),
                                     size = Size(size.width - sw, size.height - sw),
-                                    cornerRadius = CornerRadius(22.dp.toPx()),
+                                    cornerRadius = CornerRadius(16.dp.toPx()),
                                     style = Stroke(
                                         sw,
                                         pathEffect = PathEffect.dashPathEffect(
@@ -1070,109 +1377,94 @@ private fun HomePreview(
                                     )
                                 )
                             }
-                            .padding(7.dp)
+                            .padding(6.dp)
                     ) {
                         SlotWidget(entry, step, subGame, subApp, data, sizeIndex)
                     }
-                    // Footprint tag, top-left, overlapping the frame.
                     Box(
                         modifier = Modifier
-                            .offset(x = 16.dp, y = (-13).dp)
+                            .offset(x = 12.dp, y = (-11).dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(MockCoral)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            "${entry.footprint(sizeIndex)} · NEW",
-                            style = mono(11f, 700, Color.White, 0.08f)
+                            "$ghostSpan × $ghostRows · NEW",
+                            style = mono(10.5f, 700, Color.White, 0.08f),
+                            maxLines = 1
                         )
-                    }
-                    // Corner handles.
-                    listOf(
-                        Alignment.TopStart, Alignment.TopEnd,
-                        Alignment.BottomStart, Alignment.BottomEnd
-                    ).forEach { alignment ->
-                        Box(
-                            Modifier
-                                .align(alignment)
-                                .offset(
-                                    x = if (alignment == Alignment.TopStart || alignment == Alignment.BottomStart) (-8).dp else 8.dp,
-                                    y = if (alignment == Alignment.TopStart || alignment == Alignment.TopEnd) (-8).dp else 8.dp
-                                )
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(3.dp, MockCoral, CircleShape)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            // Shelf of library covers above the dock.
-            val shelfGames = data.games.take(5)
-            if (shelfGames.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    shelfGames.forEachIndexed { index, game ->
-                        if (index > 0) Spacer(Modifier.width(16.dp))
-                        Column(
-                            modifier = Modifier.width(58.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            CoverArt(
-                                game, data.gameArtwork[game.id],
-                                Modifier.size(58.dp), 8f, square = true
-                            )
-                            Spacer(Modifier.height(5.dp))
-                            Text(
-                                game.title,
-                                style = sans(10.5f, 600, Color.White.copy(alpha = 0.92f)),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-            // Dock.
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x8C0A0A0E))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                        .padding(5.dp)
-                ) {
-                    listOf("Home", "All Games", "All Apps", "Settings").forEachIndexed { index, label ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    if (index == 0) Color.White.copy(alpha = 0.18f)
-                                    else Color.Transparent
-                                )
-                                .padding(horizontal = 16.dp, vertical = 7.dp)
-                        ) {
-                            Text(
-                                label,
-                                style = sans(
-                                    12.5f, 600,
-                                    if (index == 0) Color.White else Color.White.copy(alpha = 0.85f)
-                                ),
-                                maxLines = 1
-                            )
-                        }
                     }
                 }
             }
         }
+    }
+}
+
+/** An existing home tile in the placement preview, at its real size. */
+@Composable
+private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Float) {
+    val widget = tile.widget
+    val radius = (12f * scale + 4f).dp
+    val game = if (widget != null &&
+        (widget.type == HomeWidgetType.GAME || widget.type == HomeWidgetType.HERO)
+    ) {
+        data.games.firstOrNull { it.id == widget.target }
+    } else null
+    if (game != null) {
+        CoverArt(game, data.gameArtwork[game.id], Modifier.fillMaxSize(), 10f)
+        return
+    }
+    val appPackage = tile.pinnedItem?.packageName
+        ?: if (widget?.type == HomeWidgetType.APP) widget.target else null
+    val label = tile.pinnedItem?.label ?: widget?.label ?: ""
+    val kicker = when {
+        tile.pinned -> "APP"
+        widget == null -> ""
+        else -> when (widget.type) {
+            HomeWidgetType.CLOCK -> "CLOCK"
+            HomeWidgetType.PHOTO -> "PHOTO"
+            HomeWidgetType.GAME -> "GAME"
+            HomeWidgetType.APP -> "APP"
+            HomeWidgetType.PLAYTIME -> "PLAYTIME"
+            HomeWidgetType.QUICK_SETTINGS -> "QUICK SETTINGS"
+            HomeWidgetType.STAT -> widget.target.uppercase()
+            HomeWidgetType.HERO -> "NOW PLAYING"
+            HomeWidgetType.DEVICE_VISUAL -> "DEVICE"
+            HomeWidgetType.JUMP_BACK_IN -> "JUMP BACK IN"
+            HomeWidgetType.DRIVE_MODES -> "PERFORMANCE"
+            HomeWidgetType.FAVORITES -> "FAVORITES"
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RoundedCornerShape(radius))
+            .background(MockCard.copy(alpha = 0.92f))
+            .border(1.dp, MockLine, RoundedCornerShape(radius))
+            .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp),
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (appPackage != null) {
+            val app = data.apps.firstOrNull { it.packageName == appPackage }
+            AppIconTile(
+                label, app?.icon, (30f * scale + 12f).dp, packageName = appPackage
+            )
+            Spacer(Modifier.height((5f * scale).dp))
+        } else if (kicker.isNotEmpty()) {
+            Text(
+                kicker,
+                style = mono((10f * scale).coerceAtLeast(8f), 500, MockMuted, 0.14f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height((3f * scale).dp))
+        }
+        Text(
+            label,
+            style = sans((14f * scale).coerceAtLeast(10.5f), 700, MockText),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

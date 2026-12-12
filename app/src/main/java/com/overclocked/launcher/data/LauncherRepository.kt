@@ -82,6 +82,21 @@ enum class AppCategory(val label: String) {
 }
 
 /**
+ * Where a new home widget lands, chosen in the add-widget picker's
+ * placement preview: the new tile's grid cell plus the final cell of
+ * every existing tile after the preview's live reflow pushed tiles
+ * down to make room (widgets by id, pinned apps by package name).
+ * Applied together on confirm; cancelling the picker writes nothing,
+ * so the original layout is restored exactly.
+ */
+data class HomePlacement(
+    val col: Int,
+    val row: Int,
+    val shiftedWidgets: Map<String, Pair<Int, Int>> = emptyMap(),
+    val shiftedPinned: Map<String, Pair<Int, Int>> = emptyMap()
+)
+
+/**
  * Everything the launcher persists, backed by DataStore Preferences:
  * home style, pinned home-screen items, per-game emulator choice,
  * UI scale, accent color, user name, Showroom device, dock size/position,
@@ -1432,12 +1447,18 @@ class LauncherRepository(private val context: Context) {
      * the fixed strip above everything. No-op if it is already in the strip
      * or already a widget.
      */
-    suspend fun addStatWidget(statKey: String, sizeOverride: TileSize? = null) {
-        if (statKey !in listOf("battery", "storage", "games")) return
+    /** Returns true when the stat widget was actually added. */
+    suspend fun addStatWidget(
+        statKey: String,
+        sizeOverride: TileSize? = null,
+        placement: HomePlacement? = null
+    ): Boolean {
+
+        if (statKey !in listOf("battery", "storage", "games")) return false
         val widgets = homeWidgets.first()
-        if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey }) return
+        if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey }) return false
         val inStrip = statsStripVisible.first() && statKey in statOrder.first() && statKey !in hiddenStats.first()
-        if (inStrip) return
+        if (inStrip) return false
         val size = sizeOverride ?: statSizes.first()[statKey] ?: TileSize(2f / 6f, 80f)
         val w = HomeWidget(
             id = java.util.UUID.randomUUID().toString(),
@@ -1447,7 +1468,9 @@ class LauncherRepository(private val context: Context) {
             position = 0,
             size = size
         )
-        addHomeWidget(w)
+        addHomeWidget(w, placement)
+
+        return true
     }
 
     /**
@@ -2287,7 +2310,7 @@ class LauncherRepository(private val context: Context) {
      * one clock and one playtime widget, and photos/games/apps dedup by
      * their target.
      */
-    suspend fun addHomeWidget(widget: HomeWidget) {
+    suspend fun addHomeWidget(widget: HomeWidget, placement: HomePlacement? = null) {
         val current = homeWidgets.first().toMutableList()
         // One-max types (v0.1.12: DEVICE_VISUAL and JUMP_BACK_IN join
         // CLOCK and PLAYTIME — one device visual and one jump-back-in
@@ -2298,16 +2321,52 @@ class LauncherRepository(private val context: Context) {
             current.any { it.type == widget.type }
         ) return
         if (current.any { it.type == widget.type && it.target == widget.target }) return
-        val placed = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
-            widget.copy(position = current.size)
-        } else {
-            val bottomRow = current.maxOfOrNull {
-                if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0
-            } ?: 0
-            widget.copy(position = current.size, gridCol = 0, gridRow = bottomRow)
+        // Picker placement: existing tiles take the cells the live
+        // reflow preview showed (pushed down to make room), and the
+        // new tile lands exactly where the ghost was. Dedup above
+        // returns first, so a no-op add never shifts anything.
+        val base = if (placement != null) {
+            current.map { existing ->
+                placement.shiftedWidgets[existing.id]?.let { (c, r) ->
+                    existing.copy(gridCol = c, gridRow = r)
+                } ?: existing
+            }
+        } else current
+
+        val placed = when {
+            placement != null -> widget.copy(
+                position = base.size,
+                gridCol = clampGridCol(placement.col, widget.size.spanCols()),
+                gridRow = placement.row.coerceAtLeast(0)
+            )
+            widget.gridCol >= 0 && widget.gridRow >= 0 -> widget.copy(position = base.size)
+            else -> {
+                val bottomRow = base.maxOfOrNull {
+                    if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0
+                } ?: 0
+                widget.copy(position = base.size, gridCol = 0, gridRow = bottomRow)
+            }
         }
-        current.add(placed)
-        setHomeWidgets(current)
+
+        if (placement != null && placement.shiftedPinned.isNotEmpty()) {
+            val pinned = pinnedItems.first().map { item ->
+                placement.shiftedPinned[item.packageName]?.let { (c, r) ->
+                    item.copy(gridCol = c, gridRow = r)
+                } ?: item
+            }
+            setPinnedItems(
+                pinned.sortedWith(compareBy({ it.gridRow }, { it.gridCol }, { it.position }))
+                    .mapIndexed { i, item -> item.copy(position = i) }
+            )
+        }
+
+        val merged = base + placed
+        setHomeWidgets(
+            if (placement != null) {
+                merged.sortedWith(compareBy({ it.gridRow }, { it.gridCol }, { it.position }))
+                    .mapIndexed { i, w -> w.copy(position = i) }
+            } else merged
+        )
     }
 
     /** Remove a home-screen widget / pin. */
