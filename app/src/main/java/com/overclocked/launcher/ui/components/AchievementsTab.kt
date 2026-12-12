@@ -59,6 +59,7 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RetroAchievements
+import com.overclocked.launcher.data.RiftPoints
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
@@ -171,17 +172,26 @@ fun AchievementsTab(
             .sortedWith(compareBy({ it.system.label }, { it.title }))
     }
 
-    // Resolve sequentially while this tab is showing (unchanged).
+    // Resolve sequentially while this tab is showing. Each Ok result
+    // also awards Rift points for newly unlocked achievements
+    // (0.5.6) — RiftPoints guards once-per-achievement, so re-syncs
+    // never double-pay.
     LaunchedEffect(username, games) {
-        if (username == null) {
+        val user = username
+        if (user == null) {
             states = emptyMap()
             return@LaunchedEffect
         }
+        RiftPoints.init(context)
         val next = mutableMapOf<String, RetroAchievements.ResolveResult>()
         for (game in raGames) {
             next[game.id] = RetroAchievements.ResolveResult.Loading
             states = next.toMap()
-            next[game.id] = RetroAchievements.resolveGame(context, game)
+            val result = RetroAchievements.resolveGame(context, game)
+            if (result is RetroAchievements.ResolveResult.Ok) {
+                RiftPoints.award(context, user, result.progress)
+            }
+            next[game.id] = result
             states = next.toMap()
         }
     }
