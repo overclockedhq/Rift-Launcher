@@ -103,6 +103,123 @@ fun TileSize.boxQuantized(): TileSize =
 /** Clamp a grid column so a tile of [spanCols] columns fits on the grid. */
 fun clampGridCol(col: Int, spanCols: Int): Int =
     col.coerceIn(0, (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0))
+
+/**
+ * How many whole grid rows fit on one fixed-height home page
+ * (Pages / Scroll right): screen height minus the home column's
+ * real chrome — 48dp top padding, the stats strip zone (88dp
+ * incl. its gaps) when visible, the drive-mode card zone (96dp)
+ * when visible, the 16dp spacer above the widgets flow, 20dp
+ * bottom padding and the floating dock clearance. Placement in
+ * the fixed modes is bounded by this: a tile may never be pushed
+ * below it, because the page cannot scroll down to reveal it.
+ * The add-widget preview uses the same numbers, scaled, so what
+ * fits in the preview is exactly what fits on the page.
+ */
+fun homePageRowCapacity(
+    screenHeightDp: Float,
+    statsStripVisible: Boolean,
+    driveModeVisible: Boolean,
+    bottomClearanceDp: Float
+): Int {
+    val chrome = 48f +
+        (if (statsStripVisible) 88f else 0f) +
+        (if (driveModeVisible) 96f else 0f) +
+        16f + 20f + bottomClearanceDp
+    return ((screenHeightDp - chrome) / HOME_GRID_ROW_DP).toInt().coerceAtLeast(1)
+}
+
+/**
+ * The real home grid geometry, in the launcher's current layout dp
+ * (the scaled-density dp the home column is actually measured in —
+ * NOT LocalConfiguration screen dp, which uses the system density
+ * and made the add-widget preview think the page was smaller than
+ * the real home whenever the UI scale was not 100%).
+ *
+ * The home screen and the add-widget placement preview both read
+ * this: same columns, same cell width, same 96dp rows, same
+ * widgets-top offset, same row capacity. The preview may scale the
+ * rendering to fit its pane, but it never recomputes the grid from
+ * pane bounds.
+ */
+data class HomeGridMetrics(
+    val viewportWidthDp: Float,
+    val viewportHeightDp: Float,
+    val cellWidthDp: Float,
+    val rowHeightDp: Float,
+    val widgetsTopDp: Float,
+    val bottomReserveDp: Float,
+    val rowCapacity: Int,
+    val topPaddingDp: Float = 48f,
+    val horizontalPaddingDp: Float = 40f,
+    val stripHeightDp: Float = 0f,
+    val driveHeightDp: Float = 0f,
+    val driveAtTop: Boolean = false,
+    val arrangementGapDp: Float = 8f
+)
+
+fun homeGridMetrics(
+    viewportWidthDp: Float,
+    viewportHeightDp: Float,
+    statsStripVisible: Boolean,
+    statSizes: Map<String, TileSize> = emptyMap(),
+    hiddenStats: Set<String> = emptySet(),
+    statOrder: List<String> = listOf("storage", "games"),
+    driveModeVisible: Boolean,
+    driveModeAtTop: Boolean = false,
+    driveModeSize: TileSize = TileSize(1f, 64f),
+    bottomClearanceDp: Float,
+    dockHidden: Boolean = false
+): HomeGridMetrics {
+    val gap = 8f + if (dockHidden) 8f else 0f
+    val visibleStats = if (statsStripVisible) statOrder.filter { it !in hiddenStats } else emptyList()
+    val stripHeight = visibleStats.maxOfOrNull {
+        (statSizes[it] ?: TileSize(0.31f, 110f)).heightDp
+    } ?: 0f
+    val driveHeight = if (driveModeVisible) driveModeSize.heightDp else 0f
+    val driveTop = driveModeVisible && driveModeAtTop
+    val driveBottom = driveModeVisible && !driveModeAtTop
+
+    // Mirror UnifiedHomeScreen's column exactly: 48dp top padding,
+    // arrangement gaps between children, the stats strip, the
+    // drive-mode card (top or bottom), and the 16dp spacer above
+    // the widgets flow.
+    val preceding = mutableListOf<Float>()
+    if (stripHeight > 0f) {
+        preceding += stripHeight
+        if (driveTop) preceding += 16f
+    }
+    if (driveTop) {
+        preceding += 16f
+        preceding += driveHeight
+    }
+    preceding += 16f
+    val widgetsTop = 48f + preceding.sum() + gap * preceding.size
+
+    // Tiles must end above the floating dock (bottomClearance is
+    // dock height + 10dp offset + 24dp gap, so the dock top sits
+    // bottomClearance - 24 above the bottom edge), and above the
+    // drive-mode card when it lives under the widgets flow.
+    val dockReserve = (bottomClearanceDp - 24f).coerceAtLeast(20f)
+    val driveBottomZone = if (driveBottom) 16f + driveHeight + gap * 2f else 0f
+    val bottomReserve = dockReserve + driveBottomZone
+
+    val rowCapacity = ((viewportHeightDp - widgetsTop - bottomReserve) / HOME_GRID_ROW_DP)
+        .toInt().coerceAtLeast(1)
+    return HomeGridMetrics(
+        viewportWidthDp = viewportWidthDp,
+        viewportHeightDp = viewportHeightDp,
+        cellWidthDp = ((viewportWidthDp - 40f).coerceAtLeast(0f) / HOME_GRID_COLUMNS),
+        rowHeightDp = HOME_GRID_ROW_DP,
+        widgetsTopDp = widgetsTop,
+        bottomReserveDp = bottomReserve,
+        rowCapacity = rowCapacity,
+        stripHeightDp = stripHeight,
+        driveHeightDp = driveHeight,
+        driveAtTop = driveTop,
+        arrangementGapDp = gap
+    )
+}
 /**
  * Home styles (v0.1.0–v0.1.11) — RETIRED in v0.1.12. The three styles
  * are no longer a setting: their signature elements live on as
