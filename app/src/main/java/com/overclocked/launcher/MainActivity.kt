@@ -3476,7 +3476,9 @@ fun LauncherApp(
                         // long-press options), navigated to like the
                         // Games tab. Launching just launches; there
                         // is no sheet to dismiss any more.
-                        Screen.APPS -> AppDrawerTab(
+                        // Layout A tile backs follow the tile
+                        // transparency setting, like Home/Library.
+                        Screen.APPS -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) { AppDrawerTab(
                             apps = installedApps,
                             layout = drawerLayout,
                             onLayoutSelected = { layout ->
@@ -3517,7 +3519,7 @@ fun LauncherApp(
                                 }
                             },
                             bottomClearance = dockClearance
-                        )
+                        ) }
                         Screen.SETTINGS -> SettingsScreen(
                             // v0.1.12: no home-style picker — the
                             // styles are widgets now.
