@@ -118,8 +118,56 @@ class EmulatorLaunchTest {
         assertTrue(EmulatorLaunch.build(v, "com.armsx3", "content://com.android.providers.downloads.documents/document/4", GameSystem.PS3).isEmpty())
     }
 
+    @Test fun armsx2PathExtraAndPackages() {
+        val v = EmulatorLaunch.variantsFor("ARMSX2")!!.first()
+        val s = EmulatorLaunch.build(v, "com.armsx2", primaryRom, GameSystem.PS2).single()
+        assertEquals("com.armsx2.Main", s.className)
+        assertEquals("/storage/emulated/0/ROMs/psp/God of War.iso", s.extras["path"])
+        assertEquals(primaryRom, s.data)
+        assertTrue("come.nanodata.armsx2" in EmulatorLaunch.knownPackages("ARMSX2"))
+    }
+
+    @Test fun vita3kTitleIdFromStubAndName() {
+        val v = EmulatorLaunch.variantsFor("Vita3K")!!.first()
+        val stub = "content://com.android.externalstorage.documents/tree/primary%3AROMs/document/primary%3AROMs%2Fpsvita%2FGame.psvita"
+        val s = EmulatorLaunch.build(v, "org.vita3k.emulator", stub, GameSystem.PSVITA, "Game", " pcse00546\n").single()
+        assertEquals("org.vita3k.emulator.Emulator", s.className)
+        assertEquals(listOf("-r", "PCSE00546"), s.extras["AppStartParameters"])
+        val byName = EmulatorLaunch.build(v, "org.vita3k.emulator", stub, GameSystem.PSVITA, "Persona 4 Golden [PCSE00120]").single()
+        assertEquals(listOf("-r", "PCSE00120"), byName.extras["AppStartParameters"])
+        assertTrue(EmulatorLaunch.build(v, "org.vita3k.emulator", stub, GameSystem.PSVITA, "No Id Here").isEmpty())
+    }
+
+    @Test fun x360MobileDeepLinkAndLegacy() {
+        val v = EmulatorLaunch.variantsFor("X360 Mobile")!!.first()
+        val s = EmulatorLaunch.build(v, "emu.x360mobile.com", primaryRom, GameSystem.XBOX360).single()
+        assertEquals("emu.x360mobile.com.MainActivity", s.className)
+        assertTrue(s.data!!.startsWith("x360mobile://launch?uri=file%3A%2F%2F%2Fstorage%2Femulated%2F0%2F"))
+        assertEquals(true, s.extras["x360mobile_frontend"])
+        val legacy = EmulatorLaunch.build(v, "emu.x360.mobile", primaryRom, GameSystem.XBOX360).single()
+        assertEquals("emu.x360.mobile.X360MobileGameLaunchActivity", legacy.className)
+        assertEquals(primaryRom, legacy.data)
+        assertEquals(primaryRom, legacy.grantUri)
+    }
+
+    @Test fun yabaAndHakuxRecipes() {
+        val y = EmulatorLaunch.build(
+            EmulatorLaunch.variantsFor("Yaba Sanshiro")!!.first(),
+            "org.devmiyax.yabasanshioro2.pro", primaryRom, GameSystem.SATURN
+        ).single()
+        assertEquals("org.uoyabause.android.Yabause", y.className)
+        assertEquals(primaryRom, y.extras["org.uoyabause.android.FileNameUri"])
+        assertEquals(primaryRom, y.grantUri)
+        val h = EmulatorLaunch.build(
+            EmulatorLaunch.variantsFor("hakuX")!!.first(),
+            "com.rfandango.haku_x", primaryRom, GameSystem.XBOX
+        ).single()
+        assertEquals("com.rfandango.haku_x.LauncherActivity", h.className)
+        assertEquals(primaryRom, h.data)
+        assertEquals("/storage/emulated/0/ROMs/psp/God of War.iso", h.extras["rom_path"])
+    }
+
     @Test fun parkedAndUnknownOpenTheApp() {
-        assertNull(EmulatorLaunch.variantsFor("Vita3K"))
         assertNull(EmulatorLaunch.variantsFor("MAME4droid"))
         assertNull(EmulatorLaunch.variantsFor("Winlator"))
         assertNull(EmulatorLaunch.variantsFor("Xemu"))

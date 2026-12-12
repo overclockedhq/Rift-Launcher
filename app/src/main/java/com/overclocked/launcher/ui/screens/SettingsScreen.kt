@@ -1420,7 +1420,7 @@ fun SettingsScreen(
                                         downloadingEmuId == entry.id ->
                                             if (emuProgress >= 0f) "${(emuProgress * 100).toInt()}%" else "…"
                                         state != null -> state.tag
-                                        entry.githubRepo != null -> "GitHub"
+                                        entry.hasDirectDownload -> "Direct"
                                         else -> fallbackLabel
                                     }
                                     DownloadRow(
@@ -1429,12 +1429,12 @@ fun SettingsScreen(
                                             (if (entry.pcOnly) " · PC only" else "") +
                                             (entry.note?.let { " · $it" } ?: ""),
                                         trailing = trailing,
-                                        icon = if (entry.githubRepo != null) Icons.Filled.KeyboardArrowDown else Icons.Filled.ExitToApp,
+                                        icon = if (entry.hasDirectDownload) Icons.Filled.KeyboardArrowDown else Icons.Filled.ExitToApp,
                                         logoRes = entry.logoRes,
                                         installed = (entry.packageName != null && installedPkgs.contains(entry.packageName)) ||
                                             (entry.altPackageName != null && installedPkgs.contains(entry.altPackageName)),
                                         onClick = {
-                                            if (entry.githubRepo == null) {
+                                            if (!entry.hasDirectDownload) {
                                                 com.overclocked.launcher.ui.components.openExternalUrl(context, entry.fallbackUrl)
                                             } else if (downloadingEmuId == null) {
                                                 raScope.launch {

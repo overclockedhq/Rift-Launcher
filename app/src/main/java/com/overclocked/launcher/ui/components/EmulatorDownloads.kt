@@ -38,8 +38,10 @@ import android.net.Uri
  *   raised (Android Authority, Jun 2026); it stays because it is in
  *   Rift's launch list and its official site is live, but it is the
  *   one row to reconsider if Chris wants it dropped.
- * - RPCS3 / Cemu / Xemu / MAME have no Android build — their rows
- *   link the official site and say so ("PC only").
+ * - RPCS3 / Xemu / MAME have no Android build — their rows link the
+ *   official site and say so ("PC only"). Cemu's row is the
+ *   unofficial Android port (GitHub releases only; store copies are
+ *   scams), and hakuX is likewise GitHub-releases-only.
  */
 data class EmulatorDownload(
     val name: String,
@@ -65,8 +67,8 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://github.com/azahar-emu/azahar/releases"
     ),
     EmulatorDownload(
-        "Cemu", "Wii U · PC only", "Official site",
-        "https://cemu.info/"
+        "Cemu", "Wii U", "GitHub",
+        "https://github.com/SapphireRhodonite/Cemu/releases"
     ),
     EmulatorDownload(
         "Dolphin", "GameCube & Wii", "Play Store",
@@ -89,8 +91,12 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://github.com/flyinghead/flycast/releases"
     ),
     EmulatorDownload(
-        "GameHub", "Steam / PC", "Play Store",
-        "https://play.google.com/store/apps/details?id=com.xiaoji.egggame"
+        "GameHub", "Steam / PC", "Official site",
+        "https://gamehub.xiaoji.com/"
+    ),
+    EmulatorDownload(
+        "hakuX", "Xbox", "GitHub",
+        "https://github.com/rfandango/hakuX/releases"
     ),
     EmulatorDownload(
         "GameNative", "Steam / PC", "GitHub",
@@ -101,16 +107,16 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://www.mamedev.org/"
     ),
     EmulatorDownload(
-        "MAME4droid", "Arcade", "Play Store",
-        "https://play.google.com/store/apps/details?id=com.seleuco.mame4droid"
+        "MAME4droid", "Arcade", "GitHub",
+        "https://github.com/seleuco/MAME4droid-Current/releases"
     ),
     EmulatorDownload(
         "MD.emu", "Genesis, Master System, Sega CD", "Play Store",
         "https://play.google.com/store/apps/details?id=com.explusalpha.MdEmu"
     ),
     EmulatorDownload(
-        "MelonDS", "Nintendo DS", "Official site",
-        "https://melonds.kuribo64.net/"
+        "MelonDS", "Nintendo DS", "GitHub",
+        "https://github.com/rafaelvcaetano/melonDS-android/releases"
     ),
     EmulatorDownload(
         "mGBA", "GBA, GB & GBC", "Official site",
@@ -133,8 +139,8 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp"
     ),
     EmulatorDownload(
-        "RetroArch", "Multi-system · most retro consoles", "Play Store",
-        "https://play.google.com/store/apps/details?id=com.retroarch.aarch64"
+        "RetroArch", "Multi-system · most retro consoles", "Official site",
+        "https://www.retroarch.com/"
     ),
     EmulatorDownload(
         "RPCS3", "PS3 · PC only", "Official site",
@@ -147,6 +153,10 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
     EmulatorDownload(
         "Vita3K", "PS Vita", "Official site",
         "https://vita3k.org/"
+    ),
+    EmulatorDownload(
+        "Winlator", "Steam / PC", "GitHub",
+        "https://github.com/brunodev85/winlator/releases"
     ),
     EmulatorDownload(
         "X360 Mobile", "Xbox 360", "Official site",
