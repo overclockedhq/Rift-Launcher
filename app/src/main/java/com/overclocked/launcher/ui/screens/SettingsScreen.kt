@@ -121,6 +121,7 @@ import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.data.DockAutoHide
 import com.overclocked.launcher.data.DockPosition
+import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.DockSize
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameSystem
@@ -237,6 +238,9 @@ fun SettingsScreen(
     onDockSizeSelected: (DockSize) -> Unit,
     dockPosition: DockPosition,
     onDockPositionSelected: (DockPosition) -> Unit,
+    // 0.5.5 home pages: scroll down (original) / scroll right / pages.
+    homeLayoutMode: HomeLayoutMode = HomeLayoutMode.SCROLL_DOWN,
+    onHomeLayoutModeSelected: (HomeLayoutMode) -> Unit = {},
     // v0.2.0, item 9: labels under the dock icons, independent of
     // the dock size.
     dockShowLabels: Boolean = true,
@@ -647,6 +651,17 @@ fun SettingsScreen(
                             onSelect = { label ->
                                 DockPosition.entries.firstOrNull { it.label == label }
                                     ?.let(onDockPositionSelected)
+                            }
+                        )
+                        SettingSegmentedRow(
+                            icon = Icons.Filled.Home,
+                            title = "Home layout",
+                            description = "Scroll down, scroll right, or flip between pages. Extra pages are added from the home screen",
+                            options = HomeLayoutMode.entries.map { it.label },
+                            selected = homeLayoutMode.label,
+                            onSelect = { label ->
+                                HomeLayoutMode.entries.firstOrNull { it.label == label }
+                                    ?.let(onHomeLayoutModeSelected)
                             }
                         )
                         SettingDropdownRow(

@@ -27,6 +27,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -731,6 +732,25 @@ fun HomeWidgetsSection(
                             }
                         }
                     }
+                    // 0.5.5 home pages: one game's achievement progress as
+                    // an ordinary removable widget (Achievements template).
+                    HomeWidgetType.ACHIEVEMENT_GAME -> {
+                        val game = games.firstOrNull { it.id == widget.target }
+                        frame { size ->
+                            AchievementGameWidgetCard(
+                                size = size, widget = widget, game = game,
+                                onTap = { if (!editing && game != null) onLaunchGame(game) },
+                                onLongPress = { onPickUp(widget) }
+                            )
+                        }
+                    }
+                    // 0.5.5: points across matched sets, same template.
+                    HomeWidgetType.ACHIEVEMENT_POINTS -> frame { size ->
+                        AchievementPointsWidgetCard(
+                            size = size, games = games,
+                            onLongPress = { onPickUp(widget) }
+                        )
+                    }
                 }
                 } // key(widget.id)
             }
@@ -1268,5 +1288,144 @@ fun AppIconTile(label: String, icon: androidx.compose.ui.graphics.ImageBitmap?, 
         contentAlignment = Alignment.Center
     ) {
         Text(label.take(1).uppercase(), style = com.overclocked.launcher.controlcenter.sans(size.value * 0.42f, 800, Color.White))
+    }
+}
+
+/** 0.5.5: achievement progress for one game, as a home widget. */
+@Composable
+private fun AchievementGameWidgetCard(
+    size: TileSize,
+    widget: HomeWidget,
+    game: GameEntry?,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    var result by remember(widget.target, username) {
+        mutableStateOf<com.overclocked.launcher.data.RetroAchievements.ResolveResult?>(null)
+    }
+    LaunchedEffect(widget.target, username) {
+        result = if (game == null || username == null) null
+        else com.overclocked.launcher.data.RetroAchievements.resolveGame(context, game)
+    }
+    val progress = (result as? com.overclocked.launcher.data.RetroAchievements.ResolveResult.Ok)?.progress
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
+            Text("ACHIEVEMENTS", style = OverclockedTypography.labelSmall, color = LocalAccentColor.current)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                game?.title ?: widget.label,
+                style = OverclockedTypography.titleMedium,
+                color = OverclockedColors.TextPrimary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            Text(
+                when {
+                    username == null -> "Sign in to RetroAchievements in Settings"
+                    game == null -> "No longer in the game library"
+                    progress != null -> "${progress.unlockedCount} / ${progress.achievements.size} · ${progress.earnedPoints} / ${progress.totalPoints} pts"
+                    result == null -> "Checking…"
+                    else -> "No achievement set for this ROM"
+                },
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted,
+                maxLines = 2
+            )
+            if (progress != null && progress.achievements.size > 0) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier.fillMaxWidth().height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(OverclockedColors.CardElevated)
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(progress.unlockedCount.toFloat() / progress.achievements.size.toFloat())
+                            .height(6.dp)
+                            .background(LocalAccentColor.current)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 0.5.5: earned/total points across matched achievement sets. */
+@Composable
+private fun AchievementPointsWidgetCard(
+    size: TileSize,
+    games: List<GameEntry>,
+    onLongPress: () -> Unit
+) {
+    val context = LocalContext.current
+    val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    var earned by remember(username) { mutableStateOf<Int?>(null) }
+    var total by remember(username) { mutableStateOf<Int?>(null) }
+    var weekPoints by remember(username) { mutableStateOf(0) }
+    LaunchedEffect(username, games) {
+        if (username == null) return@LaunchedEffect
+        var e = 0
+        var t = 0
+        var week = 0
+        val weekAgo = java.time.LocalDate.now().minusDays(7)
+        games.filter {
+            com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null
+        }.forEach { game ->
+            val r = com.overclocked.launcher.data.RetroAchievements.resolveGame(context, game)
+            if (r is com.overclocked.launcher.data.RetroAchievements.ResolveResult.Ok) {
+                e += r.progress.earnedPoints
+                t += r.progress.totalPoints
+                week += r.progress.achievements.filter { ach ->
+                    ach.unlocked && ach.earnedDate?.take(10)?.let { raw ->
+                        runCatching { java.time.LocalDate.parse(raw) }.getOrNull()
+                            ?.let { !it.isBefore(weekAgo) } ?: false
+                    } ?: false
+                }.sumOf { it.points }
+            }
+        }
+        earned = e
+        total = t
+        weekPoints = week
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(size.heightDp.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .focusOutline(),
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder
+    ) {
+        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
+            Text("ACHIEVEMENT POINTS", style = OverclockedTypography.labelSmall, color = LocalAccentColor.current)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                when {
+                    username == null -> "Sign in to RetroAchievements"
+                    earned == null -> "Checking…"
+                    else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
+                },
+                style = OverclockedTypography.titleMedium,
+                color = OverclockedColors.TextPrimary
+            )
+            Text(
+                if (earned != null) "%,d / %,d pts across your matched sets".format(java.util.Locale.US, earned, total)
+                else "Across your matched sets",
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted
+            )
+        }
     }
 }

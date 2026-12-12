@@ -295,12 +295,12 @@ fun AppDrawerTab(
             // apps fit across a landscape screen.
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(8),
+                columns = GridCells.Fixed(6),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filtered, key = { it.packageName }, contentType = { "app" }) { app ->
                     GridAppTile(
@@ -475,12 +475,15 @@ private fun GridAppTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // Layout A (0.5.5): squircle icon on a tile back that follows
+    // the tile-transparency setting, apps front and center.
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .background(com.overclocked.launcher.ui.theme.tileCardColor())
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .focusOutline()
-            .padding(horizontal = 2.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         com.overclocked.launcher.ui.components.AppIconTile(app.label, app.icon, 72.dp, packageName = app.packageName)

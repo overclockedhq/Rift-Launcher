@@ -107,6 +107,9 @@ class LauncherRepository(private val context: Context) {
     private val homeStyleKey = stringPreferencesKey("home_style")
     private val pinnedItemsKey = stringPreferencesKey("pinned_items_json")
     private val homeWidgetsKey = stringPreferencesKey("home_widgets_json")
+    // 0.5.5 home pages: layout mode + added pages (page 0 = original home).
+    private val homeLayoutModeKey = stringPreferencesKey("home_layout_mode")
+    private val homePagesKey = stringPreferencesKey("home_pages_json")
     private val emulatorChoicesKey = stringPreferencesKey("emulator_choices_json")
     private val uiScaleKey = floatPreferencesKey("ui_scale")
     private val accentArgbKey = intPreferencesKey("accent_color_argb")
@@ -307,6 +310,74 @@ class LauncherRepository(private val context: Context) {
     /** User-added home-screen widgets / pins (v0.1.2): clock, photo, game, app. */
     val homeWidgets: Flow<List<HomeWidget>> = context.launcherDataStore.data.map { prefs ->
         decodeHomeWidgets(prefs[homeWidgetsKey])
+    }
+
+    /** 0.5.5: home layout mode. Absent = SCROLL_DOWN (today's home). */
+    val homeLayoutMode: Flow<HomeLayoutMode> = context.launcherDataStore.data.map { prefs ->
+        prefs[homeLayoutModeKey]?.let { runCatching { HomeLayoutMode.valueOf(it) }.getOrNull() }
+            ?: HomeLayoutMode.SCROLL_DOWN
+    }
+
+    /**
+     * 0.5.5: home pages. Absent/corrupt = just the original Home page,
+     * so an existing layout migrates intact as page 0.
+     */
+    val homePages: Flow<List<HomePage>> = context.launcherDataStore.data.map { prefs ->
+        val stored = prefs[homePagesKey]?.let { raw ->
+            runCatching { json.decodeFromString<List<HomePage>>(raw) }.getOrNull()
+        }.orEmpty()
+        if (stored.isEmpty()) listOf(HomePage("home", "Home", HomePageKind.HOME)) else stored
+    }
+
+    suspend fun setHomeLayoutMode(mode: HomeLayoutMode) {
+        context.launcherDataStore.edit { it[homeLayoutModeKey] = mode.name }
+    }
+
+    /** Append a page to the right; returns its index. */
+    suspend fun addHomePage(kind: HomePageKind): Int {
+        val pages = homePages.first().toMutableList()
+        val name = when (kind) {
+            HomePageKind.ACHIEVEMENTS -> "Achievements"
+            HomePageKind.WIDGETS -> "Widgets"
+            else -> "Page ${pages.size + 1}"
+        }
+        pages += HomePage("page-${System.currentTimeMillis()}", name, kind)
+        context.launcherDataStore.edit { it[homePagesKey] = json.encodeToString(pages) }
+        return pages.lastIndex
+    }
+
+    /**
+     * Delete an added page (never page 0): its tiles go with it and
+     * later pages shift one step left, tiles included.
+     */
+    suspend fun deleteHomePage(index: Int) {
+        if (index <= 0) return
+        val pages = homePages.first().toMutableList()
+        if (index >= pages.size) return
+        pages.removeAt(index)
+        setHomeWidgets(
+            homeWidgets.first()
+                .filterNot { it.page == index }
+                .map { if (it.page > index) it.copy(page = it.page - 1) else it }
+        )
+        setPinnedItems(
+            pinnedItems.first()
+                .filterNot { it.page == index }
+                .map { if (it.page > index) it.copy(page = it.page - 1) else it }
+        )
+        context.launcherDataStore.edit { it[homePagesKey] = json.encodeToString(pages) }
+    }
+
+    /** Bulk-add template tiles (cells/page already set by the caller). */
+    suspend fun addHomeWidgets(widgets: List<HomeWidget>) {
+        if (widgets.isEmpty()) return
+        val current = homeWidgets.first().toMutableList()
+        widgets.forEach { widget ->
+            if (current.none { it.id == widget.id }) {
+                current += widget.copy(position = current.size)
+            }
+        }
+        setHomeWidgets(current)
     }
 
     val emulatorChoices: Flow<Map<String, String>> = context.launcherDataStore.data.map { prefs ->
@@ -1432,7 +1503,7 @@ class LauncherRepository(private val context: Context) {
      * the fixed strip above everything. No-op if it is already in the strip
      * or already a widget.
      */
-    suspend fun addStatWidget(statKey: String, sizeOverride: TileSize? = null) {
+    suspend fun addStatWidget(statKey: String, sizeOverride: TileSize? = null, page: Int = 0) {
         if (statKey !in listOf("battery", "storage", "games")) return
         val widgets = homeWidgets.first()
         if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey }) return
@@ -1445,7 +1516,8 @@ class LauncherRepository(private val context: Context) {
             label = statKey.replaceFirstChar { it.uppercase() },
             target = statKey,
             position = 0,
-            size = size
+            size = size,
+            page = page
         )
         addHomeWidget(w)
     }
@@ -2231,7 +2303,7 @@ class LauncherRepository(private val context: Context) {
         // one found — a wide tile dropped across two small ones used
         // to swap with the wrong one and leave the other overlapped.
         fun overlapArea(other: PinnedItem): Int {
-            if (other.packageName == packageName || other.gridCol < 0) return 0
+            if (other.packageName == packageName || other.page != item.page || other.gridCol < 0) return 0
             val cols = (minOf(targetCol + span, other.gridCol + other.size.spanCols()) -
                 maxOf(targetCol, other.gridCol)).coerceAtLeast(0)
             val otherRow = other.gridRow.coerceAtLeast(0)
@@ -2254,16 +2326,18 @@ class LauncherRepository(private val context: Context) {
         // dragged tile goes first so it keeps its drop cell; every
         // other tile keeps its cell when free and otherwise scans
         // row-major for the first free one. Gaps are preserved.
-        val deOverlapped = placeTiles(
-            tiles = listOf(current[index]) + current.filterIndexed { i, _ -> i != index },
+        val samePage = current.filterIndexed { i, w -> i != index && w.page == item.page }
+        val deOverlappedSamePage = placeTiles(
+            tiles = listOf(current[index]) + samePage,
             colOf = { it.gridCol },
             rowOf = { it.gridRow },
             spanColsOf = { it.size.spanCols() },
             spanRowsOf = { it.size.gridRows() },
             setCell = { tile, c, r -> tile.copy(gridCol = c, gridRow = r) }
         )
+        val deOverlapped = deOverlappedSamePage + current.filter { it.page != item.page }
         setPinnedItems(
-            deOverlapped.sortedWith(compareBy({ it.gridRow }, { it.gridCol }, { it.position }))
+            deOverlapped.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
                 .mapIndexed { i, it -> it.copy(position = i) }
         )
     }
@@ -2297,11 +2371,11 @@ class LauncherRepository(private val context: Context) {
                 widget.type == HomeWidgetType.JUMP_BACK_IN) &&
             current.any { it.type == widget.type }
         ) return
-        if (current.any { it.type == widget.type && it.target == widget.target }) return
+        if (current.any { it.type == widget.type && it.target == widget.target && it.page == widget.page }) return
         val placed = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
             widget.copy(position = current.size)
         } else {
-            val bottomRow = current.maxOfOrNull {
+            val bottomRow = current.filter { it.page == widget.page }.maxOfOrNull {
                 if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0
             } ?: 0
             widget.copy(position = current.size, gridCol = 0, gridRow = bottomRow)
@@ -2343,7 +2417,7 @@ class LauncherRepository(private val context: Context) {
         // overlapped, so the drop looked like it snapped back (the
         // tile underneath kept rendering on top).
         fun overlapArea(other: HomeWidget): Int {
-            if (other.id == id || other.gridCol < 0 || other.gridRow < 0) return 0
+            if (other.id == id || other.page != item.page || other.gridCol < 0 || other.gridRow < 0) return 0
             val cols = (minOf(targetCol + span, other.gridCol + other.size.spanCols()) -
                 maxOf(targetCol, other.gridCol)).coerceAtLeast(0)
             val rowsOverlap = (minOf(targetRow + rows, other.gridRow + other.size.gridRows()) -
@@ -2366,16 +2440,18 @@ class LauncherRepository(private val context: Context) {
         // dragged tile goes first so it keeps its drop cell; every
         // other tile keeps its cell when free and otherwise scans
         // row-major for the first free one. Gaps are preserved.
-        val deOverlapped = placeTiles(
-            tiles = listOf(current[index]) + current.filterIndexed { i, _ -> i != index },
+        val samePage = current.filterIndexed { i, w -> i != index && w.page == item.page }
+        val deOverlappedSamePage = placeTiles(
+            tiles = listOf(current[index]) + samePage,
             colOf = { it.gridCol },
             rowOf = { it.gridRow },
             spanColsOf = { it.size.spanCols() },
             spanRowsOf = { it.size.gridRows() },
             setCell = { w, c, r -> w.copy(gridCol = c, gridRow = r) }
         )
+        val deOverlapped = deOverlappedSamePage + current.filter { it.page != item.page }
         setHomeWidgets(
-            deOverlapped.sortedWith(compareBy({ it.gridRow }, { it.gridCol }, { it.position }))
+            deOverlapped.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
                 .mapIndexed { i, it -> it.copy(position = i) }
         )
     }

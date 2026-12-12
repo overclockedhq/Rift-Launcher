@@ -415,7 +415,10 @@ data class PinnedItem(
     val position: Int,
     val size: TileSize = TileSize(0.15f, 96f),
     val gridCol: Int = -1,
-    val gridRow: Int = -1
+    val gridRow: Int = -1,
+    /** 0.5.5 home pages: which home page this tile lives on (0 = the
+     *  original home screen; pre-pages data decodes as page 0). */
+    val page: Int = 0
 )
 
 /**
@@ -476,7 +479,7 @@ enum class GamesWidgetStyle(val label: String) {
     OFF("Off")
 }
 
-enum class HomeWidgetType { CLOCK, PHOTO, GAME, APP, PLAYTIME, QUICK_SETTINGS, STAT, HERO, DEVICE_VISUAL, JUMP_BACK_IN, DRIVE_MODES, FAVORITES }
+enum class HomeWidgetType { CLOCK, PHOTO, GAME, APP, PLAYTIME, QUICK_SETTINGS, STAT, HERO, DEVICE_VISUAL, JUMP_BACK_IN, DRIVE_MODES, FAVORITES, ACHIEVEMENT_GAME, ACHIEVEMENT_POINTS }
 
 @Serializable
 data class HomeWidget(
@@ -487,7 +490,38 @@ data class HomeWidget(
     val position: Int,
     val size: TileSize = TileSize(1f, 120f),
     val gridCol: Int = -1,
-    val gridRow: Int = -1
+    val gridRow: Int = -1,
+    /** 0.5.5 home pages: which home page this tile lives on (0 = the
+     *  original home screen; pre-pages data decodes as page 0). */
+    val page: Int = 0
+)
+
+/**
+ * 0.5.5: how the home screen is laid out. SCROLL_DOWN is the
+ * original (and default) home — one screen that scrolls down.
+ * SCROLL_RIGHT lays the same pages out as one continuous canvas
+ * scrolling right. PAGES flips between full-screen pages.
+ * Nothing is forced: extra pages only exist if the user adds them.
+ */
+enum class HomeLayoutMode(val label: String) {
+    SCROLL_DOWN("Scroll down"),
+    SCROLL_RIGHT("Scroll right"),
+    PAGES("Pages")
+}
+
+/** What an added home page starts as — a template, never a fixed tab. */
+enum class HomePageKind { HOME, ACHIEVEMENTS, WIDGETS, BLANK }
+
+/**
+ * One home page (0.5.5). Page 0 is always the original Home screen;
+ * added pages are templates whose contents land as ordinary,
+ * individually removable widgets (see HomeWidget.page).
+ */
+@Serializable
+data class HomePage(
+    val id: String,
+    val name: String,
+    val kind: HomePageKind = HomePageKind.BLANK
 )
 
 /**
