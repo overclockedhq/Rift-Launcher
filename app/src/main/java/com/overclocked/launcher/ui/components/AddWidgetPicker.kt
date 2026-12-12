@@ -947,10 +947,11 @@ private fun HomePreview(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val size = entry.sizeFor(sizeIndex)
-    val cols = size.spanCols()
-    val rows = size.gridRows()
+    val tileSize = entry.sizeFor(sizeIndex)
+    val cols = tileSize.spanCols()
+    val rows = tileSize.gridRows()
     BoxWithConstraints(modifier = modifier.clip(RoundedCornerShape(0.dp))) {
+        val boxMaxHeight = maxHeight
         HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize())
         // The mockup's dotted grid over the wallpaper.
         Canvas(Modifier.fillMaxSize().alpha(0.35f)) {
@@ -1027,7 +1028,7 @@ private fun HomePreview(
                 rows >= 3 -> 250.dp
                 rows == 2 -> 190.dp
                 else -> 130.dp
-            }.coerceAtMost(maxHeight * 0.54f)
+            }.coerceAtMost(boxMaxHeight * 0.54f)
             val pop = remember(entry.id, step, sizeIndex, subGame?.id, subApp?.packageName) {
                 androidx.compose.animation.core.Animatable(0.96f)
             }
