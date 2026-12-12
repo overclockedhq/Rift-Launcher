@@ -55,8 +55,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  *   their tiles are kept, just not shown in this mode).
  * - SCROLL_RIGHT: pages side by side on one canvas scrolling right,
  *   next page peeking in.
- * - PAGES: full-screen pages flipped by swipe (LB/RB is handled in
- *   MainActivity; RB from the last page still goes to the library).
+ * - PAGES: full-screen pages flipped by swipe only — LB/RB always
+ *   cycle the bottom tabs, never the pages (Chris, Dec 11).
  * The last pager/column slot is an "add a page" ghost; choosing a
  * template is the caller's job ([onAddPage]).
  */
@@ -79,15 +79,14 @@ fun HomePagesHost(
             Box(modifier = modifier) { pageContent(0) }
         }
         HomeLayoutMode.PAGES -> {
-            // currentPage may equal pageCount: the add-a-page ghost.
-            // RB steps onto it from the last page (RB again goes to
-            // the library), LB steps back off it.
+            // currentPage may equal pageCount: the add-a-page ghost,
+            // reached by swiping past the last page (or the overview).
             val pagerState = rememberPagerState(
                 initialPage = currentPage.coerceIn(0, pageCount),
                 pageCount = { pageCount + 1 }
             )
-            // LB/RB (MainActivity) and template adds move currentPage;
-            // follow it. Swipes report back through settledPage.
+            // Template adds / overview jumps move currentPage; follow
+            // it. Swipes report back through settledPage.
             LaunchedEffect(currentPage, pageCount) {
                 val target = currentPage.coerceIn(0, pageCount)
                 if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
