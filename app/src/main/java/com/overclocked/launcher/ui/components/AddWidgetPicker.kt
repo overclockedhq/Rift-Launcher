@@ -157,7 +157,7 @@ private val MockGreen = Color(0xFF4ADE80)
 private val MockYellow = Color(0xFFFACC15)
 private val MockRed = Color(0xFFF87171)
 
-private enum class PickerStep { MAIN, GAME, HERO, APP }
+private enum class PickerStep { MAIN, GAME, HERO, APP, ACHIEVEMENT }
 private enum class FocusZone { LIST, WALLPAPER, SIZE, ADD, PANEL }
 
 /** S / M / L as grid footprints: the mockup labels (2 x 2, 4 x 2, 4 x 3). */
@@ -244,6 +244,8 @@ fun AddWidgetPickerSheet(
     onAddDriveModes: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddQuickSettings: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddBattery: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddAchievementPoints: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddAchievementGame: (GameEntry, TileSize, HomePlacement) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -335,6 +337,23 @@ fun AddWidgetPickerSheet(
                 ::wideSize,
                 enabled = widgets.none { it.type == HomeWidgetType.QUICK_SETTINGS },
                 disabledText = "Already on home"
+            ),
+            PickerEntry(
+                "ach-points", "Achievement points",
+                "RetroAchievements points this week and across your matched sets.",
+                ::wideSize,
+                enabled = widgets.none { it.type == HomeWidgetType.ACHIEVEMENT_POINTS },
+                disabledText = "Already on this page"
+            ),
+            PickerEntry(
+                "ach-game", "Achievements",
+                "One game's RetroAchievements progress and points.",
+                ::squareSize,
+                enabled = games.any {
+                    com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
+                },
+                disabledText = "No RetroAchievements games in your library",
+                step = PickerStep.ACHIEVEMENT
             )
         )
     }
@@ -412,6 +431,10 @@ fun AddWidgetPickerSheet(
             PickerStep.HERO -> games.filter { g ->
                 widgets.none { it.type == HomeWidgetType.HERO && it.target == g.id }
             }
+            PickerStep.ACHIEVEMENT -> games.filter { g ->
+                com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(g.system) &&
+                    widgets.none { it.type == HomeWidgetType.ACHIEVEMENT_GAME && it.target == g.id }
+            }
             else -> emptyList()
         }
     }
@@ -438,6 +461,7 @@ fun AddWidgetPickerSheet(
             PickerStep.GAME -> subGames.getOrNull(subIndex)?.let { onAddGame(it, size, placement); onDismiss() }
             PickerStep.HERO -> subGames.getOrNull(subIndex)?.let { onAddHero(it, size, placement); onDismiss() }
             PickerStep.APP -> subApps.getOrNull(subIndex)?.let { onAddApp(it, size, placement); onDismiss() }
+            PickerStep.ACHIEVEMENT -> subGames.getOrNull(subIndex)?.let { onAddAchievementGame(it, size, placement); onDismiss() }
             PickerStep.MAIN -> {
                 if (!entry.enabled) return
                 when (entry.id) {
@@ -451,6 +475,7 @@ fun AddWidgetPickerSheet(
                     "stats" -> onAddStatsStrip(size, placement)
                     "battery" -> onAddBattery(size, placement)
                     "quick" -> onAddQuickSettings(size, placement)
+                    "ach-points" -> onAddAchievementPoints(size, placement)
                 }
                 onDismiss()
             }
@@ -549,6 +574,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.GAME -> "Pick a game"
                                     PickerStep.HERO -> "Pick a game"
                                     PickerStep.APP -> "Pick an app"
+                                    PickerStep.ACHIEVEMENT -> "Pick a game"
                                 },
                                 style = sans(21f, 700, MockText)
                             )
@@ -559,6 +585,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.GAME -> "Pin it to your home screen, cover and all."
                                     PickerStep.HERO -> "The Now Playing hero card for this game."
                                     PickerStep.APP -> "Pin it to your home screen."
+                                    PickerStep.ACHIEVEMENT -> "Its achievement progress, on your home screen."
                                 },
                                 style = sans(13f, 500, MockMuted)
                             )
@@ -592,6 +619,7 @@ fun AddWidgetPickerSheet(
                                         when (step) {
                                             PickerStep.APP -> "Every app is already pinned."
                                             PickerStep.HERO -> "Every game already has a hero card."
+                                            PickerStep.ACHIEVEMENT -> "Every RetroAchievements game already has a widget."
                                             else -> "Every game is already pinned."
                                         },
                                         style = sans(14f, 500, MockMuted),
@@ -684,7 +712,7 @@ fun AddWidgetPickerSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     when (step) {
-                                        PickerStep.GAME, PickerStep.HERO ->
+                                        PickerStep.GAME, PickerStep.HERO, PickerStep.ACHIEVEMENT ->
                                             subGames.getOrNull(subIndex)?.title ?: entry.name
                                         PickerStep.APP ->
                                             subApps.getOrNull(subIndex)?.label ?: entry.name
@@ -1487,6 +1515,8 @@ private fun SlotWidget(
             HeroPreview(subGame, data, fs)
         step == PickerStep.APP && subApp != null ->
             AppPreview(subApp, fs)
+        step == PickerStep.ACHIEVEMENT && subGame != null ->
+            AchievementGamePreview(subGame, fs, fillHeight = true)
         else -> WidgetPreview(entry.id, data, fs = fs, fillHeight = true)
     }
 }
@@ -1628,7 +1658,123 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
         "stats" -> StatsPreview(data, fs, fillHeight)
         "battery" -> BatteryPreview(data, fs, fillHeight)
         "quick" -> QuickPreview(fs, fillHeight)
+        "ach-points" -> AchievementPointsPreview(data, fs, fillHeight)
+        "ach-game" -> {
+            val game = data.games.firstOrNull {
+                com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
+            }
+            if (game != null) AchievementGamePreview(game, fs, fillHeight)
+            else MockWidgetCard("Achievements", null, fs, fillHeight) {
+                Text(
+                    "No RetroAchievements games yet.",
+                    style = sans(fs * 1.6f, 600, MockMuted)
+                )
+            }
+        }
         else -> MockWidgetCard(id, null, fs, fillHeight) {}
+    }
+}
+
+/**
+ * Live preview of the per-game achievements widget: same
+ * RetroAchievements resolve the home card uses, so the numbers
+ * here are the numbers the tile will show.
+ */
+@Composable
+private fun AchievementGamePreview(game: GameEntry, fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    var result by remember(game.id, username) {
+        mutableStateOf<com.overclocked.launcher.data.RetroAchievements.ResolveResult?>(null)
+    }
+    LaunchedEffect(game.id, username) {
+        result = if (username == null) null
+        else com.overclocked.launcher.data.RetroAchievements.resolveGame(context, game)
+    }
+    val progress = (result as? com.overclocked.launcher.data.RetroAchievements.ResolveResult.Ok)?.progress
+    MockWidgetCard("Achievements", null, fs, fillHeight) {
+        Text(
+            game.title,
+            style = sans(fs * 2f, 800, MockText),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height((fs * 0.4f).dp))
+        Text(
+            when {
+                username == null -> "Sign in to RetroAchievements in Settings"
+                progress != null -> "${progress.unlockedCount} / ${progress.achievements.size} · ${progress.earnedPoints} / ${progress.totalPoints} pts"
+                result == null -> "Checking…"
+                else -> "No achievement set for this ROM"
+            },
+            style = sans(fs * 1.5f, 600, MockMuted),
+            maxLines = 2
+        )
+        if (progress != null && progress.achievements.isNotEmpty()) {
+            Spacer(Modifier.height((fs * 0.8f).dp))
+            ProgressBar(
+                progress.unlockedCount.toFloat() / progress.achievements.size.toFloat(),
+                fs,
+                Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+/**
+ * Live preview of the achievement-points widget: earned/total and
+ * this week's points across matched sets, same aggregation as the
+ * home card.
+ */
+@Composable
+private fun AchievementPointsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    var earned by remember(username) { mutableStateOf<Int?>(null) }
+    var total by remember(username) { mutableStateOf<Int?>(null) }
+    var weekPoints by remember(username) { mutableStateOf(0) }
+    LaunchedEffect(username, data.games) {
+        if (username == null) return@LaunchedEffect
+        var e = 0
+        var t = 0
+        var week = 0
+        val weekAgo = LocalDate.now().minusDays(7)
+        data.games.filter {
+            com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null
+        }.forEach { game ->
+            val r = com.overclocked.launcher.data.RetroAchievements.resolveGame(context, game)
+            if (r is com.overclocked.launcher.data.RetroAchievements.ResolveResult.Ok) {
+                e += r.progress.earnedPoints
+                t += r.progress.totalPoints
+                week += r.progress.achievements.filter { ach ->
+                    ach.unlocked && ach.earnedDate?.take(10)?.let { raw ->
+                        runCatching { LocalDate.parse(raw) }.getOrNull()
+                            ?.let { !it.isBefore(weekAgo) } ?: false
+                    } ?: false
+                }.sumOf { it.points }
+            }
+        }
+        earned = e
+        total = t
+        weekPoints = week
+    }
+    MockWidgetCard("Achievement points", null, fs, fillHeight) {
+        Text(
+            when {
+                username == null -> "Sign in to RetroAchievements"
+                earned == null -> "Checking…"
+                else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
+            },
+            style = sans(fs * 2f, 800, MockText),
+            maxLines = 1
+        )
+        Spacer(Modifier.height((fs * 0.4f).dp))
+        Text(
+            if (earned != null) "%,d / %,d pts across your matched sets".format(java.util.Locale.US, earned, total)
+            else "Across your matched sets",
+            style = sans(fs * 1.5f, 600, MockMuted),
+            maxLines = 2
+        )
     }
 }
 

@@ -169,6 +169,8 @@ import com.overclocked.launcher.ui.screens.LibraryScreen
 import com.overclocked.launcher.ui.screens.PlatformsScreen
 import com.overclocked.launcher.ui.screens.SettingsScreen
 import com.overclocked.launcher.ui.screens.SetupScreen
+import com.overclocked.launcher.ui.screens.AddPageTemplateDialog
+import com.overclocked.launcher.ui.screens.PagesOverviewDialog
 import com.overclocked.launcher.ui.screens.HomePagesHost
 import com.overclocked.launcher.ui.screens.UnifiedHomeScreen
 import com.overclocked.launcher.ui.theme.FocusOutlineIndication
@@ -540,7 +542,12 @@ fun LauncherApp(
     var currentHomePage by remember { mutableStateOf(0) }
     LaunchedEffect(homeLayoutMode, homePages.size) {
         if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
-        else currentHomePage = currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+        // PAGES also allows homePages.size: the add-a-page ghost.
+        else currentHomePage = currentHomePage.coerceIn(
+            0,
+            if (homeLayoutMode == HomeLayoutMode.PAGES) homePages.size
+            else (homePages.size - 1).coerceAtLeast(0)
+        )
     }
     val emulatorChoices by repository.emulatorChoices.collectAsState(initial = emptyMap())
     val uiScale by repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
@@ -855,6 +862,16 @@ fun LauncherApp(
     var pendingRemoval by remember { mutableStateOf<PendingRemoval?>(null) }
     // Add-widgets picker (v0.1.3, item 3).
     var addWidgetPickerOpen by remember { mutableStateOf(false) }
+    // Home layout & pages menu (Y / edit mode): layout mode, add a
+    // page, manage/delete pages — reachable from home itself, not
+    // only Settings > Customization or the ghost page (which never
+    // renders in scroll-down mode).
+    var homeLayoutMenuOpen by remember { mutableStateOf(false) }
+    var addPageDialogOpen by remember { mutableStateOf(false) }
+    var managePagesMenuOpen by remember { mutableStateOf(false) }
+    var deletePageConfirm by remember { mutableStateOf<Int?>(null) }
+    var pagesOverviewOpen by remember { mutableStateOf(false) }
+    var retargetAchievementWidget by remember { mutableStateOf<HomeWidget?>(null) }
     // v0.2.3, bug 48: the home item that holds focus (reported by the
     // tiles) and the Y context menu it opened, if any.
     var focusedHomeItem by remember { mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null) }
@@ -1051,7 +1068,7 @@ fun LauncherApp(
             // Steam / Discord tabs instead of the main tabs.
             if (socialPanelOpen) socialTab = socialTab.next()
             else if (screen == Screen.HOME && homeLayoutMode == HomeLayoutMode.PAGES &&
-                currentHomePage < homePages.size - 1
+                currentHomePage < homePages.size
             ) currentHomePage += 1
             else cycleTab(+1)
         }
@@ -1174,7 +1191,10 @@ fun LauncherApp(
                 pkg != null -> YMenuTarget.App(pkg)
                 else -> null
             }
-            if (yMenuTarget == null) addWidgetPickerOpen = true
+            // Y over nothing: the Home menu (add widget / edit /
+            // layout & pages), not straight into the picker — home
+            // layout editing has to be findable from home.
+            if (yMenuTarget == null) homeLayoutMenuOpen = true
         }
     }
     // Build 35: X is "edit" for whatever home item is focused. A pinned game's own handler
@@ -2792,6 +2812,38 @@ fun LauncherApp(
             )
         }
     }
+    /** Achievement points widget, addable to any page from the picker. */
+    fun addAchievementPointsWidget(size: TileSize = TileSize(0.5f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "ach-points-${System.currentTimeMillis()}",
+                    type = HomeWidgetType.ACHIEVEMENT_POINTS,
+                    label = "Achievement points",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+    /** One game's achievement progress, addable to any page. */
+    fun addAchievementGameWidget(game: GameEntry, size: TileSize = TileSize(1f / 3f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "ach-game-${game.id}",
+                    type = HomeWidgetType.ACHIEVEMENT_GAME,
+                    label = game.title,
+                    target = game.id,
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
 
     /**
      * 0.5.5 home pages: add a page from the ghost page. Templates
@@ -2859,6 +2911,19 @@ fun LauncherApp(
                 repository.setHomeLayoutMode(HomeLayoutMode.PAGES)
             }
             currentHomePage = page
+        }
+    }
+
+    /**
+     * Delete a home page from manage-pages. Page 0 (the original
+     * Home) and the only page can never be deleted; the caller
+     * confirms first when the page still has tiles.
+     */
+    fun deleteHomePage(index: Int) {
+        if (index <= 0 || homePages.size <= 1) return
+        scope.launch {
+            repository.deleteHomePage(index)
+            currentHomePage = (index - 1).coerceAtLeast(0)
         }
     }
 
@@ -3219,12 +3284,7 @@ fun LauncherApp(
                                 onPageChange = { currentHomePage = it },
                                 editing = homeEditing,
                                 onAddPage = ::addHomePage,
-                                onDeletePage = { index ->
-                                    scope.launch {
-                                        repository.deleteHomePage(index)
-                                        currentHomePage = (index - 1).coerceAtLeast(0)
-                                    }
-                                },
+                                onDeletePage = { index -> deletePageConfirm = index },
                                 modifier = Modifier.fillMaxSize()
                             ) { homePage ->
                             UnifiedHomeScreen(
@@ -3296,7 +3356,16 @@ fun LauncherApp(
                                 onLaunchApp = ::launchPackage,
                                 onOpenLibrary = { screen = Screen.LIBRARY },
                                 onLaunchGame = ::launchGame,
-                                onLongPressEmpty = { addWidgetPickerOpen = true },
+                                onLongPressEmpty = {
+                                    // Long-press background: pages overview
+                                    // where pages exist; scroll-down keeps
+                                    // the old add-widget behavior.
+                                    if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
+                                        addWidgetPickerOpen = true
+                                    } else {
+                                        pagesOverviewOpen = true
+                                    }
+                                },
                                 gameArtwork = gameArtwork,
                                 gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
                                 gameArtworkFit = gameArtworkFit,
@@ -4058,7 +4127,12 @@ fun LauncherApp(
                     ) {
                         // v0.3.0: the redesign's glass and accent pills.
                         com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent)
-                        com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = { addWidgetPickerOpen = true }, primary = true)
+                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { homeLayoutMenuOpen = true })
+                        com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = {
+                            // On the ghost page there is no page to add to yet.
+                            if (currentHomePage >= homePages.size) addPageDialogOpen = true
+                            else addWidgetPickerOpen = true
+                        }, primary = true)
                     }
                 }
 
@@ -4457,7 +4531,10 @@ fun LauncherApp(
                                 ) { addWidgetPickerOpen = true },
                                 com.overclocked.launcher.ui.components.YMenuRow(
                                     "Edit home", androidx.compose.material.icons.Icons.Filled.Edit
-                                ) { homeEditing = true }
+                                ) { homeEditing = true },
+                                com.overclocked.launcher.ui.components.YMenuRow(
+                                    "Home layout & pages", androidx.compose.material.icons.Icons.Filled.Edit
+                                ) { homeLayoutMenuOpen = true }
                             ),
                             onDismiss = { yMenuTarget = null }
                         )
@@ -4491,7 +4568,10 @@ fun LauncherApp(
                                 ) { addWidgetPickerOpen = true },
                                 com.overclocked.launcher.ui.components.YMenuRow(
                                     "Edit home", androidx.compose.material.icons.Icons.Filled.Edit
-                                ) { homeEditing = true }
+                                ) { homeEditing = true },
+                                com.overclocked.launcher.ui.components.YMenuRow(
+                                    "Home layout & pages", androidx.compose.material.icons.Icons.Filled.Edit
+                                ) { homeLayoutMenuOpen = true }
                             ),
                             onDismiss = { yMenuTarget = null }
                         )
@@ -4539,6 +4619,195 @@ fun LauncherApp(
             }
             // v0.2.4: swipe in from the right edge opens the control center.
             Box(Modifier.fillMaxSize()) { ControlCenterEdgeZone() }
+            // Home layout & pages (Y over nothing, Y menu row, or the
+            // edit-mode pill): layout mode, add a page, manage/delete
+            // pages — from home, where Chris looks for it. Settings >
+            // Customization keeps the same layout-mode control.
+            if (homeLayoutMenuOpen) {
+                com.overclocked.launcher.ui.components.YContextMenu(
+                    title = "Home",
+                    rows = (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.ACHIEVEMENT_GAME
+                    }?.let { widget ->
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Change achievements game",
+                                androidx.compose.material.icons.Icons.Filled.Star
+                            ) { retargetAchievementWidget = widget }
+                        )
+                    } ?: emptyList()) + listOf(
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
+                        ) {
+                            if (currentHomePage >= homePages.size) addPageDialogOpen = true
+                            else addWidgetPickerOpen = true
+                        },
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Edit home", androidx.compose.material.icons.Icons.Filled.Edit
+                        ) { homeEditing = true }
+                    ) + HomeLayoutMode.entries.map { mode ->
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Layout: ${mode.label}",
+                            if (mode == homeLayoutMode) androidx.compose.material.icons.Icons.Filled.Star
+                            else androidx.compose.material.icons.Icons.Filled.Edit,
+                            badge = if (mode == homeLayoutMode) "On" else null
+                        ) {
+                            scope.launch { repository.setHomeLayoutMode(mode) }
+                            if (mode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
+                        }
+                    } + listOf(
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Pages overview", androidx.compose.material.icons.Icons.Filled.Edit
+                        ) { pagesOverviewOpen = true },
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Add page", com.overclocked.launcher.controlcenter.CcIcons.Plus
+                        ) { addPageDialogOpen = true },
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Manage pages (${homePages.size})",
+                            androidx.compose.material.icons.Icons.Filled.Edit
+                        ) { managePagesMenuOpen = true },
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Delete this page",
+                            androidx.compose.material.icons.Icons.Filled.Close,
+                            enabled = currentHomePage in 1 until homePages.size
+                        ) { deletePageConfirm = currentHomePage }
+                    ),
+                    onDismiss = { homeLayoutMenuOpen = false }
+                )
+            }
+            if (addPageDialogOpen) {
+                AddPageTemplateDialog(
+                    onAddPage = { kind -> addHomePage(kind) },
+                    onDismiss = { addPageDialogOpen = false }
+                )
+            }
+            if (managePagesMenuOpen) {
+                com.overclocked.launcher.ui.components.YContextMenu(
+                    title = "Manage pages",
+                    rows = homePages.mapIndexed { index, page ->
+                        val tiles = homeWidgets.count { it.page == index } +
+                            pinnedItems.count { it.page == index }
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            if (index == 0) "Page 1: ${page.name}"
+                            else "Delete page ${index + 1}: ${page.name} ($tiles tiles)",
+                            if (index == 0) androidx.compose.material.icons.Icons.Filled.Star
+                            else androidx.compose.material.icons.Icons.Filled.Close,
+                            badge = if (index == currentHomePage) "Here" else null,
+                            enabled = index > 0 && homePages.size > 1
+                        ) { deletePageConfirm = index }
+                    } + listOf(
+                        com.overclocked.launcher.ui.components.YMenuRow(
+                            "Add page", com.overclocked.launcher.controlcenter.CcIcons.Plus
+                        ) { addPageDialogOpen = true }
+                    ),
+                    onDismiss = { managePagesMenuOpen = false }
+                )
+            }
+            deletePageConfirm?.let { index ->
+                val page = homePages.getOrNull(index)
+                val tiles = homeWidgets.count { it.page == index } +
+                    pinnedItems.count { it.page == index }
+                if (page == null || index <= 0 || homePages.size <= 1) {
+                    LaunchedEffect(index) { deletePageConfirm = null }
+                } else if (tiles == 0) {
+                    // Empty page: no confirm needed.
+                    LaunchedEffect(index) {
+                        deleteHomePage(index)
+                        deletePageConfirm = null
+                    }
+                } else {
+                    com.overclocked.launcher.ui.components.YContextMenu(
+                        title = "Delete ${page.name}? $tiles tiles go too",
+                        rows = listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Delete page", androidx.compose.material.icons.Icons.Filled.Close
+                            ) { deleteHomePage(index) },
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Cancel", androidx.compose.material.icons.Icons.Filled.Edit
+                            ) { }
+                        ),
+                        onDismiss = { deletePageConfirm = null }
+                    )
+                }
+            }
+            if (pagesOverviewOpen) {
+                PagesOverviewDialog(
+                    pages = homePages,
+                    currentPage = currentHomePage,
+                    tileCells = homePages.indices.map { index ->
+                        homeWidgets.filter { it.page == index }
+                            .map { it.gridCol to it.gridRow } +
+                            pinnedItems.filter { it.page == index }
+                                .map { it.gridCol to it.gridRow }
+                    },
+                    onSelectPage = { index ->
+                        if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN && index > 0) {
+                            scope.launch { repository.setHomeLayoutMode(HomeLayoutMode.PAGES) }
+                        }
+                        currentHomePage = index
+                    },
+                    onDeletePage = { index -> deletePageConfirm = index },
+                    onAddPage = { addPageDialogOpen = true },
+                    onDismiss = { pagesOverviewOpen = false }
+                )
+            }
+            // Re-pick which game an achievements widget shows (Y on
+            // the tile -> Home -> Change achievements game).
+            retargetAchievementWidget?.let { widget ->
+                val raGames = visibleGames.filter {
+                    com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
+                }
+                AlertDialog(
+                    onDismissRequest = { retargetAchievementWidget = null },
+                    title = {
+                        Text(
+                            "Achievements game",
+                            style = OverclockedTypography.titleLarge,
+                            color = OverclockedColors.TextPrimary
+                        )
+                    },
+                    text = {
+                        Column(modifier = Modifier.heightIn(max = 400.dp)) {
+                            Text(
+                                "Which game should this widget show achievements for?",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LazyColumn {
+                                items(raGames, key = { it.id }) { game ->
+                                    Text(
+                                        game.title,
+                                        style = OverclockedTypography.bodyLarge,
+                                        color = if (game.id == widget.target) accent
+                                        else OverclockedColors.TextPrimary,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                scope.launch {
+                                                    repository.retargetHomeWidget(
+                                                        widget.id, game.id, game.title
+                                                    )
+                                                }
+                                                retargetAchievementWidget = null
+                                            }
+                                            .padding(vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { retargetAchievementWidget = null }) {
+                            Text("Cancel", color = OverclockedColors.TextMuted)
+                        }
+                    },
+                    containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+                    tonalElevation = 0.dp
+                )
+            }
             if (addWidgetPickerOpen) {
                 AddWidgetPickerSheet(
                     games = visibleGames,
@@ -4601,6 +4870,8 @@ fun LauncherApp(
                         }
                     },
                     onAddDriveModes = ::addDriveModesWidget,
+                    onAddAchievementPoints = ::addAchievementPointsWidget,
+                    onAddAchievementGame = ::addAchievementGameWidget,
                     onDismiss = { addWidgetPickerOpen = false }
                 )
             }
