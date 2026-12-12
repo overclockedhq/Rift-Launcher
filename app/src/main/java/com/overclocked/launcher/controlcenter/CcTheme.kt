@@ -6,6 +6,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.googlefonts.GoogleFont
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -60,8 +61,64 @@ val PlexMono = FontFamily(
     Font(R.font.ibm_plex_mono_600, FontWeight.SemiBold),
 )
 
+/**
+ * Font system C (picked from the Rift font mockups, Dec 2026):
+ * Space Grotesk for titles, Plus Jakarta Sans for buttons and body,
+ * JetBrains Mono for numbers and kickers.
+ *
+ * Loaded through the downloadable Google Fonts provider, so the APK
+ * carries no extra font binaries; the fonts download once through
+ * Google Play services and are cached after that. Until a download
+ * lands (or on a device without Play services) Compose falls back to
+ * the platform sans, so first paint after an update can briefly show
+ * the fallback before the house fonts swap in. [Manrope] and
+ * [PlexMono] stay bundled in res/font as the previous system and as
+ * the swap-in target if bundled files are preferred later.
+ * Space Grotesk tops out at Bold (700); ExtraBold requests resolve
+ * to Bold.
+ */
+val RiftFontProvider = GoogleFont.Provider(
+    providerAuthority = "com.google.android.gms.fonts",
+    providerPackage = "com.google.android.gms",
+    certificates = R.array.com_google_android_gms_fonts_certs
+)
+
+/** Title role: screen/widget/game headings. */
+val RiftTitleFont = FontFamily(
+    Font(GoogleFont("Space Grotesk"), RiftFontProvider, FontWeight.Normal),
+    Font(GoogleFont("Space Grotesk"), RiftFontProvider, FontWeight.Medium),
+    Font(GoogleFont("Space Grotesk"), RiftFontProvider, FontWeight.SemiBold),
+    Font(GoogleFont("Space Grotesk"), RiftFontProvider, FontWeight.Bold),
+)
+
+/** Button + body role: pill/chip labels, settings text, paragraphs. */
+val RiftBodyFont = FontFamily(
+    Font(GoogleFont("Plus Jakarta Sans"), RiftFontProvider, FontWeight.Normal),
+    Font(GoogleFont("Plus Jakarta Sans"), RiftFontProvider, FontWeight.Medium),
+    Font(GoogleFont("Plus Jakarta Sans"), RiftFontProvider, FontWeight.SemiBold),
+    Font(GoogleFont("Plus Jakarta Sans"), RiftFontProvider, FontWeight.Bold),
+    Font(GoogleFont("Plus Jakarta Sans"), RiftFontProvider, FontWeight.ExtraBold),
+)
+
+/** Mono role: stats, numbers, kickers, axis labels. */
+val RiftMonoFont = FontFamily(
+    Font(GoogleFont("JetBrains Mono"), RiftFontProvider, FontWeight.Normal),
+    Font(GoogleFont("JetBrains Mono"), RiftFontProvider, FontWeight.Medium),
+    Font(GoogleFont("JetBrains Mono"), RiftFontProvider, FontWeight.SemiBold),
+    Font(GoogleFont("JetBrains Mono"), RiftFontProvider, FontWeight.Bold),
+)
+
+/** Title style (Space Grotesk): headings, widget titles, game titles. */
+fun riftTitle(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = null) = TextStyle(
+    fontFamily = RiftTitleFont,
+    fontSize = size.sp,
+    fontWeight = FontWeight(weight),
+    color = color,
+    lineHeight = lineHeight?.let { (size * it).sp } ?: TextUnit.Unspecified,
+)
+
 fun sans(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = null) = TextStyle(
-    fontFamily = Manrope,
+    fontFamily = RiftBodyFont,
     fontSize = size.sp,
     fontWeight = FontWeight(weight),
     color = color,
@@ -69,7 +126,7 @@ fun sans(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = n
 )
 
 fun mono(size: Float, weight: Int = 500, color: Color = Cc.Muted, spacingEm: Float = 0f) = TextStyle(
-    fontFamily = PlexMono,
+    fontFamily = RiftMonoFont,
     fontSize = size.sp,
     fontWeight = FontWeight(weight),
     color = color,

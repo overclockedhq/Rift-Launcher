@@ -89,7 +89,7 @@ fun ColumnScope.CurveView(ui: CcUi, a: CcActions) {
                 Spacer(Modifier.width(6.dp))
                 Text("Control Center", style = sans(13f, 800, accent))
             }
-            Text("Fan curve", style = sans(26f, 800, Cc.Ink, 1.1f))
+            Text("Fan curve", style = riftTitle(26f, 800, Cc.Ink, 1.1f))
             Spacer(Modifier.height(4.dp))
             val f = when (follow) {
                 CurveFollow.CPU -> "Follows the CPU temperature."
@@ -178,7 +178,7 @@ private fun CurveCard(ui: CcUi, a: CcActions, modifier: Modifier) {
                 withTransform({ translate(ox, oy); scale(k, k, Offset.Zero) }) {
                     // v0.2.5: text and the marker pill keep their panel size (scaled with the fit), not the viewBox scale.
                     val u = density / k
-                    val axis = TextStyle(fontFamily = PlexMono, fontSize = (11f / k).sp, color = Cc.Faint)
+                    val axis = TextStyle(fontFamily = RiftMonoFont, fontSize = (11f / k).sp, color = Cc.Faint)
                     fun label(t: String, x: Float, baseline: Float, st: TextStyle = axis, center: Boolean = false) {
                         val r = tm.measure(t, st)
                         val w = r.size.width.toFloat()
@@ -221,7 +221,7 @@ private fun CurveCard(ui: CcUi, a: CcActions, modifier: Modifier) {
                         val mx = vx(temp.coerceIn(40, 90).toFloat())
                         drawLine(Cc.Warn.copy(alpha = 0.85f), Offset(mx, 8f + 16f * u), Offset(mx, base), 1.4f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f)))
                         drawRoundRect(Cc.Warn, Offset(mx - 42f * u, 8f), Size(84f * u, 18f * u), CornerRadius(9f * u))
-                        val st = TextStyle(fontFamily = Manrope, fontSize = (10f / k).sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, color = Color(0xFF121116))
+                        val st = TextStyle(fontFamily = RiftBodyFont, fontSize = (10f / k).sp, fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold, color = Color(0xFF121116))
                         label("$who $temp°", mx, 8f + 13f * u, st, center = true)
                     }
                 }
@@ -252,7 +252,7 @@ private fun CurveCard(ui: CcUi, a: CcActions, modifier: Modifier) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text("${pt.temp}°", style = mono(11f, 600, accent))
-                    Text("${pt.pct}%", style = sans(16f, 800, Cc.Ink))
+                    Text("${pt.pct}%", style = riftTitle(16f, 800, Cc.Ink))
                 }
             }
         }

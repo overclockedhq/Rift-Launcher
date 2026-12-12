@@ -39,6 +39,7 @@ import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.DockSize
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -307,7 +308,7 @@ fun LauncherTopBar(
                     .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPressGreeting() }) },
                 verticalAlignment = Alignment.Bottom
             ) {
-                Text(greeting, style = sans(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                Text(greeting, style = riftTitle(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
                 Spacer(Modifier.width(12.dp))
                 Text(
                     java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d")),
@@ -323,7 +324,7 @@ fun LauncherTopBar(
                     .focusProperties { canFocus = false },
                 verticalAlignment = Alignment.Bottom
             ) {
-                Text(title, style = sans(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                Text(title, style = riftTitle(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
                 if (subtitle != null) {
                     Spacer(Modifier.width(12.dp))
                     Text(

@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.StockWallpaper
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
@@ -175,7 +176,7 @@ fun DeleteWallpaperDialog(label: String, onConfirm: () -> Unit, onDismiss: () ->
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Color(0xFF1C1B21),
-        title = { Text(label, style = sans(16f, 800, OverclockedColors.TextPrimary)) },
+        title = { Text(label, style = riftTitle(16f, 800, OverclockedColors.TextPrimary)) },
         text = { Text("Are you sure you want to delete this?", style = sans(14f, 500, OverclockedColors.TextPrimary)) },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(cancelFocus).focusOutline()) {

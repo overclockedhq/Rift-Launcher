@@ -192,7 +192,7 @@ private fun Header(
 ) {
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = sans(29f, 800, Cc.Ink, 1.1f).copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.3f, androidx.compose.ui.unit.TextUnitType.Sp)))
+            Text(title, style = riftTitle(29f, 800, Cc.Ink, 1.1f).copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.3f, androidx.compose.ui.unit.TextUnitType.Sp)))
             Spacer(Modifier.height(4.dp))
             Text(sub, style = sans(14f, 700, Cc.Muted))
         }
@@ -959,7 +959,7 @@ private fun Actions(ui: CcUi, a: CcActions) {
         ) {
             CcIcon(CcIcons.Ram, Color.White, 16.dp)
             Spacer(Modifier.width(8.dp))
-            Text("Clear RAM · %.1f GB".format(ui.stats.ramUsedGb), style = sans(16f, 800, Color.White))
+            Text("Clear RAM · %.1f GB".format(ui.stats.ramUsedGb), style = riftTitle(16f, 800, Color.White))
         }
         Row(
             Modifier.weight(1f).height(46.dp)
@@ -969,7 +969,7 @@ private fun Actions(ui: CcUi, a: CcActions) {
         ) {
             CcIcon(CcIcons.Cam, Cc.Ink, 16.dp)
             Spacer(Modifier.width(8.dp))
-            Text("Screenshot", style = sans(16f, 800, Cc.Ink))
+            Text("Screenshot", style = riftTitle(16f, 800, Cc.Ink))
         }
     }
 }

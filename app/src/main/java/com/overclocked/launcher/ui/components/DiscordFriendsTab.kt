@@ -51,6 +51,7 @@ import com.overclocked.launcher.controlcenter.ccFocus
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DiscordActivity
 import com.overclocked.launcher.data.DiscordFriend
 import com.overclocked.launcher.data.DiscordLinkState
@@ -201,7 +202,7 @@ fun DiscordFriendsTab(
                 ResetLink { resetArmed = true }
             }
             is DiscordLinkState.Error -> {
-                Text("Discord couldn't load", style = sans(16f, 800))
+                Text("Discord couldn't load", style = riftTitle(16f, 800))
                 Spacer(Modifier.height(4.dp))
                 Text(linkState.message, style = sans(13f, 600, Cc.Muted))
                 Spacer(Modifier.height(16.dp))
@@ -407,7 +408,7 @@ private fun SetupStepsCard(onOpenSetupGuide: () -> Unit, focusModifier: Modifier
             .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
             .padding(16.dp)
     ) {
-        Text("Discord isn't set up yet", style = sans(16f, 800))
+        Text("Discord isn't set up yet", style = riftTitle(16f, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             "Discord friends need a Discord app first — the launcher can't talk to Discord until one exists and the Social SDK terms are accepted for it.",
@@ -438,7 +439,7 @@ private fun LinkCard(onLinkDiscord: () -> Unit, focusModifier: Modifier = Modifi
             .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
             .padding(16.dp)
     ) {
-        Text("Link your Discord account", style = sans(16f, 800))
+        Text("Link your Discord account", style = riftTitle(16f, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             // B55-strict: the copy is fixed to the SDK link — the
@@ -560,7 +561,7 @@ private fun FriendRow(
         ) {
             Text(
                 friend.username.firstOrNull()?.uppercase().orEmpty(),
-                style = sans(16f, 800, Cc.Ink),
+                style = riftTitle(16f, 800, Cc.Ink),
             )
         }
         Spacer(Modifier.width(12.dp))
@@ -640,7 +641,7 @@ private fun DmThread(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(friend.username, style = sans(16f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(friend.username, style = riftTitle(16f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(friend.status.label, style = sans(12.5f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Kicker("DM", Cc.Bad)

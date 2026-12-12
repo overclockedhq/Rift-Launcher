@@ -44,6 +44,7 @@ import com.overclocked.launcher.controlcenter.Pill
 import com.overclocked.launcher.controlcenter.ccClick
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.SteamApi
 import com.overclocked.launcher.data.SteamApi.SteamFriendsResult
 import com.overclocked.launcher.data.SteamAuth
@@ -159,7 +160,7 @@ fun SteamFriendsTab(
             Modifier.fillMaxWidth().padding(bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Steam friends", style = sans(18f, 800, Cc.Ink), modifier = Modifier.weight(1f))
+            Text("Steam friends", style = riftTitle(18f, 800, Cc.Ink), modifier = Modifier.weight(1f))
             val online = (result as? SteamFriendsResult.Ok)?.friends?.count { it.isOnline } ?: 0
             if (result is SteamFriendsResult.Ok) {
                 Text("$online online", style = mono(11f, 600, Cc.Muted, 0.08f))
@@ -296,7 +297,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
 ) {
     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, style = sans(16f, 800))
+            Text(title, style = riftTitle(16f, 800))
             Spacer(Modifier.height(6.dp))
             Text(
                 body, style = sans(12.5f, 600, Cc.Muted),
@@ -398,7 +399,7 @@ private fun SteamAvatar(friend: SteamApi.SteamFriend) {
         } else {
             Text(
                 friend.name.firstOrNull()?.uppercase() ?: "?",
-                style = sans(16f, 800, Cc.Muted),
+                style = riftTitle(16f, 800, Cc.Muted),
             )
         }
     }

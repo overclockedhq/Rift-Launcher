@@ -93,42 +93,46 @@ fun overclockedColorScheme(accent: Color): ColorScheme = darkColorScheme(
 )
 
 /**
- * v0.3.0: the control center design language everywhere. Manrope for all
- * text, IBM Plex Mono (uppercase, tracked) for kickers and labels.
+ * Font system C (Dec 2026): Space Grotesk for display/headline/title,
+ * Plus Jakarta Sans for body and button labels, JetBrains Mono
+ * (uppercase, tracked) for kickers and small labels. Sizes and
+ * weights are unchanged from the previous system; Space Grotesk has
+ * no ExtraBold, so title weights resolve to its Bold.
  */
 private val Base = Typography()
-private fun TextStyle.manrope() = copy(fontFamily = com.overclocked.launcher.controlcenter.Manrope)
+private fun TextStyle.riftTitle() = copy(fontFamily = com.overclocked.launcher.controlcenter.RiftTitleFont)
+private fun TextStyle.riftBody() = copy(fontFamily = com.overclocked.launcher.controlcenter.RiftBodyFont)
 val OverclockedTypography = Typography(
-    displayLarge = Base.displayLarge.manrope().copy(fontWeight = FontWeight.ExtraBold),
-    displayMedium = Base.displayMedium.manrope().copy(fontWeight = FontWeight.ExtraBold),
-    displaySmall = Base.displaySmall.manrope().copy(fontWeight = FontWeight.ExtraBold),
-    headlineLarge = Base.headlineLarge.manrope().copy(fontWeight = FontWeight.ExtraBold),
-    headlineMedium = Base.headlineMedium.manrope().copy(fontWeight = FontWeight.ExtraBold),
-    headlineSmall = Base.headlineSmall.manrope().copy(fontWeight = FontWeight.ExtraBold),
+    displayLarge = Base.displayLarge.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
+    displayMedium = Base.displayMedium.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
+    displaySmall = Base.displaySmall.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
+    headlineLarge = Base.headlineLarge.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
+    headlineMedium = Base.headlineMedium.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
+    headlineSmall = Base.headlineSmall.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
     titleLarge = TextStyle(
-        fontFamily = com.overclocked.launcher.controlcenter.Manrope,
+        fontFamily = com.overclocked.launcher.controlcenter.RiftTitleFont,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 26.sp,
         letterSpacing = 0.3.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = com.overclocked.launcher.controlcenter.Manrope,
+        fontFamily = com.overclocked.launcher.controlcenter.RiftTitleFont,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 18.sp
     ),
-    titleSmall = Base.titleSmall.manrope().copy(fontWeight = FontWeight.ExtraBold),
-    bodyLarge = TextStyle(fontFamily = com.overclocked.launcher.controlcenter.Manrope, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
-    bodyMedium = TextStyle(fontFamily = com.overclocked.launcher.controlcenter.Manrope, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-    bodySmall = Base.bodySmall.manrope().copy(fontWeight = FontWeight.SemiBold),
-    labelLarge = Base.labelLarge.manrope().copy(fontWeight = FontWeight.ExtraBold),
+    titleSmall = Base.titleSmall.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
+    bodyLarge = TextStyle(fontFamily = com.overclocked.launcher.controlcenter.RiftBodyFont, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+    bodyMedium = TextStyle(fontFamily = com.overclocked.launcher.controlcenter.RiftBodyFont, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+    bodySmall = Base.bodySmall.riftBody().copy(fontWeight = FontWeight.SemiBold),
+    labelLarge = Base.labelLarge.riftBody().copy(fontWeight = FontWeight.ExtraBold),
     labelSmall = TextStyle(
-        fontFamily = com.overclocked.launcher.controlcenter.PlexMono,
+        fontFamily = com.overclocked.launcher.controlcenter.RiftMonoFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         letterSpacing = 1.5.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = com.overclocked.launcher.controlcenter.PlexMono,
+        fontFamily = com.overclocked.launcher.controlcenter.RiftMonoFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         letterSpacing = 1.6.sp

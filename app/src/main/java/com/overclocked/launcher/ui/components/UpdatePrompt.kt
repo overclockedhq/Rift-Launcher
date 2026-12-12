@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.BuildConfig
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -201,7 +202,7 @@ fun UpdatePrompt(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "A new Rift is ready",
-                    style = sans(34f, 800, OverclockedColors.TextPrimary)
+                    style = riftTitle(34f, 800, OverclockedColors.TextPrimary)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -339,7 +340,7 @@ fun UpdatePrompt(
                     ) {
                         Text(
                             if (downloading) "Downloading…" else "Download now",
-                            style = sans(16f, 800, OverclockedColors.TextPrimary)
+                            style = riftTitle(16f, 800, OverclockedColors.TextPrimary)
                         )
                     }
                     OutlinedButton(
@@ -351,7 +352,7 @@ fun UpdatePrompt(
                     ) {
                         Text(
                             "Later",
-                            style = sans(16f, 800, OverclockedColors.TextPrimary)
+                            style = riftTitle(16f, 800, OverclockedColors.TextPrimary)
                         )
                     }
                 }

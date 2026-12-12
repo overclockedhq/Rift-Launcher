@@ -51,6 +51,7 @@ import com.overclocked.launcher.controlcenter.ccClick
 import com.overclocked.launcher.controlcenter.ccFocus
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.SteamApi
 import com.overclocked.launcher.data.SteamChat
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -125,7 +126,7 @@ fun SteamChatThread(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(friend.name, style = sans(16f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(friend.name, style = riftTitle(16f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(friend.statusLabel, style = sans(12.5f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (friend.isInGame && friend.gameId != null) {
