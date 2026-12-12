@@ -96,6 +96,7 @@ import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomePlacement
+import com.overclocked.launcher.data.HomeGridMetrics
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.PinnedItem
@@ -243,6 +244,10 @@ fun AddWidgetPickerSheet(
     // right), computed by the caller from the real home geometry
     // (homePageRowCapacity). 0 = compute a fallback here.
     pageRowCapacity: Int = 0,
+    // The real home grid geometry (measured home viewport in
+    // layout dp). The preview renders this grid scaled to fit
+    // the pane; it never recomputes columns/rows from pane size.
+    homeGridMetrics: HomeGridMetrics? = null,
     onBuiltInBackgroundSelected: (BuiltInBackground) -> Unit = {},
     onStockBackgroundSelected: (String, BackgroundTarget) -> Unit = { _, _ -> },
     onAddClock: (TileSize, HomePlacement) -> Unit,
@@ -407,14 +412,18 @@ fun AddWidgetPickerSheet(
     val fixedHeight = layoutMode != HomeLayoutMode.SCROLL_DOWN
     val continuous = layoutMode == HomeLayoutMode.SCROLL_RIGHT
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    val rowCapacity = if (pageRowCapacity > 0) pageRowCapacity else {
-        com.overclocked.launcher.data.homePageRowCapacity(
-            screenHeightDp = configuration.screenHeightDp.toFloat(),
-            statsStripVisible = statsStripVisible,
-            driveModeVisible = driveModeVisible,
-            bottomClearanceDp = 90f
-        )
+    val effectiveHomeGridMetrics = (homeGridMetrics ?: com.overclocked.launcher.data.homeGridMetrics(
+        viewportWidthDp = configuration.screenWidthDp.toFloat(),
+        viewportHeightDp = configuration.screenHeightDp.toFloat(),
+        statsStripVisible = statsStripVisible,
+        hiddenStats = hiddenStats,
+        statOrder = statOrder,
+        driveModeVisible = driveModeVisible,
+        bottomClearanceDp = 94f
+    )).let {
+        if (homeGridMetrics == null && pageRowCapacity > 0) it.copy(rowCapacity = pageRowCapacity) else it
     }
+    val rowCapacity = effectiveHomeGridMetrics.rowCapacity
     // Continuous canvas width in columns: every page plus one
     // page-width of growth columns at the right end.
     val canvasCols = HOME_GRID_COLUMNS * (pageCount + 1)
@@ -867,6 +876,7 @@ fun AddWidgetPickerSheet(
                             pageIndex = pageIndex,
                             pageCount = pageCount,
                             pageRowCapacity = rowCapacity,
+                            homeGridMetrics = effectiveHomeGridMetrics,
                             placementValid = placementValid,
                             placementCells = placementCells,
                             driveModeVisible = driveModeVisible,
@@ -1445,6 +1455,7 @@ private fun HomePreview(
     pageIndex: Int = 0,
     pageCount: Int = 1,
     pageRowCapacity: Int = 3,
+    homeGridMetrics: HomeGridMetrics? = null,
     placementValid: Boolean = true,
     placementCells: Map<String, Pair<Int, Int>>? = null,
     driveModeVisible: Boolean = false,
@@ -1473,35 +1484,46 @@ private fun HomePreview(
 
     BoxWithConstraints(modifier = modifier.clip(RoundedCornerShape(0.dp))) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
-        // Uniform miniature of the real home: same grid, same tile
-        // sizes, same spacing. In the fixed-height modes the
-        // scale also fits the pane HEIGHT, so the whole page —
-        // every usable row plus the dock zone — is visible.
-        // Width-only scaling clipped the bottom rows of the page
-        // (the preview cut off screen area the real page has,
-        // Chris, Dec 12), which is what made placements look
-        // pushed off-screen. Scroll right is one continuous
-        // canvas: full screen width per page-width of columns,
-        // no peek fraction, no page boxes.
-        val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
-        val screenHeightDp = LocalConfiguration.current.screenHeightDp.toFloat().coerceAtLeast(1f)
-        val widthScale = (maxWidth.value / screenWidthDp).coerceIn(0.2f, 1f)
-        val heightScale = (maxHeight.value / screenHeightDp).coerceIn(0.2f, 1f)
+        // Uniform miniature of the real home: the grid math comes
+        // from HomeGridMetrics — the measured home viewport in
+        // layout dp, the same cell width / 96dp rows / widgets-top
+        // offset / row capacity the real home uses. The pane size
+        // only chooses the render scale; it never recomputes
+        // columns, rows, or cell size. (The old preview derived
+        // its page from LocalConfiguration system dp and pane
+        // bounds, so at a non-100% UI scale it thought the page
+        // was narrower/shorter than the real home and cut tiles
+        // off — Chris's Dec 12 screenshot.)
+        val fallbackConfiguration = LocalConfiguration.current
+        val metrics = homeGridMetrics ?: com.overclocked.launcher.data.homeGridMetrics(
+            viewportWidthDp = fallbackConfiguration.screenWidthDp.toFloat().coerceAtLeast(1f),
+            viewportHeightDp = fallbackConfiguration.screenHeightDp.toFloat().coerceAtLeast(1f),
+            statsStripVisible = statsStripVisible,
+            hiddenStats = hiddenStats,
+            statOrder = statOrder,
+            driveModeVisible = driveModeVisible,
+            bottomClearanceDp = 94f
+        ).let { if (pageRowCapacity > 0) it.copy(rowCapacity = pageRowCapacity) else it }
+        val realPageWidthDp = metrics.viewportWidthDp.coerceAtLeast(1f)
+        val realPageHeightDp = metrics.viewportHeightDp.coerceAtLeast(1f)
+        val widthScale = (maxWidth.value / realPageWidthDp).coerceIn(0.05f, 1f)
+        val heightScale = (maxHeight.value / realPageHeightDp).coerceIn(0.05f, 1f)
         val scale = if (fixedHeight) minOf(widthScale, heightScale) else widthScale
-        val pageWidthDp = screenWidthDp * scale
-        val sidePadDp = 20f * scale
-        val cellWidthDp = (screenWidthDp - 40f) * scale / HOME_GRID_COLUMNS
-        val rowHeightDp = HOME_GRID_ROW_DP * scale
-        val canvasWidthDp = 40f * scale + canvasCols * cellWidthDp
-        val gridHeightDp = if (fixedHeight) pageRowCapacity * rowHeightDp
+        val pageWidthDp = realPageWidthDp * scale
+        val pageHeightDp = realPageHeightDp * scale
+        val sidePadDp = (metrics.horizontalPaddingDp / 2f) * scale
+        val cellWidthDp = metrics.cellWidthDp * scale
+        val rowHeightDp = metrics.rowHeightDp * scale
+        val canvasWidthDp = metrics.horizontalPaddingDp * scale + canvasCols * cellWidthDp
+        val gridHeightDp = if (fixedHeight) metrics.rowCapacity * rowHeightDp
             else (bottomRow + 2) * rowHeightDp
-        // Real chrome above the grid, scaled: 48dp top padding,
-        // the 88dp stats-strip zone, the 96dp drive-card zone,
-        // the 16dp spacer — the same numbers homePageRowCapacity
-        // subtracts, so preview rows == real rows.
-        val topPadDp = if (fixedHeight) 48f * scale else 16f
-        val stripZoneDp = if (statsStripVisible) 72f * scale else 0f
-        val driveZoneDp = if (driveModeVisible) 80f * scale else 0f
+        // Real chrome above the grid, scaled from the metrics:
+        // the widgets flow starts at widgetsTopDp on the real
+        // home, so it starts at widgetsTopDp * scale here.
+        val widgetsTopDp = metrics.widgetsTopDp * scale
+        val stripHeightDp = metrics.stripHeightDp * scale
+        val driveHeightDp = metrics.driveHeightDp * scale
+        val bottomReserveDp = metrics.bottomReserveDp * scale
         val scrollState = rememberScrollState()
         val hScrollState = rememberScrollState()
         val viewportWidthPx = with(density) { maxWidth.toPx() }
@@ -1512,7 +1534,7 @@ private fun HomePreview(
         // ghost row is clamped to the rows that fit (below).
         LaunchedEffect(ghostRow, placing, layoutMode) {
             if (!placing || layoutMode != HomeLayoutMode.SCROLL_DOWN) return@LaunchedEffect
-            val ghostTopPx = with(density) { (ghostRow * rowHeightDp).dp.toPx() }
+            val ghostTopPx = with(density) { (widgetsTopDp + ghostRow * rowHeightDp).dp.toPx() }
             val ghostBottomPx = ghostTopPx + with(density) { (ghostRows * rowHeightDp).dp.toPx() }
             val marginPx = with(density) { 72.dp.toPx() }
             when {
@@ -1567,14 +1589,21 @@ private fun HomePreview(
                         Modifier.horizontalScroll(hScrollState)
                     } else Modifier
                 ),
-            horizontalArrangement = if (continuous) Arrangement.Start else Arrangement.Center
+            horizontalArrangement = if (continuous) Arrangement.Start else Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
         Column(
             modifier = Modifier
                 // Continuous canvas: one wide column, edge padding
                 // only at the two canvas ends — no page boxes.
+                // Fixed-height modes render at the real page
+                // height scaled to fit the pane (centered by the
+                // Row), never stretched to the pane height.
                 .width(if (continuous) canvasWidthDp.dp else pageWidthDp.dp)
-                .fillMaxHeight()
+                .then(
+                    if (fixedHeight) Modifier.height(pageHeightDp.dp)
+                    else Modifier.fillMaxHeight()
+                )
                 // Mirror the real canvas: only Scroll down scrolls
                 // vertically. In Scroll right the Row's horizontal
                 // scroll owns finger drags (the vertical scrollable
@@ -1586,77 +1615,86 @@ private fun HomePreview(
                 )
                 .padding(
                     start = sidePadDp.dp, end = sidePadDp.dp,
-                    top = topPadDp.dp, bottom = if (fixedHeight) 0.dp else 28.dp
+                    top = 0.dp, bottom = if (fixedHeight) 0.dp else 28.dp
                 )
         ) {
-            // The stats strip, fixed above the grid on the real home.
+            // Real chrome above the grid, at the real offsets:
+            // the widgets flow starts widgetsTopDp down the real
+            // page, so the strip / drive placeholders sit inside
+            // a box of exactly that scaled height.
             val stripStats = if (statsStripVisible) statOrder.filter { it !in hiddenStats } else emptyList()
-            if (stripStats.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .then(
-                            if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
-                            else Modifier.fillMaxWidth()
-                        )
-                        .height(if (fixedHeight) stripZoneDp.dp else (76f * scale).dp),
-                    horizontalArrangement = Arrangement.spacedBy((8f * scale).dp)
-                ) {
-                    stripStats.forEach { stat ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape((12f * scale + 4f).dp))
-                                .background(MockCard.copy(alpha = 0.92f))
-                                .border(1.dp, MockLine, RoundedCornerShape((12f * scale + 4f).dp))
-                                .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp)
-                        ) {
-                            Text(
-                                when (stat) {
-                                    "battery" -> "BATTERY"
-                                    "storage" -> "STORAGE"
-                                    else -> "GAMES"
-                                },
-                                style = mono((10f * scale).coerceAtLeast(8f), 500, MockMuted, 0.14f),
-                                maxLines = 1
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(widgetsTopDp.dp)
+            ) {
+                if (stripStats.isNotEmpty() && stripHeightDp > 0f) {
+                    Box(modifier = Modifier.offset(y = (metrics.topPaddingDp * scale).dp)) {
+                    Row(
+                        modifier = Modifier
+                            .then(
+                                if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
+                                else Modifier.fillMaxWidth()
                             )
-                            Text(
-                                when (stat) {
-                                    "battery" -> "${batteryPercent(context)}%"
-                                    "storage" -> "${formatGb(storageStats().second)} free"
-                                    else -> "${data.games.size} in library"
-                                },
-                                style = sans((15f * scale).coerceAtLeast(11f), 700, MockText),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            .height(stripHeightDp.dp),
+                        horizontalArrangement = Arrangement.spacedBy((8f * scale).dp)
+                    ) {
+                        stripStats.forEach { stat ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape((12f * scale + 4f).dp))
+                                    .background(MockCard.copy(alpha = 0.92f))
+                                    .border(1.dp, MockLine, RoundedCornerShape((12f * scale + 4f).dp))
+                                    .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp)
+                            ) {
+                                Text(
+                                    when (stat) {
+                                        "battery" -> "BATTERY"
+                                        "storage" -> "STORAGE"
+                                        else -> "GAMES"
+                                    },
+                                    style = mono((10f * scale).coerceAtLeast(8f), 500, MockMuted, 0.14f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    when (stat) {
+                                        "battery" -> "${batteryPercent(context)}%"
+                                        "storage" -> "${formatGb(storageStats().second)} free"
+                                        else -> "${data.games.size} in library"
+                                    },
+                                    style = sans((15f * scale).coerceAtLeast(11f), 700, MockText),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
+                    }
                 }
-                Spacer(Modifier.height((16f * scale).dp))
-            }
-            if (driveModeVisible) {
-                // The drive-mode card's zone on the real home —
-                // shown so the preview's row math matches the
-                // page the widget will actually land on.
-                Box(
-                    modifier = Modifier
-                        .then(
-                            if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
-                            else Modifier.fillMaxWidth()
+                if (driveModeVisible && metrics.driveAtTop && driveHeightDp > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                y = ((metrics.widgetsTopDp - 16f - metrics.arrangementGapDp - metrics.driveHeightDp) * scale).dp
+                            )
+                            .then(
+                                if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
+                                else Modifier.fillMaxWidth()
+                            )
+                            .height(driveHeightDp.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MockCard.copy(alpha = 0.92f))
+                            .border(1.dp, MockLine, RoundedCornerShape(16.dp))
+                            .padding(horizontal = (14f * scale).dp, vertical = (10f * scale).dp)
+                    ) {
+                        Text(
+                            "CLUSTER TUNE",
+                            style = mono((10f * scale).coerceAtLeast(8f), 700, MockMuted, 0.14f),
+                            maxLines = 1
                         )
-                        .height(driveZoneDp.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MockCard.copy(alpha = 0.92f))
-                        .border(1.dp, MockLine, RoundedCornerShape(16.dp))
-                        .padding(horizontal = (14f * scale).dp, vertical = (10f * scale).dp)
-                ) {
-                    Text(
-                        "CLUSTER TUNE",
-                        style = mono((10f * scale).coerceAtLeast(8f), 700, MockMuted, 0.14f),
-                        maxLines = 1
-                    )
+                    }
                 }
-                Spacer(Modifier.height((16f * scale).dp))
             }
 
             // The home grid itself. Tapping a cell moves the ghost
@@ -1824,27 +1862,68 @@ private fun HomePreview(
                 }
             }
             if (fixedHeight) {
-                // The dock zone under the last usable row: the
-                // page ends here. Anything reflow would push
-                // into this band is refused instead (bounded
-                // reflow), so the band is context, not a target.
-                val dockBandDp = (maxHeight.value - topPadDp -
-                    (if (statsStripVisible) 88f * scale else 0f) -
-                    (if (driveModeVisible) 96f * scale else 0f) -
-                    gridHeightDp).coerceAtLeast(0f)
+                // The reserved zone under the last usable row,
+                // at its real scaled height (drive card zone
+                // when the card lives under the widgets, then
+                // the dock reserve): the page ends here.
+                // Anything reflow would push into this band is
+                // refused instead (bounded reflow), so the band
+                // is context, not a target.
+                val driveBottomZoneDp = if (driveModeVisible && !metrics.driveAtTop && driveHeightDp > 0f) {
+                    (16f + metrics.driveHeightDp + metrics.arrangementGapDp * 2f) * scale
+                } else 0f
+                val dockBandDp = (bottomReserveDp - driveBottomZoneDp).coerceAtLeast(0f)
+                // Row-capacity remainder (< one row) sits between
+                // the last row and the dock reserve, as on the
+                // real page, so the dock band lands at the page
+                // bottom instead of floating up under the grid.
+                Spacer(
+                    Modifier.height(
+                        (pageHeightDp - widgetsTopDp - gridHeightDp - bottomReserveDp)
+                            .coerceAtLeast(0f).dp
+                    )
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(dockBandDp.dp)
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .border(1.dp, MockCoral.copy(alpha = 0.35f), RoundedCornerShape(0.dp))
-                        .padding(horizontal = (10f * scale).dp, vertical = (4f * scale).dp)
+                        .height(bottomReserveDp.dp)
                 ) {
-                    Text(
-                        "DOCK — PAGE ENDS HERE",
-                        style = mono((9f * scale).coerceAtLeast(7f), 700, MockFaint, 0.14f),
-                        maxLines = 1
-                    )
+                    if (driveBottomZoneDp > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .offset(y = ((metrics.arrangementGapDp * 2f + 16f) * scale).dp)
+                                .then(
+                                    if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
+                                    else Modifier.fillMaxWidth()
+                                )
+                                .height(driveHeightDp.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MockCard.copy(alpha = 0.92f))
+                                .border(1.dp, MockLine, RoundedCornerShape(16.dp))
+                                .padding(horizontal = (14f * scale).dp, vertical = (10f * scale).dp)
+                        ) {
+                            Text(
+                                "CLUSTER TUNE",
+                                style = mono((10f * scale).coerceAtLeast(8f), 700, MockMuted, 0.14f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(dockBandDp.dp)
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .border(1.dp, MockCoral.copy(alpha = 0.35f), RoundedCornerShape(0.dp))
+                            .padding(horizontal = (10f * scale).dp, vertical = (4f * scale).dp)
+                    ) {
+                        Text(
+                            "DOCK — PAGE ENDS HERE",
+                            style = mono((9f * scale).coerceAtLeast(7f), 700, MockFaint, 0.14f),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -1852,16 +1931,20 @@ private fun HomePreview(
         if (layoutMode == HomeLayoutMode.PAGES) {
             // Page frame + dots, like the real Pages home, so it
             // reads as one page of several — not a scroll column.
+            // The frame wraps the rendered page (real page size
+            // scaled to fit the pane), not the pane itself.
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.Center)
+                    .width(pageWidthDp.dp)
+                    .height(pageHeightDp.dp)
                     .padding(8.dp)
                     .border(1.5.dp, MockCoral.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
             )
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp),
+                    .padding(bottom = ((maxHeight.value - pageHeightDp) / 2f + 14f).dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 repeat(pageCount.coerceAtLeast(1)) { index ->

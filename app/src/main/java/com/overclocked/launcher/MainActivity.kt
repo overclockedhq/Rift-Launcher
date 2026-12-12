@@ -43,6 +43,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -142,6 +144,7 @@ import com.overclocked.launcher.data.HomePageKind
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.clampGridCol
+import com.overclocked.launcher.data.homeGridMetrics
 import com.overclocked.launcher.data.homePageRowCapacity
 import com.overclocked.launcher.data.HomePlacement
 import com.overclocked.launcher.data.HomeWidgetType
@@ -543,6 +546,12 @@ fun LauncherApp(
     val homeLayoutMode by repository.homeLayoutMode.collectAsState(initial = HomeLayoutMode.SCROLL_DOWN)
     val homePages by repository.homePages.collectAsState(initial = emptyList())
     var currentHomePage by remember { mutableStateOf(0) }
+    // Measured home viewport in layout dp (the scaled-density dp
+    // the home column is measured in). The add-widget preview and
+    // the continuous canvas read this so their grid math is the
+    // real home grid's, never LocalConfiguration system dp.
+    var homeViewportWidthDp by remember { mutableStateOf(0f) }
+    var homeViewportHeightDp by remember { mutableStateOf(0f) }
     LaunchedEffect(homeLayoutMode, homePages.size) {
         if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
         // PAGES also allows homePages.size: the add-a-page ghost.
@@ -3287,8 +3296,26 @@ fun LauncherApp(
                             // tiles on the 6-column grid.
                             val continuousCanvas = homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT
                             val canvasCols = HOME_GRID_COLUMNS * (homePages.size + 1)
-                            val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()
-                            val canvasWidthDp = (40f + canvasCols * (screenWidthDp - 40f) / HOME_GRID_COLUMNS).dp
+                            val homeConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+                            val effectiveViewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
+                                else homeConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f)
+                            val effectiveViewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
+                                else homeConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f)
+                            val continuousMetrics = homeGridMetrics(
+                                viewportWidthDp = effectiveViewportWidthDp,
+                                viewportHeightDp = effectiveViewportHeightDp,
+                                statsStripVisible = statsStripVisible,
+                                statSizes = statSizes,
+                                hiddenStats = hiddenStats,
+                                statOrder = statOrder,
+                                driveModeVisible = driveModeVisible,
+                                driveModeAtTop = driveModeAtTop,
+                                driveModeSize = driveModeSize,
+                                bottomClearanceDp = dockClearance.value,
+                                dockHidden = !dockVisible
+                            )
+                            val canvasWidthDp = (continuousMetrics.horizontalPaddingDp +
+                                canvasCols * continuousMetrics.cellWidthDp).dp
                             fun moveContinuousWidget(widget: HomeWidget, col: Int, row: Int) {
                                 val span = widget.size.spanCols()
                                 val targetPage = (col / HOME_GRID_COLUMNS).coerceAtLeast(0)
@@ -3421,18 +3448,24 @@ fun LauncherApp(
                                 modifier = Modifier.fillMaxSize()
                             )
                             }
-                            HomePagesHost(
-                                mode = homeLayoutMode,
-                                pages = homePages,
-                                currentPage = currentHomePage,
-                                onPageChange = { currentHomePage = it },
-                                editing = homeEditing,
-                                onAddPage = ::addHomePage,
-                                onDeletePage = { index -> deletePageConfirm = index },
-                                modifier = Modifier.fillMaxSize(),
-                                pageContent = homeScreenContent,
-                                continuousContent = { homeScreenContent(0) }
-                            )
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                SideEffect {
+                                    homeViewportWidthDp = maxWidth.value
+                                    homeViewportHeightDp = maxHeight.value
+                                }
+                                HomePagesHost(
+                                    mode = homeLayoutMode,
+                                    pages = homePages,
+                                    currentPage = currentHomePage,
+                                    onPageChange = { currentHomePage = it },
+                                    editing = homeEditing,
+                                    onAddPage = ::addHomePage,
+                                    onDeletePage = { index -> deletePageConfirm = index },
+                                    modifier = Modifier.fillMaxSize(),
+                                    pageContent = homeScreenContent,
+                                    continuousContent = { homeScreenContent(0) }
+                                )
+                            }
                         }
                         Screen.LIBRARY -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
                             LibraryScreen(
@@ -4857,6 +4890,24 @@ fun LauncherApp(
                 )
             }
             if (addWidgetPickerOpen) {
+                val pickerConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+                val pickerMetrics = homeGridMetrics(
+                    viewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
+                        else pickerConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f),
+                    viewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
+                        else pickerConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f),
+                    statsStripVisible = statsStripVisible &&
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                    statSizes = statSizes,
+                    hiddenStats = hiddenStats,
+                    statOrder = statOrder,
+                    driveModeVisible = driveModeVisible &&
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                    driveModeAtTop = driveModeAtTop,
+                    driveModeSize = driveModeSize,
+                    bottomClearanceDp = dockClearance.value,
+                    dockHidden = !dockVisible
+                )
                 AddWidgetPickerSheet(
                     games = visibleGames,
                     apps = installedApps,
@@ -4886,14 +4937,8 @@ fun LauncherApp(
                     )?.name ?: "Home",
                     statsStripVisible = statsStripVisible &&
                         (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
-                    pageRowCapacity = homePageRowCapacity(
-                        screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat(),
-                        statsStripVisible = statsStripVisible &&
-                            (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
-                        driveModeVisible = driveModeVisible &&
-                            (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
-                        bottomClearanceDp = dockClearance.value
-                    ),
+                    pageRowCapacity = pickerMetrics.rowCapacity,
+                    homeGridMetrics = pickerMetrics,
                     hiddenStats = hiddenStats,
                     statOrder = statOrder,
                     driveModeVisible = driveModeVisible &&

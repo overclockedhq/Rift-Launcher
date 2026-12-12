@@ -325,12 +325,19 @@ fun UnifiedHomeScreen(
         // fit the page, same bound the add-widget preview uses —
         // a tile can never be dropped into the clipped zone.
         val maxGridRow = if (!verticalScrollEnabled) {
-            com.overclocked.launcher.data.homePageRowCapacity(
-                screenHeightDp = maxHeight.value,
+            com.overclocked.launcher.data.homeGridMetrics(
+                viewportWidthDp = maxWidth.value,
+                viewportHeightDp = maxHeight.value,
                 statsStripVisible = statsStripVisible,
+                statSizes = statSizes,
+                hiddenStats = hiddenStats,
+                statOrder = statOrder,
                 driveModeVisible = driveModeVisible,
-                bottomClearanceDp = bottomClearance.value
-            )
+                driveModeAtTop = driveModeAtTop,
+                driveModeSize = driveModeSize,
+                bottomClearanceDp = bottomClearance.value,
+                dockHidden = dockHidden
+            ).rowCapacity
         } else Int.MAX_VALUE
         // A large initial value is clamped to the real max once the
         // column is measured, so Paparazzi can show the last row
