@@ -1067,9 +1067,8 @@ fun LauncherApp(
             // v0.4.3: while the social panel is open, L1/R1 cycle its
             // Steam / Discord tabs instead of the main tabs.
             if (socialPanelOpen) socialTab = socialTab.next()
-            else if (screen == Screen.HOME && homeLayoutMode == HomeLayoutMode.PAGES &&
-                currentHomePage < homePages.size
-            ) currentHomePage += 1
+            // LB/RB strictly cycle the bottom tabs — home pages flip
+            // by swipe only, never by bumper (Chris, Dec 11).
             else cycleTab(+1)
         }
     }
@@ -1077,9 +1076,6 @@ fun LauncherApp(
     LaunchedEffect(prevCount) {
         if (prevCount > 0) {
             if (socialPanelOpen) socialTab = socialTab.prev()
-            else if (screen == Screen.HOME && homeLayoutMode == HomeLayoutMode.PAGES &&
-                currentHomePage > 0
-            ) currentHomePage -= 1
             else cycleTab(-1)
         }
     }
