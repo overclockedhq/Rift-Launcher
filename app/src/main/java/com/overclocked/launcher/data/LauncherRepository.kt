@@ -2379,12 +2379,122 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
+     * Make a home layout safe to persist, whatever produced it (the
+     * placement preview, a template, an older build): every tile's
+     * page is clamped to a page that exists, its column is clamped
+     * so the whole footprint fits the grid, rows never go negative,
+     * and no two placed tiles on a page overlap — later tiles are
+     * pushed straight down below whatever they collided with, the
+     * same reflow the preview shows. [priorityWidgetId] (the tile
+     * just added) keeps its exact cell and everything else moves.
+     * Unplaced tiles (-1) stay unplaced. Idempotent: a healthy
+     * layout comes back unchanged.
+     */
+    private fun sanitizeHomeTiles(
+        widgets: List<HomeWidget>,
+        pinned: List<PinnedItem>,
+        pageCount: Int,
+        priorityWidgetId: String? = null
+    ): Pair<List<HomeWidget>, List<PinnedItem>> {
+        val lastPage = (pageCount - 1).coerceAtLeast(0)
+        val widgetCells = HashMap<String, Pair<Int, Int>>()
+        val widgetPages = HashMap<String, Int>()
+        val pinnedCells = HashMap<String, Pair<Int, Int>>()
+        val pinnedPages = HashMap<String, Int>()
+        data class Rect(
+            val page: Int, val col: Int, var row: Int,
+            val span: Int, val rows: Int, val position: Int,
+            val priority: Boolean, val apply: (Int, Int, Int) -> Unit
+        )
+        val rects = mutableListOf<Rect>()
+        widgets.forEach { w ->
+            val page = w.page.coerceIn(0, lastPage)
+            if (w.gridCol < 0 || w.gridRow < 0) {
+                widgetPages[w.id] = page
+                widgetCells[w.id] = -1 to -1
+            } else {
+                rects += Rect(
+                    page, clampGridCol(w.gridCol, w.size.spanCols()),
+                    w.gridRow.coerceAtLeast(0), w.size.spanCols(), w.size.gridRows(),
+                    w.position, w.id == priorityWidgetId
+                ) { p, c, r -> widgetPages[w.id] = p; widgetCells[w.id] = c to r }
+            }
+        }
+        pinned.forEach { item ->
+            val page = item.page.coerceIn(0, lastPage)
+            if (item.gridCol < 0 || item.gridRow < 0) {
+                pinnedPages[item.packageName] = page
+                pinnedCells[item.packageName] = -1 to -1
+            } else {
+                rects += Rect(
+                    page, clampGridCol(item.gridCol, item.size.spanCols()),
+                    item.gridRow.coerceAtLeast(0), item.size.spanCols(), item.size.gridRows(),
+                    item.position, false
+                ) { p, c, r -> pinnedPages[item.packageName] = p; pinnedCells[item.packageName] = c to r }
+            }
+        }
+        val placed = mutableListOf<Rect>()
+        rects.sortedWith(
+            compareByDescending<Rect> { it.priority }
+                .thenBy { it.page }.thenBy { it.row }.thenBy { it.col }.thenBy { it.position }
+        ).forEach { rect ->
+            while (true) {
+                val blockers = placed.filter { other ->
+                    other.page == rect.page &&
+                        rect.col < other.col + other.span && other.col < rect.col + rect.span &&
+                        rect.row < other.row + other.rows && other.row < rect.row + rect.rows
+                }
+                if (blockers.isEmpty()) break
+                rect.row = blockers.maxOf { it.row + it.rows }
+            }
+            placed += rect
+            rect.apply(rect.page, rect.col, rect.row)
+        }
+        val fixedWidgets = widgets.map { w ->
+            val cell = widgetCells[w.id] ?: (w.gridCol to w.gridRow)
+            w.copy(
+                page = widgetPages[w.id] ?: w.page.coerceIn(0, lastPage),
+                gridCol = cell.first, gridRow = cell.second
+            )
+        }
+        val fixedPinned = pinned.map { item ->
+            val cell = pinnedCells[item.packageName] ?: (item.gridCol to item.gridRow)
+            item.copy(
+                page = pinnedPages[item.packageName] ?: item.page.coerceIn(0, lastPage),
+                gridCol = cell.first, gridRow = cell.second
+            )
+        }
+        return fixedWidgets to fixedPinned
+    }
+
+    /**
+     * Self-heal a home layout an older build already mangled (e.g.
+     * adding a widget in Scroll right / Pages wrote tiles onto a
+     * page that does not exist, off the grid, or overlapping):
+     * sanitize what is stored and write it back only if it changed,
+     * so a healthy layout is never rewritten. Runs on launch.
+     */
+    suspend fun repairHomeLayout() {
+        val pages = homePages.first()
+        val widgets = homeWidgets.first()
+        val pinned = pinnedItems.first()
+        val (fixedWidgets, fixedPinned) = sanitizeHomeTiles(widgets, pinned, pages.size)
+        if (fixedWidgets != widgets) setHomeWidgets(fixedWidgets)
+        if (fixedPinned != pinned) setPinnedItems(fixedPinned)
+    }
+
+    /**
      * Add a home-screen widget / pin. No-op if it is already there: only
      * one clock and one playtime widget, and photos/games/apps dedup by
      * their target.
      */
     suspend fun addHomeWidget(widget: HomeWidget, placement: HomePlacement? = null) {
         val current = homeWidgets.first().toMutableList()
+        // The picker can be opened from the add-a-page ghost, whose
+        // index is one past the last real page — never persist a
+        // tile on a page that does not exist.
+        val pageCount = homePages.first().size
+        val targetPage = widget.page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         // One-max types (v0.1.12: DEVICE_VISUAL and JUMP_BACK_IN join
         // CLOCK and PLAYTIME — one device visual and one jump-back-in
         // card on the home screen, like one clock).
@@ -2393,51 +2503,72 @@ class LauncherRepository(private val context: Context) {
                 widget.type == HomeWidgetType.JUMP_BACK_IN) &&
             current.any { it.type == widget.type }
         ) return
-        if (current.any { it.type == widget.type && it.target == widget.target && it.page == widget.page }) return
+        if (current.any { it.type == widget.type && it.target == widget.target && it.page == targetPage }) return
         // Picker placement: existing tiles take the cells the live
         // reflow preview showed (pushed down to make room), and the
         // new tile lands exactly where the ghost was. The preview
         // only contains the page being edited, so shifted cells
         // only ever move tiles on that page. Dedup above returns
         // first, so a no-op add never shifts anything.
+        // Shifted cells only ever move tiles on the page being
+        // edited, and every written cell is clamped onto the grid —
+        // a stale or mismatched preview can never shove another
+        // page's tiles around or push a tile off-screen.
         val base = if (placement != null) {
             current.map { existing ->
-                placement.shiftedWidgets[existing.id]?.let { (c, r) ->
-                    existing.copy(gridCol = c, gridRow = r)
+                if (existing.page != targetPage) existing
+                else placement.shiftedWidgets[existing.id]?.let { (c, r) ->
+                    existing.copy(
+                        gridCol = clampGridCol(c, existing.size.spanCols()),
+                        gridRow = r.coerceAtLeast(0)
+                    )
                 } ?: existing
             }
         } else current
         val placed = when {
             placement != null -> widget.copy(
-                position = base.size,
+                position = base.size, page = targetPage,
                 gridCol = clampGridCol(placement.col, widget.size.spanCols()),
                 gridRow = placement.row.coerceAtLeast(0)
             )
-            widget.gridCol >= 0 && widget.gridRow >= 0 -> widget.copy(position = base.size)
+            widget.gridCol >= 0 && widget.gridRow >= 0 ->
+                widget.copy(position = base.size, page = targetPage)
             else -> {
-                val bottomRow = base.filter { it.page == widget.page }.maxOfOrNull {
+                val bottomRow = base.filter { it.page == targetPage }.maxOfOrNull {
                     if (it.gridRow >= 0) it.gridRow + it.size.gridRows() else 0
                 } ?: 0
-                widget.copy(position = base.size, gridCol = 0, gridRow = bottomRow)
+                widget.copy(position = base.size, page = targetPage, gridCol = 0, gridRow = bottomRow)
             }
         }
-        if (placement != null && placement.shiftedPinned.isNotEmpty()) {
-            val pinned = pinnedItems.first().map { item ->
-                placement.shiftedPinned[item.packageName]?.let { (c, r) ->
-                    item.copy(gridCol = c, gridRow = r)
+        val pinnedCurrent = pinnedItems.first()
+        val pinnedBase = if (placement != null && placement.shiftedPinned.isNotEmpty()) {
+            pinnedCurrent.map { item ->
+                if (item.page != targetPage) item
+                else placement.shiftedPinned[item.packageName]?.let { (c, r) ->
+                    item.copy(
+                        gridCol = clampGridCol(c, item.size.spanCols()),
+                        gridRow = r.coerceAtLeast(0)
+                    )
                 } ?: item
             }
+        } else pinnedCurrent
+        // Final guard: whatever the preview claimed, the layout
+        // that gets persisted has no overlaps, nothing off-grid,
+        // and the new tile exactly where the ghost was.
+        val (safeWidgets, safePinned) = sanitizeHomeTiles(
+            base + placed, pinnedBase, pageCount, priorityWidgetId = placed.id
+        )
+        if (safePinned != pinnedCurrent) {
             setPinnedItems(
-                pinned.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+                safePinned.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
                     .mapIndexed { i, item -> item.copy(position = i) }
             )
         }
-        val merged = base + placed
         setHomeWidgets(
             if (placement != null) {
-                merged.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+                safeWidgets.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
                     .mapIndexed { i, w -> w.copy(position = i) }
-            } else merged
+            } else safeWidgets
         )
     }
 
