@@ -437,7 +437,7 @@ fun HomeWidgetsSection(
                                     ) {
                                         if (game != null) {
                                             val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
-                                            Kicker("Now playing · ${game.system.label}")
+                                            WidgetTitle("Now playing · ${game.system.label}")
                                             Spacer(modifier = Modifier.height(4.dp))
                                             Text(game.title, style = com.overclocked.launcher.controlcenter.sans(26f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                             Text(
@@ -523,11 +523,7 @@ fun HomeWidgetsSection(
                                 border = com.overclocked.launcher.ui.theme.TileBorder
                             ) {
                                 Column(Modifier.fillMaxSize().padding(10.dp)) {
-                                    Text(
-                                        "FAVORITES",
-                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                        color = LocalAccentColor.current
-                                    )
+                                    WidgetTitle("Favorites")
                                     Spacer(Modifier.height(6.dp))
                                     if (favGames.isEmpty() && favApps.isEmpty()) {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -706,7 +702,7 @@ fun HomeWidgetsSection(
                                         Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(Modifier.weight(1f)) { Kicker("Jump back in") }
+                                        Box(Modifier.weight(1f)) { WidgetTitle("Jump back in") }
                                         if (game != null) Text("Resume", style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, Color(0xFFE8E6EE)))
                                     }
                                     Column(
@@ -1046,7 +1042,7 @@ private fun ClockWidgetCard(size: TileSize, onLongPress: () -> Unit = {}) {
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            if (size.heightDp >= 120f) Kicker("Clock")
+            if (size.heightDp >= 120f) WidgetTitle("Clock")
             Text(timeText, style = com.overclocked.launcher.controlcenter.sans(timeSize.value, 800, OverclockedColors.TextPrimary), maxLines = 1)
             Text(dateText, style = com.overclocked.launcher.controlcenter.sans(11f, 700, OverclockedColors.TextMuted), maxLines = 1)
         }
@@ -1126,7 +1122,7 @@ private fun PlaytimeWidgetCard(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            Kicker("Playtime")
+            WidgetTitle("Playtime")
             Spacer(modifier = Modifier.height(4.dp))
             if (top.isEmpty()) {
                 Text(

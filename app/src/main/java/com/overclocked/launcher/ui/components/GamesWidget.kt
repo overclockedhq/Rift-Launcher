@@ -114,7 +114,7 @@ fun GamesLibraryWidgetCard(
             when (style) {
                 GamesWidgetStyle.BOX_ART -> Column(Modifier.fillMaxSize().padding(10.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { Kicker("Games") }
+                        Box(Modifier.weight(1f)) { WidgetTitle("Games") }
                         Text("${games.size} in library", style = sans(10.5f, 800, OverclockedColors.TextMuted))
                     }
                     Spacer(Modifier.height(6.dp))
@@ -162,7 +162,7 @@ private fun Scrim() {
 @Composable
 private fun Header(count: Int, title: String?, modifier: Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Kicker("Games · $count in library")
+        WidgetTitle("Games · $count in library")
         if (title != null) {
             Text(
                 title, style = sans(16f, 800, OverclockedColors.TextPrimary),
