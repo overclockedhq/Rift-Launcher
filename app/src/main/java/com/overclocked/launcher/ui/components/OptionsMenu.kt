@@ -175,6 +175,9 @@ private fun OptionButton(option: MenuOption, modifier: Modifier = Modifier) {
 fun CenteredMenu(
     onDismiss: () -> Unit,
     maxWidth: androidx.compose.ui.unit.Dp = 600.dp,
+    // Round 2: the wide Y-menu sheets need more vertical room than
+    // the 640dp the older menus were capped at.
+    maxHeight: androidx.compose.ui.unit.Dp = 640.dp,
     content: @Composable () -> Unit
 ) {
     Dialog(
@@ -195,7 +198,7 @@ fun CenteredMenu(
             Modifier
                 .fillMaxWidth(0.92f)
                 .widthIn(max = maxWidth)
-                .heightIn(max = 640.dp)
+                .heightIn(max = maxHeight)
                 .graphicsLayer {
                     val p = progress.value
                     alpha = p

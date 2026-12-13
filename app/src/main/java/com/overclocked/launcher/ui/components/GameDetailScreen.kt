@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -97,6 +98,11 @@ fun GameDetailScreen(
     val heroArt = rememberArtworkBitmap(context, heroArtworkPath, maxDim = 1024)
     val displayArt = art ?: heroArt
     var editOpen by remember { mutableStateOf(false) }
+    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { playFocus.requestFocus() }
+    }
 
     // RetroAchievements set for this game (B72): resolved live
     // when the screen opens; the tab's in-memory caches make a
@@ -108,19 +114,35 @@ fun GameDetailScreen(
         raResult = RetroAchievements.resolveGame(context, game)
     }
 
+    // Round 2: the detail takes over the whole screen — edge to
+    // edge, artwork + video + About + stats all in view at once,
+    // actions pinned at the bottom. The right column keeps a
+    // scroll only as overflow safety for short windows; at Odin
+    // landscape size everything fits without it.
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        androidx.compose.runtime.SideEffect {
+            val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            if (window != null) {
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(OverclockedColors.Background)
         ) {
-            Row(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+            Row(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                 // ---- Left: artwork + video ----
                 Column(
-                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                    modifier = Modifier.weight(0.40f).fillMaxHeight(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
@@ -159,8 +181,7 @@ fun GameDetailScreen(
                         videoUrl == null -> {
                             Text(
                                 "No video yet — add a ScreenScraper or EmuMovies login in Settings → Artwork & SteamGridDB → Metadata sources to fetch gameplay video.",
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextMuted
+                                style = sans(12.5f, 500, OverclockedColors.TextMuted, lineHeight = 1.5f)
                             )
                         }
                         videoUrl.contains("youtube.com") || videoUrl.contains("youtu.be") -> {
@@ -189,176 +210,188 @@ fun GameDetailScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.width(20.dp))
-                // ---- Right: details ----
+                Spacer(modifier = Modifier.width(24.dp))
+                // ---- Right: details, actions pinned at the bottom ----
                 Column(
                     modifier = Modifier
-                        .weight(0.58f)
+                        .weight(0.60f)
                         .fillMaxHeight()
-                        .verticalScroll(rememberScrollState())
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Kicker("GAME DETAILS")
-                            Text(
-                                game.title,
-                                style = riftTitle(22f, 800, OverclockedColors.TextPrimary),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                if (game.id.startsWith("app:")) "Android app"
-                                else "${game.system.label} · via $emulatorLabel",
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextMuted
-                            )
-                        }
-                        CloseButton(onClick = onDismiss)
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (metadata?.description != null) {
-                        Text(
-                            metadata.description,
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextPrimary
-                        )
-                    } else if (metadata?.hasAnything == true) {
-                        Text(
-                            "No description yet for this game.",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "No metadata yet.",
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextMuted,
-                                modifier = Modifier.weight(1f)
-                            )
-                            PillButton("Fetch metadata", onClick = onFetchMetadata, small = true)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Facts.
-                    val facts = buildList {
-                        metadata?.releaseDate?.let { add("Released" to it) }
-                            ?: metadata?.releaseYear?.let { add("Released" to "$it") }
-                        metadata?.developer?.let { add("Developer" to it) }
-                        metadata?.publisher?.let { add("Publisher" to it) }
-                        metadata?.displayGenres?.takeIf { it.isNotEmpty() }?.let {
-                            add("Genres" to it.joinToString(", "))
-                        }
-                        metadata?.players?.let { add("Players" to it) }
-                        metadata?.rating?.let { rating ->
-                            val source = metadata.ratingSource?.let { " · $it" } ?: ""
-                            add("Rating" to "%.1f / 10$source".format(rating))
-                        }
-                        if ((playtime?.totalMinutes ?: 0) > 0) {
-                            add("Played" to formatPlaytime(playtime!!.totalMinutes))
-                        }
-                    }
-                    facts.forEach { (label, value) ->
-                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            Text(
-                                label,
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextMuted,
-                                modifier = Modifier.width(92.dp)
-                            )
-                            Text(
-                                value,
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    // HowLongToBeat.
-                    val hltb = buildList {
-                        metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
-                        metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
-                        metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
-                    }
-                    if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Kicker("HOWLONGTOBEAT")
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Kicker("GAME DETAILS")
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            hltb.joinToString(" · ") +
-                                (metadata?.hltbReviewScore?.let { " · Score $it/100" } ?: ""),
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
+                            game.title,
+                            style = riftTitle(26f, 800, OverclockedColors.TextPrimary),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-
-                    // RetroAchievements set.
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Kicker("RETROACHIEVEMENTS")
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        when (val result = raResult) {
-                            null, RetroAchievements.ResolveResult.Loading ->
-                                "Checking RetroAchievements…"
-                            is RetroAchievements.ResolveResult.Ok ->
-                                "${result.progress.title} — ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
-                            RetroAchievements.ResolveResult.NotSignedIn ->
-                                "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
-                            RetroAchievements.ResolveResult.NoSet ->
-                                "No RetroAchievements set for this ROM."
-                            RetroAchievements.ResolveResult.NotSupportedSystem ->
-                                "This system has no RetroAchievements sets."
-                            RetroAchievements.ResolveResult.NoFile ->
-                                "No ROM file to match against RetroAchievements."
-                            RetroAchievements.ResolveResult.HashFailed ->
-                                "Couldn't read the ROM to match it (e.g. CHD)."
-                            RetroAchievements.ResolveResult.NetworkError ->
-                                "Couldn't reach retroachievements.org."
-                        },
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-
-                    // Screenshots.
-                    val screenshots = metadata?.screenshots.orEmpty()
-                    if (screenshots.isNotEmpty()) {
+                        Text(
+                            if (game.id.startsWith("app:")) "Android app"
+                            else "${game.system.label} · via $emulatorLabel",
+                            style = sans(13f, 600, OverclockedColors.TextMuted)
+                        )
                         Spacer(modifier = Modifier.height(12.dp))
-                        Kicker("SCREENSHOTS")
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(screenshots) { url ->
-                                val shot = rememberRemoteBitmap(url)
-                                if (shot != null) {
-                                    androidx.compose.foundation.Image(
-                                        bitmap = shot,
-                                        contentDescription = "Screenshot",
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(180.dp)
-                                            .aspectRatio(16f / 9f)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    )
+
+                        // About — the whole overview paragraph,
+                        // capped so the stats stay in view.
+                        if (metadata?.description != null) {
+                            Text(
+                                metadata.description,
+                                style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.55f),
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else if (metadata?.hasAnything == true) {
+                            Text(
+                                "No description yet for this game.",
+                                style = sans(13.5f, 500, OverclockedColors.TextMuted)
+                            )
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "No metadata yet.",
+                                    style = sans(13.5f, 500, OverclockedColors.TextMuted),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                PillButton("Fetch metadata", onClick = onFetchMetadata, small = true)
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Facts + play stats, two to a row so the
+                        // whole block reads at a glance.
+                        val facts = buildList {
+                            metadata?.releaseDate?.let { add("Released" to it) }
+                                ?: metadata?.releaseYear?.let { add("Released" to "$it") }
+                            metadata?.developer?.let { add("Developer" to it) }
+                            metadata?.publisher?.let { add("Publisher" to it) }
+                            metadata?.displayGenres?.takeIf { it.isNotEmpty() }?.let {
+                                add("Genres" to it.joinToString(", "))
+                            }
+                            metadata?.players?.let { add("Players" to it) }
+                            metadata?.rating?.let { rating ->
+                                val source = metadata.ratingSource?.let { " · $it" } ?: ""
+                                add("Rating" to "%.1f / 10$source".format(rating))
+                            }
+                            if ((playtime?.totalMinutes ?: 0) > 0) {
+                                add("Played" to formatPlaytime(playtime!!.totalMinutes))
+                                add("Sessions" to "${playtime.sessions}")
+                            }
+                        }
+                        facts.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                pair.forEach { (label, value) ->
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            label.uppercase(),
+                                            style = com.overclocked.launcher.controlcenter.mono(10f, 600, OverclockedColors.TextMuted, 0.12f),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            value,
+                                            style = sans(13.5f, 700, OverclockedColors.TextPrimary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+
+                        // HowLongToBeat.
+                        val hltb = buildList {
+                            metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
+                            metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
+                            metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
+                        }
+                        if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Kicker("HOWLONGTOBEAT")
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                hltb.joinToString(" · ") +
+                                    (metadata?.hltbReviewScore?.let { " · Score $it/100" } ?: ""),
+                                style = sans(13f, 600, OverclockedColors.TextMuted)
+                            )
+                        }
+
+                        // RetroAchievements set.
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Kicker("RETROACHIEVEMENTS")
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            when (val result = raResult) {
+                                null, RetroAchievements.ResolveResult.Loading ->
+                                    "Checking RetroAchievements…"
+                                is RetroAchievements.ResolveResult.Ok ->
+                                    "${result.progress.title} — ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
+                                RetroAchievements.ResolveResult.NotSignedIn ->
+                                    "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
+                                RetroAchievements.ResolveResult.NoSet ->
+                                    "No RetroAchievements set for this ROM."
+                                RetroAchievements.ResolveResult.NotSupportedSystem ->
+                                    "This system has no RetroAchievements sets."
+                                RetroAchievements.ResolveResult.NoFile ->
+                                    "No ROM file to match against RetroAchievements."
+                                RetroAchievements.ResolveResult.HashFailed ->
+                                    "Couldn't read the ROM to match it (e.g. CHD)."
+                                RetroAchievements.ResolveResult.NetworkError ->
+                                    "Couldn't reach retroachievements.org."
+                            },
+                            style = sans(13f, 600, OverclockedColors.TextMuted)
+                        )
+
+                        // Screenshots.
+                        val screenshots = metadata?.screenshots.orEmpty()
+                        if (screenshots.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Kicker("SCREENSHOTS")
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(screenshots) { url ->
+                                    val shot = rememberRemoteBitmap(url)
+                                    if (shot != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = shot,
+                                            contentDescription = "Screenshot",
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier
+                                                .width(128.dp)
+                                                .aspectRatio(16f / 9f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
                                 }
                             }
                         }
+
+                        // Sources, so the user can see where the facts came from.
+                        if (metadata?.sources?.isNotEmpty() == true) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                "Sources: ${metadata.sources.joinToString(", ")}",
+                                style = sans(12f, 500, OverclockedColors.TextMuted)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
 
-                    // Sources, so the user can see where the facts came from.
-                    if (metadata?.sources?.isNotEmpty() == true) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            "Sources: ${metadata.sources.joinToString(", ")}",
-                            style = OverclockedTypography.bodyMedium,
-                            color = OverclockedColors.TextMuted
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
+                    // Actions stay pinned in view; B backs out (the
+                    // footer hints carry it — no top-right close).
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("Play", onClick = onPlay, primary = true)
+                        PillButton(
+                            "Play", onClick = onPlay, primary = true,
+                            modifier = Modifier.focusRequester(playFocus)
+                        )
                         PillButton("Edit metadata", onClick = { editOpen = true })
                         if (metadata?.manualUrl != null) {
                             PillButton("Open manual", onClick = {
@@ -371,7 +404,13 @@ fun GameDetailScreen(
                         }
                         PillButton("Close", onClick = onDismiss)
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    ModalHints(
+                        listOf(
+                            ControllerHint("A", "Select", MenuSheetColors.Green),
+                            ControllerHint("B", "Back", OverclockedColors.Bad)
+                        ),
+                        Modifier.padding(top = 6.dp)
+                    )
                 }
             }
         }

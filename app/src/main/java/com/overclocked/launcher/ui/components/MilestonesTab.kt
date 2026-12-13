@@ -331,10 +331,10 @@ fun MilestonesTab(
         )
         Spacer(Modifier.height(20.dp))
 
-        // Sort row: SORT label + chips (selected follows the accent).
+        // Round 2: sort options only, no "SORT" label — Achievements
+        // doesn't carry one either; the chips read as sorting on
+        // their own.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("SORT", style = mono(10f, 700, MsFaint, spacingEm = 0.14f), maxLines = 1)
-            Spacer(Modifier.width(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MsSort.entries.forEach { option ->
                     MsChip(
@@ -366,9 +366,12 @@ fun MilestonesTab(
         } else {
             // Cover grid: 4 across (mockup), chunked rows.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
+                // Round 2: same breakpoints as Achievements, so both
+                // pages sit 4-across at the same widths and flipping
+                // between them feels like one surface.
                 val columns = when {
-                    maxWidth >= 900.dp -> 4
-                    maxWidth >= 620.dp -> 3
+                    maxWidth >= 760.dp -> 4
+                    maxWidth >= 560.dp -> 3
                     else -> 2
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
