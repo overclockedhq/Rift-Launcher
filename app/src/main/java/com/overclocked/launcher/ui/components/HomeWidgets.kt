@@ -53,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -1319,8 +1320,11 @@ private fun PhotoWidgetCard(size: TileSize, widget: HomeWidget, onLongPress: () 
 }
 
 /**
- * Playtime widget (v0.1.2): the most-played games/apps by accumulated
- * playtime, with their totals. The row count follows the tile height.
+ * Playtime widget: total playtime up top, a seven-day activity bar
+ * graph (titles played per day, from playedDays — per-day minutes
+ * are not stored historically), and per-game bars for the most
+ * played titles when the tile is tall enough. Matches the widget
+ * picker preview look (0.5.6).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1333,16 +1337,37 @@ private fun PlaytimeWidgetCard(
     onLongPress: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
-    val rows = when {
-        size.heightDp < 100f -> 2
-        size.heightDp < 150f -> 3
-        size.heightDp < 200f -> 4
-        else -> 5
+    val totalMinutes = playtime.values.sumOf { it.totalMinutes }
+    // Same epoch-day numbering PlaySessions stores (epochMs / 86400000).
+    val today = System.currentTimeMillis() / 86_400_000L
+    val counts = (6 downTo 0).map { back ->
+        playtime.values.count { (today - back) in it.playedDays }
+    }
+    val maxCount = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
+    val dayLetters = (6 downTo 0).map { back ->
+        java.time.LocalDate.ofEpochDay(today - back).dayOfWeek.name.take(1)
     }
     val top = playtime.entries
         .filter { it.value.totalMinutes > 0 }
         .sortedByDescending { it.value.totalMinutes }
-        .take(rows)
+    val maxGame = top.firstOrNull()?.value?.totalMinutes?.coerceAtLeast(1) ?: 1
+    val gameRows = when {
+        size.heightDp >= 190f -> 3
+        size.heightDp >= 150f -> 2
+        else -> 0
+    }
+    val todayMinutes = playtime.values
+        .filter { it.dayEpochDay == today }
+        .sumOf { it.dayMinutes }
+    fun labelFor(key: String): String = when {
+        key.startsWith("game:") ->
+            games.firstOrNull { "game:${it.id}" == key }?.title
+                ?: key.removePrefix("game:")
+        key.startsWith("app:") ->
+            apps.firstOrNull { "app:${it.packageName}" == key }?.label
+                ?: key.removePrefix("app:")
+        else -> key
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -1356,41 +1381,92 @@ private fun PlaytimeWidgetCard(
             modifier = Modifier.fillMaxSize().padding(16.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            WidgetTitle("Playtime")
-            Spacer(modifier = Modifier.height(4.dp))
-            if (top.isEmpty()) {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Clock, "PLAYTIME") {
+                Text("All time", style = mono(10f, 600, OverclockedColors.TextMuted), maxLines = 1)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (totalMinutes <= 0) {
                 Text(
                     "No playtime yet. Launch a game or app and it shows up here.",
                     style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
                     color = OverclockedColors.TextMuted
                 )
             } else {
-                top.forEach { (key, entry) ->
-                    val label = when {
-                        key.startsWith("game:") ->
-                            games.firstOrNull { "game:${it.id}" == key }?.title
-                                ?: key.removePrefix("game:")
-                        key.startsWith("app:") ->
-                            apps.firstOrNull { "app:${it.packageName}" == key }?.label
-                                ?: key.removePrefix("app:")
-                        else -> key
+                val totalSize = (size.heightDp * 0.17f).coerceIn(20f, 32f)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("${totalMinutes / 60}", style = sans(totalSize, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                    Text("h", style = sans(totalSize * 0.45f, 600, OverclockedColors.TextMuted), maxLines = 1)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("${totalMinutes % 60}", style = sans(totalSize, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                    Text("m", style = sans(totalSize * 0.45f, 600, OverclockedColors.TextMuted), maxLines = 1)
+                    Spacer(modifier = Modifier.weight(1f))
+                    if (todayMinutes > 0) {
+                        Text(
+                            "Today ${formatPlaytime(todayMinutes)}",
+                            style = mono(10.5f, 600, WidgetGreen),
+                            maxLines = 1
+                        )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            label,
-                            style = OverclockedTypography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                            color = OverclockedColors.TextPrimary,
-                            modifier = Modifier.weight(1f)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height((size.heightDp * 0.26f).coerceIn(22f, 56f).dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    counts.forEach { count ->
+                        val fraction = if (count == 0) 0.08f else 0.25f + 0.75f * count / maxCount
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight(fraction)
+                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        listOf(accent, accent.copy(alpha = 0.55f))
+                                    )
+                                )
+                                .alpha(if (count == maxCount && count > 0) 1f else 0.55f)
                         )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    dayLetters.forEach { letter ->
                         Text(
-                            formatPlaytime(entry.totalMinutes),
-                            style = OverclockedTypography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                            color = accent
+                            letter,
+                            style = mono(9.5f, 500, OverclockedColors.TextMuted),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1
                         )
+                    }
+                }
+                if (gameRows > 0 && top.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    top.take(gameRows).forEach { (key, entry) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                labelFor(key),
+                                style = sans(12f, 600, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                formatPlaytime(entry.totalMinutes),
+                                style = mono(11f, 600, accent),
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        WidgetBar(entry.totalMinutes.toFloat() / maxGame, accent)
+                        Spacer(modifier = Modifier.height(7.dp))
                     }
                 }
             }
