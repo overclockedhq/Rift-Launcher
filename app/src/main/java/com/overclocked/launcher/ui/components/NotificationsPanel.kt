@@ -652,20 +652,44 @@ private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, mo
  */
 private fun open(context: Context, n: PostedNotification) {
     val pi = n.contentIntent
+    // Diagnostics (big PR): BAL drops are silent, so log every step
+    // — one logcat pass (tag RiftNotif) names the failure mode.
+    android.util.Log.d("RiftNotif", "open pkg=${n.packageName} pi=${pi != null}")
     val sent = pi != null && runCatching {
-        // ActivityOptions.toBundle() is not public on compileSdk 34,
-        // so write the same BAL opt-in keys the framework reads
-        // (boolean legacy key + start-mode int, 1 = allowed).
-        val options = if (Build.VERSION.SDK_INT >= 34) {
+        // Sender-side BAL opt-in (Chris, Dec 12 night: A did
+        // nothing — the #68 hand-written bundle keys did not match
+        // what API 34 reads, so BAL silently dropped the send and
+        // the fallbacks below never ran). Use the real framework
+        // setter (public on compileSdk 34); toBundle() is not
+        // public on the 34 stub, so read the bundle reflectively,
+        // falling back to the raw keys if that ever fails.
+        val options = runCatching {
+            val ao = android.app.ActivityOptions.makeBasic()
+            if (Build.VERSION.SDK_INT >= 34) {
+                ao.setPendingIntentBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+            } else if (Build.VERSION.SDK_INT >= 33) {
+                @Suppress("DEPRECATION")
+                ao.setPendingIntentBackgroundActivityLaunchAllowed(true)
+            }
+            android.app.ActivityOptions::class.java
+                .getMethod("toBundle").invoke(ao) as android.os.Bundle
+        }.getOrElse {
+            android.util.Log.d("RiftNotif", "options via raw keys: $it")
             android.os.Bundle().apply {
                 putBoolean("android.pendingIntent.backgroundActivityAllowed", true)
                 putInt("android.pendingIntent.backgroundActivityStartMode", 1)
             }
-        } else null
+        }
         pi.send(context, 0, null, null, null, null, options)
+        android.util.Log.d("RiftNotif", "send ok pkg=${n.packageName}")
         true
+    }.onFailure {
+        android.util.Log.d("RiftNotif", "send failed pkg=${n.packageName}: $it")
     }.getOrDefault(false)
     if (sent) return
+    android.util.Log.d("RiftNotif", "fallback launch pkg=${n.packageName}")
     val launched = runCatching {
         context.packageManager.getLaunchIntentForPackage(n.packageName)?.let {
             context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true

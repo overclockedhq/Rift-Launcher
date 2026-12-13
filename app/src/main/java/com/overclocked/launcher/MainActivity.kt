@@ -2118,11 +2118,22 @@ fun LauncherApp(
             System.currentTimeMillis() - md.fetchedEpochMs >= 7L * 24 * 60 * 60 * 1000
     }
 
-    /** B76: true when [game] has no scraped spine yet and its record predates spines. */
+    /**
+     * True when [game] still needs a spine fetched (big PR): no
+     * chosen spine slot AND its metadata record has no spine URL.
+     * The old gate only fired for missing/pre-spine records, so a
+     * current record whose spine fetch missed (ScreenScraper had
+     * none that day, or a transient failure) was never retried.
+     * Retry is throttled by record age (7 days, matching
+     * [needsMetadataRefresh]) so bulk scrapes don't hammer
+     * ScreenScraper; per-game forced scrapes bypass this gate.
+     */
     fun needsSpine(game: GameEntry, current: Map<String, GameMetadata>, chosen: Map<String, String>): Boolean {
         if (game.id in chosen) return false
-        val md = current[game.id]
-        return md == null || md.scrapeVersion < com.overclocked.launcher.data.METADATA_SCRAPE_VERSION
+        val md = current[game.id] ?: return true
+        if (md.spineUrl != null) return false
+        return md.scrapeVersion < com.overclocked.launcher.data.METADATA_SCRAPE_VERSION ||
+            System.currentTimeMillis() - md.fetchedEpochMs >= 7L * 24 * 60 * 60 * 1000
     }
 
     /** B76: fetch the game's ScreenScraper record (box-2D-side spine included) and store the spine in ScreenScraperDB/Spines. */
@@ -2812,13 +2823,15 @@ fun LauncherApp(
             )
         }
     }
+    // Big PR: Quick Settings retired — this add path (kept for
+    // the picker's wiring) now adds Quick toggles.
     fun addQuickSettingsWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
-                    id = "quick-settings",
-                    type = HomeWidgetType.QUICK_SETTINGS,
-                    label = "Quick settings",
+                    id = "quick-toggles",
+                    type = HomeWidgetType.QUICK_TOGGLES,
+                    label = "Quick toggles",
                     target = "",
                     position = 0, page = currentHomePage,
                     size = size
@@ -3225,8 +3238,8 @@ fun LauncherApp(
                         size = TileSize(1f / 3f, 192f), gridCol = 4, gridRow = 0, page = page
                     )
                     tiles += HomeWidget(
-                        id = "page-quick-settings-$page", type = HomeWidgetType.QUICK_SETTINGS,
-                        label = "Quick settings", target = "", position = 0,
+                        id = "page-quick-toggles-$page", type = HomeWidgetType.QUICK_TOGGLES,
+                        label = "Quick toggles", target = "", position = 0,
                         size = TileSize(0.5f, 192f), gridCol = 0, gridRow = 2, page = page
                     )
                     tiles += HomeWidget(
@@ -4747,6 +4760,17 @@ fun LauncherApp(
                         apiKey = steamGridDbKey,
                         region = scrapeRegion,
                         metadataCreds = metadataCreds,
+                        // Big PR: per-game Browse gets a Metadata
+                        // category (ScreenScraper-primary fetch).
+                        currentMetadata = target.gameId?.let { gameMetadata[it] },
+                        onFetchMetadata = target.gameId?.let { gid ->
+                            {
+                                scannedGames.firstOrNull { it.id == gid }?.let { g ->
+                                    scope.launch { scrapeSpineFor(g) }
+                                }
+                                Unit
+                            }
+                        },
                         isGame = target.gameId != null,
                         gameSystem = target.gameId?.let { id -> scannedGames.firstOrNull { it.id == id }?.system },
                         dataFolderUri = dataFolderUri,

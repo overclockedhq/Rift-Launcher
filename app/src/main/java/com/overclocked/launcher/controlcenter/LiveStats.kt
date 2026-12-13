@@ -19,6 +19,7 @@ class LiveStats(private val context: Context) {
     private var lastIdle = 0L
     private var lastTotal = 0L
     private var sfLayer: String? = null
+    private var sfCandidates: List<String> = emptyList()
     private var sfLayerResolvedAtMs = 0L
     private var sfMisses = 0
 
@@ -118,22 +119,41 @@ class LiveStats(private val context: Context) {
             val layersDump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency") ?: return null
             val focused = OdinControl.pserverRead("dumpsys window windows")
                 ?.let { SfFrameStats.parseFocusedPackage(it) }
-            sfLayer = SfFrameStats.chooseLayer(
+            sfCandidates = SfFrameStats.candidateLayers(
                 SfFrameStats.parseLayerList(layersDump), focused, context.packageName,
-            )
+            ).filter { SfFrameStats.isSafeLayerName(it) }
             sfLayerResolvedAtMs = nowMs
             sfMisses = 0
+            android.util.Log.d(
+                "OdinControl",
+                "sfFps focused=$focused candidates=${sfCandidates.size} first=${sfCandidates.firstOrNull()}",
+            )
         }
-        val layer = sfLayer?.takeIf { SfFrameStats.isSafeLayerName(it) } ?: return null
-        val dump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency \"$layer\"") ?: return null
-        val fps = SfFrameStats.fpsFromLatency(dump, System.nanoTime())
-        if (fps == null) {
-            // Wrong/stale layer (app switched, surface recreated): re-resolve soon.
-            if (++sfMisses >= 3) { sfLayer = null; sfMisses = 0 }
-        } else {
-            sfMisses = 0
+        // Try candidates in priority order until one yields fresh
+        // frames (big PR): the old one-shot pick dashed in Xenia
+        // when it landed on the window layer instead of the
+        // presenting surface. The winning layer is tried first on
+        // the next sample.
+        val ordered = listOfNotNull(sfLayer) + sfCandidates.filter { it != sfLayer }
+        for (layer in ordered) {
+            val dump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency \"$layer\"") ?: continue
+            val fps = SfFrameStats.fpsFromLatency(dump, System.nanoTime())
+            if (fps != null) {
+                if (sfLayer != layer) {
+                    android.util.Log.d("OdinControl", "sfFps layer=$layer fps=$fps")
+                }
+                sfLayer = layer
+                sfMisses = 0
+                return fps
+            }
         }
-        return fps
+        // No candidate produced fresh frames: re-resolve soon, and
+        // say why in logcat (throttled to re-resolutions).
+        if (++sfMisses >= 3) {
+            android.util.Log.d("OdinControl", "sfFps no fresh frames from ${ordered.size} layers")
+            sfLayer = null; sfMisses = 0
+        }
+        return null
     }
 
     fun sample(): CcStats {

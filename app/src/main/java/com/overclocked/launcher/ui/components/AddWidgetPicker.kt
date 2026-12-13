@@ -427,12 +427,6 @@ fun AddWidgetPickerSheet(
                 disabledText = "Already on this page"
             ),
             PickerEntry(
-                "quick", "Quick settings", "Wi-Fi, Bluetooth and airplane at a glance.",
-                ::wideSize,
-                enabled = dedupWidgets.none { it.type == HomeWidgetType.QUICK_SETTINGS },
-                disabledText = "Already on home"
-            ),
-            PickerEntry(
                 "ach-points", "Achievement points",
                 "RetroAchievements points this week and across your matched sets.",
                 ::wideSize,

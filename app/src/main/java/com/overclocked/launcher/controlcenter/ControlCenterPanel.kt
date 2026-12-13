@@ -480,14 +480,18 @@ private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
     @Composable fun ram() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.RAM) }, a = a, section = CcSection.RAM, highlighted = ui.editHighlight == "RAM", picked = ui.pickedSection == CcSection.RAM) {
         BarCard(
             "RAM",
-            "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb, s.ramTotalGb, if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb * 100 else 0f),
-            if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f,
+            // Headline counts cache (MemTotal - MemFree) so Rift
+            // agrees with the Odin/DroidDeck overlay at a glance
+            // (Chris, Dec 12: 4.2 vs 5.3 GB); the sub-line below
+            // keeps the cache-excluded figure. Both stay honest.
+            "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb + s.ramCachedGb, s.ramTotalGb, if (s.ramTotalGb > 0) (s.ramUsedGb + s.ramCachedGb) / s.ramTotalGb * 100 else 0f),
+            if (s.ramTotalGb > 0) (s.ramUsedGb + s.ramCachedGb) / s.ramTotalGb else 0f,
             accent,
             // Page cache is reclaimable, so it stays out of the headline;
             // shown so the number reconciles with DroidDeck-style readouts
             // that count cache as used.
             detail = if (s.ramCachedGb > 0.05f && s.ramTotalGb > 0)
-                "+ %.1f GB cache · %.0f%% with cache".format(s.ramCachedGb, (s.ramUsedGb + s.ramCachedGb) / s.ramTotalGb * 100)
+                "%.1f GB held by apps · %.1f GB cache".format(s.ramUsedGb, s.ramCachedGb)
             else null,
         )
     }

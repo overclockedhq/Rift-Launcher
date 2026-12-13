@@ -14,6 +14,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -341,7 +343,19 @@ fun HomeWidgetsSection(
                 }
                 when (widget.type) {
                     HomeWidgetType.CLOCK -> frame { size ->
-                        ClockWidgetCard(size, onLongPress = { onPickUp(widget) })
+                        ClockWidgetCard(
+                            size,
+                            twelveHour = widget.target == "12h",
+                            editing = editing,
+                            onToggleHourFormat = {
+                                onRetargetWidget(
+                                    widget,
+                                    if (widget.target == "12h") "" else "12h",
+                                    widget.label,
+                                )
+                            },
+                            onLongPress = { onPickUp(widget) },
+                        )
                     }
                     HomeWidgetType.PHOTO -> frame { size ->
                         PhotoWidgetCard(size, widget, onLongPress = { onPickUp(widget) })
@@ -671,12 +685,31 @@ fun HomeWidgetsSection(
                             }
                         }
                     }
+                    // Big PR: Quick Settings is retired — existing
+                    // homes migrate to Quick toggles, keeping their
+                    // chosen toggles where Quick toggles has the
+                    // same group (Wi-Fi/Bluetooth/Airplane/DND/
+                    // Battery Saver map 1:1).
                     HomeWidgetType.QUICK_SETTINGS -> {
                         frame { size ->
-                            QuickSettingsWidgetCard(
-                                size = size,
-                                toggles = quickSettingsToggles,
-                                onClick = { if (!editing) onOpenQuickSettings() },
+                            QuickTogglesWidgetCard(
+                                size = size, driveModeUi = driveModeUi,
+                                editing = editing,
+                                chosen = widget.target.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                                    .ifEmpty { quickSettingsToggles.mapNotNull { id ->
+                                    when (id) {
+                                        com.overclocked.launcher.data.QuickSettingsToggleDefaults.WIFI -> "wifi"
+                                        com.overclocked.launcher.data.QuickSettingsToggleDefaults.BLUETOOTH -> "bluetooth"
+                                        com.overclocked.launcher.data.QuickSettingsToggleDefaults.AIRPLANE -> "airplane"
+                                        com.overclocked.launcher.data.QuickSettingsToggleDefaults.DND -> "dnd"
+                                        com.overclocked.launcher.data.QuickSettingsToggleDefaults.BATTERY_SAVER -> "battery"
+                                        else -> null
+                                    }
+                                    }.toSet().ifEmpty { setOf("wifi", "bluetooth", "airplane", "brightness") } },
+                                onChosenChange = { next ->
+                                    onRetargetWidget(widget, next.joinToString(","), widget.label)
+                                },
+                                onOpenPanel = { if (!editing) onOpenQuickSettings() },
                                 onLongPress = { onPickUp(widget) }
                             )
                         }
@@ -871,6 +904,14 @@ fun HomeWidgetsSection(
                     HomeWidgetType.THERMALS -> frame { size ->
                         ThermalsWidgetCard(
                             size = size, editing = editing,
+                            fahrenheit = widget.target == "F",
+                            onToggleUnit = {
+                                onRetargetWidget(
+                                    widget,
+                                    if (widget.target == "F") "" else "F",
+                                    widget.label,
+                                )
+                            },
                             onTap = { if (!editing) onOpenQuickSettings() },
                             onLongPress = { onPickUp(widget) }
                         )
@@ -882,6 +923,10 @@ fun HomeWidgetsSection(
                         QuickTogglesWidgetCard(
                             size = size, driveModeUi = driveModeUi,
                             editing = editing,
+                            chosen = widget.target.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
+                            onChosenChange = { next ->
+                                onRetargetWidget(widget, next.joinToString(","), widget.label)
+                            },
                             onOpenPanel = { if (!editing) onOpenQuickSettings() },
                             onLongPress = { onPickUp(widget) }
                         )
@@ -1032,6 +1077,27 @@ private fun EditableWidgetFrame(
     var dragOffsetY by remember { mutableStateOf(0f) }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
     val size = dragSize ?: widget.size
+    // Big PR: controller move-in-place. While picked up, D-pad /
+    // stick directions step a provisional cell; the tile rides to
+    // it visually (same translation the touch drag uses) but
+    // nothing is stored until A places it. B cancels back to the
+    // original cell. A never opens another screen.
+    var provCol by remember { mutableIntStateOf(widget.gridCol) }
+    var provRow by remember { mutableIntStateOf(widget.gridRow) }
+    val frameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(pickedUp) {
+        if (pickedUp) {
+            provCol = widget.gridCol
+            provRow = widget.gridRow
+            runCatching { frameFocus.requestFocus() }
+        }
+    }
+    fun applyProvisional() {
+        dragOffsetX = (provCol - widget.gridCol) * cellWidthPx
+        dragOffsetY = (provRow - widget.gridRow) * rowHeightPx
+        val tileHeightPx = with(density) { size.heightDp.dp.toPx() }
+        onDragFingerY(originYPx + dragOffsetY + dragScrollCompPx + tileHeightPx / 2f)
+    }
     // Width from whole cells: identical on a 6-column page
     // (span * avail/6 == fraction * avail) and correct on the
     // wider continuous canvas, where a fraction of the canvas
@@ -1053,6 +1119,59 @@ private fun EditableWidgetFrame(
                 if (pickedUp) Modifier.graphicsLayer { scaleX = 1.03f; scaleY = 1.03f }
                 else Modifier
             )
+            .focusRequester(frameFocus)
+            .focusable(enabled = editing)
+            .onPreviewKeyEvent { e ->
+                if (!editing || e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                    return@onPreviewKeyEvent false
+                }
+                val key = e.key
+                if (!pickedUp) {
+                    // A grabs the focused widget in place.
+                    if (key == androidx.compose.ui.input.key.Key.ButtonA ||
+                        key == androidx.compose.ui.input.key.Key.Enter ||
+                        key == androidx.compose.ui.input.key.Key.DirectionCenter
+                    ) { onPickUp(); true } else false
+                } else {
+                    when (key) {
+                        androidx.compose.ui.input.key.Key.DirectionLeft -> {
+                            provCol = (provCol - 1).coerceAtLeast(0); applyProvisional(); true
+                        }
+                        androidx.compose.ui.input.key.Key.DirectionRight -> {
+                            provCol = (provCol + 1).coerceAtMost((gridColumns - size.spanCols()).coerceAtLeast(0))
+                            applyProvisional(); true
+                        }
+                        androidx.compose.ui.input.key.Key.DirectionUp -> {
+                            provRow = (provRow - 1).coerceAtLeast(0); applyProvisional(); true
+                        }
+                        androidx.compose.ui.input.key.Key.DirectionDown -> {
+                            provRow = (provRow + 1).coerceAtMost((maxGridRow - size.gridRows()).coerceAtLeast(0))
+                            applyProvisional(); true
+                        }
+                        androidx.compose.ui.input.key.Key.ButtonA,
+                        androidx.compose.ui.input.key.Key.Enter,
+                        androidx.compose.ui.input.key.Key.DirectionCenter -> {
+                            // Place: same snap/swap as a touch drop.
+                            val seamOverflow = (provCol % HOME_GRID_COLUMNS) + size.spanCols() - HOME_GRID_COLUMNS
+                            val targetCol = if (seamOverflow > 0) provCol - seamOverflow else provCol
+                            dragOffsetX = 0f; dragOffsetY = 0f
+                            if (targetCol != widget.gridCol || provRow != widget.gridRow) {
+                                onMoveTo(targetCol, provRow)
+                            }
+                            onDrop()
+                            true
+                        }
+                        androidx.compose.ui.input.key.Key.ButtonB,
+                        androidx.compose.ui.input.key.Key.Back,
+                        androidx.compose.ui.input.key.Key.Escape -> {
+                            dragOffsetX = 0f; dragOffsetY = 0f
+                            onDrop()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
             // v0.1.11: the unified long-press drag (TileDrag) is
             // ALWAYS installed — not gated on `editing && pickedUp`.
             // The v0.1.10 gate + the inner combinedClickable
@@ -1248,7 +1367,13 @@ private fun StatWidgetCard(
 /** Live-ticking clock widget — same 1-second tick as the Essential clock. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ClockWidgetCard(size: TileSize, onLongPress: () -> Unit = {}) {
+private fun ClockWidgetCard(
+    size: TileSize,
+    twelveHour: Boolean = false,
+    editing: Boolean = false,
+    onToggleHourFormat: () -> Unit = {},
+    onLongPress: () -> Unit = {},
+) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -1257,7 +1382,8 @@ private fun ClockWidgetCard(size: TileSize, onLongPress: () -> Unit = {}) {
             now = LocalDateTime.now()
         }
     }
-    val timeText = now.format(DateTimeFormatter.ofPattern("HH:mm"))
+    // X toggles 12h/24h (big PR); the choice rides the widget target.
+    val timeText = now.format(DateTimeFormatter.ofPattern(if (twelveHour) "h:mm a" else "HH:mm"))
     val dateText = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))
     // The time grows with the tile — about a third of the tile height.
     // (TextUnit is not Comparable, so the float is clamped first.)
@@ -1267,18 +1393,23 @@ private fun ClockWidgetCard(size: TileSize, onLongPress: () -> Unit = {}) {
             .fillMaxWidth()
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(12.dp))
+            .widgetXOption(editing, onToggleHourFormat)
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
             .focusOutline(),
         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
         // v0.3.0: kicker, big time, muted date, stacked like the redesign.
+        // Big PR 1x1: time only — no title, no date line.
         Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = if (size.heightDp < 105f) Alignment.CenterHorizontally else Alignment.Start,
         ) {
             if (size.heightDp >= 120f) WidgetTitle("Clock")
             Text(timeText, style = com.overclocked.launcher.controlcenter.sans(timeSize.value, 800, OverclockedColors.TextPrimary), maxLines = 1)
-            Text(dateText, style = com.overclocked.launcher.controlcenter.sans(11f, 700, OverclockedColors.TextMuted), maxLines = 1)
+            if (size.heightDp >= 105f) {
+                Text(dateText, style = com.overclocked.launcher.controlcenter.sans(11f, 700, OverclockedColors.TextMuted), maxLines = 1)
+            }
         }
     }
 }
@@ -1669,20 +1800,35 @@ private val WidgetRingTrack = Color(0xFF33313F)
 private fun NewWidgetHeader(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
+    /** Big PR: at 1x1/tiny sizes the title drops — the user added
+     * the widget, they know what it is; the space goes to content. */
+    compact: Boolean = false,
     right: @Composable () -> Unit = {}
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = LocalAccentColor.current, modifier = Modifier.size(16.dp))
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            title,
-            style = mono(10f, 600, LocalAccentColor.current, 0.14f),
-            maxLines = 1,
-            modifier = Modifier.weight(1f)
-        )
+        if (!compact) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                title,
+                style = mono(10f, 600, LocalAccentColor.current, 0.14f),
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
         right()
     }
 }
+
+/** Big PR: shared X-button option handler for configurable widgets. */
+private fun Modifier.widgetXOption(editing: Boolean, onX: () -> Unit): Modifier =
+    this.onPreviewKeyEvent { e ->
+        if (e.key != androidx.compose.ui.input.key.Key.ButtonX || editing) return@onPreviewKeyEvent false
+        if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onX()
+        true
+    }
 
 /** Thin usage bar shared by the 0.5.6 widgets. */
 @Composable
@@ -1753,7 +1899,7 @@ private fun StorageWidgetCard(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Disk, "STORAGE") {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Disk, "STORAGE", compact = size.heightDp < 105f) {
                 Text(
                     if (worstFull && worst != null) {
                         val name = if (worst === external) "SD" else "Internal"
@@ -1957,7 +2103,7 @@ private fun UpdatesWidgetCard(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Refresh, "UPDATES") {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Refresh, "UPDATES", compact = size.heightDp < 105f) {
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
@@ -2174,7 +2320,7 @@ private fun BatteryForecastWidgetCard(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Battery, "BATTERY") {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Battery, "BATTERY", compact = size.heightDp < 105f) {
                 if (charging) {
                     Text(
                         "Charging",
@@ -2290,7 +2436,7 @@ private fun TodaySessionWidgetCard(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Clock, "TODAY") {
+            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Clock, "TODAY", compact = size.heightDp < 105f) {
                 if (fraction >= 1f) {
                     Text(
                         "Goal reached",
@@ -2402,6 +2548,8 @@ private fun tempValueColor(temp: Int?): Color = when {
 private fun ThermalsWidgetCard(
     size: TileSize,
     editing: Boolean,
+    fahrenheit: Boolean = false,
+    onToggleUnit: () -> Unit = {},
     onTap: () -> Unit,
     onLongPress: () -> Unit
 ) {
@@ -2436,22 +2584,55 @@ private fun ThermalsWidgetCard(
         ThermalLevel.THROTTLING -> "Throttling" to WidgetRed
     }
     val compact = size.heightDp < 140f
+    val tiny = size.heightDp < 105f
+    // X toggles °C/°F (big PR); conversion at display only.
+    fun tempText(c: Int?): String = c?.let {
+        if (fahrenheit) "${(it * 9 / 5 + 32)}°F" else "$it°C"
+    } ?: "—"
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(12.dp))
+            .widgetXOption(editing, onToggleUnit)
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .focusOutline(),
         colors = CardDefaults.cardColors(containerColor = tileCardColor()),
         border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
         Column(
-            Modifier.fillMaxSize().padding(14.dp),
+            Modifier.fillMaxSize().padding(if (tiny) 10.dp else 14.dp),
             verticalArrangement = Arrangement.Center
         ) {
+            if (tiny) {
+                // 1x1 (big PR): temps only, no header/graphic — the
+                // numbers say what this widget is. CPU leads, GPU
+                // and battery share the second line, status dot
+                // rides the CPU line.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        tempText(stats.cpuTemp),
+                        style = mono(24f, 800, tempValueColor(stats.cpuTemp)),
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Box(
+                        Modifier.size(7.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(statusColor)
+                    )
+                }
+                Text("CPU", style = mono(9f, 600, OverclockedColors.TextMuted, 0.14f), maxLines = 1)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    "GPU ${tempText(stats.gpuTemp)} · BAT ${tempText(batteryTemp)}",
+                    style = mono(11f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                )
+            } else {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Thermometer, "THERMALS"
+                com.overclocked.launcher.controlcenter.CcIcons.Thermometer, "THERMALS",
+                compact = false
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -2470,9 +2651,9 @@ private fun ThermalsWidgetCard(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
-                ThermalStat("CPU", stats.cpuTemp, Modifier.weight(1f))
-                ThermalStat("GPU", stats.gpuTemp, Modifier.weight(1f))
-                ThermalStat("BATTERY", batteryTemp, Modifier.weight(1f))
+                ThermalStat("CPU", stats.cpuTemp, fahrenheit, Modifier.weight(1f))
+                ThermalStat("GPU", stats.gpuTemp, fahrenheit, Modifier.weight(1f))
+                ThermalStat("BATTERY", batteryTemp, fahrenheit, Modifier.weight(1f))
             }
             if (!compact) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -2484,7 +2665,7 @@ private fun ThermalsWidgetCard(
                         modifier = Modifier.weight(1f)
                     )
                     Text(
-                        peak?.let { "$it°C" } ?: "—",
+                        tempText(peak),
                         style = mono(12f, 700, WidgetYellow),
                         maxLines = 1
                     )
@@ -2493,22 +2674,23 @@ private fun ThermalsWidgetCard(
                 WidgetBar((peak ?: 0) / 100f, WidgetYellow)
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    "100°C scale",
+                    if (fahrenheit) "212°F scale" else "100°C scale",
                     style = mono(9f, 500, OverclockedColors.TextMuted),
                     maxLines = 1,
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = androidx.compose.ui.text.style.TextAlign.End
                 )
             }
+            } // else (not tiny)
         }
     }
 }
 
 @Composable
-private fun ThermalStat(label: String, temp: Int?, modifier: Modifier) {
+private fun ThermalStat(label: String, temp: Int?, fahrenheit: Boolean, modifier: Modifier) {
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            temp?.let { "$it°C" } ?: "—",
+            temp?.let { if (fahrenheit) "${it * 9 / 5 + 32}°F" else "$it°C" } ?: "—",
             style = mono(22f, 700, tempValueColor(temp)),
             maxLines = 1
         )
@@ -2567,10 +2749,25 @@ internal fun readBrightnessPct(context: Context): Int? = runCatching {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+/** Big PR: Quick toggles groups the X picker can add/remove. */
+private val QUICK_TOGGLE_GROUPS = listOf(
+    "profiles" to "Performance profiles",
+    "fan" to "Fan",
+    "wifi" to "Wi-Fi",
+    "bluetooth" to "Bluetooth",
+    "airplane" to "Airplane",
+    "brightness" to "Brightness",
+    "dnd" to "Do Not Disturb",
+    "battery" to "Battery Saver",
+)
+
 private fun QuickTogglesWidgetCard(
     size: TileSize,
     driveModeUi: DriveModeUi?,
     editing: Boolean,
+    /** Chosen groups (widget target); blank = all groups. */
+    chosen: Set<String> = emptySet(),
+    onChosenChange: (Set<String>) -> Unit = {},
     onOpenPanel: () -> Unit,
     onLongPress: () -> Unit
 ) {
@@ -2591,6 +2788,16 @@ private fun QuickTogglesWidgetCard(
     val airplane = airplaneEnabled(context)
     val fan = OdinControl.readInt(context, OdinControl.Key.FAN_MODE)
     val brightnessPct = readBrightnessPct(context)
+    val dnd = isDndOn(context)
+    val batterySaver = batterySaverOn(context)
+    // X opens the add/remove picker (big PR) — full customization,
+    // like the widget-add menu. B or X closes it.
+    var pickerOpen by remember { mutableStateOf(false) }
+    val shown = if (chosen.isEmpty()) QUICK_TOGGLE_GROUPS.map { it.first }.toSet() else chosen
+    fun toggleGroup(id: String) {
+        val next = if (id in shown) shown - id else shown + id
+        if (next.isNotEmpty()) onChosenChange(next)
+    }
 
     fun openSettings(intent: Intent) {
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
@@ -2657,17 +2864,58 @@ private fun QuickTogglesWidgetCard(
             .fillMaxWidth()
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onOpenPanel, onLongClick = onLongPress)
+            .widgetXOption(editing) { pickerOpen = !pickerOpen }
+            .onPreviewKeyEvent { e ->
+                if (pickerOpen && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                    e.key == androidx.compose.ui.input.key.Key.ButtonB
+                ) { pickerOpen = false; true } else false
+            }
+            .combinedClickable(onClick = { if (!pickerOpen) onOpenPanel() }, onLongClick = onLongPress)
             .focusOutline(),
         colors = CardDefaults.cardColors(containerColor = tileCardColor()),
         border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
+        if (pickerOpen) {
+            // Add/remove picker: A toggles a group (persisted via
+            // the widget target), B/X closes. At least one group
+            // always stays.
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "CHOOSE TOGGLES",
+                    style = mono(10f, 600, LocalAccentColor.current, 0.14f),
+                    maxLines = 1,
+                )
+                QUICK_TOGGLE_GROUPS.forEach { (id, label) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (id in shown) LocalAccentColor.current.copy(alpha = 0.18f) else OverclockedColors.CardElevated)
+                            .combinedClickable(onClick = { toggleGroup(id) }, onLongClick = onLongPress)
+                            .focusOutline()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            if (id in shown) "✓" else "＋",
+                            style = mono(12f, 700, if (id in shown) LocalAccentColor.current else OverclockedColors.TextMuted),
+                            maxLines = 1,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(label, style = sans(12.5f, 600, OverclockedColors.TextPrimary), maxLines = 1)
+                    }
+                }
+            }
+        } else {
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Sliders, "QUICK TOGGLES"
+                com.overclocked.launcher.controlcenter.CcIcons.Sliders, "QUICK TOGGLES",
+                compact = size.heightDp < 105f
             ) {
                 Text(
                     "Tap for panel",
@@ -2676,11 +2924,12 @@ private fun QuickTogglesWidgetCard(
                 )
             }
             Spacer(modifier = Modifier.height(10.dp))
+            if ("profiles" in shown || "fan" in shown) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ClusterTune.DriveMode.entries.forEach { mode ->
+                if ("profiles" in shown) ClusterTune.DriveMode.entries.forEach { mode ->
                     ToggleChip(
                         label = mode.label,
                         icon = null,
@@ -2699,7 +2948,7 @@ private fun QuickTogglesWidgetCard(
                         onLongPress = onLongPress
                     )
                 }
-                ToggleChip(
+                if ("fan" in shown) ToggleChip(
                     label = if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
                     icon = null,
                     on = fan != null && fan != 0,
@@ -2712,12 +2961,14 @@ private fun QuickTogglesWidgetCard(
                     onLongPress = onLongPress
                 )
             }
+            }
             Spacer(modifier = Modifier.height(6.dp))
+            if (shown.any { it in setOf("wifi", "bluetooth", "airplane", "brightness", "dnd", "battery") }) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                ToggleChip(
+                if ("wifi" in shown) ToggleChip(
                     label = "Wi-Fi",
                     icon = com.overclocked.launcher.controlcenter.CcIcons.Wifi,
                     on = wifi,
@@ -2729,7 +2980,7 @@ private fun QuickTogglesWidgetCard(
                     },
                     onLongPress = onLongPress
                 )
-                ToggleChip(
+                if ("bluetooth" in shown) ToggleChip(
                     label = "Bluetooth",
                     icon = com.overclocked.launcher.controlcenter.CcIcons.Bluetooth,
                     on = bluetooth,
@@ -2741,7 +2992,7 @@ private fun QuickTogglesWidgetCard(
                     },
                     onLongPress = onLongPress
                 )
-                ToggleChip(
+                if ("airplane" in shown) ToggleChip(
                     label = "Airplane",
                     icon = com.overclocked.launcher.controlcenter.CcIcons.Plane,
                     on = airplane,
@@ -2753,7 +3004,7 @@ private fun QuickTogglesWidgetCard(
                     },
                     onLongPress = onLongPress
                 )
-                ToggleChip(
+                if ("brightness" in shown) ToggleChip(
                     label = brightnessPct?.let { "$it%" } ?: "—",
                     icon = com.overclocked.launcher.controlcenter.CcIcons.Sun,
                     on = false,
@@ -2761,6 +3012,31 @@ private fun QuickTogglesWidgetCard(
                     onClick = { if (!editing) cycleBrightness() },
                     onLongPress = onLongPress
                 )
+                if ("dnd" in shown) ToggleChip(
+                    label = "DND",
+                    icon = com.overclocked.launcher.controlcenter.CcIcons.Moon,
+                    on = dnd,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (!editing) {
+                            openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                        }
+                    },
+                    onLongPress = onLongPress
+                )
+                if ("battery" in shown) ToggleChip(
+                    label = "Saver",
+                    icon = com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+                    on = batterySaver,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (!editing) {
+                            openSettings(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                        }
+                    },
+                    onLongPress = onLongPress
+                )
+            }
             }
             if (profileNote != null && !compact) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -2771,6 +3047,7 @@ private fun QuickTogglesWidgetCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        } // else (picker closed)
         }
     }
 }
@@ -2908,7 +3185,8 @@ private fun RecentCapturesWidgetCard(
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Cam, "RECENT CAPTURES"
+                com.overclocked.launcher.controlcenter.CcIcons.Cam, "RECENT CAPTURES",
+                compact = size.heightDp < 105f
             ) {
                 if (granted) {
                     Text(
@@ -3343,7 +3621,8 @@ private fun RaNextUnlockWidgetCard(
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Trophy, "RETROACHIEVEMENTS"
+                com.overclocked.launcher.controlcenter.CcIcons.Trophy, "RETROACHIEVEMENTS",
+                compact = size.heightDp < 105f
             ) {
                 summary?.totalPoints?.let { points ->
                     Text(
@@ -3525,7 +3804,8 @@ private fun UpNextWidgetCard(
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.ListIcon, "UP NEXT"
+                com.overclocked.launcher.controlcenter.CcIcons.ListIcon, "UP NEXT",
+                compact = size.heightDp < 105f
             ) {
                 Text(
                     "${queue.size} pinned",
@@ -3664,7 +3944,8 @@ private fun PickForMeWidgetCard(
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Dice, "PICK FOR ME"
+                com.overclocked.launcher.controlcenter.CcIcons.Dice, "PICK FOR ME",
+                compact = size.heightDp < 105f
             ) {
                 if (unplayedOnly) {
                     Text(
@@ -3799,6 +4080,10 @@ private fun FreeThisWeekWidgetCard(
     val current = state
     val picks = current?.picks.orEmpty()
     val compact = size.heightDp < 140f
+    // Big PR: at 2x2 and down the FREE badge, cover art and
+    // store/price line drop so full game names show (the widget's
+    // whole point is they're free); the ends date stays.
+    val namesOnly = size.heightDp < 170f || size.spanCols() <= 3
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -3834,7 +4119,8 @@ private fun FreeThisWeekWidgetCard(
                     .focusOutline()
             ) {
                 NewWidgetHeader(
-                    com.overclocked.launcher.controlcenter.CcIcons.Gift, "FREE THIS WEEK"
+                    com.overclocked.launcher.controlcenter.CcIcons.Gift, "FREE THIS WEEK",
+                compact = size.heightDp < 105f
                 ) {
                     com.overclocked.launcher.data.FreeThisWeek.endsLabel(picks)?.let { label ->
                         Text(
@@ -3887,7 +4173,7 @@ private fun FreeThisWeekWidgetCard(
                             val gradient = gradients[
                                 (pick.title.hashCode() and 0x7fffffff) % gradients.size
                             ]
-                            Box(
+                            if (!namesOnly) Box(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(RoundedCornerShape(8.dp))
@@ -3903,7 +4189,7 @@ private fun FreeThisWeekWidgetCard(
                                     maxLines = 1
                                 )
                             }
-                            Spacer(modifier = Modifier.width(10.dp))
+                            if (!namesOnly) Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     pick.title,
@@ -3911,7 +4197,7 @@ private fun FreeThisWeekWidgetCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
+                                if (!namesOnly) Text(
                                     buildString {
                                         append(pick.store.ifBlank { "FreeGG" })
                                         pick.price?.let {
@@ -3930,8 +4216,8 @@ private fun FreeThisWeekWidgetCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
+                            if (!namesOnly) Spacer(modifier = Modifier.width(8.dp))
+                            if (!namesOnly) Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(WidgetGreen)
