@@ -1525,8 +1525,8 @@ class LauncherRepository(private val context: Context) {
     /**
      * v0.3.1: add a stat (storage / games / battery) to the home as a free
      * STAT widget at the bottom of the grid, instead of putting it back in
-     * the fixed strip above everything. No-op if it is already in the strip
-     * or already a widget.
+     * the fixed strip above everything. No-op if it is already a widget on
+     * that page, or (storage / battery only) already in the strip.
      */
     /** Returns true when the stat widget was actually added. */
     suspend fun addStatWidget(
@@ -1542,7 +1542,15 @@ class LauncherRepository(private val context: Context) {
         // renders on page 1, so it only blocks there.
         if (widgets.any { it.type == HomeWidgetType.STAT && it.target == statKey && it.page == page }) return false
         val inStrip = page == 0 && statsStripVisible.first() && statKey in statOrder.first() && statKey !in hiddenStats.first()
-        if (inStrip) return false
+        // Round 2: the Games flow widget is the rolling library
+        // card — a different surface from the strip's count tile —
+        // so the strip must not block adding it; strip and flow
+        // coexist (the strip keeps the count, the flow rolls the
+        // covers). Storage and battery still treat "in the strip"
+        // as already home. The escape-above conversion is
+        // untouched: dragging the flow card onto the strip still
+        // returns it there.
+        if (inStrip && statKey != "games") return false
         val size = sizeOverride ?: statSizes.first()[statKey] ?: TileSize(2f / 6f, 80f)
         val w = HomeWidget(
             id = java.util.UUID.randomUUID().toString(),

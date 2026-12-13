@@ -5606,28 +5606,16 @@ fun LauncherApp(
                     onAddQuickSettings = ::addQuickSettingsWidget,
                     // v0.3.1: stats and ClusterTune come back as free widgets
                     // at the bottom of the grid, not in a fixed top section.
-                    onAddStatsStrip = { size, placement ->
+                    // Round 2: the bundled Stats strip entry is
+                    // retired; the rolling Games card adds on its
+                    // own. The repository's flow dedup is per
+                    // page, and the strip no longer blocks it.
+                    onAddGames = { size, placement ->
                         scope.launch {
-                            // The ghost covered both stat tiles side by
-                            // side; games sits right of storage when
-                            // storage was actually added, else it takes
-                            // the ghost cell itself.
-                            val statPage = placement.page.takeIf { it >= 0 } ?: currentHomePage
-                            val storageAdded = repository.addStatWidget(
-                                "storage", size, statPage, placement
-                            )
                             repository.addStatWidget(
-                                "games", size, statPage,
-                                if (storageAdded) {
-                                    if (placement.continuous) {
-                                        val gamesGlobal = placement.page * HOME_GRID_COLUMNS +
-                                            placement.col + size.spanCols()
-                                        placement.copy(
-                                            page = gamesGlobal / HOME_GRID_COLUMNS,
-                                            col = gamesGlobal % HOME_GRID_COLUMNS
-                                        )
-                                    } else placement.copy(col = placement.col + size.spanCols())
-                                } else placement
+                                "games", size,
+                                placement.page.takeIf { it >= 0 } ?: currentHomePage,
+                                placement
                             )
                         }
                     },
