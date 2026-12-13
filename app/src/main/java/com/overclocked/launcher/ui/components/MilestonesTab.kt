@@ -294,49 +294,10 @@ fun MilestonesTab(
                 }
             }
     ) {
-        // Mockup topbar: title + subtitle left, Rift points pill in
-        // the top-right corner.
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
-                Text("Milestones", style = riftTitle(34f, 800, MsInk, lineHeight = 1.1f), maxLines = 1)
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "Rift-native · earned from how you play, not what's in the game",
-                    style = sans(14f, 500, MsMuted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(16.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Row(
-                    Modifier
-                        .background(accent.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
-                        .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(10.dp).background(accent, CircleShape))
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        "%,d".format(Locale.US, totalRiftPoints),
-                        style = riftTitle(17f, 800, MsInk),
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Rift points", style = sans(13f, 500, MsMuted), maxLines = 1)
-                }
-                Spacer(Modifier.height(5.dp))
-                Text(
-                    "Milestones %,d · Achievements %,d".format(Locale.US, milestonePoints, raRiftPoints),
-                    style = mono(11f, 500, MsFaint, spacingEm = 0.06f),
-                    maxLines = 1,
-                )
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-
+        // 0.5.6 library polish (mockup B): the title, subtitle and
+        // points pill moved to the shared library header — no
+        // in-page title block here anymore. The breakdown stays in
+        // the overall card below.
         if (detail != null) {
             MsGameDetail(
                 summary = detail,

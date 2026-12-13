@@ -228,20 +228,10 @@ fun AchievementsTab(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Mockup app-head: 27px ExtraBold title, muted sub-line.
-        Spacer(Modifier.height(8.dp))
-        Text("Achievements", style = riftTitle(27f, 800, AchInk, lineHeight = 1.1f), maxLines = 1)
-        Spacer(Modifier.height(3.dp))
-        Text(
-            when {
-                username == null -> "RetroAchievements"
-                else -> "RetroAchievements · $username"
-            },
-            style = sans(13.5f, 500, AchMuted),
-            maxLines = 1,
-        )
-        Spacer(Modifier.height(16.dp))
-
+        // 0.5.6 library polish (mockup B): the title + subtitle
+        // moved to the shared library header ("Achievements" /
+        // "RetroAchievements · <username>") — no in-page title
+        // block here anymore.
         if (username == null) {
             AchMessageCard(
                 "Sign in to RetroAchievements in Settings → Accounts to see achievement sets for your games.",
