@@ -892,6 +892,9 @@ fun LauncherApp(
     // Edit queue), and the next-unlock widget's route into the
     // Library's Achievements page (sub-tab request + game focus).
     var editUpNextWidget by remember { mutableStateOf<HomeWidget?>(null) }
+    // 0.5.6 library polish: the active library sub-tab, reported
+    // by LibraryScreen so the top bar title swaps with the tab.
+    var librarySubTab by remember { mutableStateOf(com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) }
     var librarySubTabRequest by remember {
         mutableStateOf<com.overclocked.launcher.ui.screens.LibrarySubTab?>(null)
     }
@@ -3889,6 +3892,7 @@ fun LauncherApp(
                             },
                             requestedSubTab = librarySubTabRequest,
                             onRequestedSubTabConsumed = { librarySubTabRequest = null },
+                            onSubTabChanged = { librarySubTab = it },
                             achievementsFocusGameId = achievementsFocusGameId,
                             onAchievementsFocusConsumed = { achievementsFocusGameId = null },
                             consoleGamesArtSize = consoleGamesArtSize,
@@ -4464,8 +4468,15 @@ fun LauncherApp(
                         // top bar now (left slot, where the greeting
                         // sits on Home) — the status pill keeps the
                         // right side, nothing overlaps it.
-                        title = if (screen == Screen.LIBRARY) "Game Library" else null,
-                        subtitle = if (screen == Screen.LIBRARY) "Tap a console · hold for its settings" else null,
+                        // 0.5.6 library polish: the title follows
+                        // the active library tab; the console hint
+                        // only belongs on Games.
+                        title = if (screen == Screen.LIBRARY) when (librarySubTab) {
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> "Game Library"
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Milestones"
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS -> "Achievements"
+                        } else null,
+                        subtitle = if (screen == Screen.LIBRARY && librarySubTab == com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) "Tap a console · hold for its settings" else null,
                     )
                 }
 

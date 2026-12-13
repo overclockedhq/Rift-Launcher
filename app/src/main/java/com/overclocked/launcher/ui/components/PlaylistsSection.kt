@@ -64,6 +64,10 @@ fun PlaylistsSection(
     onDeletePlaylist: (Playlist) -> Unit,
     /** Opens a collection in the shared console games menu. */
     onOpenCollection: (PlaylistCollection) -> Unit,
+    /** 0.5.6 library polish (option B): render as a full page of
+     *  full-width rows (the Playlists view) instead of the header
+     *  card row. Same cards, same actions. */
+    fullPage: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -109,50 +113,59 @@ fun PlaylistsSection(
         }
     }
 
+    // B64 order: Favorites, Surprise me, the rest, then "+ New playlist".
+    // One card list, two layouts: the header LazyRow (compact) and
+    // the full-page Playlists view (full-width rows).
+    class CardSpec(
+        val key: String,
+        val title: String,
+        val subtitle: String,
+        val countText: String,
+        val onClick: () -> Unit,
+        val onLongClick: (() -> Unit)? = null
+    )
+    val cards = buildList {
+        add(CardSpec(favorites.key, favorites.title, favorites.subtitle, "${favorites.games.size} games", { onOpenCollection(favorites) }))
+        // "Surprise me" is an action, not a list. It launches a random game on tap.
+        add(CardSpec("surprise", "Surprise me", "A random pick", "${games.size} games", {
+            val pick = games.randomOrNull()
+            if (pick != null) onLaunchGame(pick)
+        }))
+        collections.forEach { collection ->
+            add(CardSpec(collection.key, collection.title, collection.subtitle, "${collection.games.size} games", { onOpenCollection(collection) }, {
+                if (collection is PlaylistCollection.User) playlistMenuTarget = collection.playlist
+            }))
+        }
+        add(CardSpec("new-playlist", "+ New playlist", "A group across systems", "Tap to create", { newPlaylistOpen = true }))
+    }
     Column(modifier = modifier) {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            // B64 order: Favorites, Surprise me, the rest, then "+ New playlist".
-            item(key = favorites.key) {
-                PlaylistCard(
-                    title = favorites.title,
-                    subtitle = favorites.subtitle,
-                    countText = "${favorites.games.size} games",
-                    onClick = { onOpenCollection(favorites) }
-                )
+        if (fullPage) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                cards.forEach { card ->
+                    PlaylistCard(
+                        title = card.title,
+                        subtitle = card.subtitle,
+                        countText = card.countText,
+                        onClick = card.onClick,
+                        onLongClick = card.onLongClick,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
-            // "Surprise me" is an action, not a list. It launches a random game on tap.
-            item(key = "surprise") {
-                PlaylistCard(
-                    title = "Surprise me",
-                    subtitle = "A random pick",
-                    countText = "${games.size} games",
-                    onClick = {
-                        val pick = games.randomOrNull()
-                        if (pick != null) onLaunchGame(pick)
-                    }
-                )
-            }
-            items(collections, key = { it.key }) { collection ->
-                PlaylistCard(
-                    title = collection.title,
-                    subtitle = collection.subtitle,
-                    countText = "${collection.games.size} games",
-                    onClick = { onOpenCollection(collection) },
-                    onLongClick = {
-                        if (collection is PlaylistCollection.User) playlistMenuTarget = collection.playlist
-                    }
-                )
-            }
-            item(key = "new-playlist") {
-                PlaylistCard(
-                    title = "+ New playlist",
-                    subtitle = "A group across systems",
-                    countText = "Tap to create",
-                    onClick = { newPlaylistOpen = true }
-                )
+        } else {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(cards, key = { it.key }) { card ->
+                    PlaylistCard(
+                        title = card.title,
+                        subtitle = card.subtitle,
+                        countText = card.countText,
+                        onClick = card.onClick,
+                        onLongClick = card.onLongClick
+                    )
+                }
             }
         }
     }
@@ -226,15 +239,15 @@ private fun PlaylistCard(
     subtitle: String,
     countText: String,
     onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier.width(168.dp)
 ) {
     val accent = LocalAccentColor.current
     Card(
         colors = CardDefaults.cardColors(containerColor = tileCardColor()),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.18f)),
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .width(168.dp)
+        modifier = modifier
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {

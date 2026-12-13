@@ -299,6 +299,8 @@ fun LibraryScreen(
     // the tab has opened that game.
     requestedSubTab: LibrarySubTab? = null,
     onRequestedSubTabConsumed: () -> Unit = {},
+    /** 0.5.6 library polish: reports the active sub-tab so the top bar title can swap (Game Library / Milestones / Achievements). */
+    onSubTabChanged: (LibrarySubTab) -> Unit = {},
     achievementsFocusGameId: String? = null,
     onAchievementsFocusConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -317,6 +319,12 @@ fun LibraryScreen(
     // v0.4.5 (wave 1): the All Games tab has two pages inside it —
     // Games and Milestones — switched by the top bar or a swipe.
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
+    // 0.5.6 library polish (option B): Playlists is a third Games
+    // view next to Console / Cover Flow. It is a local view flag,
+    // not a persisted GamesViewMode — Console/Cover Flow keep
+    // their stored mode underneath.
+    var playlistsView by remember { mutableStateOf(false) }
+    LaunchedEffect(subTab) { onSubTabChanged(subTab) }
     // 0.5.6: honor a widget's request to land on a sub-tab,
     // then consume it so a later visit starts on Games again.
     LaunchedEffect(requestedSubTab) {
@@ -373,7 +381,7 @@ fun LibraryScreen(
     // inside this Box — subtracting the origin lines the two up.
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     // 0.5.0: Cover Flow replaces the console tiles on the Games page.
-    val coverFlowActive = subTab == LibrarySubTab.GAMES && libraryViewMode == GamesViewMode.COVER_FLOW && games.isNotEmpty()
+    val coverFlowActive = subTab == LibrarySubTab.GAMES && !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW && games.isNotEmpty()
     val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
     val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
@@ -429,7 +437,7 @@ fun LibraryScreen(
                 // few dp, so the covers get that space.
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 130.dp, bottom = (bottomClearance - 20.dp).coerceAtLeast(8.dp))
+                    .padding(top = 96.dp, bottom = (bottomClearance - 20.dp).coerceAtLeast(8.dp))
             )
         } else {
         LazyVerticalGrid(
@@ -442,7 +450,7 @@ fun LibraryScreen(
             // pill (Milestones / Achievements / empty library).
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, end = 20.dp, top = if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) 146.dp else 96.dp, bottom = 20.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = 20.dp)
         ) {
             // v0.4.5 (wave 1): the Milestones page — the second tab
             // inside this page. The Games page below stays untouched.
@@ -473,10 +481,27 @@ fun LibraryScreen(
                     )
                 }
             } else {
-            // v0.4.5/B52: the playlists live in the header row now,
-            // to the right of the Games/Milestones pills — the old
-            // full-width band here is gone, so the consoles below
-            // start higher.
+            // 0.5.6 library polish (option B): the Playlists view
+            // takes the whole Games content area; Console/Cover
+            // Flow keep the console tiles below.
+            if (playlistsView && games.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    com.overclocked.launcher.ui.components.PlaylistsSection(
+                        games = games,
+                        playtime = playtime,
+                        gameFirstSeen = gameFirstSeen,
+                        playlists = playlists,
+                        installedApps = installedApps,
+                        onLaunchGame = onLaunchGame,
+                        onOpenCollection = { openCollection = it },
+                        onCreatePlaylist = onCreatePlaylist,
+                        onRenamePlaylist = onRenamePlaylist,
+                        onDeletePlaylist = onDeletePlaylist,
+                        fullPage = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
 
             // Parent ROM folder (v0.1.3, item 12): ONE tap. Pick one folder
             // and every console subfolder inside it is detected and linked
@@ -798,6 +823,7 @@ fun LibraryScreen(
                     Spacer(modifier = Modifier.height(bottomClearance))
                 }
             }
+            } // end Console/Cover Flow content (playlistsView else)
             } // end of the Games page (v0.4.5)
         }
         }
@@ -861,34 +887,28 @@ fun LibraryScreen(
                 )
             }
             if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) {
-                // 0.5.0: Console / Cover Flow view toggle.
+                // 0.5.6 library polish (option B): Console / Cover
+                // Flow / Playlists view toggle. Playlists used to
+                // live in this header row (B63), which made the
+                // Games header taller than Milestones/Achievements
+                // and the tab bar jumped between tabs. Now the bar
+                // is pinned at one height and Playlists is its
+                // own view below it.
                 Spacer(modifier = Modifier.width(10.dp))
                 com.overclocked.launcher.ui.components.SegTrack {
                     com.overclocked.launcher.ui.components.SegPill(
-                        "Console", libraryViewMode != GamesViewMode.COVER_FLOW,
-                        onClick = { onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        "Console", !playlistsView && libraryViewMode != GamesViewMode.COVER_FLOW,
+                        onClick = { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
                     )
                     com.overclocked.launcher.ui.components.SegPill(
-                        "Cover Flow", libraryViewMode == GamesViewMode.COVER_FLOW,
-                        onClick = { onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
+                        "Cover Flow", !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW,
+                        onClick = { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
+                    )
+                    com.overclocked.launcher.ui.components.SegPill(
+                        "Playlists", playlistsView,
+                        onClick = { playlistsView = true }
                     )
                 }
-            }
-            if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) {
-                Spacer(modifier = Modifier.width(16.dp))
-                com.overclocked.launcher.ui.components.PlaylistsSection(
-                    games = games,
-                    playtime = playtime,
-                    gameFirstSeen = gameFirstSeen,
-                    playlists = playlists,
-                    installedApps = installedApps,
-                    onLaunchGame = onLaunchGame,
-                    onOpenCollection = { openCollection = it },
-                    onCreatePlaylist = onCreatePlaylist,
-                    onRenamePlaylist = onRenamePlaylist,
-                    onDeletePlaylist = onDeletePlaylist,
-                    modifier = Modifier.weight(1f)
-                )
             }
             }
         }
