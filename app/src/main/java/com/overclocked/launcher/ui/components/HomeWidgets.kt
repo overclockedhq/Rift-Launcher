@@ -2747,8 +2747,6 @@ internal fun readBrightnessPct(context: Context): Int? = runCatching {
  * control center. Long-press keeps the house behavior (pick the
  * tile up for editing), so it does not open the panel.
  */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
 /** Big PR: Quick toggles groups the X picker can add/remove. */
 private val QUICK_TOGGLE_GROUPS = listOf(
     "profiles" to "Performance profiles",
@@ -2761,6 +2759,8 @@ private val QUICK_TOGGLE_GROUPS = listOf(
     "battery" to "Battery Saver",
 )
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun QuickTogglesWidgetCard(
     size: TileSize,
     driveModeUi: DriveModeUi?,
