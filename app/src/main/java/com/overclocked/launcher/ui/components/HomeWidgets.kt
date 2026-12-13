@@ -174,6 +174,11 @@ fun HomeWidgetsSection(
     // v0.2.3, bug 48: GAME / HERO / APP / Jump-back-in tiles report
     // themselves here when they take focus (Y opens their menu).
     onFocusedItem: (FocusedHomeItem?) -> Unit = {},
+    // Scroll right renders one continuous canvas wider than one
+    // page: the grid keeps the same cell width and just has more
+    // columns. 6 (one page) everywhere else.
+    gridColumns: Int = HOME_GRID_COLUMNS,
+    maxGridRow: Int = Int.MAX_VALUE,
     modifier: Modifier = Modifier
 ) {
     // v0.3.4, item 4: widget text about 12% bigger (and one weight step
@@ -207,7 +212,7 @@ fun HomeWidgetsSection(
         val availableWidth = maxWidth
         val density = LocalDensity.current
         val cellWidthPx = with(density) {
-            (availableWidth / HOME_GRID_COLUMNS).toPx()
+            (availableWidth / gridColumns).toPx()
         }.coerceAtLeast(1f)
         val rowHeightPx = with(density) { HOME_GRID_ROW_DP.dp.toPx() }.coerceAtLeast(1f)
         val sectionHeightDp = if (ordered.isEmpty()) {
@@ -254,6 +259,8 @@ fun HomeWidgetsSection(
                         onResize = { size -> onResizeWidget(widget, size) },
                         originXPx = cell.first * cellWidthPx,
                         originYPx = cell.second * rowHeightPx,
+                        gridColumns = gridColumns,
+                        maxGridRow = maxGridRow,
                         cellWidthPx = cellWidthPx,
                         rowHeightPx = rowHeightPx,
                         onEscapeAbove = { onWidgetEscapeAbove(widget) },
@@ -805,6 +812,8 @@ private fun EditableWidgetFrame(
     onResize: (TileSize) -> Unit,
     originXPx: Float = 0f,
     originYPx: Float = 0f,
+    gridColumns: Int = HOME_GRID_COLUMNS,
+    maxGridRow: Int = Int.MAX_VALUE,
     cellWidthPx: Float = 1f,
     rowHeightPx: Float = 1f,
     onEscapeAbove: () -> Unit = {},
@@ -828,8 +837,11 @@ private fun EditableWidgetFrame(
     var dragOffsetY by remember { mutableStateOf(0f) }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
     val size = dragSize ?: widget.size
-    val width = (size.widthFraction * availableWidth.value).dp
-        .coerceIn(0.dp, availableWidth)
+    // Width from whole cells: identical on a 6-column page
+    // (span * avail/6 == fraction * avail) and correct on the
+    // wider continuous canvas, where a fraction of the canvas
+    // would inflate every tile.
+    val width = with(density) { (size.spanCols() * cellWidthPx).toDp() }
     Box(
         modifier = Modifier
             // Absolute grid position (v0.1.10, item 4): the tile
@@ -906,12 +918,16 @@ private fun EditableWidgetFrame(
                     // escape — there is no pinned row to escape to
                     // any more, and a STAT only escapes when dragged
                     // onto the strip itself (see above).
-                    val targetCol = ((originXPx + dragOffsetX) / cellWidthPx)
+                    val rawTargetCol = ((originXPx + dragOffsetX) / cellWidthPx)
                         .roundToInt()
-                        .coerceIn(0, HOME_GRID_COLUMNS - size.spanCols())
+                        .coerceIn(0, gridColumns - size.spanCols())
+                    // Storage is per page, so a tile may sit right
+                    // against a page seam but never straddle it.
+                    val seamOverflow = (rawTargetCol % HOME_GRID_COLUMNS) + size.spanCols() - HOME_GRID_COLUMNS
+                    val targetCol = if (seamOverflow > 0) rawTargetCol - seamOverflow else rawTargetCol
                     val targetRow = ((originYPx + effDragY) / rowHeightPx)
                         .roundToInt()
-                        .coerceAtLeast(0)
+                        .coerceIn(0, (maxGridRow - size.gridRows()).coerceAtLeast(0))
                     dragOffsetX = 0f
                     dragOffsetY = 0f
                     if (escaped) onEscapeAbove()
@@ -947,7 +963,10 @@ private fun EditableWidgetFrame(
                 size = size,
                 minSize = minSize,
                 maxSize = maxSize,
-                availableWidth = availableWidth,
+                // Resize fractions are measured against one
+                // page width (6 cells), even on the continuous
+                // canvas, so a drag maps to the same boxes.
+                availableWidth = with(density) { (cellWidthPx * HOME_GRID_COLUMNS).toDp() },
                 onResizeLive = { dragSize = it },
                 onResizeEnd = {
                     dragSize = null

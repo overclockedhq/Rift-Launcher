@@ -93,7 +93,17 @@ data class HomePlacement(
     val col: Int,
     val row: Int,
     val shiftedWidgets: Map<String, Pair<Int, Int>> = emptyMap(),
-    val shiftedPinned: Map<String, Pair<Int, Int>> = emptyMap()
+    val shiftedPinned: Map<String, Pair<Int, Int>> = emptyMap(),
+    /**
+     * Scroll right (continuous canvas): the page the ghost's left
+     * edge sits in, derived from its global column. -1 = use the
+     * widget's own page (Pages / Scroll down adds). When
+     * [continuous] is set, [col] is the page-local column and the
+     * shifted maps carry GLOBAL columns (page * 6 + local), so a
+     * shifted tile may land on a neighbouring page.
+     */
+    val page: Int = -1,
+    val continuous: Boolean = false
 )
 
 /**
@@ -2309,11 +2319,11 @@ class LauncherRepository(private val context: Context) {
      * nothing packs into gaps. [position] is renumbered in reading
      * order (row, then column) so order-based code keeps working.
      */
-    suspend fun movePinnedItemToGrid(packageName: String, newCol: Int, newRow: Int = 0) {
+    suspend fun movePinnedItemToGrid(packageName: String, newCol: Int, newRow: Int = 0, newPage: Int = -1) {
         val current = pinnedItems.first().toMutableList()
         val index = current.indexOfFirst { it.packageName == packageName }
         if (index == -1) return
-        val item = current[index]
+        val item = if (newPage >= 0) current[index].copy(page = newPage) else current[index]
         val span = item.size.spanCols()
         val rows = item.size.gridRows()
         val targetCol = clampGridCol(newCol, span)
@@ -2341,6 +2351,7 @@ class LauncherRepository(private val context: Context) {
             ?.let { otherIndex ->
                 val other = current[otherIndex]
                 current[otherIndex] = other.copy(
+                    page = current[index].page,
                     gridCol = oldCol.coerceAtLeast(0), gridRow = oldRow.coerceAtLeast(0)
                 )
             }
@@ -2496,8 +2507,19 @@ class LauncherRepository(private val context: Context) {
         // The picker can be opened from the add-a-page ghost, whose
         // index is one past the last real page — never persist a
         // tile on a page that does not exist.
-        val pageCount = homePages.first().size
-        val targetPage = widget.page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        var pageCount = homePages.first().size
+        // Scroll right is one continuous canvas: placing into the
+        // growth columns past the last page extends the canvas by
+        // one page instead of clamping the tile back.
+        if (placement?.continuous == true && placement.page >= pageCount) {
+            addHomePage(HomePageKind.BLANK)
+            pageCount = homePages.first().size
+        }
+        val targetPage = if (placement?.continuous == true) {
+            placement.page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        } else {
+            widget.page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+        }
         // One-max types (v0.1.12: DEVICE_VISUAL and JUMP_BACK_IN join
         // CLOCK and PLAYTIME) — one per PAGE since 0.5.5 pages: the
         // picker enables these entries per page, so a global dedup
@@ -2521,7 +2543,17 @@ class LauncherRepository(private val context: Context) {
         // page's tiles around or push a tile off-screen.
         val base = if (placement != null) {
             current.map { existing ->
-                if (existing.page != targetPage) existing
+                if (placement.continuous) {
+                    // Shifted cells are global canvas columns; a
+                    // tile pushed across a page seam changes page.
+                    placement.shiftedWidgets[existing.id]?.let { (gc, r) ->
+                        existing.copy(
+                            page = (gc / HOME_GRID_COLUMNS).coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
+                            gridCol = clampGridCol(gc % HOME_GRID_COLUMNS, existing.size.spanCols()),
+                            gridRow = r.coerceAtLeast(0)
+                        )
+                    } ?: existing
+                } else if (existing.page != targetPage) existing
                 else placement.shiftedWidgets[existing.id]?.let { (c, r) ->
                     existing.copy(
                         gridCol = clampGridCol(c, existing.size.spanCols()),
@@ -2554,7 +2586,15 @@ class LauncherRepository(private val context: Context) {
         val pinnedCurrent = pinnedItems.first()
         val pinnedBase = if (placement != null && placement.shiftedPinned.isNotEmpty()) {
             pinnedCurrent.map { item ->
-                if (item.page != targetPage) item
+                if (placement.continuous) {
+                    placement.shiftedPinned[item.packageName]?.let { (gc, r) ->
+                        item.copy(
+                            page = (gc / HOME_GRID_COLUMNS).coerceIn(0, (pageCount - 1).coerceAtLeast(0)),
+                            gridCol = clampGridCol(gc % HOME_GRID_COLUMNS, item.size.spanCols()),
+                            gridRow = r.coerceAtLeast(0)
+                        )
+                    } ?: item
+                } else if (item.page != targetPage) item
                 else placement.shiftedPinned[item.packageName]?.let { (c, r) ->
                     item.copy(
                         gridCol = clampGridCol(c, item.size.spanCols()),
@@ -2599,11 +2639,13 @@ class LauncherRepository(private val context: Context) {
      * empty. [position] is renumbered in reading order (row, then
      * column) so order-based code keeps working.
      */
-    suspend fun moveHomeWidgetToGrid(id: String, newCol: Int, newRow: Int) {
+    suspend fun moveHomeWidgetToGrid(id: String, newCol: Int, newRow: Int, newPage: Int = -1) {
         val current = homeWidgets.first().toMutableList()
         val index = current.indexOfFirst { it.id == id }
         if (index == -1) return
-        val item = current[index]
+        // Scroll right drags report a target page when a tile is
+        // dropped across a page seam; -1 keeps the tile's page.
+        val item = if (newPage >= 0) current[index].copy(page = newPage) else current[index]
         val span = item.size.spanCols()
         val rows = item.size.gridRows()
         val targetCol = clampGridCol(newCol, span)
@@ -2628,6 +2670,7 @@ class LauncherRepository(private val context: Context) {
             ?.let { otherIndex ->
                 val other = current[otherIndex]
                 current[otherIndex] = other.copy(
+                    page = current[index].page,
                     gridCol = oldCol.coerceAtLeast(0),
                     gridRow = oldRow.coerceAtLeast(0)
                 )

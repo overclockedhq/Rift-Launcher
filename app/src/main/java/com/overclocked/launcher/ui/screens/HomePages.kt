@@ -61,8 +61,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * reached:
  * - SCROLL_DOWN: the original home, page 0 only (extra pages and
  *   their tiles are kept, just not shown in this mode).
- * - SCROLL_RIGHT: pages side by side on one canvas scrolling right,
- *   next page peeking in.
+ * - SCROLL_RIGHT: one continuous canvas scrolling right — the
+ *   home extended, no page boundaries or snapping.
  * - PAGES: full-screen pages flipped by swipe only — LB/RB always
  *   cycle the bottom tabs, never the pages (Chris, Dec 11).
  * The last pager/column slot is an "add a page" ghost; choosing a
@@ -79,7 +79,11 @@ fun HomePagesHost(
     onAddPage: (HomePageKind) -> Unit,
     onDeletePage: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    pageContent: @Composable (Int) -> Unit
+    pageContent: @Composable (Int) -> Unit,
+    // Scroll right only: the whole home as ONE continuous canvas
+    // (all pages' tiles on a single wide grid), rendered once —
+    // no per-page boxes, no peek, no page-width snapping.
+    continuousContent: @Composable () -> Unit = {}
 ) {
     val pageCount = pages.size.coerceAtLeast(1)
     when (mode) {
@@ -142,16 +146,22 @@ fun HomePagesHost(
             }
         }
         HomeLayoutMode.SCROLL_RIGHT -> {
+            // One continuous extended canvas (Chris, Dec 12): the
+            // home just gets longer to the right — fluid scroll,
+            // tiles adjacent across the old page seams with normal
+            // tile spacing, no page boundary and no page gap. The
+            // canvas content (UnifiedHomeScreen at canvas width)
+            // owns the grid; this host only scrolls it and reports
+            // which page-width slice is on screen so the picker
+            // and overview still target the right area. The
+            // add-a-page card sits at the canvas end: choosing a
+            // template extends the canvas by one page-width.
             BoxWithConstraints(modifier = modifier) {
-                val pageWidth = maxWidth * 0.92f
+                val screenWidth = maxWidth
                 val scrollState = rememberScrollState()
                 val density = LocalDensity.current
-                val pageWidthPx = with(density) { pageWidth.toPx() }
+                val pageWidthPx = with(density) { screenWidth.toPx() }
                 val currentPageState by rememberUpdatedState(currentPage)
-                // Report the page actually on screen. Without this
-                // currentPage stayed wherever Pages mode left it, so
-                // Add widget edited (and reflowed) the wrong page
-                // while the user was looking at another one.
                 LaunchedEffect(scrollState, pageWidthPx, pageCount) {
                     snapshotFlow { scrollState.value }
                         .distinctUntilChanged()
@@ -163,9 +173,10 @@ fun HomePagesHost(
                             }
                         }
                 }
-                // Follow external jumps (overview, template add) and
-                // land on the current page when the mode is entered,
-                // without fighting the user's own scrolling.
+                // Follow external jumps (overview, template add)
+                // and land on the current slice when the mode is
+                // entered, without fighting the user's scrolling.
+                // No snapping: the scroll itself stays fluid.
                 var landed by remember { mutableStateOf(false) }
                 LaunchedEffect(currentPage, pageWidthPx) {
                     if (pageWidthPx <= 0f) return@LaunchedEffect
@@ -184,12 +195,8 @@ fun HomePagesHost(
                         .fillMaxSize()
                         .horizontalScroll(scrollState)
                 ) {
-                    for (page in 0 until pageCount) {
-                        Box(modifier = Modifier.width(pageWidth).fillMaxHeight()) {
-                            pageContent(page)
-                        }
-                    }
-                    Box(modifier = Modifier.width(pageWidth).fillMaxHeight()) {
+                    continuousContent()
+                    Box(modifier = Modifier.width(screenWidth * 0.55f).fillMaxHeight()) {
                         AddPageGhost(onAddPage = onAddPage)
                     }
                 }

@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -95,6 +96,7 @@ import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomePlacement
+import com.overclocked.launcher.data.HomeGridMetrics
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.PinnedItem
@@ -238,6 +240,14 @@ fun AddWidgetPickerSheet(
     pageIndex: Int = 0,
     pageCount: Int = 1,
     pageName: String = "Home",
+    // Whole rows that fit one fixed-height page (Pages / Scroll
+    // right), computed by the caller from the real home geometry
+    // (homePageRowCapacity). 0 = compute a fallback here.
+    pageRowCapacity: Int = 0,
+    // The real home grid geometry (measured home viewport in
+    // layout dp). The preview renders this grid scaled to fit
+    // the pane; it never recomputes columns/rows from pane size.
+    homeGridMetrics: HomeGridMetrics? = null,
     onBuiltInBackgroundSelected: (BuiltInBackground) -> Unit = {},
     onStockBackgroundSelected: (String, BackgroundTarget) -> Unit = { _, _ -> },
     onAddClock: (TileSize, HomePlacement) -> Unit,
@@ -262,46 +272,52 @@ fun AddWidgetPickerSheet(
     var wallpaperOpen by remember { mutableStateOf(false) }
     var focusZone by remember { mutableStateOf(FocusZone.LIST) }
 
+    // Continuous canvas passes every page's widgets; one-max
+    // dedup is per page, so entry availability reads the page
+    // the picker opened on.
+    val dedupWidgets = if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
+        widgets.filter { it.page == pageIndex }
+    } else widgets
     fun statOnHome(stat: String) =
         (statsStripVisible && stat in statOrder && stat !in hiddenStats) ||
-            widgets.any { it.type == HomeWidgetType.STAT && it.target == stat }
+            dedupWidgets.any { it.type == HomeWidgetType.STAT && it.target == stat }
 
     val entries = remember(widgets, games, apps, statsStripVisible, hiddenStats, statOrder, driveModeVisible) {
         listOf(
             PickerEntry(
                 "clock", "Clock", "Time and date, big enough to read across the room.",
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.CLOCK },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.CLOCK },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "jump", "Jump Back In", "Your last game, one press from resuming where you left off.",
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.JUMP_BACK_IN },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.JUMP_BACK_IN },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "favorites", "Favorites", "Your favorite games and apps on one shelf.",
                 ::wideSize, defaultSizeIndex = 2,
-                enabled = widgets.none { it.type == HomeWidgetType.FAVORITES },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.FAVORITES },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "playtime", "Playtime", "Your playtime at a glance — total time and your busiest days.",
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.PLAYTIME },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.PLAYTIME },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "performance", "Performance", "CPU, GPU and temps live — the cluster, without opening settings.",
                 ::wideSize,
-                enabled = !driveModeVisible && widgets.none { it.type == HomeWidgetType.DRIVE_MODES },
+                enabled = !driveModeVisible && dedupWidgets.none { it.type == HomeWidgetType.DRIVE_MODES },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "device", "Device", "Your handheld at a glance — battery, storage and what is connected.",
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.DEVICE_VISUAL },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.DEVICE_VISUAL },
                 disabledText = "Already on home"
             ),
             PickerEntry(
@@ -344,14 +360,14 @@ fun AddWidgetPickerSheet(
             PickerEntry(
                 "quick", "Quick settings", "Wi-Fi, Bluetooth and airplane at a glance.",
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.QUICK_SETTINGS },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.QUICK_SETTINGS },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "ach-points", "Achievement points",
                 "RetroAchievements points this week and across your matched sets.",
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.ACHIEVEMENT_POINTS },
+                enabled = dedupWidgets.none { it.type == HomeWidgetType.ACHIEVEMENT_POINTS },
                 disabledText = "Already on this page"
             ),
             PickerEntry(
@@ -379,35 +395,158 @@ fun AddWidgetPickerSheet(
     // D-pad / stick or by dragging it in the preview, and existing
     // tiles reflow live to make room. Nothing is written until
     // confirm, so B / cancel restores the original layout exactly.
-    val homeTiles = remember(widgets, pinnedItems) { previewHomeTiles(widgets, pinnedItems) }
+    val homeTiles = remember(widgets, pinnedItems, layoutMode, pageCount) {
+        previewHomeTiles(
+            widgets, pinnedItems,
+            if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) HOME_GRID_COLUMNS * (pageCount + 1)
+            else HOME_GRID_COLUMNS
+        )
+    }
     val homeBottomRow = homeTiles.maxOfOrNull { it.row + it.rows } ?: 0
+    // Fixed-height modes (Pages / Scroll right) bound placement
+    // to the rows that actually fit the page: reflow may never
+    // push a tile below them, because the page cannot scroll
+    // down to reveal it (Chris, Dec 12 — a second add shoved the
+    // first widget down into the clipped zone). Scroll down
+    // keeps the original unbounded push-down reflow.
+    val fixedHeight = layoutMode != HomeLayoutMode.SCROLL_DOWN
+    val continuous = layoutMode == HomeLayoutMode.SCROLL_RIGHT
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val effectiveHomeGridMetrics = (homeGridMetrics ?: com.overclocked.launcher.data.homeGridMetrics(
+        viewportWidthDp = configuration.screenWidthDp.toFloat(),
+        viewportHeightDp = configuration.screenHeightDp.toFloat(),
+        statsStripVisible = statsStripVisible,
+        hiddenStats = hiddenStats,
+        statOrder = statOrder,
+        driveModeVisible = driveModeVisible,
+        bottomClearanceDp = 94f
+    )).let {
+        if (homeGridMetrics == null && pageRowCapacity > 0) it.copy(rowCapacity = pageRowCapacity) else it
+    }
+    val rowCapacity = effectiveHomeGridMetrics.rowCapacity
+    // Continuous canvas width in columns: every page plus one
+    // page-width of growth columns at the right end.
+    val canvasCols = HOME_GRID_COLUMNS * (pageCount + 1)
+    val maxCols = if (continuous) canvasCols else HOME_GRID_COLUMNS
     var placing by remember { mutableStateOf(false) }
-    var ghostCol by remember { mutableIntStateOf(0) }
-    var ghostRow by remember { mutableIntStateOf(homeBottomRow) }
+    // Corner-drag resize: a custom footprint beyond S/M/L, set by
+    // dragging the ghost's corner in the preview. S/M/L (buttons
+    // or LB/RB) clear it back to the preset.
+    var customSpan by remember { mutableStateOf<Int?>(null) }
+    var customRows by remember { mutableStateOf<Int?>(null) }
     val ghostSize = entry.sizeFor(sizeIndex)
     // The stats entry adds storage + games side by side, so its
     // ghost covers both footprints when both are missing.
-    val ghostSpan = if (entry.id == "stats") {
+    val presetSpan = if (entry.id == "stats") {
         (ghostSize.spanCols() *
             listOf("storage", "games").count { !statOnHome(it) }.coerceAtLeast(1))
             .coerceAtMost(HOME_GRID_COLUMNS)
     } else ghostSize.spanCols()
-    val ghostRows = ghostSize.gridRows()
-    LaunchedEffect(ghostSpan) { ghostCol = clampGridCol(ghostCol, ghostSpan) }
+    val ghostSpan = customSpan ?: presetSpan
+    val ghostRows = customRows ?: ghostSize.gridRows()
+    fun clampGhostCol(col: Int, span: Int): Int {
+        var clamped = col.coerceIn(0, (maxCols - span).coerceAtLeast(0))
+        if (continuous) {
+            // Storage is per page: sit against a seam, never
+            // straddle it.
+            val overflow = (clamped % HOME_GRID_COLUMNS) + span - HOME_GRID_COLUMNS
+            if (overflow > 0) clamped -= overflow
+        }
+        return clamped
+    }
+    fun clampGhostRow(row: Int, rows: Int): Int =
+        if (fixedHeight) row.coerceIn(0, (rowCapacity - rows).coerceAtLeast(0))
+        else row.coerceIn(0, homeBottomRow + 4)
+    fun firstFreeGhostCell(span: Int, rows: Int): Pair<Int, Int> {
+        if (!fixedHeight) return 0 to homeBottomRow
+        val maxRow = (rowCapacity - rows).coerceAtLeast(0)
+        val startCol = if (continuous) pageIndex * HOME_GRID_COLUMNS else 0
+        for (r in 0..maxRow) {
+            var c = startCol
+            while (c + span <= maxCols) {
+                val seamOk = !continuous ||
+                    (c % HOME_GRID_COLUMNS) + span <= HOME_GRID_COLUMNS
+                val free = seamOk && homeTiles.none { tile ->
+                    c < tile.col + tile.span && tile.col < c + span &&
+                        r < tile.row + tile.rows && tile.row < r + rows
+                }
+                if (free) return c to r
+                c++
+            }
+        }
+        if (startCol > 0) {
+            for (r in 0..maxRow) {
+                var c = 0
+                while (c + span <= startCol) {
+                    val seamOk = (c % HOME_GRID_COLUMNS) + span <= HOME_GRID_COLUMNS
+                    val free = seamOk && homeTiles.none { tile ->
+                        c < tile.col + tile.span && tile.col < c + span &&
+                            r < tile.row + tile.rows && tile.row < r + rows
+                    }
+                    if (free) return c to r
+                    c++
+                }
+            }
+        }
+        return startCol to 0
+    }
+    var ghostCol by remember { mutableIntStateOf(0) }
+    var ghostRow by remember { mutableIntStateOf(homeBottomRow) }
+    // Start the ghost in genuinely free space in the fixed modes
+    // (below everything in Scroll down, as before), so a second
+    // add never begins by shoving the first widget down.
+    LaunchedEffect(entry.id, layoutMode) {
+        val start = firstFreeGhostCell(ghostSpan, ghostRows)
+        ghostCol = start.first
+        ghostRow = start.second
+    }
+    LaunchedEffect(ghostSpan, ghostRows) {
+        ghostCol = clampGhostCol(ghostCol, ghostSpan)
+        ghostRow = clampGhostRow(ghostRow, ghostRows)
+    }
     fun setGhostCell(col: Int, row: Int) {
         placing = true
-        ghostCol = clampGridCol(col, ghostSpan)
-        ghostRow = row.coerceIn(0, homeBottomRow + 4)
+        ghostCol = clampGhostCol(col, ghostSpan)
+        ghostRow = clampGhostRow(row, ghostRows)
     }
+    fun setGhostSize(span: Int, rows: Int) {
+        placing = true
+        customSpan = span.coerceIn(1, HOME_GRID_COLUMNS)
+        customRows = rows.coerceIn(1, 3)
+        ghostCol = clampGhostCol(ghostCol, customSpan!!)
+        ghostRow = clampGhostRow(ghostRow, customRows!!)
+    }
+    val placementCells = remember(homeTiles, ghostCol, ghostRow, ghostSpan, ghostRows, fixedHeight, rowCapacity, maxCols) {
+        if (fixedHeight) {
+            reflowHomeTilesBounded(homeTiles, ghostCol, ghostRow, ghostSpan, ghostRows, maxCols, rowCapacity)
+        } else {
+            reflowHomeTiles(homeTiles, ghostCol, ghostRow, ghostSpan, ghostRows)
+        }
+    }
+    val dedupBlocked = continuous && run {
+        val oneMaxType = when (entry.id) {
+            "clock" -> HomeWidgetType.CLOCK
+            "jump" -> HomeWidgetType.JUMP_BACK_IN
+            "playtime" -> HomeWidgetType.PLAYTIME
+            "device" -> HomeWidgetType.DEVICE_VISUAL
+            else -> null
+        }
+        oneMaxType != null && widgets.any {
+            it.type == oneMaxType && it.page == ghostCol / HOME_GRID_COLUMNS
+        }
+    }
+    val placementValid = placementCells != null && !dedupBlocked
     fun currentPlacement(): HomePlacement {
-        val cells = reflowHomeTiles(homeTiles, ghostCol, ghostRow, ghostSpan, ghostRows)
+        val cells = placementCells ?: emptyMap()
         return HomePlacement(
-            col = ghostCol,
+            col = if (continuous) ghostCol % HOME_GRID_COLUMNS else ghostCol,
             row = ghostRow,
             shiftedWidgets = homeTiles.filter { !it.pinned }
                 .associate { it.storeKey to (cells[it.key] ?: (it.col to it.row)) },
             shiftedPinned = homeTiles.filter { it.pinned }
-                .associate { it.storeKey to (cells[it.key] ?: (it.col to it.row)) }
+                .associate { it.storeKey to (cells[it.key] ?: (it.col to it.row)) },
+            page = if (continuous) ghostCol / HOME_GRID_COLUMNS else -1,
+            continuous = continuous
         )
     }
 
@@ -435,21 +574,21 @@ fun AddWidgetPickerSheet(
     val subGames = remember(step, games, widgets) {
         when (step) {
             PickerStep.GAME -> games.filter { g ->
-                widgets.none { it.type == HomeWidgetType.GAME && it.target == g.id }
+                dedupWidgets.none { it.type == HomeWidgetType.GAME && it.target == g.id }
             }
             PickerStep.HERO -> games.filter { g ->
-                widgets.none { it.type == HomeWidgetType.HERO && it.target == g.id }
+                dedupWidgets.none { it.type == HomeWidgetType.HERO && it.target == g.id }
             }
             PickerStep.ACHIEVEMENT -> games.filter { g ->
                 com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(g.system) &&
-                    widgets.none { it.type == HomeWidgetType.ACHIEVEMENT_GAME && it.target == g.id }
+                    dedupWidgets.none { it.type == HomeWidgetType.ACHIEVEMENT_GAME && it.target == g.id }
             }
             else -> emptyList()
         }
     }
     val subApps = remember(step, apps, widgets) {
         if (step == PickerStep.APP) apps.filter { a ->
-            widgets.none { it.type == HomeWidgetType.APP && it.target == a.packageName }
+            dedupWidgets.none { it.type == HomeWidgetType.APP && it.target == a.packageName }
         } else emptyList()
     }
     val subCount = if (step == PickerStep.APP) subApps.size else subGames.size
@@ -457,14 +596,25 @@ fun AddWidgetPickerSheet(
     fun selectEntry(index: Int) {
         selectedIndex = index
         sizeIndex = entries[index].defaultSizeIndex
+        customSpan = null
+        customRows = null
         placing = false
-        ghostCol = 0
-        ghostRow = homeBottomRow
+        val start = firstFreeGhostCell(
+            entries[index].sizeFor(entries[index].defaultSizeIndex).spanCols(),
+            entries[index].sizeFor(entries[index].defaultSizeIndex).gridRows()
+        )
+        ghostCol = start.first
+        ghostRow = start.second
     }
 
     fun confirmAdd() {
         if (wallpaperOpen) return
-        val size = entry.sizeFor(sizeIndex)
+        // Fixed modes: a placement whose reflow would push a tile
+        // off the page never confirms — existing tiles stay put.
+        if (!placementValid) return
+        val size = if (customSpan != null && customRows != null) {
+            TileSize(customSpan!! / HOME_GRID_COLUMNS.toFloat(), customRows!! * HOME_GRID_ROW_DP)
+        } else entry.sizeFor(sizeIndex)
         val placement = currentPlacement()
         when (step) {
             PickerStep.GAME -> subGames.getOrNull(subIndex)?.let { onAddGame(it, size, placement); onDismiss() }
@@ -546,11 +696,19 @@ fun AddWidgetPickerSheet(
                     when (event.key) {
                         Key.ButtonB, Key.Escape -> { back(); true }
                         Key.ButtonL1 -> {
-                            if (!wallpaperOpen) sizeIndex = (sizeIndex - 1).coerceAtLeast(0)
+                            if (!wallpaperOpen) {
+                                sizeIndex = (sizeIndex - 1).coerceAtLeast(0)
+                                customSpan = null
+                                customRows = null
+                            }
                             true
                         }
                         Key.ButtonR1 -> {
-                            if (!wallpaperOpen) sizeIndex = (sizeIndex + 1).coerceAtMost(2)
+                            if (!wallpaperOpen) {
+                                sizeIndex = (sizeIndex + 1).coerceAtMost(2)
+                                customSpan = null
+                                customRows = null
+                            }
                             true
                         }
                         Key.ButtonA, Key.Enter, Key.NumPadEnter -> {
@@ -683,7 +841,7 @@ fun AddWidgetPickerSheet(
                                 else when (layoutMode) {
                                     HomeLayoutMode.SCROLL_DOWN -> "YOUR HOME SCREEN"
                                     HomeLayoutMode.SCROLL_RIGHT ->
-                                        "SCROLL RIGHT · PAGE ${pageIndex + 1} OF $pageCount · ${pageName.uppercase()}"
+                                        "SCROLL RIGHT · ONE LONG HOME"
                                     HomeLayoutMode.PAGES ->
                                         "PAGE ${pageIndex + 1} OF $pageCount · ${pageName.uppercase()}"
                                 },
@@ -717,7 +875,13 @@ fun AddWidgetPickerSheet(
                             layoutMode = layoutMode,
                             pageIndex = pageIndex,
                             pageCount = pageCount,
+                            pageRowCapacity = rowCapacity,
+                            homeGridMetrics = effectiveHomeGridMetrics,
+                            placementValid = placementValid,
+                            placementCells = placementCells,
+                            driveModeVisible = driveModeVisible,
                             onGhostCell = { col, row -> setGhostCell(col, row) },
+                            onGhostResize = { span, rows -> setGhostSize(span, rows) },
                             modifier = Modifier.weight(1f).fillMaxWidth()
                         )
                         Box(Modifier.fillMaxWidth().height(1.dp).background(MockLine))
@@ -754,11 +918,17 @@ fun AddWidgetPickerSheet(
                             SizeSegmented(
                                 sizeIndex = sizeIndex,
                                 onFocused = { focusZone = FocusZone.SIZE },
-                                onSelect = { sizeIndex = it }
+                                onSelect = {
+                                    sizeIndex = it
+                                    customSpan = null
+                                    customRows = null
+                                }
                             )
                             Spacer(Modifier.width(14.dp))
                             AddButton(
                                 label = when {
+                                    placing && dedupBlocked -> "Already there"
+                                    placing && !placementValid -> "No room here"
                                     placing && entry.id == "photo" && step == PickerStep.MAIN -> "Pick a photo"
                                     placing -> "Add here"
                                     step != PickerStep.MAIN -> "Place on home"
@@ -767,7 +937,8 @@ fun AddWidgetPickerSheet(
                                     entry.step != null -> "Pick a game"
                                     else -> "Place on home"
                                 },
-                                enabled = step != PickerStep.MAIN || entry.enabled,
+                                enabled = (step != PickerStep.MAIN || entry.enabled) &&
+                                    (!placing || placementValid),
                                 controllerType = controllerType,
                                 onFocused = { focusZone = FocusZone.ADD },
                                 onClick = { primaryAction() }
@@ -785,6 +956,7 @@ fun AddWidgetPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
                     HintKey("D-pad ↑↓", if (placing) "Move widget" else "Browse widgets")
+                    if (placing) HintKey("Drag corner", "Resize")
                     HintKey(
                         "${controllerType.leftBumper} / ${controllerType.rightBumper}",
                         "Change size"
@@ -1102,14 +1274,15 @@ private class PreviewHomeTile(
 
 private fun previewHomeTiles(
     widgets: List<HomeWidget>,
-    pinnedItems: List<PinnedItem>
+    pinnedItems: List<PinnedItem>,
+    maxCols: Int = HOME_GRID_COLUMNS
 ): List<PreviewHomeTile> {
     val occupied = mutableSetOf<Pair<Int, Int>>()
     fun occupy(col: Int, row: Int, span: Int, rows: Int) {
         for (c in col until col + span) for (r in row until row + rows) occupied += c to r
     }
     fun footprintFree(col: Int, row: Int, span: Int, rows: Int): Boolean {
-        if (col < 0 || row < 0 || col + span > HOME_GRID_COLUMNS) return false
+        if (col < 0 || row < 0 || col + span > maxCols) return false
         for (c in col until col + span) for (r in row until row + rows) {
             if ((c to r) in occupied) return false
         }
@@ -1118,8 +1291,8 @@ private fun previewHomeTiles(
     fun firstFreeCell(startCol: Int, startRow: Int, span: Int, rows: Int): Pair<Int, Int> {
         var r = startRow.coerceAtLeast(0)
         while (r < startRow + 256) {
-            var c = if (r == startRow) clampGridCol(startCol, span) else 0
-            while (c + span <= HOME_GRID_COLUMNS) {
+            var c = if (r == startRow) startCol.coerceIn(0, (maxCols - span).coerceAtLeast(0)) else 0
+            while (c + span <= maxCols) {
                 if (footprintFree(c, r, span, rows)) return c to r
                 c++
             }
@@ -1133,7 +1306,7 @@ private fun previewHomeTiles(
         val span = widget.size.spanCols()
         val rows = widget.size.gridRows()
         val stored = if (widget.gridCol >= 0 && widget.gridRow >= 0) {
-            clampGridCol(widget.gridCol, span) to widget.gridRow
+            widget.gridCol.coerceIn(0, (maxCols - span).coerceAtLeast(0)) to widget.gridRow
         } else {
             0 to cursorRow
         }
@@ -1208,6 +1381,46 @@ private fun reflowHomeTiles(
 }
 
 /**
+ * Bounded reflow for the fixed-height modes (Pages / Scroll
+ * right): same push-down cascade as [reflowHomeTiles], but the
+ * page is a hard box — if the ghost itself or any pushed tile
+ * would end below [maxRows] (or past [maxCols]), the placement
+ * is invalid and null is returned. Existing tiles then stay
+ * exactly where they are and the ghost shows "no room" instead
+ * of shoving a widget into the clipped zone under the dock.
+ */
+private fun reflowHomeTilesBounded(
+    tiles: List<PreviewHomeTile>,
+    ghostCol: Int,
+    ghostRow: Int,
+    ghostSpan: Int,
+    ghostRows: Int,
+    maxCols: Int,
+    maxRows: Int
+): Map<String, Pair<Int, Int>>? {
+    if (ghostCol < 0 || ghostRow < 0 ||
+        ghostCol + ghostSpan > maxCols || ghostRow + ghostRows > maxRows
+    ) return null
+    val placed = mutableListOf(intArrayOf(ghostCol, ghostRow, ghostSpan, ghostRows))
+    val cells = mutableMapOf<String, Pair<Int, Int>>()
+    tiles.sortedWith(compareBy({ it.row }, { it.col })).forEach { tile ->
+        var row = tile.row
+        while (true) {
+            val blockers = placed.filter { rect ->
+                tile.col < rect[0] + rect[2] && rect[0] < tile.col + tile.span &&
+                    row < rect[1] + rect[3] && rect[1] < row + tile.rows
+            }
+            if (blockers.isEmpty()) break
+            row = blockers.maxOf { it[1] + it[3] }
+        }
+        if (row + tile.rows > maxRows || tile.col + tile.span > maxCols) return null
+        placed += intArrayOf(tile.col, row, tile.span, tile.rows)
+        cells[tile.key] = tile.col to row
+    }
+    return cells
+}
+
+/**
  * The right side: the user's ACTUAL home screen — stats strip, then
  * every existing widget and pinned app at its real grid cell, on the
  * real 6-column / 96dp-row grid with the real 20dp side padding and
@@ -1241,17 +1454,29 @@ private fun HomePreview(
     layoutMode: HomeLayoutMode = HomeLayoutMode.SCROLL_DOWN,
     pageIndex: Int = 0,
     pageCount: Int = 1,
+    pageRowCapacity: Int = 3,
+    homeGridMetrics: HomeGridMetrics? = null,
+    placementValid: Boolean = true,
+    placementCells: Map<String, Pair<Int, Int>>? = null,
+    driveModeVisible: Boolean = false,
     onGhostCell: (Int, Int) -> Unit,
+    onGhostResize: (Int, Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val ghostColState by rememberUpdatedState(ghostCol)
     val ghostRowState by rememberUpdatedState(ghostRow)
+    val ghostSpanState by rememberUpdatedState(ghostSpan)
+    val ghostRowsState by rememberUpdatedState(ghostRows)
     val onGhostCellState by rememberUpdatedState(onGhostCell)
-    val cells = remember(tiles, ghostCol, ghostRow, ghostSpan, ghostRows) {
-        reflowHomeTiles(tiles, ghostCol, ghostRow, ghostSpan, ghostRows)
-    }
+    val onGhostResizeState by rememberUpdatedState(onGhostResize)
+    // Invalid placement: existing tiles render at their real
+    // cells (nothing moves) and the ghost shows the refusal.
+    val cells = placementCells ?: tiles.associate { it.key to (it.col to it.row) }
+    val fixedHeight = layoutMode != HomeLayoutMode.SCROLL_DOWN
+    val continuous = layoutMode == HomeLayoutMode.SCROLL_RIGHT
+    val canvasCols = HOME_GRID_COLUMNS * (pageCount + 1)
     val bottomRow = maxOf(
         ghostRow + ghostRows,
         tiles.maxOfOrNull { tile -> (cells[tile.key]?.second ?: tile.row) + tile.rows } ?: 0
@@ -1259,22 +1484,46 @@ private fun HomePreview(
 
     BoxWithConstraints(modifier = modifier.clip(RoundedCornerShape(0.dp))) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
-        // Uniform miniature of the real home: same grid, same tile
-        // sizes, same spacing, scaled by pane width / screen width.
-        val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat().coerceAtLeast(1f)
-        // Mirror the real canvas per mode: Scroll right lays pages
-        // side by side at 92% of the screen width with the next
-        // page peeking in (HomePagesHost), Pages is one full page,
-        // Scroll down is the original full-width column. The page
-        // being edited keeps the exact grid/sizing/spacing either
-        // way — only the canvas around it changes.
-        val pageFraction = if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) 0.92f else 1f
-        val pageWidthDp = maxWidth.value * pageFraction
-        val scale = (pageWidthDp / screenWidthDp).coerceIn(0.2f, 1f)
-        val sidePadDp = 20f * scale
-        val cellWidthDp = (pageWidthDp - 40f * scale) / HOME_GRID_COLUMNS
-        val rowHeightDp = HOME_GRID_ROW_DP * scale
-        val gridHeightDp = (bottomRow + 2) * rowHeightDp
+        // Uniform miniature of the real home: the grid math comes
+        // from HomeGridMetrics — the measured home viewport in
+        // layout dp, the same cell width / 96dp rows / widgets-top
+        // offset / row capacity the real home uses. The pane size
+        // only chooses the render scale; it never recomputes
+        // columns, rows, or cell size. (The old preview derived
+        // its page from LocalConfiguration system dp and pane
+        // bounds, so at a non-100% UI scale it thought the page
+        // was narrower/shorter than the real home and cut tiles
+        // off — Chris's Dec 12 screenshot.)
+        val fallbackConfiguration = LocalConfiguration.current
+        val metrics = homeGridMetrics ?: com.overclocked.launcher.data.homeGridMetrics(
+            viewportWidthDp = fallbackConfiguration.screenWidthDp.toFloat().coerceAtLeast(1f),
+            viewportHeightDp = fallbackConfiguration.screenHeightDp.toFloat().coerceAtLeast(1f),
+            statsStripVisible = statsStripVisible,
+            hiddenStats = hiddenStats,
+            statOrder = statOrder,
+            driveModeVisible = driveModeVisible,
+            bottomClearanceDp = 94f
+        ).let { if (pageRowCapacity > 0) it.copy(rowCapacity = pageRowCapacity) else it }
+        val realPageWidthDp = metrics.viewportWidthDp.coerceAtLeast(1f)
+        val realPageHeightDp = metrics.viewportHeightDp.coerceAtLeast(1f)
+        val widthScale = (maxWidth.value / realPageWidthDp).coerceIn(0.05f, 1f)
+        val heightScale = (maxHeight.value / realPageHeightDp).coerceIn(0.05f, 1f)
+        val scale = if (fixedHeight) minOf(widthScale, heightScale) else widthScale
+        val pageWidthDp = realPageWidthDp * scale
+        val pageHeightDp = realPageHeightDp * scale
+        val sidePadDp = (metrics.horizontalPaddingDp / 2f) * scale
+        val cellWidthDp = metrics.cellWidthDp * scale
+        val rowHeightDp = metrics.rowHeightDp * scale
+        val canvasWidthDp = metrics.horizontalPaddingDp * scale + canvasCols * cellWidthDp
+        val gridHeightDp = if (fixedHeight) metrics.rowCapacity * rowHeightDp
+            else (bottomRow + 2) * rowHeightDp
+        // Real chrome above the grid, scaled from the metrics:
+        // the widgets flow starts at widgetsTopDp on the real
+        // home, so it starts at widgetsTopDp * scale here.
+        val widgetsTopDp = metrics.widgetsTopDp * scale
+        val stripHeightDp = metrics.stripHeightDp * scale
+        val driveHeightDp = metrics.driveHeightDp * scale
+        val bottomReserveDp = metrics.bottomReserveDp * scale
         val scrollState = rememberScrollState()
         val hScrollState = rememberScrollState()
         val viewportWidthPx = with(density) { maxWidth.toPx() }
@@ -1285,7 +1534,7 @@ private fun HomePreview(
         // ghost row is clamped to the rows that fit (below).
         LaunchedEffect(ghostRow, placing, layoutMode) {
             if (!placing || layoutMode != HomeLayoutMode.SCROLL_DOWN) return@LaunchedEffect
-            val ghostTopPx = with(density) { (ghostRow * rowHeightDp).dp.toPx() }
+            val ghostTopPx = with(density) { (widgetsTopDp + ghostRow * rowHeightDp).dp.toPx() }
             val ghostBottomPx = ghostTopPx + with(density) { (ghostRows * rowHeightDp).dp.toPx() }
             val marginPx = with(density) { 72.dp.toPx() }
             when {
@@ -1316,20 +1565,6 @@ private fun HomePreview(
             }
         }
 
-        // Fixed-height modes: the ghost cannot be placed below the
-        // fold of the page. Clamp its row to the rows that fit the
-        // preview height (top/bottom padding + stats strip), so
-        // D-pad down stops at the last visible row instead of
-        // walking the ghost off-screen.
-        LaunchedEffect(ghostRow, layoutMode, maxHeight, ghostRows) {
-            if (layoutMode == HomeLayoutMode.SCROLL_DOWN) return@LaunchedEffect
-            val stripApproxDp = if (statsStripVisible) 76f * scale else 0f
-            val rowsThatFit = ((maxHeight.value - 44f - stripApproxDp) / rowHeightDp)
-                .toInt().coerceAtLeast(1)
-            val maxGhostRow = (rowsThatFit - ghostRows).coerceAtLeast(0)
-            if (ghostRow > maxGhostRow) onGhostCellState(ghostColState, maxGhostRow)
-        }
-
         HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize())
 
         // The mockup's dotted grid over the wallpaper.
@@ -1353,12 +1588,22 @@ private fun HomePreview(
                     if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
                         Modifier.horizontalScroll(hScrollState)
                     } else Modifier
-                )
+                ),
+            horizontalArrangement = if (continuous) Arrangement.Start else Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
         ) {
         Column(
             modifier = Modifier
-                .width(pageWidthDp.dp)
-                .fillMaxHeight()
+                // Continuous canvas: one wide column, edge padding
+                // only at the two canvas ends — no page boxes.
+                // Fixed-height modes render at the real page
+                // height scaled to fit the pane (centered by the
+                // Row), never stretched to the pane height.
+                .width(if (continuous) canvasWidthDp.dp else pageWidthDp.dp)
+                .then(
+                    if (fixedHeight) Modifier.height(pageHeightDp.dp)
+                    else Modifier.fillMaxHeight()
+                )
                 // Mirror the real canvas: only Scroll down scrolls
                 // vertically. In Scroll right the Row's horizontal
                 // scroll owns finger drags (the vertical scrollable
@@ -1368,47 +1613,88 @@ private fun HomePreview(
                     scrollState,
                     enabled = layoutMode == HomeLayoutMode.SCROLL_DOWN
                 )
-                .padding(start = sidePadDp.dp, end = sidePadDp.dp, top = 16.dp, bottom = 28.dp)
+                .padding(
+                    start = sidePadDp.dp, end = sidePadDp.dp,
+                    top = 0.dp, bottom = if (fixedHeight) 0.dp else 28.dp
+                )
         ) {
-            // The stats strip, fixed above the grid on the real home.
+            // Real chrome above the grid, at the real offsets:
+            // the widgets flow starts widgetsTopDp down the real
+            // page, so the strip / drive placeholders sit inside
+            // a box of exactly that scaled height.
             val stripStats = if (statsStripVisible) statOrder.filter { it !in hiddenStats } else emptyList()
-            if (stripStats.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy((8f * scale).dp)
-                ) {
-                    stripStats.forEach { stat ->
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape((12f * scale + 4f).dp))
-                                .background(MockCard.copy(alpha = 0.92f))
-                                .border(1.dp, MockLine, RoundedCornerShape((12f * scale + 4f).dp))
-                                .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp)
-                        ) {
-                            Text(
-                                when (stat) {
-                                    "battery" -> "BATTERY"
-                                    "storage" -> "STORAGE"
-                                    else -> "GAMES"
-                                },
-                                style = mono((10f * scale).coerceAtLeast(8f), 500, MockMuted, 0.14f),
-                                maxLines = 1
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(widgetsTopDp.dp)
+            ) {
+                if (stripStats.isNotEmpty() && stripHeightDp > 0f) {
+                    Box(modifier = Modifier.offset(y = (metrics.topPaddingDp * scale).dp)) {
+                    Row(
+                        modifier = Modifier
+                            .then(
+                                if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
+                                else Modifier.fillMaxWidth()
                             )
-                            Text(
-                                when (stat) {
-                                    "battery" -> "${batteryPercent(context)}%"
-                                    "storage" -> "${formatGb(storageStats().second)} free"
-                                    else -> "${data.games.size} in library"
-                                },
-                                style = sans((15f * scale).coerceAtLeast(11f), 700, MockText),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            .height(stripHeightDp.dp),
+                        horizontalArrangement = Arrangement.spacedBy((8f * scale).dp)
+                    ) {
+                        stripStats.forEach { stat ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape((12f * scale + 4f).dp))
+                                    .background(MockCard.copy(alpha = 0.92f))
+                                    .border(1.dp, MockLine, RoundedCornerShape((12f * scale + 4f).dp))
+                                    .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp)
+                            ) {
+                                Text(
+                                    when (stat) {
+                                        "battery" -> "BATTERY"
+                                        "storage" -> "STORAGE"
+                                        else -> "GAMES"
+                                    },
+                                    style = mono((10f * scale).coerceAtLeast(8f), 500, MockMuted, 0.14f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    when (stat) {
+                                        "battery" -> "${batteryPercent(context)}%"
+                                        "storage" -> "${formatGb(storageStats().second)} free"
+                                        else -> "${data.games.size} in library"
+                                    },
+                                    style = sans((15f * scale).coerceAtLeast(11f), 700, MockText),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
+                    }
                 }
-                Spacer(Modifier.height((16f * scale).dp))
+                if (driveModeVisible && metrics.driveAtTop && driveHeightDp > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .offset(
+                                y = ((metrics.widgetsTopDp - 16f - metrics.arrangementGapDp - metrics.driveHeightDp) * scale).dp
+                            )
+                            .then(
+                                if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
+                                else Modifier.fillMaxWidth()
+                            )
+                            .height(driveHeightDp.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MockCard.copy(alpha = 0.92f))
+                            .border(1.dp, MockLine, RoundedCornerShape(16.dp))
+                            .padding(horizontal = (14f * scale).dp, vertical = (10f * scale).dp)
+                    ) {
+                        Text(
+                            "CLUSTER TUNE",
+                            style = mono((10f * scale).coerceAtLeast(8f), 700, MockMuted, 0.14f),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             // The home grid itself. Tapping a cell moves the ghost
@@ -1478,12 +1764,15 @@ private fun HomePreview(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(MockCoral.copy(alpha = 0.10f))
+                            .background(
+                                if (placementValid) MockCoral.copy(alpha = 0.10f)
+                                else MockRed.copy(alpha = 0.12f)
+                            )
                             .drawWithContent {
                                 drawContent()
                                 val sw = 2.dp.toPx()
                                 drawRoundRect(
-                                    color = MockCoralBright,
+                                    color = if (placementValid) MockCoralBright else MockRed,
                                     topLeft = Offset(sw / 2, sw / 2),
                                     size = Size(size.width - sw, size.height - sw),
                                     cornerRadius = CornerRadius(16.dp.toPx()),
@@ -1503,56 +1792,159 @@ private fun HomePreview(
                         modifier = Modifier
                             .offset(x = 12.dp, y = (-11).dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(MockCoral)
+                            .background(if (placementValid) MockCoral else MockRed)
                             .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            "$ghostSpan × $ghostRows · NEW",
+                            if (placementValid) "$ghostSpan × $ghostRows · NEW"
+                            else "NO ROOM HERE",
                             style = mono(10.5f, 700, Color.White, 0.08f),
+                            maxLines = 1
+                        )
+                    }
+                    // Corner-drag resize, like a placed widget's
+                    // handle: drag to any grid size beyond S/M/L.
+                    // The stats ghost covers two tiles, so it
+                    // keeps the presets only.
+                    if (placing && entry.id != "stats") {
+                        var resizeAccX by remember { mutableStateOf(0f) }
+                        var resizeAccY by remember { mutableStateOf(0f) }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 6.dp, y = 6.dp)
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+                                .background(MockCard2.copy(alpha = 0.95f))
+                                .border(1.dp, MockCoralBright, RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+                                .pointerInput(cellWidthDp, rowHeightDp) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            resizeAccX = 0f
+                                            resizeAccY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            resizeAccX += dragAmount.x
+                                            resizeAccY += dragAmount.y
+                                            val cellPx = cellWidthDp.dp.toPx()
+                                            val rowPx = rowHeightDp.dp.toPx()
+                                            val dSpan = (resizeAccX / cellPx).roundToInt()
+                                            val dRows = (resizeAccY / rowPx).roundToInt()
+                                            if (dSpan != 0 || dRows != 0) {
+                                                onGhostResizeState(
+                                                    ghostSpanState + dSpan,
+                                                    ghostRowsState + dRows
+                                                )
+                                                resizeAccX -= dSpan * cellPx
+                                                resizeAccY -= dRows * rowPx
+                                            }
+                                        }
+                                    )
+                                }
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val step = size.minDimension / 4f
+                                val end = Offset(size.width - 5.dp.toPx(), size.height - 5.dp.toPx())
+                                for (i in 0..2) {
+                                    val offset = step * i
+                                    drawLine(
+                                        color = MockCoralBright,
+                                        start = Offset(end.x - offset, end.y),
+                                        end = Offset(end.x, end.y - offset),
+                                        strokeWidth = 2.5.dp.toPx(),
+                                        cap = StrokeCap.Round
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (fixedHeight) {
+                // The reserved zone under the last usable row,
+                // at its real scaled height (drive card zone
+                // when the card lives under the widgets, then
+                // the dock reserve): the page ends here.
+                // Anything reflow would push into this band is
+                // refused instead (bounded reflow), so the band
+                // is context, not a target.
+                val driveBottomZoneDp = if (driveModeVisible && !metrics.driveAtTop && driveHeightDp > 0f) {
+                    (16f + metrics.driveHeightDp + metrics.arrangementGapDp * 2f) * scale
+                } else 0f
+                val dockBandDp = (bottomReserveDp - driveBottomZoneDp).coerceAtLeast(0f)
+                // Row-capacity remainder (< one row) sits between
+                // the last row and the dock reserve, as on the
+                // real page, so the dock band lands at the page
+                // bottom instead of floating up under the grid.
+                Spacer(
+                    Modifier.height(
+                        (pageHeightDp - widgetsTopDp - gridHeightDp - bottomReserveDp)
+                            .coerceAtLeast(0f).dp
+                    )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(bottomReserveDp.dp)
+                ) {
+                    if (driveBottomZoneDp > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .offset(y = ((metrics.arrangementGapDp * 2f + 16f) * scale).dp)
+                                .then(
+                                    if (continuous) Modifier.width((HOME_GRID_COLUMNS * cellWidthDp).dp)
+                                    else Modifier.fillMaxWidth()
+                                )
+                                .height(driveHeightDp.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(MockCard.copy(alpha = 0.92f))
+                                .border(1.dp, MockLine, RoundedCornerShape(16.dp))
+                                .padding(horizontal = (14f * scale).dp, vertical = (10f * scale).dp)
+                        ) {
+                            Text(
+                                "CLUSTER TUNE",
+                                style = mono((10f * scale).coerceAtLeast(8f), 700, MockMuted, 0.14f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .height(dockBandDp.dp)
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .border(1.dp, MockCoral.copy(alpha = 0.35f), RoundedCornerShape(0.dp))
+                            .padding(horizontal = (10f * scale).dp, vertical = (4f * scale).dp)
+                    ) {
+                        Text(
+                            "DOCK — PAGE ENDS HERE",
+                            style = mono((9f * scale).coerceAtLeast(7f), 700, MockFaint, 0.14f),
                             maxLines = 1
                         )
                     }
                 }
             }
         }
-        if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
-            // The next page beside the edited page, like the real
-            // scroll-right canvas. Full page width (not a sliver)
-            // so the preview has a real horizontal scroll range:
-            // finger-drag or move the ghost right and the canvas
-            // scrolls right with it. Placement stays on the page
-            // being edited; this is context, not a drop target.
-            Box(
-                modifier = Modifier
-                    .width(pageWidthDp.dp)
-                    .fillMaxHeight()
-                    .padding(start = 10.dp, top = 16.dp, bottom = 28.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MockCard.copy(alpha = 0.55f))
-                    .border(1.dp, MockLine, RoundedCornerShape(16.dp))
-                    .padding(12.dp)
-            ) {
-                Text(
-                    if (pageIndex + 1 < pageCount) "NEXT PAGE →" else "ADD A PAGE →",
-                    style = mono(10f, 700, MockMuted, 0.14f),
-                    maxLines = 2
-                )
-            }
-        }
         }
         if (layoutMode == HomeLayoutMode.PAGES) {
             // Page frame + dots, like the real Pages home, so it
             // reads as one page of several — not a scroll column.
+            // The frame wraps the rendered page (real page size
+            // scaled to fit the pane), not the pane itself.
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .align(Alignment.Center)
+                    .width(pageWidthDp.dp)
+                    .height(pageHeightDp.dp)
                     .padding(8.dp)
                     .border(1.5.dp, MockCoral.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
             )
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 14.dp),
+                    .padding(bottom = ((maxHeight.value - pageHeightDp) / 2f + 14f).dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 repeat(pageCount.coerceAtLeast(1)) { index ->

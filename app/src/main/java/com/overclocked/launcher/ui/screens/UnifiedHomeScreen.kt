@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -185,6 +187,13 @@ fun UnifiedHomeScreen(
     // dock finds nothing (sparse free-placement grid), so stick-up
     // can never trap focus in the dock.
     contentFocusRequester: FocusRequester? = null,
+    // Scroll right continuous canvas: one wide column instead of
+    // a screen-width page. gridColumns grows past 6 and the
+    // column takes the full canvas width; cell size, spacing and
+    // the 20dp edge padding are unchanged, so tiles sit adjacent
+    // across the old page seams with normal tile spacing.
+    gridColumns: Int = HOME_GRID_COLUMNS,
+    canvasWidth: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     // Drop geometry (v0.1.7, item 7): section tops in root coordinates,
@@ -232,8 +241,8 @@ fun UnifiedHomeScreen(
     // cell exactly like any other tile. Synthetic ids
     // ("pinned:<package>") route a merged tile's callbacks back to
     // the pinned handlers; real widgets keep the widget handlers.
-    val displayWidgets = remember(widgets, pinnedItems) {
-        mergePinnedIntoFlow(widgets, pinnedItems)
+    val displayWidgets = remember(widgets, pinnedItems, gridColumns) {
+        mergePinnedIntoFlow(widgets, pinnedItems, gridColumns)
     }
     val pinnedById = remember(pinnedItems) {
         pinnedItems.associateBy { "pinned:${it.packageName}" }
@@ -312,6 +321,24 @@ fun UnifiedHomeScreen(
     )
     BoxWithConstraints(modifier = modifier) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
+        // Fixed-height modes: drag drops clamp to the rows that
+        // fit the page, same bound the add-widget preview uses —
+        // a tile can never be dropped into the clipped zone.
+        val maxGridRow = if (!verticalScrollEnabled) {
+            com.overclocked.launcher.data.homeGridMetrics(
+                viewportWidthDp = maxWidth.value,
+                viewportHeightDp = maxHeight.value,
+                statsStripVisible = statsStripVisible,
+                statSizes = statSizes,
+                hiddenStats = hiddenStats,
+                statOrder = statOrder,
+                driveModeVisible = driveModeVisible,
+                driveModeAtTop = driveModeAtTop,
+                driveModeSize = driveModeSize,
+                bottomClearanceDp = bottomClearance.value,
+                dockHidden = dockHidden
+            ).rowCapacity
+        } else Int.MAX_VALUE
         // A large initial value is clamped to the real max once the
         // column is measured, so Paparazzi can show the last row
         // without waiting on a LaunchedEffect.
@@ -342,7 +369,10 @@ fun UnifiedHomeScreen(
         }
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .then(
+                    if (canvasWidth != null) Modifier.width(canvasWidth).fillMaxHeight()
+                    else Modifier.fillMaxSize()
+                )
                 // Dock focus rescue: the content is one focus group
                 // MainActivity can request into directly (see
                 // contentFocusRequester). Directional search into
@@ -391,7 +421,16 @@ fun UnifiedHomeScreen(
                     },
                     onDragFingerY = { localY -> autoScroll.fingerRootY = stripTopY + localY },
                     dragScrollCompPx = autoScroll.compensationPx,
-                    modifier = Modifier.onGloballyPositioned {
+                    // Continuous canvas: the strip keeps one
+                    // page's width at the canvas start instead of
+                    // stretching across the whole canvas.
+                    modifier = Modifier
+                        .then(
+                            if (canvasWidth != null) {
+                                Modifier.width((canvasWidth - 40.dp) * HOME_GRID_COLUMNS / gridColumns)
+                            } else Modifier
+                        )
+                        .onGloballyPositioned {
                         stripTopY = it.boundsInRoot().top
                         stripBottomY = it.boundsInRoot().bottom
                     }
@@ -415,7 +454,10 @@ fun UnifiedHomeScreen(
                     onRemove = onRemoveDriveMode,
                     onToggleCompact = onToggleDriveModeCompact,
                     onResize = onResizeDriveMode,
-                    onDrop = handleDrop
+                    onDrop = handleDrop,
+                    modifier = if (canvasWidth != null) {
+                        Modifier.width((canvasWidth - 40.dp) * HOME_GRID_COLUMNS / gridColumns)
+                    } else Modifier
                 )
             }
 
@@ -459,6 +501,8 @@ fun UnifiedHomeScreen(
                     device = device,
                     onDragFingerY = { localY -> autoScroll.fingerRootY = widgetsTopY + localY },
                     dragScrollCompPx = autoScroll.compensationPx,
+                    gridColumns = gridColumns,
+                    maxGridRow = maxGridRow,
                     modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
                 )
             }
@@ -475,7 +519,10 @@ fun UnifiedHomeScreen(
                     onRemove = onRemoveDriveMode,
                     onToggleCompact = onToggleDriveModeCompact,
                     onResize = onResizeDriveMode,
-                    onDrop = handleDrop
+                    onDrop = handleDrop,
+                    modifier = if (canvasWidth != null) {
+                        Modifier.width((canvasWidth - 40.dp) * HOME_GRID_COLUMNS / gridColumns)
+                    } else Modifier
                 )
             }
             // Long-press empty space at the bottom of the home screen opens
@@ -531,7 +578,8 @@ fun UnifiedHomeScreen(
  */
 private fun mergePinnedIntoFlow(
     widgets: List<HomeWidget>,
-    pinnedItems: List<PinnedItem>
+    pinnedItems: List<PinnedItem>,
+    gridColumns: Int = HOME_GRID_COLUMNS
 ): List<HomeWidget> {
     // Widget display cells, derived exactly like
     // HomeWidgetsSection's `placed`: the stored cell, or — for a
@@ -560,10 +608,10 @@ private fun mergePinnedIntoFlow(
         } else {
             0 to 0
         }
-        val cell = if (footprintFree(stored.first, stored.second, span, spanRows, occupied)) {
+        val cell = if (footprintFree(stored.first, stored.second, span, spanRows, occupied, gridColumns)) {
             stored
         } else {
-            firstFreeCell(stored.first, stored.second, span, spanRows, occupied)
+            firstFreeCell(stored.first, stored.second, span, spanRows, occupied, gridColumns)
         }
         occupy(cell.first, cell.second, span, spanRows)
         HomeWidget(
@@ -595,9 +643,10 @@ private fun overlapArea(
 /** Whether a footprint fits at (col, row) without covering an occupied cell. */
 private fun footprintFree(
     col: Int, row: Int, spanCols: Int, spanRows: Int,
-    occupied: Set<Pair<Int, Int>>
+    occupied: Set<Pair<Int, Int>>,
+    gridColumns: Int = HOME_GRID_COLUMNS
 ): Boolean {
-    if (col < 0 || row < 0 || col + spanCols > HOME_GRID_COLUMNS) return false
+    if (col < 0 || row < 0 || col + spanCols > gridColumns) return false
     for (c in col until col + spanCols) {
         for (r in row until row + spanRows) {
             if ((c to r) in occupied) return false
@@ -614,13 +663,14 @@ private fun footprintFree(
  */
 private fun firstFreeCell(
     startCol: Int, startRow: Int, spanCols: Int, spanRows: Int,
-    occupied: Set<Pair<Int, Int>>
+    occupied: Set<Pair<Int, Int>>,
+    gridColumns: Int = HOME_GRID_COLUMNS
 ): Pair<Int, Int> {
     var r = startRow
     while (r < startRow + 256) {
         var c = if (r == startRow) startCol else 0
-        while (c + spanCols <= HOME_GRID_COLUMNS) {
-            if (footprintFree(c, r, spanCols, spanRows, occupied)) return c to r
+        while (c + spanCols <= gridColumns) {
+            if (footprintFree(c, r, spanCols, spanRows, occupied, gridColumns)) return c to r
             c++
         }
         r++
