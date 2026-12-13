@@ -888,6 +888,14 @@ fun LauncherApp(
     var deletePageConfirm by remember { mutableStateOf<Int?>(null) }
     var pagesOverviewOpen by remember { mutableStateOf(false) }
     var retargetAchievementWidget by remember { mutableStateOf<HomeWidget?>(null) }
+    // 0.5.6: the up next widget whose queue is being edited (Y ->
+    // Edit queue), and the next-unlock widget's route into the
+    // Library's Achievements page (sub-tab request + game focus).
+    var editUpNextWidget by remember { mutableStateOf<HomeWidget?>(null) }
+    var librarySubTabRequest by remember {
+        mutableStateOf<com.overclocked.launcher.ui.screens.LibrarySubTab?>(null)
+    }
+    var achievementsFocusGameId by remember { mutableStateOf<String?>(null) }
     // v0.2.3, bug 48: the home item that holds focus (reported by the
     // tiles) and the Y context menu it opened, if any.
     var focusedHomeItem by remember { mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null) }
@@ -1607,6 +1615,20 @@ fun LauncherApp(
     ) { /* home-role state is re-read on resume */ }
     fun requestBluetoothPermission() {
         bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+    }
+    // 0.5.6: photo/video access for the Recent captures widget.
+    // Registered at the root like the launchers above; the widget
+    // re-reads the grant on resume, so the result needs no handler.
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* granted state is re-read on resume; nothing to do here */ }
+    fun requestMediaPermission() {
+        mediaPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+        )
     }
     fun requestHomeRole() {
         val intent = Permissions.homeRoleIntent(context)
@@ -2971,6 +2993,151 @@ fun LauncherApp(
         }
     }
 
+    /** 0.5.6: CPU / GPU / battery temps + throttling status (one per page). */
+    fun addThermalsWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "thermals",
+                    type = HomeWidgetType.THERMALS,
+                    label = "Thermals",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: profile / fan / radios / brightness toggled in place (one per page). */
+    fun addQuickTogglesWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "quick-toggles",
+                    type = HomeWidgetType.QUICK_TOGGLES,
+                    label = "Quick toggles",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: latest screenshots and clips (one per page). */
+    fun addRecentCapturesWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "recent-captures",
+                    type = HomeWidgetType.RECENT_CAPTURES,
+                    label = "Recent captures",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: closest RA unlock across matched sets (one per page). */
+    fun addRaNextUnlockWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "ra-next-unlock",
+                    type = HomeWidgetType.RA_NEXT_UNLOCK,
+                    label = "Next unlock",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: the backlog queue — up to 3 game ids in the target. */
+    fun addUpNextWidget(gameIds: List<String>, size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "up-next",
+                    type = HomeWidgetType.UP_NEXT,
+                    label = "Up next",
+                    target = com.overclocked.launcher.ui.components.upNextTarget(gameIds),
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: one weighted-random pick, drawn now and persisted. */
+    fun addPickForMeWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        val firstPick = com.overclocked.launcher.ui.components.pickForMeGame(
+            visibleGames, playtime, unplayedOnly = false,
+            excludeId = null, random = kotlin.random.Random.Default
+        )
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "pick-for-me",
+                    type = HomeWidgetType.PICK_FOR_ME,
+                    label = "Pick for me",
+                    target = com.overclocked.launcher.ui.components
+                        .pickTarget(firstPick?.id, unplayedOnly = false),
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: Overclocked Weekly's FreeGG picks (one per page). */
+    fun addFreeThisWeekWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "free-this-week",
+                    type = HomeWidgetType.FREE_THIS_WEEK,
+                    label = "Free this week",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /**
+     * 0.5.6: the next-unlock widget's tap. Signed in, it lands
+     * on the Library's Achievements page, on the closest
+     * unlock's game detail when the widget named one; signed
+     * out, it goes to Settings → Accounts, where the
+     * RetroAchievements sign-in lives. (The ACHIEVEMENT_GAME
+     * widget's tap launches its game, so there was no existing
+     * achievements navigation callback to reuse.)
+     */
+    fun openAchievementsFromWidget(gameId: String?) {
+        if (com.overclocked.launcher.data.RetroAchievements.username.value == null) {
+            settingsInitialPage = "SOCIAL"
+            screen = Screen.SETTINGS
+        } else {
+            achievementsFocusGameId = gameId
+            librarySubTabRequest =
+                com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS
+            screen = Screen.LIBRARY
+        }
+    }
+
     /**
      * 0.5.6: the Updates widget's tap. A ready Rift update opens
      * the full-screen update prompt (the same flow a manual
@@ -3544,6 +3711,13 @@ fun LauncherApp(
                                 onTapStat = { statDetail = it },
                                 updateState = updateState,
                                 onTapUpdates = ::checkUpdatesFromWidget,
+                                onRequestMediaPermission = ::requestMediaPermission,
+                                onOpenAchievements = ::openAchievementsFromWidget,
+                                onRetargetWidget = { widget, target, label ->
+                                    scope.launch {
+                                        repository.retargetHomeWidget(widget.id, target, label)
+                                    }
+                                },
                                 onRemoveStat = onRemoveStat,
                                 onResizeStat = { statKey, size ->
                                     scope.launch { repository.setStatSize(statKey, size) }
@@ -3713,6 +3887,10 @@ fun LauncherApp(
                             onLibraryViewModeSelected = { mode ->
                                 scope.launch { repository.setLibraryViewMode(mode) }
                             },
+                            requestedSubTab = librarySubTabRequest,
+                            onRequestedSubTabConsumed = { librarySubTabRequest = null },
+                            achievementsFocusGameId = achievementsFocusGameId,
+                            onAchievementsFocusConsumed = { achievementsFocusGameId = null },
                             consoleGamesArtSize = consoleGamesArtSize,
                             onConsoleGamesArtSizeSelected = { size ->
                                 scope.launch { repository.setConsoleGamesArtSize(size) }
@@ -4895,6 +5073,118 @@ fun LauncherApp(
                                 }
                             }
                         )
+                    } ?: emptyList()) + (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.RECENT_CAPTURES
+                    }?.let {
+                        // 0.5.6: share / wallpaper actions for the
+                        // latest capture. The lookup runs on tap
+                        // (off the main thread) so the menu never
+                        // waits on MediaStore.
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Share latest capture",
+                                com.overclocked.launcher.controlcenter.CcIcons.Cam
+                            ) {
+                                scope.launch {
+                                    val latest = withContext(Dispatchers.IO) {
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .latest(context, 1).firstOrNull()
+                                    }
+                                    if (latest != null) {
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .shareCapture(context, latest)
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "No captures yet",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Set latest shot as wallpaper",
+                                com.overclocked.launcher.controlcenter.CcIcons.Cam
+                            ) {
+                                scope.launch {
+                                    val shot = withContext(Dispatchers.IO) {
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .latest(context, 20)
+                                            .firstOrNull { c -> !c.isVideo }
+                                    }
+                                    val done = shot != null &&
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .setWallpaper(context, shot)
+                                    Toast.makeText(
+                                        context,
+                                        when {
+                                            shot == null -> "No screenshots yet"
+                                            done -> "Wallpaper set"
+                                            else -> "Could not set wallpaper"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                    } ?: emptyList()) + (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.UP_NEXT
+                    }?.let { widget ->
+                        // 0.5.6: re-pick the up next queue (the same
+                        // Y-menu shape as Change achievements game).
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Edit queue",
+                                com.overclocked.launcher.controlcenter.CcIcons.ListIcon
+                            ) { editUpNextWidget = widget }
+                        )
+                    } ?: emptyList()) + (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.PICK_FOR_ME
+                    }?.let { widget ->
+                        // 0.5.6: the pick's pool mode (stored as the
+                        // target's "|unplayed" suffix) and a menu
+                        // reroll, mirroring the Today goal row.
+                        val (pickId, unplayedOnly) =
+                            com.overclocked.launcher.ui.components.parsePickTarget(widget.target)
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Only unplayed games",
+                                com.overclocked.launcher.controlcenter.CcIcons.Dice,
+                                badge = if (unplayedOnly) "On" else null
+                            ) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id,
+                                        com.overclocked.launcher.ui.components
+                                            .pickTarget(pickId, !unplayedOnly),
+                                        widget.label
+                                    )
+                                }
+                            },
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Reroll pick",
+                                com.overclocked.launcher.controlcenter.CcIcons.Refresh
+                            ) {
+                                val drawn = com.overclocked.launcher.ui.components.pickForMeGame(
+                                    visibleGames, playtime, unplayedOnly,
+                                    excludeId = pickId,
+                                    random = kotlin.random.Random.Default
+                                )
+                                if (drawn != null) {
+                                    scope.launch {
+                                        repository.retargetHomeWidget(
+                                            widget.id,
+                                            com.overclocked.launcher.ui.components
+                                                .pickTarget(drawn.id, unplayedOnly),
+                                            widget.label
+                                        )
+                                    }
+                                }
+                            }
+                        )
                     } ?: emptyList()) + listOf(
                         com.overclocked.launcher.ui.components.YMenuRow(
                             "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
@@ -5067,6 +5357,94 @@ fun LauncherApp(
                     tonalElevation = 0.dp
                 )
             }
+            // Edit the up next queue (Y on the tile -> Home ->
+            // Edit queue): toggle up to 3 games, Done saves the
+            // queue to the widget target. Same dialog shape as
+            // the achievements re-pick above.
+            editUpNextWidget?.let { widget ->
+                var selectedIds by remember(widget.id) {
+                    mutableStateOf(
+                        com.overclocked.launcher.ui.components
+                            .parseUpNextTarget(widget.target)
+                    )
+                }
+                AlertDialog(
+                    onDismissRequest = { editUpNextWidget = null },
+                    title = {
+                        Text(
+                            "Up next queue",
+                            style = OverclockedTypography.titleLarge,
+                            color = OverclockedColors.TextPrimary
+                        )
+                    },
+                    text = {
+                        Column(modifier = Modifier.heightIn(max = 400.dp)) {
+                            Text(
+                                "Pin up to 3 games — ${selectedIds.size}/3 pinned. Tap to pin or unpin.",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LazyColumn {
+                                items(visibleGames, key = { it.id }) { game ->
+                                    val queuePos = selectedIds.indexOf(game.id)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedIds = when {
+                                                    queuePos >= 0 -> selectedIds - game.id
+                                                    selectedIds.size >= 3 -> selectedIds
+                                                    else -> selectedIds + game.id
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            game.title,
+                                            style = OverclockedTypography.bodyLarge,
+                                            color = if (queuePos >= 0) accent
+                                            else OverclockedColors.TextPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (queuePos >= 0) {
+                                            Text(
+                                                "${queuePos + 1}",
+                                                style = OverclockedTypography.bodyLarge,
+                                                color = accent
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            scope.launch {
+                                repository.retargetHomeWidget(
+                                    widget.id,
+                                    com.overclocked.launcher.ui.components
+                                        .upNextTarget(selectedIds),
+                                    widget.label
+                                )
+                            }
+                            editUpNextWidget = null
+                        }) {
+                            Text("Done", color = accent)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { editUpNextWidget = null }) {
+                            Text("Cancel", color = OverclockedColors.TextMuted)
+                        }
+                    },
+                    containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+                    tonalElevation = 0.dp
+                )
+            }
             if (addWidgetPickerOpen) {
                 val pickerConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
                 val pickerMetrics = homeGridMetrics(
@@ -5186,6 +5564,13 @@ fun LauncherApp(
                     onAddUpdates = ::addUpdatesWidget,
                     onAddBatteryForecast = ::addBatteryForecastWidget,
                     onAddTodaySession = ::addTodaySessionWidget,
+                    onAddThermals = ::addThermalsWidget,
+                    onAddQuickToggles = ::addQuickTogglesWidget,
+                    onAddRecentCaptures = ::addRecentCapturesWidget,
+                    onAddRaNextUnlock = ::addRaNextUnlockWidget,
+                    onAddUpNext = ::addUpNextWidget,
+                    onAddPickForMe = ::addPickForMeWidget,
+                    onAddFreeThisWeek = ::addFreeThisWeekWidget,
                     onDismiss = { addWidgetPickerOpen = false }
                 )
             }
