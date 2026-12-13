@@ -301,6 +301,8 @@ fun LibraryScreen(
     onRequestedSubTabConsumed: () -> Unit = {},
     /** 0.5.6 library polish: reports the active sub-tab so the top bar title can swap (Game Library / Milestones / Achievements). */
     onSubTabChanged: (LibrarySubTab) -> Unit = {},
+    /** 0.5.6 library polish: reports the Playlists view so the top bar subtitle can follow (Cover Flow reads "A to Z"). */
+    onPlaylistsViewChanged: (Boolean) -> Unit = {},
     achievementsFocusGameId: String? = null,
     onAchievementsFocusConsumed: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -325,6 +327,7 @@ fun LibraryScreen(
     // their stored mode underneath.
     var playlistsView by remember { mutableStateOf(false) }
     LaunchedEffect(subTab) { onSubTabChanged(subTab) }
+    LaunchedEffect(playlistsView) { onPlaylistsViewChanged(playlistsView) }
     // 0.5.6: honor a widget's request to land on a sub-tab,
     // then consume it so a later visit starts on Games again.
     LaunchedEffect(requestedSubTab) {
@@ -381,6 +384,19 @@ fun LibraryScreen(
     // inside this Box — subtracting the origin lines the two up.
     var rootOrigin by remember { mutableStateOf(Offset.Zero) }
     // 0.5.0: Cover Flow replaces the console tiles on the Games page.
+    // 0.5.6 library polish (mockup B): the header points pill on
+    // Milestones/Achievements shows the combined Rift points
+    // total (milestone points from play data + RA points).
+    val headerContext = LocalContext.current
+    LaunchedEffect(Unit) { com.overclocked.launcher.data.RiftPoints.init(headerContext) }
+    val headerRaPoints by com.overclocked.launcher.data.RiftPoints.raPoints.collectAsState()
+    val headerMilestonePoints = remember(playtime, games, beatenGameIds) {
+        com.overclocked.launcher.data.Milestones.totalPoints(
+            com.overclocked.launcher.data.Milestones.evaluate(playtime, games, beatenGameIds)
+        )
+    }
+    val headerTotalPoints = headerMilestonePoints + headerRaPoints
+
     val coverFlowActive = subTab == LibrarySubTab.GAMES && !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW && games.isNotEmpty()
     val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
@@ -491,6 +507,7 @@ fun LibraryScreen(
                         playtime = playtime,
                         gameFirstSeen = gameFirstSeen,
                         playlists = playlists,
+                        gameArtwork = gameArtwork,
                         installedApps = installedApps,
                         onLaunchGame = onLaunchGame,
                         onOpenCollection = { openCollection = it },
@@ -606,6 +623,30 @@ fun LibraryScreen(
                     }
                 }
             } else {
+                // Mockup B: "Consoles" heading with the relocated
+                // settings hint at its right (the glyph follows
+                // the button-style setting like every hint).
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Consoles",
+                            style = com.overclocked.launcher.controlcenter.riftTitle(17f, 700, OverclockedColors.TextPrimary),
+                            maxLines = 1
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            com.overclocked.launcher.ui.components.HintGlyph("Y", Color(0xFFE8B84B), size = 21.dp, fontSp = 10.5f)
+                            Text(
+                                "or hold — console settings",
+                                style = com.overclocked.launcher.controlcenter.sans(12f, 600, Color(0xFF7B7690)),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
                 // Compact square console tiles. Tap opens the console's
                 // games in a pop-up overlay; long-press opens that
                 // console's settings (default emulator, drive mode,
@@ -886,6 +927,34 @@ fun LibraryScreen(
                     onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
                 )
             }
+            Spacer(modifier = Modifier.weight(1f))
+            if (subTab != LibrarySubTab.GAMES) {
+                // Mockup B: the right end of the tab row always has
+                // a job — on the progress tabs it is the Rift
+                // points pill (total only; the breakdown lives in
+                // the Milestones overall card).
+                val pillAccent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
+                Row(
+                    Modifier
+                        .background(pillAccent.copy(alpha = 0.17f), RoundedCornerShape(999.dp))
+                        .border(1.dp, pillAccent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 15.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(Modifier.size(9.dp).background(pillAccent, CircleShape))
+                    Text(
+                        "%,d".format(java.util.Locale.US, headerTotalPoints),
+                        style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
+                        maxLines = 1
+                    )
+                    Text(
+                        "Rift points",
+                        style = com.overclocked.launcher.controlcenter.sans(12f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
+            }
             if (subTab == LibrarySubTab.GAMES && games.isNotEmpty()) {
                 // 0.5.6 library polish (option B): Console / Cover
                 // Flow / Playlists view toggle. Playlists used to
@@ -894,7 +963,6 @@ fun LibraryScreen(
                 // and the tab bar jumped between tabs. Now the bar
                 // is pinned at one height and Playlists is its
                 // own view below it.
-                Spacer(modifier = Modifier.width(10.dp))
                 com.overclocked.launcher.ui.components.SegTrack {
                     com.overclocked.launcher.ui.components.SegPill(
                         "Console", !playlistsView && libraryViewMode != GamesViewMode.COVER_FLOW,

@@ -895,6 +895,8 @@ fun LauncherApp(
     // 0.5.6 library polish: the active library sub-tab, reported
     // by LibraryScreen so the top bar title swaps with the tab.
     var librarySubTab by remember { mutableStateOf(com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) }
+    var libraryPlaylistsView by remember { mutableStateOf(false) }
+    val raUsername by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
     var librarySubTabRequest by remember {
         mutableStateOf<com.overclocked.launcher.ui.screens.LibrarySubTab?>(null)
     }
@@ -3893,6 +3895,7 @@ fun LauncherApp(
                             requestedSubTab = librarySubTabRequest,
                             onRequestedSubTabConsumed = { librarySubTabRequest = null },
                             onSubTabChanged = { librarySubTab = it },
+                            onPlaylistsViewChanged = { libraryPlaylistsView = it },
                             achievementsFocusGameId = achievementsFocusGameId,
                             onAchievementsFocusConsumed = { achievementsFocusGameId = null },
                             consoleGamesArtSize = consoleGamesArtSize,
@@ -4468,15 +4471,30 @@ fun LauncherApp(
                         // top bar now (left slot, where the greeting
                         // sits on Home) — the status pill keeps the
                         // right side, nothing overlaps it.
-                        // 0.5.6 library polish: the title follows
-                        // the active library tab; the console hint
-                        // only belongs on Games.
+                        // 0.5.6 library polish (mockup B): the
+                        // title + subtitle follow the active
+                        // library tab with real counts; the old
+                        // "Tap a console" hint moved to the
+                        // Consoles heading inside the Games view.
                         title = if (screen == Screen.LIBRARY) when (librarySubTab) {
                             com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> "Game Library"
                             com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Milestones"
                             com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS -> "Achievements"
                         } else null,
-                        subtitle = if (screen == Screen.LIBRARY && librarySubTab == com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) "Tap a console · hold for its settings" else null,
+                        subtitle = if (screen == Screen.LIBRARY) when (librarySubTab) {
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> {
+                                val gameCount = visibleGames.size
+                                if (!libraryPlaylistsView && libraryViewMode == com.overclocked.launcher.data.GamesViewMode.COVER_FLOW) {
+                                    "$gameCount ${if (gameCount == 1) "game" else "games"} · A to Z"
+                                } else {
+                                    val consoleCount = visibleGames.map { it.system }.distinct().size
+                                    "$gameCount ${if (gameCount == 1) "game" else "games"} · $consoleCount ${if (consoleCount == 1) "console" else "consoles"}"
+                                }
+                            }
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Rift-native · earned from how you play"
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS ->
+                                if (raUsername == null) "RetroAchievements" else "RetroAchievements · $raUsername"
+                        } else null,
                     )
                 }
 

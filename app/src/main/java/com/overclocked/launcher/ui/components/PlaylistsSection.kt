@@ -1,5 +1,12 @@
 package com.overclocked.launcher.ui.components
 
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +63,8 @@ fun PlaylistsSection(
     playtime: Map<String, PlaytimeEntry>,
     gameFirstSeen: Map<String, Long>,
     playlists: List<Playlist>,
+    /** 0.5.6 library polish: box-art paths by game id, for the full-page cover strips. */
+    gameArtwork: Map<String, String> = emptyMap(),
     /** B63: installed apps, so favorited apps join Favorites as "app:<package>" entries. */
     installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
     onLaunchGame: (GameEntry) -> Unit,
@@ -122,34 +131,48 @@ fun PlaylistsSection(
         val subtitle: String,
         val countText: String,
         val onClick: () -> Unit,
-        val onLongClick: (() -> Unit)? = null
+        val onLongClick: (() -> Unit)? = null,
+        val stripGames: List<GameEntry> = emptyList()
     )
     val cards = buildList {
-        add(CardSpec(favorites.key, favorites.title, favorites.subtitle, "${favorites.games.size} games", { onOpenCollection(favorites) }))
+        add(CardSpec(favorites.key, favorites.title, favorites.subtitle, "${favorites.games.size} games", { onOpenCollection(favorites) }, stripGames = favorites.games))
         // "Surprise me" is an action, not a list. It launches a random game on tap.
         add(CardSpec("surprise", "Surprise me", "A random pick", "${games.size} games", {
             val pick = games.randomOrNull()
             if (pick != null) onLaunchGame(pick)
-        }))
+        }, stripGames = games))
         collections.forEach { collection ->
             add(CardSpec(collection.key, collection.title, collection.subtitle, "${collection.games.size} games", { onOpenCollection(collection) }, {
                 if (collection is PlaylistCollection.User) playlistMenuTarget = collection.playlist
-            }))
+            }, stripGames = collection.games))
         }
         add(CardSpec("new-playlist", "+ New playlist", "A group across systems", "Tap to create", { newPlaylistOpen = true }))
     }
     Column(modifier = modifier) {
         if (fullPage) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                cards.forEach { card ->
-                    PlaylistCard(
-                        title = card.title,
-                        subtitle = card.subtitle,
-                        countText = card.countText,
-                        onClick = card.onClick,
-                        onLongClick = card.onLongClick,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+            // Mockup B: 3-column card grid, 12dp gaps, no heading.
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                cards.chunked(3).forEach { rowCards ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        rowCards.forEach { card ->
+                            if (card.key == "new-playlist") {
+                                NewPlaylistPageCard(onClick = card.onClick, modifier = Modifier.weight(1f))
+                            } else {
+                                PlaylistPageCard(
+                                    title = card.title,
+                                    subtitle = card.subtitle,
+                                    countText = card.countText,
+                                    icon = playlistIconFor(card.key),
+                                    stripGames = card.stripGames,
+                                    gameArtwork = gameArtwork,
+                                    onClick = card.onClick,
+                                    onLongClick = card.onLongClick,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        repeat(3 - rowCards.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
                 }
             }
         } else {
@@ -206,6 +229,121 @@ fun PlaylistsSection(
             onConfirm = { name -> onRenamePlaylist(playlist, name); renameTarget = null },
             onDismiss = { renameTarget = null }
         )
+    }
+}
+
+/** Mockup B card icons: star / shuffle / play / bars / list. */
+private fun playlistIconFor(key: String): androidx.compose.ui.graphics.vector.ImageVector = when {
+    key == "favorites" -> com.overclocked.launcher.controlcenter.CcIcons.Star
+    key == "surprise" -> com.overclocked.launcher.controlcenter.CcIcons.Shuffle
+    key == "continue" -> com.overclocked.launcher.controlcenter.CcIcons.Play
+    key == "most-played" -> com.overclocked.launcher.controlcenter.CcIcons.Bars
+    else -> com.overclocked.launcher.controlcenter.CcIcons.ListIcon
+}
+
+/**
+ * Mockup B full-page playlist card: 3-cover 16/10 art strip (art
+ * only, no pills or logos), accent icon + name, muted subtitle,
+ * uppercase mono count. Radius 16, padding 12.
+ */
+@Composable
+private fun PlaylistPageCard(
+    title: String,
+    subtitle: String,
+    countText: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    stripGames: List<GameEntry>,
+    gameArtwork: Map<String, String>,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalAccentColor.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Card(
+        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
+        border = BorderStroke(1.dp, Color(0xFF2E2C38)),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                repeat(3) { slot ->
+                    val game = stripGames.getOrNull(slot)
+                    val art = rememberArtworkBitmap(context, game?.let { gameArtwork[it.id] }, maxDim = 384)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(16f / 10f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(tileCardColor())
+                    ) {
+                        if (art != null) {
+                            ArtworkImage(
+                                bitmap = art,
+                                fit = com.overclocked.launcher.data.ArtworkFit.DEFAULT,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Text(
+                    title,
+                    style = sans(15.5f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                subtitle,
+                style = sans(12.5f, 500, OverclockedColors.TextMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 3.dp)
+            )
+            Text(
+                countText.uppercase(),
+                style = com.overclocked.launcher.controlcenter.mono(11.5f, 600, accent),
+                maxLines = 1,
+                modifier = Modifier.padding(top = 8.dp)
+            )
+        }
+    }
+}
+
+/** Mockup B "+ New playlist" card: dashed border, transparent, centered. */
+@Composable
+private fun NewPlaylistPageCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 150.dp)
+            .drawBehind {
+                val stroke = 1.dp.toPx()
+                drawRoundRect(
+                    color = Color(0xFF454154),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = stroke,
+                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                    )
+                )
+            }
+            .combinedClickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
+            Text("+ New playlist", style = sans(15f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+            Text(
+                "A group across systems",
+                style = sans(12.5f, 500, OverclockedColors.TextMuted),
+                maxLines = 1,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+        }
     }
 }
 

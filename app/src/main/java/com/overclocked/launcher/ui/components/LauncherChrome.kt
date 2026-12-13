@@ -1,5 +1,12 @@
 package com.overclocked.launcher.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import com.overclocked.launcher.ui.theme.clickable
@@ -318,21 +325,34 @@ fun LauncherTopBar(
                 )
             }
         } else if (title != null) {
-            Row(
-                Modifier
-                    .weight(1f, fill = false)
-                    .focusProperties { canFocus = false },
-                verticalAlignment = Alignment.Bottom
-            ) {
-                Text(title, style = riftTitle(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-                if (subtitle != null) {
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        subtitle,
-                        style = sans(11f, 600, OverclockedColors.TextMuted),
-                        maxLines = 1,
-                        modifier = Modifier.padding(bottom = 4.dp)
-                    )
+            // 0.5.6 library polish (mockup B): one swapping title
+            // lockup — Space Grotesk 700 title with the muted
+            // subtitle on its baseline; tab switches play the
+            // mockup's 0.28s fade + 5dp rise.
+            AnimatedContent(
+                targetState = title to subtitle,
+                transitionSpec = {
+                    (fadeIn(tween(280)) + slideInVertically(tween(280)) { 5 })
+                        .togetherWith(fadeOut(tween(280)) + slideOutVertically(tween(280)) { -5 })
+                },
+                label = "topBarTitle"
+            ) { (t, sub) ->
+                Row(
+                    Modifier
+                        .weight(1f, fill = false)
+                        .focusProperties { canFocus = false },
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    Text(t, style = riftTitle(25f, 700, OverclockedColors.TextPrimary), maxLines = 1)
+                    if (sub != null) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            sub,
+                            style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
                 }
             }
         } else {
