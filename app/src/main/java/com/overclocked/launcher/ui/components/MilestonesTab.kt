@@ -60,6 +60,7 @@ import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.ccClick
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.Milestones
 import com.overclocked.launcher.data.PlaySessions
@@ -297,7 +298,7 @@ fun MilestonesTab(
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f)) {
-                Text("Milestones", style = sans(34f, 800, MsInk, lineHeight = 1.1f), maxLines = 1)
+                Text("Milestones", style = riftTitle(34f, 800, MsInk, lineHeight = 1.1f), maxLines = 1)
                 Spacer(Modifier.height(3.dp))
                 Text(
                     "Rift-native · earned from how you play, not what's in the game",
@@ -319,7 +320,7 @@ fun MilestonesTab(
                     Spacer(Modifier.width(9.dp))
                     Text(
                         "%,d".format(Locale.US, totalRiftPoints),
-                        style = sans(17f, 800, MsInk),
+                        style = riftTitle(17f, 800, MsInk),
                         maxLines = 1,
                     )
                     Spacer(Modifier.width(6.dp))
@@ -510,7 +511,7 @@ private fun MsOverallCard(
             // Unlocked milestone types.
             Column(Modifier.weight(1.35f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("$unlockedTypes / $totalTypes", style = sans(34f, 800, MsInk), maxLines = 1)
+                    Text("$unlockedTypes / $totalTypes", style = riftTitle(34f, 800, MsInk), maxLines = 1)
                     Spacer(Modifier.width(8.dp))
                     Text("unlocked", style = sans(15f, 500, MsMuted), maxLines = 1)
                 }
@@ -527,7 +528,7 @@ private fun MsOverallCard(
             // Current streak, toward the 30-day Month of Play.
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text("$streak", style = sans(34f, 800, accent), maxLines = 1)
+                    Text("$streak", style = riftTitle(34f, 800, accent), maxLines = 1)
                     Spacer(Modifier.width(8.dp))
                     Text("days", style = sans(15f, 500, MsMuted), maxLines = 1)
                 }
@@ -695,7 +696,7 @@ private fun MsCover(
                 if (logo == null) {
                     Text(
                         msMonogram(game.title),
-                        style = sans(40f, 800, Color.White.copy(alpha = 0.94f)).copy(
+                        style = riftTitle(40f, 800, Color.White.copy(alpha = 0.94f)).copy(
                             shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 14f)
                         ),
                         maxLines = 1,
@@ -807,7 +808,7 @@ private fun MsGameCard(
         Spacer(Modifier.height(11.dp))
         Text(
             summary.game.title,
-            style = sans(15.5f, 800, MsInk, lineHeight = 1.25f),
+            style = riftTitle(15.5f, 800, MsInk, lineHeight = 1.25f),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.height(40.dp),
@@ -893,7 +894,7 @@ private fun MsGameDetail(
             Column(Modifier.weight(1f)) {
                 Text(
                     game.title,
-                    style = sans(24f, 800, MsInk, lineHeight = 1.15f),
+                    style = riftTitle(24f, 800, MsInk, lineHeight = 1.15f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1033,7 +1034,7 @@ private fun MsBadgeTile(
         MsTierIcon(state = state, sizeDp = 40)
         Text(
             state.def.title,
-            style = sans(14.5f, 800, if (state.unlocked) MsInk else MsMuted, lineHeight = 1.3f),
+            style = riftTitle(14.5f, 800, if (state.unlocked) MsInk else MsMuted, lineHeight = 1.3f),
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -1066,7 +1067,7 @@ private fun MsInspector(state: Milestones.State, gameTitle: String, modifier: Mo
     ) {
         MsTierIcon(state = state, sizeDp = 54)
         Spacer(Modifier.height(12.dp))
-        Text(state.def.title, style = sans(20f, 800, MsInk, lineHeight = 1.2f), maxLines = 2)
+        Text(state.def.title, style = riftTitle(20f, 800, MsInk, lineHeight = 1.2f), maxLines = 2)
         Spacer(Modifier.height(6.dp))
         Text(
             state.def.description,
@@ -1111,7 +1112,7 @@ private fun MsCategorySection(title: String, subtitle: String, states: List<Mile
     if (states.isEmpty()) return
     Spacer(Modifier.height(26.dp))
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(title, style = sans(19f, 800, MsInk), maxLines = 1, modifier = Modifier.weight(1f))
+        Text(title, style = riftTitle(19f, 800, MsInk), maxLines = 1, modifier = Modifier.weight(1f))
         Text(subtitle, style = sans(13.5f, 500, MsMuted), maxLines = 1)
     }
     Spacer(Modifier.height(12.dp))
@@ -1153,7 +1154,7 @@ private fun MsCategoryTile(state: Milestones.State, modifier: Modifier = Modifie
         MsTierIcon(state = state, sizeDp = 38)
         Text(
             state.def.title,
-            style = sans(14.5f, 800, MsInk, lineHeight = 1.3f),
+            style = riftTitle(14.5f, 800, MsInk, lineHeight = 1.3f),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.height(38.dp),
