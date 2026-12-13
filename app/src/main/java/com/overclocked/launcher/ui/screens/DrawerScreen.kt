@@ -147,6 +147,9 @@ fun AppDrawerTab(
     yPressRequests: Int = 0,
     favoriteAppPackages: Set<String> = emptySet(),
     onToggleFavoriteApp: (InstalledApp) -> Unit = {},
+    // Round 2: the All Apps sheet's Pin button shows its pressed
+    // state, so the drawer needs to know what's pinned.
+    pinnedAppPackages: Set<String> = emptySet(),
     onEditAppMetadata: (InstalledApp) -> Unit = {},
     bottomClearance: Dp = 0.dp,
     modifier: Modifier = Modifier
@@ -155,10 +158,8 @@ fun AppDrawerTab(
     // no search bar, no search predicate. Filtering is by category
     // only; the filters live in the header row (below).
     var category by remember { mutableStateOf(AppCategory.ALL) }
-    var categoryTarget by remember { mutableStateOf<InstalledApp?>(null) }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
     var focusedApp by remember { mutableStateOf<InstalledApp?>(null) }
-    var editSubmenuApp by remember { mutableStateOf<InstalledApp?>(null) }
 
     androidx.compose.runtime.LaunchedEffect(yPressRequests) {
         if (yPressRequests > 0 && focusedApp != null) {
@@ -407,55 +408,30 @@ fun AppDrawerTab(
     }
     }
 
-    // Long-press options menu for one app.
+    // Round 2: the All Apps Y / long-press menu as the approved
+    // wide sheet — Launch/Favorite/Pin first, Edit expanded inline
+    // (category pills included, so the old Edit submenu and
+    // category picker are folded in), App info/Uninstall last.
     menuApp?.let { target ->
         val isFav = target.packageName in favoriteAppPackages
-        OptionsMenuSheet(
-            title = target.label,
-            subtitle = target.packageName,
-            options = listOf(
-                MenuOption("Launch") { menuApp = null; onLaunchApp(target) },
-                MenuOption("Edit…") { menuApp = null; editSubmenuApp = target },
-                MenuOption(if (isFav) "Unfavorite" else "Favorite") {
-                    menuApp = null
-                    onToggleFavoriteApp(target)
-                },
-                MenuOption("Pin to home") { menuApp = null; onPinApp(target) },
-                MenuOption("App info") { menuApp = null; onAppInfo(target) },
-                MenuOption("Uninstall") { menuApp = null; onUninstall(target) }
-            ),
-            onDismiss = { menuApp = null }
-        )
-    }
-
-    editSubmenuApp?.let { target ->
         val customArt = com.overclocked.launcher.ui.components.LocalAppArtwork.current[target.packageName]
-        OptionsMenuSheet(
-            title = "Edit ${target.label}",
-            subtitle = target.packageName,
-            options = listOf(
-                MenuOption("Edit artwork (SteamGridDB)") { editSubmenuApp = null; onEditAppArtwork(target) },
-                MenuOption("Edit metadata…") { editSubmenuApp = null; onEditAppMetadata(target) },
-                MenuOption(
-                    if (target.isGame(appGameOverrides)) "Mark as app" else "Mark as game"
-                ) { editSubmenuApp = null; onSetAppGame(target, !target.isGame(appGameOverrides)) },
-                MenuOption("Set category…") { editSubmenuApp = null; categoryTarget = target },
-            ) + (if (customArt != null) listOf(
-                MenuOption("Reset artwork") { editSubmenuApp = null; onResetAppArtwork(target) }
-            ) else emptyList()),
-            onDismiss = { editSubmenuApp = null }
-        )
-    }
-
-    // Category picker for one app (long-press → Set category…).
-    categoryTarget?.let { target ->
-        CategoryPickerSheet(
+        com.overclocked.launcher.ui.components.AllAppsMenuSheet(
             app = target,
-            onPick = { picked ->
-                onSetCategory(target, picked)
-                categoryTarget = null
-            },
-            onDismiss = { categoryTarget = null }
+            isFavorite = isFav,
+            isGame = target.isGame(appGameOverrides),
+            isPinned = target.packageName in pinnedAppPackages,
+            hasCustomArtwork = customArt != null,
+            onLaunch = { menuApp = null; onLaunchApp(target) },
+            onToggleFavorite = { onToggleFavoriteApp(target) },
+            onTogglePin = { onPinApp(target) },
+            onEditArtwork = { menuApp = null; onEditAppArtwork(target) },
+            onEditMetadata = { menuApp = null; onEditAppMetadata(target) },
+            onSetGame = { game -> onSetAppGame(target, game) },
+            onSetCategory = { cat -> onSetCategory(target, cat) },
+            onResetArtwork = { menuApp = null; onResetAppArtwork(target) },
+            onAppInfo = { menuApp = null; onAppInfo(target) },
+            onUninstall = { menuApp = null; onUninstall(target) },
+            onDismiss = { menuApp = null }
         )
     }
 }
@@ -499,74 +475,5 @@ private fun GridAppTile(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center
         )
-    }
-}
-
-/** Bottom sheet to set one app's category by hand (or back to Auto). */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CategoryPickerSheet(
-    app: InstalledApp,
-    onPick: (AppCategory?) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val accent = LocalAccentColor.current
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        // v0.3.0: glass sheet with an accent hairline, like the control center.
-        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        scrimColor = com.overclocked.launcher.ui.components.ModalVeil,
-        sheetMaxWidth = 760.dp,
-        modifier = Modifier.then(com.overclocked.launcher.ui.components.sheetEdge())
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-            Kicker("Set category")
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(app.label, style = OverclockedTypography.titleLarge, color = OverclockedColors.TextPrimary)
-            Text(
-                app.packageName,
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            listOf(
-                AppCategory.EMULATORS,
-                AppCategory.GAMES,
-                AppCategory.MEDIA,
-                AppCategory.TOOLS
-            ).forEach { cat ->
-                val selected = app.category == cat
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .focusOutline(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (selected) accent else OverclockedColors.CardElevated
-                    ),
-                    onClick = { onPick(cat) }
-                ) {
-                    Text(
-                        text = cat.label,
-                        modifier = Modifier.padding(14.dp),
-                        style = OverclockedTypography.bodyLarge,
-                        color = if (selected) accent.readableOn() else OverclockedColors.TextPrimary
-                    )
-                }
-            }
-            Card(
-                modifier = Modifier.fillMaxWidth().focusOutline(),
-                colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated),
-                onClick = { onPick(null) }
-            ) {
-                Text(
-                    text = "Auto. Let the launcher decide",
-                    modifier = Modifier.padding(14.dp),
-                    style = OverclockedTypography.bodyLarge,
-                    color = OverclockedColors.TextPrimary
-                )
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-        }
     }
 }

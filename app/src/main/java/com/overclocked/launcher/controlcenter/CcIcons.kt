@@ -127,4 +127,19 @@ object CcIcons {
             "M12 7a2.5 2.5 0 1 1 2.5-2.5c0 1.7-2.5 2.5-2.5 2.5zM12 7a2.5 2.5 0 1 0-2.5-2.5C9.5 6.2 12 7 12 7z"
         )
     )
+
+    // Round 2 Y-menu sheets: the mockups' stroke icons, same style.
+    val Home = icon("home", listOf("M4 11.5 12 4l8 7.5", "M6.5 9.5V20h11V9.5", "M10 20v-5h4v5"))
+    val Target = icon("target", listOf(circle(12f, 12f, 9f), circle(12f, 12f, 5f)), listOf(circle(12f, 12f, 1.4f)))
+    val Share = icon("share", listOf("M12 15V4", "M8 7.5 12 3.5 16 7.5", "M5 12v8h14v-8"))
+    val EyeOff = icon("eyeoff", listOf("M2.5 12c2.7-4.3 6-6.5 9.5-6.5S18.8 7.7 21.5 12c-2.7 4.3-6 6.5-9.5 6.5S5.2 16.3 2.5 12z", "M4 4l16 16"))
+    val Swap = icon("swap", listOf("M7 4 3.5 7.5 7 11", "M3.5 7.5H20", "M17 13l3.5 3.5L17 20", "M20.5 16.5H4"))
+    val Layers = icon("layers", listOf("M12 3.5 21 8l-9 4.5L3 8l9-4.5z", "M3.5 12.5 12 16.8l8.5-4.3", "M3.5 16.5 12 20.8l8.5-4.3"))
+    val Trash = icon("trash", listOf("M4.5 6.5h15", "M9.5 6V4h5v2", "M6.5 6.5l1 13.5h9l1-13.5", "M10 10.5v6M14 10.5v6"))
+    val Pin = icon("pin", listOf("M9 4h6l-1 6 3 3H7l3-3-1-6z", "M12 13v7"))
+    val Info = icon("info", listOf(circle(12f, 12f, 9f), "M12 11v5"), listOf(circle(12f, 7.8f, 1.2f)))
+    val ImageIcon = icon("image", listOf(rect(3f, 5f, 18f, 14f, 2f), circle(9f, 10f, 1.8f), "M4 18l5-5 3.5 3.5L16 13l4 4"))
+    val ChevRight = icon("chevright", listOf("M9.5 5.5 16 12l-6.5 6.5"), width = 2.2f)
+    val Pencil = icon("pencil", listOf("M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z", "M14.5 6.5l3 3"))
+    val GridIcon = icon("grid", listOf(rect(4f, 4f, 7f, 7f, 1.5f), rect(13f, 4f, 7f, 7f, 1.5f), rect(4f, 13f, 7f, 7f, 1.5f), rect(13f, 13f, 7f, 7f, 1.5f)))
 }

@@ -275,7 +275,7 @@ fun AddWidgetPickerSheet(
     onAddFavorites: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddApp: (InstalledApp, TileSize, HomePlacement) -> Unit,
     onAddPlaytime: (TileSize, HomePlacement) -> Unit,
-    onAddStatsStrip: (TileSize, HomePlacement) -> Unit,
+    onAddGames: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddDriveModes: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddQuickSettings: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddBattery: (TileSize, HomePlacement) -> Unit = { _, _ -> },
@@ -372,10 +372,18 @@ fun AddWidgetPickerSheet(
                 "photo", "Photo", "A picture from your storage, framed on your home screen.",
                 ::wideSize
             ),
+            // Round 2: the bundled Stats strip entry is retired
+            // (storage and battery have dedicated widgets). The
+            // rolling Games card stands alone as "All games"; its
+            // dedup checks only for a flow STAT games widget on
+            // this page — the top stats strip showing the count
+            // must not block re-adding the rolling card.
             PickerEntry(
-                "stats", "Stats strip", "Storage and games count, side by side.",
+                "games", "All games", "Your library rolling by — covers, heroes and the count.",
                 ::statSize,
-                enabled = listOf("storage", "games").any { !statOnHome(it) },
+                enabled = dedupWidgets.none {
+                    it.type == HomeWidgetType.STAT && it.target == "games"
+                },
                 disabledText = "Already on home"
             ),
             PickerEntry(
@@ -547,13 +555,7 @@ fun AddWidgetPickerSheet(
     var customSpan by remember { mutableStateOf<Int?>(null) }
     var customRows by remember { mutableStateOf<Int?>(null) }
     val ghostSize = entry.sizeFor(sizeIndex)
-    // The stats entry adds storage + games side by side, so its
-    // ghost covers both footprints when both are missing.
-    val presetSpan = if (entry.id == "stats") {
-        (ghostSize.spanCols() *
-            listOf("storage", "games").count { !statOnHome(it) }.coerceAtLeast(1))
-            .coerceAtMost(HOME_GRID_COLUMNS)
-    } else ghostSize.spanCols()
+    val presetSpan = ghostSize.spanCols()
     val ghostSpan = customSpan ?: presetSpan
     val ghostRows = customRows ?: ghostSize.gridRows()
     fun clampGhostCol(col: Int, span: Int): Int {
@@ -643,9 +645,18 @@ fun AddWidgetPickerSheet(
             "device" -> HomeWidgetType.DEVICE_VISUAL
             else -> null
         }
-        oneMaxType != null && widgets.any {
-            it.type == oneMaxType && it.page == ghostCol / HOME_GRID_COLUMNS
+        // Round 2: All games is one-per-page like the other
+        // one-max widgets — on the continuous canvas the ghost
+        // can cross onto a page that already has the rolling
+        // card, and placement must block there (the repository
+        // dedup would otherwise no-op silently).
+        val gamesBlocked = entry.id == "games" && widgets.any {
+            it.type == HomeWidgetType.STAT && it.target == "games" &&
+                it.page == ghostCol / HOME_GRID_COLUMNS
         }
+        gamesBlocked || (oneMaxType != null && widgets.any {
+            it.type == oneMaxType && it.page == ghostCol / HOME_GRID_COLUMNS
+        })
     }
     val placementValid = placementCells != null && !dedupBlocked
     fun currentPlacement(): HomePlacement {
@@ -747,7 +758,7 @@ fun AddWidgetPickerSheet(
                     "performance" -> onAddDriveModes(size, placement)
                     "device" -> onAddDeviceVisual(size, placement)
                     "photo" -> onPickPhoto(size, placement)
-                    "stats" -> onAddStatsStrip(size, placement)
+                    "games" -> onAddGames(size, placement)
                     "battery" -> onAddBattery(size, placement)
                     "quick" -> onAddQuickSettings(size, placement)
                     "ach-points" -> onAddAchievementPoints(size, placement)
@@ -1981,9 +1992,7 @@ private fun HomePreview(
                     }
                     // Corner-drag resize, like a placed widget's
                     // handle: drag to any grid size beyond S/M/L.
-                    // The stats ghost covers two tiles, so it
-                    // keeps the presets only.
-                    if (placing && entry.id != "stats") {
+                    if (placing) {
                         var resizeAccX by remember { mutableStateOf(0f) }
                         var resizeAccY by remember { mutableStateOf(0f) }
                         Box(
@@ -2381,7 +2390,7 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
                 drawPath(mountains, Color(0xFF121116).copy(alpha = 0.72f))
             }
         }
-        "stats" -> StatsPreview(data, fs, fillHeight)
+        "games" -> GamesPreview(data, fs, fillHeight)
         "battery" -> BatteryPreview(data, fs, fillHeight)
         "storage" -> StoragePreview(data, fs, fillHeight)
         "updates" -> UpdatesPreview(data, fs, fillHeight)
@@ -3011,21 +3020,29 @@ private fun AppPreview(app: InstalledApp, fs: Float) {
     }
 }
 
+/**
+ * Round 2: the All games widget — the rolling library card
+ * exactly as it renders on home ("Games · N in library" over a
+ * box-art row). Live covers from the real library.
+ */
 @Composable
-private fun StatsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val (total, free, _) = storageStats()
-    MockWidgetCard("Stats", null, fs, fillHeight) {
-        Row(horizontalArrangement = Arrangement.spacedBy((fs * 1.2f).dp)) {
-            PerfStat(
-                "STORAGE", formatGb(free).removeSuffix(" GB"), "GB free",
-                "of ${formatGb(total)}", fs, Modifier.weight(1f)
+private fun GamesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    MockWidgetCard("Games", "${data.games.size} in library", fs, fillHeight) {
+        if (data.games.isEmpty()) {
+            Text(
+                "Link a ROM folder and your covers roll by here.",
+                style = sans(fs * 1.5f, 600, MockMuted),
+                maxLines = 2
             )
-            PerfStat(
-                "GAMES", "${data.games.size}", "in library",
-                data.games.map { it.system.label }.distinct().take(3).joinToString(" · ")
-                    .ifEmpty { "Link a ROM folder" },
-                fs, Modifier.weight(1f)
-            )
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
+                data.games.take(4).forEach { game ->
+                    CoverArt(
+                        game, data.gameArtwork[game.id],
+                        Modifier.weight(1f).aspectRatio(3f / 4.1f), fs
+                    )
+                }
+            }
         }
     }
 }
@@ -3631,60 +3648,106 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
     val drainRate = if (!charging) batteryDrainRatePerHour(data.batterySamples) else null
     val minutesLeft = drainRate?.let { (level / it * 60).roundToInt() }
     val chargeRate = batteryChargeRatePerHour(data.batterySamples)
-    val barColor = when {
-        level < 12 -> MockRed
-        level < 25 -> MockYellow
-        else -> MockGreen
-    }
-    MockWidgetCard("Battery", if (charging) "Charging" else null, fs, fillHeight) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("$level%", style = mono(fs * 3.4f, 700, MockText), maxLines = 1)
-            Spacer(Modifier.width((fs * 1f).dp))
-            Text(
-                when {
-                    charging && chargeRate != null && level < 100 ->
-                        "≈${formatPlaytime(((100 - level) / chargeRate * 60).roundToInt())} to full"
-                    charging -> "Charging…"
-                    minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
-                    else -> "Learning your drain…"
-                },
-                style = sans(fs * 1.5f, 700, MockMuted),
-                maxLines = 2
+    // Round 2: the tile itself is the battery — the fill drains
+    // with the charge (green above 20 %, red at 20 % and below),
+    // mirroring the home card. Live level, like the home card.
+    val fillColor = if (level <= 20) MockRed else MockGreen
+    val fraction = (level / 100f).coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+            .clip(RoundedCornerShape((fs * 1.8f).dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xF5262430), Color(0xF518171F))
+                )
             )
-        }
-        Spacer(Modifier.height((fs * 0.7f).dp))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
+    ) {
         Box(
-            Modifier
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .height((fs * 0.7f).dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.White.copy(alpha = 0.14f))
+                .fillMaxHeight(fraction)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(fillColor.copy(alpha = 0.42f), fillColor.copy(alpha = 0.72f))
+                    )
+                )
         ) {
             Box(
                 Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth((level / 100f).coerceIn(0f, 1f))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(barColor)
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(fillColor.copy(alpha = 0.9f))
             )
         }
-        Spacer(Modifier.height((fs * 0.7f).dp))
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val wattsText = data.stats.batteryWatts?.let {
-                if (charging) "Charging at %.1fW".format(it) else "Drawing %.1fW".format(it)
-            }
-            if (wattsText != null) {
-                Text(wattsText, style = mono(fs * 1.25f, 500, MockMuted), maxLines = 1)
-            }
-            Spacer(Modifier.weight(1f))
-            if (!charging) {
+        Column(
+            modifier = Modifier.padding(horizontal = (fs * 1.8f).dp, vertical = (fs * 1.6f).dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    if (chargeRate != null && level < 100) "full-by estimate ready"
-                    else "Plug in to see full-by estimate",
-                    style = sans(fs * 1.35f, 500, MockMuted),
+                    "BATTERY",
+                    style = mono(fs * 1.05f, 500, MockMuted, 0.16f),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.weight(1f)
                 )
+                if (charging) {
+                    Text(
+                        "Charging",
+                        style = mono(fs * 1.05f, 700, MockCoralBright),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.height((fs * 0.9f).dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("$level%", style = mono(fs * 3.4f, 700, MockText), maxLines = 1)
+                if (charging) {
+                    Spacer(Modifier.width((fs * 0.6f).dp))
+                    androidx.compose.material3.Icon(
+                        com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+                        contentDescription = null,
+                        tint = MockGreen,
+                        modifier = Modifier.size((fs * 2f).dp)
+                    )
+                }
+                Spacer(Modifier.width((fs * 1f).dp))
+                Text(
+                    when {
+                        charging && chargeRate != null && level < 100 ->
+                            "≈${formatPlaytime(((100 - level) / chargeRate * 60).roundToInt())} to full"
+                        charging -> "Charging…"
+                        minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
+                        else -> "Learning your drain…"
+                    },
+                    style = sans(fs * 1.5f, 700, MockText.copy(alpha = 0.9f)),
+                    maxLines = 2
+                )
+            }
+            Spacer(Modifier.height((fs * 0.7f).dp))
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val wattsText = data.stats.batteryWatts?.let {
+                    if (charging) "Charging at %.1fW".format(it) else "Drawing %.1fW".format(it)
+                }
+                if (wattsText != null) {
+                    Text(wattsText, style = mono(fs * 1.25f, 500, MockText.copy(alpha = 0.78f)), maxLines = 1)
+                }
+                Spacer(Modifier.weight(1f))
+                if (!charging) {
+                    Text(
+                        if (chargeRate != null && level < 100) "full-by estimate ready"
+                        else "Plug in to see full-by estimate",
+                        style = sans(fs * 1.35f, 500, MockText.copy(alpha = 0.78f)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -4181,6 +4244,12 @@ private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
             excludeId = null, random = kotlin.random.Random.Default
         )
     }
+    val context = LocalContext.current
+    val heroBitmap = rememberArtworkBitmap(
+        context,
+        pick?.let { data.gameHeroArtwork[it.id] ?: data.gameArtwork[it.id] },
+        maxDim = 512
+    )
     MockWidgetCard("Pick for me", null, fs, fillHeight) {
         if (pick == null) {
             Text(
@@ -4188,23 +4257,59 @@ private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
                 style = sans(fs * 1.6f, 600, MockMuted)
             )
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CoverArt(
-                    pick, data.gameArtwork[pick.id],
-                    Modifier.width((fs * 5f).dp).aspectRatio(1f), fs, square = true
-                )
-                Spacer(Modifier.width((fs * 1.2f).dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        pick.title,
-                        style = sans(fs * 1.9f, 800, MockText),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+            // Round 2: the pick takes over the tile — hero art
+            // fills it, the title rides in front, dice badge
+            // marks it as the random pick (the home card shows
+            // the game's logo there when it has one).
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height((fs * 11f).dp)
+                    .clip(RoundedCornerShape((fs * 1.2f).dp))
+                    .background(
+                        Brush.linearGradient(
+                            CoverGradients[(pick.title.hashCode() and 0x7fffffff) % CoverGradients.size]
+                        )
                     )
-                    Text(
-                        pickSub(pick, data.playtime["game:${pick.id}"]),
-                        style = sans(fs * 1.4f, 500, MockMuted),
-                        maxLines = 1
+            ) {
+                if (heroBitmap != null) {
+                    Image(
+                        bitmap = heroBitmap,
+                        contentDescription = pick.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.55f))
+                        )
+                    )
+                )
+                Text(
+                    pick.title,
+                    style = sans(fs * 2f, 800, Color.White),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding((fs * 1.2f).dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding((fs * 0.8f).dp)
+                        .size((fs * 3f).dp)
+                        .clip(CircleShape)
+                        .background(MockCoral),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.Icon(
+                        com.overclocked.launcher.controlcenter.CcIcons.Dice,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size((fs * 1.8f).dp)
                     )
                 }
             }

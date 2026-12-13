@@ -976,6 +976,7 @@ fun HomeWidgetsSection(
                         PickForMeWidgetCard(
                             size = size, widget = widget, games = games,
                             playtime = playtime, gameArtwork = gameArtwork,
+                            gameHeroArtwork = gameHeroArtwork,
                             editing = editing,
                             onLaunchGame = onLaunchGame,
                             onRetarget = { target, label ->
@@ -2300,11 +2301,12 @@ private fun BatteryForecastWidgetCard(
         chargeRate != null && level < 100 -> ((100 - level) / chargeRate * 60).roundToInt()
         else -> null
     }
-    val barColor = when {
-        level < 12 -> WidgetRed
-        level < 25 -> WidgetYellow
-        else -> WidgetGreen
-    }
+    // Round 2: the tile itself is the battery. The fill drains
+    // with the charge — green above 20 %, red at 20 % and below —
+    // layered over the card surface with alpha so the tile
+    // transparency setting still reads through it.
+    val fillColor = if (level <= 20) WidgetRed else WidgetGreen
+    val fillFraction = (level / 100f).coerceIn(0f, 1f)
     val compact = size.heightDp < 140f
     Card(
         modifier = Modifier
@@ -2316,68 +2318,100 @@ private fun BatteryForecastWidgetCard(
         colors = CardDefaults.cardColors(containerColor = tileCardColor()),
         border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
-        Column(
-            Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Battery, "BATTERY", compact = size.heightDp < 105f) {
-                if (charging) {
-                    Text(
-                        "Charging",
-                        style = mono(10.5f, 600, WidgetGreen),
-                        maxLines = 1
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .fillMaxHeight(fillFraction)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                fillColor.copy(alpha = 0.42f),
+                                fillColor.copy(alpha = 0.72f)
+                            )
+                        )
                     )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "$level%",
-                    style = mono(
-                        (size.heightDp * 0.2f).coerceIn(24f, 40f), 700,
-                        OverclockedColors.TextPrimary
-                    ),
-                    maxLines = 1
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    when {
-                        charging && minutesToFull != null ->
-                            "≈${formatPlaytime(minutesToFull)} to full"
-                        charging -> "Charging…"
-                        minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
-                        else -> "Learning your drain…"
-                    },
-                    style = sans(12.5f, 700, OverclockedColors.TextMuted),
-                    maxLines = 2
+            ) {
+                // The gauge line at the fill's surface.
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(fillColor.copy(alpha = 0.9f))
                 )
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            WidgetBar(level / 100f, barColor)
-            if (!compact) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val wattsText = watts?.let {
-                        if (charging) "Charging at %.1fW".format(it)
-                        else "Drawing %.1fW".format(it)
-                    }
-                    if (wattsText != null) {
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Battery, "BATTERY", compact = size.heightDp < 105f) {
+                    if (charging) {
                         Text(
-                            wattsText,
-                            style = mono(11f, 500, OverclockedColors.TextMuted),
+                            "Charging",
+                            style = mono(10.5f, 600, WidgetGreen),
                             maxLines = 1
                         )
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (!charging) {
-                        Text(
-                            if (chargeRate != null && level < 100) {
-                                "full by ${fullByLabel(level, chargeRate)} if plugged in now"
-                            } else "Plug in to see full-by estimate",
-                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "$level%",
+                        style = mono(
+                            (size.heightDp * 0.24f).coerceIn(26f, 42f), 700,
+                            OverclockedColors.TextPrimary
+                        ),
+                        maxLines = 1
+                    )
+                    if (charging) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+                            contentDescription = null,
+                            tint = WidgetGreen,
+                            modifier = Modifier.size(20.dp)
                         )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        when {
+                            charging && minutesToFull != null ->
+                                "≈${formatPlaytime(minutesToFull)} to full"
+                            charging -> "Charging…"
+                            minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
+                            else -> "Learning your drain…"
+                        },
+                        style = sans(12.5f, 700, OverclockedColors.TextPrimary.copy(alpha = 0.9f)),
+                        maxLines = 2
+                    )
+                }
+                if (!compact) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val wattsText = watts?.let {
+                            if (charging) "Charging at %.1fW".format(it)
+                            else "Drawing %.1fW".format(it)
+                        }
+                        if (wattsText != null) {
+                            Text(
+                                wattsText,
+                                style = mono(11f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.78f)),
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        if (!charging) {
+                            Text(
+                                if (chargeRate != null && level < 100) {
+                                    "full by ${fullByLabel(level, chargeRate)} if plugged in now"
+                                } else "Plug in to see full-by estimate",
+                                style = sans(11.5f, 600, OverclockedColors.TextPrimary.copy(alpha = 0.78f)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -2605,17 +2639,33 @@ private fun ThermalsWidgetCard(
             verticalArrangement = Arrangement.Center
         ) {
             if (tiny) {
-                // 1x1 (big PR): temps only, no header/graphic — the
-                // numbers say what this widget is. CPU leads, GPU
-                // and battery share the second line, status dot
-                // rides the CPU line.
+                // 1x1 (big PR + round 2): temps only, no
+                // header/graphic — the numbers say what this
+                // widget is. CPU leads with the session peak
+                // riding beside it; GPU and battery each get
+                // their own half of the second line so neither
+                // clips (the old single-line "GPU · BAT" text
+                // cut the battery temp off at 1x1).
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         tempText(stats.cpuTemp),
                         style = mono(24f, 800, tempValueColor(stats.cpuTemp)),
                         maxLines = 1,
-                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            "PEAK",
+                            style = mono(8f, 600, OverclockedColors.TextMuted, 0.14f),
+                            maxLines = 1
+                        )
+                        Text(
+                            tempText(peak),
+                            style = mono(12f, 700, WidgetYellow),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
                     Box(
                         Modifier.size(7.dp)
                             .clip(androidx.compose.foundation.shape.CircleShape)
@@ -2623,12 +2673,39 @@ private fun ThermalsWidgetCard(
                     )
                 }
                 Text("CPU", style = mono(9f, 600, OverclockedColors.TextMuted, 0.14f), maxLines = 1)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "GPU ${tempText(stats.gpuTemp)} · BAT ${tempText(batteryTemp)}",
-                    style = mono(11f, 600, OverclockedColors.TextMuted),
-                    maxLines = 1,
-                )
+                Spacer(modifier = Modifier.height(5.dp))
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            tempText(stats.gpuTemp),
+                            style = mono(13f, 700, tempValueColor(stats.gpuTemp)),
+                            maxLines = 1
+                        )
+                        Text(
+                            "GPU",
+                            style = mono(8f, 600, OverclockedColors.TextMuted, 0.14f),
+                            maxLines = 1
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            tempText(batteryTemp),
+                            style = mono(13f, 700, tempValueColor(batteryTemp)),
+                            maxLines = 1
+                        )
+                        Text(
+                            "BAT",
+                            style = mono(8f, 600, OverclockedColors.TextMuted, 0.14f),
+                            maxLines = 1
+                        )
+                    }
+                }
             } else {
             NewWidgetHeader(
                 com.overclocked.launcher.controlcenter.CcIcons.Thermometer, "THERMALS",
@@ -3884,6 +3961,7 @@ private fun PickForMeWidgetCard(
     games: List<GameEntry>,
     playtime: Map<String, PlaytimeEntry>,
     gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String> = emptyMap(),
     editing: Boolean,
     onLaunchGame: (GameEntry) -> Unit,
     onRetarget: (String, String) -> Unit,
@@ -3924,7 +4002,30 @@ private fun PickForMeWidgetCard(
         pickId = drawn.id
         onRetarget(pickTarget(drawn.id, unplayedOnly), widget.label)
     }
-    val compact = size.heightDp < 140f
+    // Round 2: the pick takes over the tile like a pinned Game
+    // widget — hero art fills it, the game's logo rides in
+    // front, a dice badge marks it as the random pick. Box art
+    // stands in when there's no hero; the title stands in when
+    // there's no logo. Tap launches, the pills (and Y) reroll —
+    // behavior unchanged, only the face changed.
+    val context = LocalContext.current
+    val lookCfg = LocalGameLook.current
+    val tileMaxDim = (size.heightDp * LocalDensity.current.density * 1.5f)
+        .toInt().coerceIn(320, 640)
+    val heroLoad = rememberArtworkLoad(
+        context,
+        pick?.let { gameHeroArtwork[it.id] ?: lookCfg.hero[it.id] },
+        tileMaxDim
+    )
+    val logoLoad = rememberArtworkLoad(
+        context, pick?.let { lookCfg.logo[it.id] }, minOf(tileMaxDim, 480)
+    )
+    val coverLoad = rememberArtworkLoad(
+        context, pick?.let { gameArtwork[it.id] }, tileMaxDim
+    )
+    val bgBitmap = heroLoad.bitmap ?: coverLoad.bitmap
+    val logoBitmap = logoLoad.bitmap
+    val tiny = size.heightDp < 105f
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -3939,66 +4040,145 @@ private fun PickForMeWidgetCard(
         colors = CardDefaults.cardColors(containerColor = tileCardColor()),
         border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
-        Column(
-            Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Dice, "PICK FOR ME",
-                compact = size.heightDp < 105f
+        if (pick == null) {
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.Center
             ) {
-                if (unplayedOnly) {
-                    Text(
-                        "Unplayed only",
-                        style = mono(10f, 600, OverclockedColors.TextMuted),
-                        maxLines = 1
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            when {
-                games.isEmpty() -> Text(
-                    "No games yet — link a ROM folder to get a pick.",
-                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
-                    maxLines = 2
-                )
-                pick == null -> Text(
+                NewWidgetHeader(
+                    com.overclocked.launcher.controlcenter.CcIcons.Dice, "PICK FOR ME",
+                    compact = tiny
+                ) {
                     if (unplayedOnly) {
-                        "No unplayed games left — Y to include played games."
-                    } else {
-                        "Rolling…"
+                        Text(
+                            "Unplayed only",
+                            style = mono(10f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    when {
+                        games.isEmpty() ->
+                            "No games yet — link a ROM folder to get a pick."
+                        unplayedOnly ->
+                            "No unplayed games left — Y to include played games."
+                        else -> "Rolling…"
                     },
                     style = sans(12.5f, 600, OverclockedColors.TextMuted),
                     maxLines = 2
                 )
-                else -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        WidgetGameThumb(
-                            game = pick,
-                            artPath = gameArtwork[pick.id],
-                            modifier = Modifier.size(if (compact) 36.dp else 44.dp)
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (bgBitmap != null) {
+                    Image(
+                        bitmap = bgBitmap,
+                        contentDescription = pick.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    // No art at all: the letter-tile gradient the
+                    // other widgets fall back to, so the tile is
+                    // never blank while art loads or is missing.
+                    val gradients = listOf(
+                        listOf(Color(0xFF7C3AED), Color(0xFFDB2777)),
+                        listOf(Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
+                        listOf(Color(0xFFF59E0B), Color(0xFFB91C1C)),
+                        listOf(Color(0xFF10B981), Color(0xFF065F46)),
+                        listOf(Color(0xFFFF8585), Color(0xFF6D28D9))
+                    )
+                    val gradient = gradients[
+                        (pick.title.hashCode() and 0x7fffffff) % gradients.size
+                    ]
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(gradient)
                         )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                pick.title,
-                                style = sans(14.5f, 800, OverclockedColors.TextPrimary),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // Legibility scrim for the logo / title / pills.
+                Box(
+                    Modifier.fillMaxSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.18f),
+                                Color.Black.copy(alpha = 0.42f)
                             )
-                            Text(
-                                pickSub(pick, playtime["game:${pick.id}"]),
-                                style = sans(11.5f, 600, OverclockedColors.TextMuted),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        )
+                    )
+                )
+                if (logoBitmap != null) {
+                    Image(
+                        bitmap = logoBitmap,
+                        contentDescription = pick.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = 18.dp, end = 18.dp, top = 14.dp,
+                                bottom = if (tiny) 14.dp else 52.dp
                             )
-                        }
+                    )
+                } else {
+                    Text(
+                        pick.title,
+                        style = com.overclocked.launcher.controlcenter.riftTitle(
+                            if (tiny) 15f else 19f, 800, Color.White
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(
+                                start = 16.dp, end = 16.dp,
+                                bottom = if (tiny) 0.dp else 36.dp
+                            )
+                    )
+                }
+                // Dice badge: this tile is the random pick.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(28.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        com.overclocked.launcher.controlcenter.CcIcons.Dice,
+                        contentDescription = null,
+                        tint = accent.readableOn(),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                if (unplayedOnly) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            "Unplayed only",
+                            style = mono(9.5f, 600, Color.White),
+                            maxLines = 1
+                        )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                }
+                if (!tiny) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
@@ -4020,7 +4200,7 @@ private fun PickForMeWidgetCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(OverclockedColors.CardElevated)
+                                .background(Color.Black.copy(alpha = 0.55f))
                                 .combinedClickable(
                                     onClick = { if (!editing) reroll() },
                                     onLongClick = onLongPress
@@ -4031,7 +4211,7 @@ private fun PickForMeWidgetCard(
                         ) {
                             Text(
                                 "↻ Reroll",
-                                style = sans(12f, 800, OverclockedColors.TextPrimary),
+                                style = sans(12f, 800, Color.White),
                                 maxLines = 1
                             )
                         }
@@ -4118,16 +4298,73 @@ private fun FreeThisWeekWidgetCard(
                     .onFocusChanged { if (it.isFocused) onFocused() }
                     .focusOutline()
             ) {
-                NewWidgetHeader(
-                    com.overclocked.launcher.controlcenter.CcIcons.Gift, "FREE THIS WEEK",
-                compact = size.heightDp < 105f
-                ) {
-                    com.overclocked.launcher.data.FreeThisWeek.endsLabel(picks)?.let { label ->
-                        Text(
-                            label,
-                            style = mono(10.5f, 700, WidgetYellow),
-                            maxLines = 1
+                // Round 2: the kicker and the ends date shared
+                // one row and meshed at narrow widths. Wide
+                // tiles keep the single row; narrow tiles stack
+                // the ends date under the kicker; at 1x1 the
+                // kicker drops entirely (the names say what
+                // this is) and the ends date stands alone.
+                val endsLabel = com.overclocked.launcher.data.FreeThisWeek.endsLabel(picks)
+                when {
+                    size.heightDp < 105f -> Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            com.overclocked.launcher.controlcenter.CcIcons.Gift,
+                            contentDescription = null,
+                            tint = LocalAccentColor.current,
+                            modifier = Modifier.size(14.dp)
                         )
+                        if (endsLabel != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                endsLabel,
+                                style = mono(10.5f, 700, WidgetYellow),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    size.spanCols() <= 2 -> Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                com.overclocked.launcher.controlcenter.CcIcons.Gift,
+                                contentDescription = null,
+                                tint = LocalAccentColor.current,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "FREE THIS WEEK",
+                                style = mono(10f, 600, LocalAccentColor.current, 0.14f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (endsLabel != null) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                endsLabel,
+                                style = mono(10.5f, 700, WidgetYellow),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 22.dp)
+                            )
+                        }
+                    }
+                    else -> NewWidgetHeader(
+                        com.overclocked.launcher.controlcenter.CcIcons.Gift, "FREE THIS WEEK",
+                        compact = false
+                    ) {
+                        if (endsLabel != null) {
+                            Text(
+                                endsLabel,
+                                style = mono(10.5f, 700, WidgetYellow),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

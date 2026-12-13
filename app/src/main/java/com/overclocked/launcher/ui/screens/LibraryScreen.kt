@@ -36,7 +36,9 @@ import com.overclocked.launcher.ui.components.glassPanel
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -55,6 +57,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenu
@@ -64,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.focusRequester
+import com.overclocked.launcher.ui.components.dashedBorder
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -623,30 +627,10 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                // Mockup B: "Consoles" heading with the relocated
-                // settings hint at its right (the glyph follows
-                // the button-style setting like every hint).
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            "Consoles",
-                            style = com.overclocked.launcher.controlcenter.riftTitle(17f, 700, OverclockedColors.TextPrimary),
-                            maxLines = 1
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            com.overclocked.launcher.ui.components.HintGlyph("Y", Color(0xFFE8B84B), size = 21.dp, fontSp = 10.5f)
-                            Text(
-                                "or hold — console settings",
-                                style = com.overclocked.launcher.controlcenter.sans(12f, 600, Color(0xFF7B7690)),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
+                // Round 2: no "Consoles" heading and no "Y or hold"
+                // hint — the tab already says where you are and the
+                // controller hints already show Y for the menu, so
+                // the console tiles start right under the header.
                 // Compact square console tiles. Tap opens the console's
                 // games in a pop-up overlay; long-press opens that
                 // console's settings (default emulator, drive mode,
@@ -2091,11 +2075,16 @@ fun RomFolderList(
 }
 
 /**
- * "Settings for all [console] games" (v0.1.4): the per-console settings
- * for one system, in one place — default emulator (one-tap launch),
- * ClusterTune drive mode applied when that console's games launch,
- * and its ROM folder. This sheet and the Settings per-console section
- * edit the same stored values (single source of truth in DataStore).
+ * Round 2 (Dec 12, 2026): the console Y menu rebuilt to the approved
+ * mockup — one wide sheet: how the console launches on the left
+ * (default emulator, Drive Mode), how it looks on the right (tile
+ * width with a live preview, console artwork), ROM folders across
+ * the bottom. Chris's two deletions vs the mockup: no games-count
+ * header line, no top-right back button (the footer hints carry B).
+ * Presentation only — same callbacks and stored values as before,
+ * still the single source of truth with Settings → Per-console
+ * settings. Every text runs on font system C; nothing falls back to
+ * a Material default style.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2130,217 +2119,611 @@ fun ConsoleSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val artContext = LocalContext.current
+    val consoleArt = rememberArtworkBitmap(artContext, consoleArtworkPath)
+    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { firstFocus.requestFocus() }
+    }
 
-    // v0.3.4: opens from the middle like the home add-widget menu (was a bottom sheet).
-    com.overclocked.launcher.ui.components.CenteredMenu(onDismiss = onDismiss, maxWidth = 720.dp) {
-      Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.components.SheetGlass),
-        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.34f))
-      ) {
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-        ) {
-            Kicker("Settings for all ${system.label} games")
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                "$gamesCount games · tap a game to launch it with the default below",
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Kicker(if (system.isRomSystem) "Default emulator" else "Default front-end")
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (listOf(system.defaultEmulator) + system.alternates).forEach { emulator ->
-                    val selected = emulator == currentEmulator
-                    Card(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable { onEmulatorSelected(emulator) }
-                            .focusOutline(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (selected) accent else Color(0xB324232B)
-                        ),
-                        shape = RoundedCornerShape(999.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                    ) {
-                        Text(
-                            text = emulator,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            style = OverclockedTypography.labelMedium,
-                            color = if (selected) accent.readableOn() else OverclockedColors.TextPrimary
-                        )
-                    }
-                }
-            }
-            Text(
-                "A game's own remembered emulator (long-press → Change emulator) still beats this.",
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Kicker("Drive mode for ${system.label} games")
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DriveModeChip(
-                    label = "Default",
-                    selected = currentDriveMode == null,
-                    onClick = { onDriveModeSelected(null) }
-                )
-                ClusterTune.DriveMode.entries.forEach { mode ->
-                    DriveModeChip(
-                        label = mode.label,
-                        selected = currentDriveMode == mode,
-                        onClick = { onDriveModeSelected(mode) }
-                    )
-                }
-            }
-            Text(
-                "Applied when one of this console's games launches. A game's own drive mode still beats this; Default follows the global mode.",
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Kicker("Tile width")
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1, 2, 3).forEach { span ->
-                    DriveModeChip(
-                        label = "${span}×",
-                        selected = tileSpan == span,
-                        onClick = { onTileSpanSelected(span) }
-                    )
-                }
-            }
-            Text(
-                "How many grid columns this console's tile spans in the Games tab. 1× is the narrowest.",
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Kicker("Console artwork")
-            Spacer(modifier = Modifier.height(8.dp))
-            val artContext = LocalContext.current
-            val consoleArt = rememberArtworkBitmap(artContext, consoleArtworkPath)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (consoleArt != null) {
-                    com.overclocked.launcher.ui.components.ArtworkImage(
-                        bitmap = consoleArt,
-                        fit = consoleArtworkFit,
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        if (consoleArtworkPath != null) "Artwork set. It shows on the console tile." else "No artwork yet. Pick an image or scrape one.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onPickArtwork,
-                    colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                ) { Text("Pick image", color = OverclockedColors.TextPrimary) }
-                Button(
-                    onClick = onScrapeArtwork,
-                    colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                ) { Text("Scrape artwork", color = OverclockedColors.TextPrimary) }
-                Button(
-                    onClick = onBrowseArtwork,
-                    colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                ) { Text("Browse artwork", color = OverclockedColors.TextPrimary) }
-                Button(
-                    onClick = onArtworkFit,
-                    colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                ) { Text("Artwork fit…", color = OverclockedColors.TextPrimary) }
-                if (consoleArtworkPath != null) {
-                    Button(
-                        onClick = onRemoveArtwork,
-                        colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
-                    ) { Text("Remove", color = OverclockedColors.TextPrimary) }
-                }
-            }
-            Text(
-                "Scraping needs a SteamGridDB API key in Settings. Without one it asks for the key instead of failing silently.",
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-
-            if (!system.isRomSystem) {
-                // v0.3.4: the Steam / PC folder has no ROM folder; its games
-                // come from front-end shortcuts and games you add yourself.
-                Kicker("Steam / PC games")
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    "Games appear here when you add a home screen shortcut from GameNative, GameHub or Winlator (the launcher accepts it), or when you add one yourself.",
-                    style = OverclockedTypography.bodyMedium,
-                    color = OverclockedColors.TextMuted
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    com.overclocked.launcher.ui.components.PillButton("+ Add PC game", onClick = onAddPcGame, primary = true)
-                    com.overclocked.launcher.ui.components.PillButton(
-                        if (droidDeckFolderLinked) "Change DroidDeck folder" else "Import DroidDeck folder",
-                        onClick = onPickDroidDeckFolder
-                    )
-                }
-            } else {
-            Kicker("ROM folders")
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
-                    if (folders.isEmpty()) {
-                        Text(
-                            "No folder linked",
-                            style = OverclockedTypography.bodyLarge,
-                            color = OverclockedColors.TextPrimary
-                        )
-                    }
-                    folders.forEach { folderUri ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                RomScanner.folderDisplayName(folderUri),
-                                style = OverclockedTypography.bodyLarge,
-                                color = OverclockedColors.TextPrimary,
-                                modifier = Modifier.weight(1f)
+    com.overclocked.launcher.ui.components.MenuSheet(
+        onDismiss = onDismiss,
+        footerRight = "Same values as Settings → Per-console settings",
+        header = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // The console's own tile: its artwork when set, else
+                // its brand on an accent-tinted tile.
+                Box(
+                    modifier = Modifier
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(accent.copy(alpha = 0.45f), accent.copy(alpha = 0.12f))
                             )
-                            TextButton(onClick = { onUnlinkFolder(folderUri) }) {
-                                Text("Unlink", style = OverclockedTypography.labelMedium, color = accent)
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(15.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (consoleArt != null) {
+                        com.overclocked.launcher.ui.components.ArtworkImage(
+                            bitmap = consoleArt,
+                            fit = consoleArtworkFit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(
+                            system.label.uppercase(),
+                            style = com.overclocked.launcher.controlcenter.riftTitle(12f, 700, Color.White),
+                            maxLines = 1
+                        )
+                    }
+                    // Mockup gloss: light from the top, shade at the foot.
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.10f),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = 0.24f)
+                                )
+                            )
+                        )
+                    )
+                }
+                Spacer(modifier = Modifier.width(16.dp))
+                Text(
+                    "Settings for all ${system.label} games",
+                    style = com.overclocked.launcher.controlcenter.riftTitle(25f, 700, com.overclocked.launcher.ui.components.MenuSheetColors.Text),
+                    maxLines = 2
+                )
+            }
+        }
+    ) {
+        // Body: launch on the left, look on the right; narrow
+        // screens stack launch → look in one column.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val twoColumns = maxWidth >= 820.dp
+            val launchColumn: @Composable () -> Unit = {
+                com.overclocked.launcher.ui.components.SheetSection(
+                    title = if (system.isRomSystem) "Default emulator" else "Default front-end",
+                    value = currentEmulator,
+                    note = "Every ${system.label} game launches straight into this one — no picker.",
+                    first = true
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (listOf(system.defaultEmulator) + system.alternates).forEachIndexed { index, emulator ->
+                            val selected = emulator == currentEmulator
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 58.dp)
+                                    .background(
+                                        if (selected) accent.copy(alpha = 0.16f)
+                                        else com.overclocked.launcher.ui.components.MenuSheetColors.Row,
+                                        RoundedCornerShape(15.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) accent.copy(alpha = 0.72f)
+                                        else com.overclocked.launcher.ui.components.MenuSheetColors.Line,
+                                        RoundedCornerShape(15.dp)
+                                    )
+                                    .clip(RoundedCornerShape(15.dp))
+                                    .then(
+                                        if (index == 0) Modifier.focusRequester(firstFocus)
+                                        else Modifier
+                                    )
+                                    .clickable { onEmulatorSelected(emulator) }
+                                    .focusOutline()
+                                    .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .background(
+                                            if (selected) accent
+                                            else com.overclocked.launcher.ui.components.MenuSheetColors.RowAlt,
+                                            RoundedCornerShape(11.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (selected) accent else Color.White.copy(alpha = 0.09f),
+                                            RoundedCornerShape(11.dp)
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        emulator.take(1).uppercase(),
+                                        style = com.overclocked.launcher.controlcenter.riftTitle(
+                                            15f, 700,
+                                            if (selected) accent.readableOn()
+                                            else com.overclocked.launcher.ui.components.MenuSheetColors.Muted
+                                        )
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        emulator,
+                                        style = com.overclocked.launcher.controlcenter.sans(15f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Text),
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        if (selected) "Default for ${system.label}"
+                                        else "Tap to make it the default",
+                                        style = com.overclocked.launcher.controlcenter.sans(
+                                            11.5f, 600,
+                                            if (selected) com.overclocked.launcher.ui.components.MenuSheetColors.Muted
+                                            else com.overclocked.launcher.ui.components.MenuSheetColors.Faint
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .background(
+                                            if (selected) accent else Color.Transparent,
+                                            androidx.compose.foundation.shape.CircleShape
+                                        )
+                                        .border(
+                                            1.5.dp,
+                                            if (selected) accent
+                                            else com.overclocked.launcher.ui.components.MenuSheetColors.DashBorder,
+                                            androidx.compose.foundation.shape.CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            com.overclocked.launcher.controlcenter.CcIcons.Check,
+                                            contentDescription = null,
+                                            tint = accent.readableOn(),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                    TextButton(onClick = onPickFolder) {
+                    Spacer(modifier = Modifier.height(11.dp))
+                    Text(
+                        "A game's own remembered emulator (long-press → Change emulator) still beats this.",
+                        style = com.overclocked.launcher.controlcenter.sans(12.5f, 500, com.overclocked.launcher.ui.components.MenuSheetColors.Muted, lineHeight = 1.55f)
+                    )
+                }
+                com.overclocked.launcher.ui.components.SheetSection(
+                    title = "Drive Mode for ${system.label} games",
+                    value = currentDriveMode?.label ?: "Default",
+                    note = "ClusterTune profile for this console."
+                ) {
+                    val driveOptions = listOf("Default") + ClusterTune.DriveMode.entries.map { it.label }
+                    val driveIndex = currentDriveMode?.let { ClusterTune.DriveMode.entries.indexOf(it) + 1 } ?: 0
+                    com.overclocked.launcher.ui.components.SegmentedTrack(
+                        options = driveOptions,
+                        selectedIndex = driveIndex,
+                        onSelect = { picked ->
+                            onDriveModeSelected(
+                                if (picked == 0) null
+                                else ClusterTune.DriveMode.entries[picked - 1]
+                            )
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(11.dp))
+                    Text(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(
+                                androidx.compose.ui.text.SpanStyle(
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                                    color = com.overclocked.launcher.ui.components.MenuSheetColors.Text
+                                )
+                            )
+                            append(currentDriveMode?.label ?: "Default")
+                            pop()
+                            append("  ")
+                            append(
+                                currentDriveMode?.let { "${it.description} — applied when a game launches." }
+                                    ?: "Follows the global Drive Mode, whatever Home is set to."
+                            )
+                            append(" A game's own Drive Mode still beats this.")
+                        },
+                        style = com.overclocked.launcher.controlcenter.sans(12.5f, 500, com.overclocked.launcher.ui.components.MenuSheetColors.Muted, lineHeight = 1.55f)
+                    )
+                }
+            }
+            val lookColumn: @Composable (Boolean) -> Unit = { lookFirst ->
+                com.overclocked.launcher.ui.components.SheetSection(
+                    title = "Tile width",
+                    value = "${tileSpan}×",
+                    note = "Grid columns this console's tile spans in the Games tab.",
+                    first = lookFirst
+                ) {
+                    com.overclocked.launcher.ui.components.SegmentedTrack(
+                        options = listOf("1×", "2×", "3×"),
+                        selectedIndex = (tileSpan - 1).coerceIn(0, 2),
+                        onSelect = { onTileSpanSelected(it + 1) },
+                        monoLabels = true
+                    )
+                    Spacer(modifier = Modifier.height(13.dp))
+                    // Live mini-grid: the console's tile spans the
+                    // picked columns; neighbors are neutral cells.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(tileSpan.coerceIn(1, 3).toFloat())
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        listOf(accent.copy(alpha = 0.45f), accent.copy(alpha = 0.12f))
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(9.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (consoleArt != null) {
+                                com.overclocked.launcher.ui.components.ArtworkImage(
+                                    bitmap = consoleArt,
+                                    fit = consoleArtworkFit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    system.label.uppercase(),
+                                    style = com.overclocked.launcher.controlcenter.riftTitle(11.5f, 700, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        repeat(6 - tileSpan.coerceIn(1, 3)) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .background(
+                                        com.overclocked.launcher.ui.components.MenuSheetColors.Row,
+                                        RoundedCornerShape(9.dp)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        com.overclocked.launcher.ui.components.MenuSheetColors.Line,
+                                        RoundedCornerShape(9.dp)
+                                    )
+                            )
+                        }
+                    }
+                }
+                com.overclocked.launcher.ui.components.SheetSection(
+                    title = "Console artwork"
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(84.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (consoleArt != null) Color.Transparent
+                                    else com.overclocked.launcher.ui.components.MenuSheetColors.Row
+                                )
+                                .then(
+                                    if (consoleArt != null)
+                                        Modifier.border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(16.dp))
+                                    else Modifier.dashedBorder(
+                                        com.overclocked.launcher.ui.components.MenuSheetColors.DashBorder,
+                                        RoundedCornerShape(16.dp)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (consoleArt != null) {
+                                com.overclocked.launcher.ui.components.ArtworkImage(
+                                    bitmap = consoleArt,
+                                    fit = consoleArtworkFit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    system.label.uppercase(),
+                                    style = com.overclocked.launcher.controlcenter.riftTitle(
+                                        13f, 700,
+                                        com.overclocked.launcher.ui.components.MenuSheetColors.Faint
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                if (consoleArtworkPath != null) "Artwork set" else "No artwork yet",
+                                style = com.overclocked.launcher.controlcenter.sans(13.5f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Text)
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                if (consoleArtworkPath != null) "It shows on the console tile in the Games tab."
+                                else "Pick an image or scrape one — the plain tile shows until then.",
+                                style = com.overclocked.launcher.controlcenter.sans(12f, 500, com.overclocked.launcher.ui.components.MenuSheetColors.Muted, lineHeight = 1.5f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.overclocked.launcher.ui.components.SheetButton(
+                                "Pick image", com.overclocked.launcher.controlcenter.CcIcons.Cam,
+                                onClick = onPickArtwork, modifier = Modifier.weight(1f)
+                            )
+                            com.overclocked.launcher.ui.components.SheetButton(
+                                "Scrape artwork", com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                                onClick = onScrapeArtwork, modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            com.overclocked.launcher.ui.components.SheetButton(
+                                "Browse artwork", androidx.compose.material.icons.Icons.Filled.Search,
+                                onClick = onBrowseArtwork, modifier = Modifier.weight(1f)
+                            )
+                            com.overclocked.launcher.ui.components.SheetButton(
+                                "Artwork fit…", com.overclocked.launcher.controlcenter.CcIcons.Sliders,
+                                onClick = onArtworkFit, modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (consoleArtworkPath != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onRemoveArtwork() }
+                                    .focusOutline()
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Minus,
+                                    contentDescription = null,
+                                    tint = com.overclocked.launcher.ui.components.MenuSheetColors.Danger,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "Remove",
+                                    style = com.overclocked.launcher.controlcenter.sans(13f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Danger)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
                         Text(
-                            if (folders.isEmpty()) "Link folder" else "Add another folder",
-                            style = OverclockedTypography.labelMedium,
-                            color = accent
+                            "Scraping uses your\nSteamGridDB key",
+                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, com.overclocked.launcher.ui.components.MenuSheetColors.Faint, lineHeight = 1.45f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End
                         )
                     }
                 }
             }
+            if (twoColumns) {
+                Row(modifier = Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1.04f)
+                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)
+                    ) { launchColumn() }
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(com.overclocked.launcher.ui.components.MenuSheetColors.Line)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(0.96f)
+                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)
+                    ) { lookColumn(true) }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
+                ) {
+                    launchColumn()
+                    lookColumn(false)
+                }
             }
-            Spacer(modifier = Modifier.height(24.dp))
         }
-      }
+
+        // ROM folders across the bottom (Steam / PC keeps its own
+        // add-games section in the same slot — the mockup covers
+        // ROM consoles; PC's actions are unchanged).
+        HorizontalDivider(color = com.overclocked.launcher.ui.components.MenuSheetColors.Line)
+        Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
+            if (!system.isRomSystem) {
+                com.overclocked.launcher.ui.components.SheetSection(
+                    title = "Steam / PC games",
+                    note = "Games appear here when you add a home screen shortcut from GameNative, GameHub or Winlator (the launcher accepts it), or when you add one yourself.",
+                    first = true
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.overclocked.launcher.ui.components.SheetButton(
+                            "Add PC game", com.overclocked.launcher.controlcenter.CcIcons.Plus,
+                            onClick = onAddPcGame, primary = true
+                        )
+                        com.overclocked.launcher.ui.components.SheetButton(
+                            if (droidDeckFolderLinked) "Change DroidDeck folder" else "Import DroidDeck folder",
+                            com.overclocked.launcher.controlcenter.CcIcons.Disk,
+                            onClick = onPickDroidDeckFolder
+                        )
+                    }
+                }
+            } else {
+                com.overclocked.launcher.ui.components.SheetSection(
+                    title = "ROM folders",
+                    value = "${folders.size} linked",
+                    note = "Where Rift looks for ${system.label} games.",
+                    first = true
+                ) {
+                    if (folders.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    com.overclocked.launcher.ui.components.MenuSheetColors.Row,
+                                    RoundedCornerShape(15.dp)
+                                )
+                                .dashedBorder(
+                                    com.overclocked.launcher.ui.components.MenuSheetColors.DashBorder,
+                                    RoundedCornerShape(15.dp)
+                                )
+                                .padding(16.dp)
+                        ) {
+                            Text(
+                                "No folder linked",
+                                style = com.overclocked.launcher.controlcenter.sans(14.5f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Text)
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                "${system.label} stays out of the Games tab until a ROM folder is linked.",
+                                style = com.overclocked.launcher.controlcenter.sans(12.5f, 500, com.overclocked.launcher.ui.components.MenuSheetColors.Muted, lineHeight = 1.55f)
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            folders.forEachIndexed { index, folderUri ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            com.overclocked.launcher.ui.components.MenuSheetColors.Row,
+                                            RoundedCornerShape(15.dp)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            com.overclocked.launcher.ui.components.MenuSheetColors.Line,
+                                            RoundedCornerShape(15.dp)
+                                        )
+                                        .padding(start = 13.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .background(accent.copy(alpha = 0.16f), RoundedCornerShape(11.dp))
+                                            .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(11.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            com.overclocked.launcher.controlcenter.CcIcons.Disk,
+                                            contentDescription = null,
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(13.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            RomScanner.folderDisplayName(folderUri),
+                                            style = com.overclocked.launcher.controlcenter.mono(13f, 600, com.overclocked.launcher.ui.components.MenuSheetColors.Text)
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            if (index == 0) "Scanned for ${system.label} games"
+                                            else "Second folder · scanned the same way",
+                                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, com.overclocked.launcher.ui.components.MenuSheetColors.Faint),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .background(
+                                                com.overclocked.launcher.ui.components.MenuSheetColors.Green.copy(alpha = 0.13f),
+                                                RoundedCornerShape(999.dp)
+                                            )
+                                            .border(
+                                                1.dp,
+                                                com.overclocked.launcher.ui.components.MenuSheetColors.Green.copy(alpha = 0.38f),
+                                                RoundedCornerShape(999.dp)
+                                            )
+                                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(6.dp)
+                                                .background(
+                                                    com.overclocked.launcher.ui.components.MenuSheetColors.Green,
+                                                    androidx.compose.foundation.shape.CircleShape
+                                                )
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "Linked",
+                                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Green)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .border(
+                                                1.dp,
+                                                com.overclocked.launcher.ui.components.MenuSheetColors.DashBorder,
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onUnlinkFolder(folderUri) }
+                                            .focusOutline()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            "Unlink",
+                                            style = com.overclocked.launcher.controlcenter.sans(13f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Muted)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .background(accent.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                            .dashedBorder(accent.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onPickFolder() }
+                            .focusOutline()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            com.overclocked.launcher.controlcenter.CcIcons.Plus,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (folders.isEmpty()) "Link folder" else "Add another folder",
+                            style = com.overclocked.launcher.controlcenter.sans(13f, 800, com.overclocked.launcher.ui.components.MenuSheetColors.Text)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
