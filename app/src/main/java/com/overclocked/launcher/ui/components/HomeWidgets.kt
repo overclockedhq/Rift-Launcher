@@ -15,7 +15,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
-import androidx.compose.ui.focus.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -1290,7 +1289,6 @@ private fun EditableWidgetFrame(
                 .padding(4.dp)
                 .heightIn(max = (size.heightDp - 8f).coerceAtLeast(8f).dp)
                 .focusRequester(contentFocus)
-                .focusGroup()
         ) {
             content(size)
         }
