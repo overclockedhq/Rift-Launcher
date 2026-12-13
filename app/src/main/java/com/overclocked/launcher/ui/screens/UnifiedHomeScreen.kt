@@ -147,6 +147,13 @@ fun UnifiedHomeScreen(
     updateState: com.overclocked.launcher.data.AppUpdate.UpdateState =
         com.overclocked.launcher.data.AppUpdate.UpdateState(),
     onTapUpdates: () -> Unit = {},
+    // 0.5.6: pass-through for the Recent captures widget's
+    // photo-access request.
+    onRequestMediaPermission: () -> Unit = {},
+    // 0.5.6: pass-throughs for the next-unlock widget's tap and
+    // the Pick for me widget's persisted draw / reroll.
+    onOpenAchievements: (String?) -> Unit = {},
+    onRetargetWidget: (HomeWidget, String, String) -> Unit = { _, _, _ -> },
     onRemoveStat: (String) -> Unit = {},
     onResizeStat: (String, TileSize) -> Unit = { _, _ -> },
     onMoveStat: (String, Int) -> Unit = { _, _ -> },
@@ -502,6 +509,9 @@ fun UnifiedHomeScreen(
                     onTapStat = onTapStat,
                     updateState = updateState,
                     onTapUpdates = onTapUpdates,
+                    onRequestMediaPermission = onRequestMediaPermission,
+                    onOpenAchievements = onOpenAchievements,
+                    onRetargetWidget = onRetargetWidget,
                     onWidgetEscapeAbove = onWidgetEscapeAbove,
                     statEscapeAboveLocalYPx = statEscapeAboveLocalYPx,
                     device = device,

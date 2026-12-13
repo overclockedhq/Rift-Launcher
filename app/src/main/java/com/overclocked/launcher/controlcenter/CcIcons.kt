@@ -81,4 +81,46 @@ object CcIcons {
     val Refresh = icon("refresh", listOf("M20 12a8 8 0 1 1-2.3-5.6", "M20 3v5h-5"))
     val Battery = icon("battery", listOf(rect(2f, 7f, 18f, 10f, 2.5f), "M22 11v2"), listOf(rect(5f, 10f, 7f, 4f, 1f)))
     val Clock = icon("clock", listOf(circle(12f, 12f, 9f), "M12 7v5l3.5 2"))
+
+    // 0.5.6 home widgets, part 2 (thermals / quick toggles / captures).
+    val Thermometer = icon(
+        "thermo",
+        listOf("M10 13.6V5a2 2 0 1 1 4 0v8.6a4.5 4.5 0 1 1-4 0z", "M12 9v7")
+    )
+    val Sliders = icon(
+        "sliders",
+        listOf("M4 7h9M17 7h3M4 17h3M11 17h9", circle(15f, 7f, 2.2f), circle(9f, 17f, 2.2f))
+    )
+
+    // 0.5.6 home widgets, part 3 (next unlock / up next / pick / free).
+    val Trophy = icon(
+        "trophy",
+        listOf(
+            "M7 4h10v5a5 5 0 0 1-10 0V4z",
+            "M7 5H4a3 3 0 0 0 3.2 3M17 5h3a3 3 0 0 1-3.2 3",
+            "M12 14v3M8.5 20h7M10 17h4l.7 3H9.3L10 17z"
+        )
+    )
+    val ListIcon = icon(
+        "list",
+        listOf("M8.5 6H20M8.5 12H20M8.5 18H20", "M4 6h.01M4 12h.01M4 18h.01"),
+        width = 2.2f
+    )
+    val Dice = icon(
+        "dice",
+        listOf(rect(4f, 4f, 16f, 16f, 3.5f)),
+        listOf(
+            circle(8.5f, 8.5f, 1.5f), circle(15.5f, 8.5f, 1.5f),
+            circle(12f, 12f, 1.5f),
+            circle(8.5f, 15.5f, 1.5f), circle(15.5f, 15.5f, 1.5f)
+        )
+    )
+    val Gift = icon(
+        "gift",
+        listOf(
+            rect(4f, 10f, 16f, 10f, 1.5f),
+            "M3 7h18v3H3zM12 7v13",
+            "M12 7a2.5 2.5 0 1 1 2.5-2.5c0 1.7-2.5 2.5-2.5 2.5zM12 7a2.5 2.5 0 1 0-2.5-2.5C9.5 6.2 12 7 12 7z"
+        )
+    )
 }

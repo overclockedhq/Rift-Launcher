@@ -160,6 +160,10 @@ fun AchievementsTab(
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameLogoArtwork: Map<String, String> = emptyMap(),
     playtime: Map<String, PlaytimeEntry> = emptyMap(),
+    // 0.5.6: the next-unlock widget asks for one game's detail on
+    // open; consumed once that game's set has resolved.
+    focusGameId: String? = null,
+    onFocusConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val username by RetroAchievements.username.collectAsState()
@@ -176,10 +180,12 @@ fun AchievementsTab(
             .sortedWith(compareBy({ it.system.label }, { it.title }))
     }
 
-    // Resolve sequentially while this tab is showing. Each Ok result
-    // also awards Rift points for newly unlocked achievements
-    // (0.5.6) — RiftPoints guards once-per-achievement, so re-syncs
-    // never double-pay.
+    // Resolve sequentially while this tab is showing, through the
+    // shared resolveMatched loop (0.5.6) — same Loading-then-result
+    // reporting this tab always did, one fetch path for tab + widgets.
+    // Each Ok result also awards Rift points for newly unlocked
+    // achievements — RiftPoints guards once-per-achievement, so
+    // re-syncs never double-pay.
     LaunchedEffect(username, games) {
         val user = username
         if (user == null) {
@@ -188,15 +194,23 @@ fun AchievementsTab(
         }
         RiftPoints.init(context)
         val next = mutableMapOf<String, RetroAchievements.ResolveResult>()
-        for (game in raGames) {
-            next[game.id] = RetroAchievements.ResolveResult.Loading
-            states = next.toMap()
-            val result = RetroAchievements.resolveGame(context, game)
+        RetroAchievements.resolveMatched(context, raGames) { game, result ->
             if (result is RetroAchievements.ResolveResult.Ok) {
                 RiftPoints.award(context, user, result.progress)
             }
             next[game.id] = result
             states = next.toMap()
+        }
+    }
+
+    // 0.5.6: a widget tap asked for this game's detail — open it
+    // as soon as its set resolves (the resolve loop above fills
+    // states game by game, so this may land a beat after open).
+    LaunchedEffect(focusGameId, states) {
+        val id = focusGameId ?: return@LaunchedEffect
+        if (states[id] is RetroAchievements.ResolveResult.Ok) {
+            detailId = id
+            onFocusConsumed()
         }
     }
 
