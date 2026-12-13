@@ -59,6 +59,9 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RetroAchievements
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.readableOn
+import com.overclocked.launcher.ui.theme.tileCardColor
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.LocalDate
@@ -346,7 +349,7 @@ fun AchievementsTab(
                 unmatched.forEach { game ->
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(AchCard, RoundedCornerShape(16.dp))
+                            .background(tileCardColor(), RoundedCornerShape(16.dp))
                             .border(1.dp, AchLine, RoundedCornerShape(16.dp))
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -445,7 +448,7 @@ private fun achLastLabel(
 private fun AchMessageCard(first: String, second: String) {
     Column(
         Modifier.fillMaxWidth()
-            .background(AchCard, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(1.dp, AchLine, RoundedCornerShape(18.dp))
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -467,7 +470,7 @@ private fun AchOverallCard(sets: List<RetroAchievements.RaGameProgress>) {
 
     Column(
         Modifier.fillMaxWidth()
-            .background(AchCard, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(1.dp, AchLine, RoundedCornerShape(18.dp))
             .padding(horizontal = 18.dp, vertical = 16.dp),
     ) {
@@ -531,20 +534,21 @@ private fun AchProgressBar(percent: Int, mastered: Boolean, thick: Boolean, modi
     }
 }
 
-/** Mockup .chip: pill, card fill, pink when selected. */
+/** Mockup .chip: pill, card fill, accent when selected. */
 @Composable
 private fun AchChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val accent = LocalAccentColor.current
     Box(
         Modifier
-            .background(if (selected) AchPink else AchCard, RoundedCornerShape(99.dp))
-            .border(1.dp, if (selected) AchPink else AchLine, RoundedCornerShape(99.dp))
+            .background(if (selected) accent else AchCard, RoundedCornerShape(99.dp))
+            .border(1.dp, if (selected) accent else AchLine, RoundedCornerShape(99.dp))
             .ccClick(99.dp, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
-            style = sans(13.5f, 600, if (selected) Color.White else AchMuted),
+            style = sans(13.5f, 600, if (selected) accent.readableOn() else AchMuted),
             maxLines = 1,
         )
     }
@@ -744,7 +748,7 @@ private fun AchGameCard(
     val percent = achPercent(progress)
     Column(
         modifier
-            .background(AchCard, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(1.dp, AchLine, RoundedCornerShape(18.dp))
             .ccClick(18.dp, onClick = onOpen),
     ) {
@@ -851,7 +855,7 @@ private fun AchGameDetail(
     // Mockup .detail-hero
     Row(
         Modifier.fillMaxWidth()
-            .background(AchCard, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(1.dp, AchLine, RoundedCornerShape(18.dp))
             .padding(20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1022,7 +1026,7 @@ private fun AchInspector(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .background(AchCard, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), RoundedCornerShape(18.dp))
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -1090,7 +1094,7 @@ private fun AchTile(
 ) {
     Column(
         modifier
-            .background(AchCard, RoundedCornerShape(16.dp))
+            .background(tileCardColor(), RoundedCornerShape(16.dp))
             .border(
                 if (selected) 2.dp else 1.dp,
                 if (selected) AchPinkBright else AchLine,

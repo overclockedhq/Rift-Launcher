@@ -43,6 +43,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -71,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -139,7 +141,11 @@ import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.offeredOrNull
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomePageKind
+import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.HomeWidget
+import com.overclocked.launcher.data.clampGridCol
+import com.overclocked.launcher.data.homeGridMetrics
+import com.overclocked.launcher.data.homePageRowCapacity
 import com.overclocked.launcher.data.HomePlacement
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.spanCols
@@ -156,6 +162,7 @@ import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
 import com.overclocked.launcher.ui.components.StatusBarContent
 import com.overclocked.launcher.ui.components.BatteryDetailSheet
+import com.overclocked.launcher.ui.components.formatPlaytime
 import com.overclocked.launcher.ui.components.DiscordDmToast
 import com.overclocked.launcher.ui.components.DriveModeUi
 import com.overclocked.launcher.ui.components.GamesDetailSheet
@@ -540,6 +547,12 @@ fun LauncherApp(
     val homeLayoutMode by repository.homeLayoutMode.collectAsState(initial = HomeLayoutMode.SCROLL_DOWN)
     val homePages by repository.homePages.collectAsState(initial = emptyList())
     var currentHomePage by remember { mutableStateOf(0) }
+    // Measured home viewport in layout dp (the scaled-density dp
+    // the home column is measured in). The add-widget preview and
+    // the continuous canvas read this so their grid math is the
+    // real home grid's, never LocalConfiguration system dp.
+    var homeViewportWidthDp by remember { mutableStateOf(0f) }
+    var homeViewportHeightDp by remember { mutableStateOf(0f) }
     LaunchedEffect(homeLayoutMode, homePages.size) {
         if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
         // PAGES also allows homePages.size: the add-a-page ghost.
@@ -624,6 +637,9 @@ fun LauncherApp(
     val consoleDefaultEmulators by repository.consoleDefaultEmulators.collectAsState(initial = emptyMap())
     val consoleDriveModes by repository.consoleDriveModes.collectAsState(initial = emptyMap())
     val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
+    // 0.5.6: Rift update state for the Updates home widget (the
+    // same flow the Settings Updates section reads).
+    val updateState by repository.updateState.collectAsState(initial = AppUpdate.UpdateState())
     val statsStripVisible by repository.statsStripVisible.collectAsState(initial = true)
     val hiddenStats by repository.hiddenStats.collectAsState(initial = emptySet())
     val statSizes by repository.statSizes.collectAsState(initial = emptyMap())
@@ -2845,6 +2861,108 @@ fun LauncherApp(
         }
     }
 
+    /** 0.5.6: storage space per volume (one per page). */
+    fun addStorageWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "storage",
+                    type = HomeWidgetType.STORAGE,
+                    label = "Storage",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: Rift + emulator update status (one per page). */
+    fun addUpdatesWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "updates",
+                    type = HomeWidgetType.UPDATES,
+                    label = "Updates",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: battery level + time-left forecast (one per page). */
+    fun addBatteryForecastWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "battery-forecast",
+                    type = HomeWidgetType.BATTERY_FORECAST,
+                    label = "Battery forecast",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: today's playtime vs a daily goal (one per page). */
+    fun addTodaySessionWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "today-session",
+                    type = HomeWidgetType.TODAY_SESSION,
+                    label = "Today",
+                    // The daily goal in minutes; Y cycles it.
+                    target = "150",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /**
+     * 0.5.6: the Updates widget's tap. A ready Rift update opens
+     * the full-screen update prompt (the same flow a manual
+     * Settings check uses); otherwise it runs a Rift check — a
+     * find pops the prompt — and refreshes the Downloads hub's
+     * emulator versions.
+     */
+    fun checkUpdatesFromWidget() {
+        if (updateState.available) {
+            val tag = updateState.latestTag
+            val versionCode = updateState.latestVersionCode
+            if (tag != null && versionCode != null) {
+                updatePrompt = tag to versionCode
+                return
+            }
+        }
+        scope.launch {
+            val result = runCatching {
+                AppUpdate.checkForUpdate(context, repository)
+            }.getOrNull()
+            if (result != null && result.available &&
+                result.latestTag != null && result.latestVersionCode != null
+            ) {
+                updatePrompt = result.latestTag to result.latestVersionCode
+            }
+        }
+        scope.launch {
+            runCatching {
+                com.overclocked.launcher.data.DownloadsHub.refreshAll(context, force = true)
+            }
+        }
+    }
+
     /**
      * 0.5.5 home pages: add a page from the ghost page. Templates
      * pre-load ordinary widgets on the new page — every tile can be
@@ -3277,32 +3395,76 @@ fun LauncherApp(
                             // widgets now, so there is no style to switch
                             // between. The greeting, stats strip, drive-mode
                             // card, widgets flow and pinned row all live here.
-                            HomePagesHost(
-                                mode = homeLayoutMode,
-                                pages = homePages,
-                                currentPage = currentHomePage,
-                                onPageChange = { currentHomePage = it },
-                                editing = homeEditing,
-                                onAddPage = ::addHomePage,
-                                onDeletePage = { index -> deletePageConfirm = index },
-                                modifier = Modifier.fillMaxSize()
-                            ) { homePage ->
+                            // One home-screen body for every mode.
+                            // Scroll right passes ALL tiles with
+                            // global columns on one wide canvas;
+                            // Pages / Scroll down pass one page's
+                            // tiles on the 6-column grid.
+                            val continuousCanvas = homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT
+                            val canvasCols = HOME_GRID_COLUMNS * (homePages.size + 1)
+                            val homeConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+                            val effectiveViewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
+                                else homeConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f)
+                            val effectiveViewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
+                                else homeConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f)
+                            val continuousMetrics = homeGridMetrics(
+                                viewportWidthDp = effectiveViewportWidthDp,
+                                viewportHeightDp = effectiveViewportHeightDp,
+                                statsStripVisible = statsStripVisible,
+                                statSizes = statSizes,
+                                hiddenStats = hiddenStats,
+                                statOrder = statOrder,
+                                driveModeVisible = driveModeVisible,
+                                driveModeAtTop = driveModeAtTop,
+                                driveModeSize = driveModeSize,
+                                bottomClearanceDp = dockClearance.value,
+                                dockHidden = !dockVisible
+                            )
+                            val canvasWidthDp = (continuousMetrics.horizontalPaddingDp +
+                                canvasCols * continuousMetrics.cellWidthDp).dp
+                            fun moveContinuousWidget(widget: HomeWidget, col: Int, row: Int) {
+                                val span = widget.size.spanCols()
+                                val targetPage = (col / HOME_GRID_COLUMNS).coerceAtLeast(0)
+                                val localCol = clampGridCol(col % HOME_GRID_COLUMNS, span)
+                                scope.launch {
+                                    if (targetPage >= homePages.size) {
+                                        repository.addHomePage(HomePageKind.BLANK)
+                                    }
+                                    repository.moveHomeWidgetToGrid(widget.id, localCol, row, targetPage)
+                                }
+                            }
+                            fun moveContinuousPinned(item: PinnedItem, col: Int, row: Int) {
+                                val span = item.size.spanCols()
+                                val targetPage = (col / HOME_GRID_COLUMNS).coerceAtLeast(0)
+                                val localCol = clampGridCol(col % HOME_GRID_COLUMNS, span)
+                                scope.launch {
+                                    if (targetPage >= homePages.size) {
+                                        repository.addHomePage(HomePageKind.BLANK)
+                                    }
+                                    repository.movePinnedItemToGrid(item.packageName, localCol, row, targetPage)
+                                }
+                            }
+                            val homeScreenContent: @Composable (Int) -> Unit = { homePage ->
                             UnifiedHomeScreen(
                                 device = showroomDevice,
                                 games = visibleGames,
-                                pinnedItems = pinnedItems.filter { it.page == homePage },
-                                widgets = homeWidgets.filter { it.page == homePage },
+                                pinnedItems = if (continuousCanvas) {
+                                    pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                                } else pinnedItems.filter { it.page == homePage },
+                                widgets = if (continuousCanvas) {
+                                    homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                                } else homeWidgets.filter { it.page == homePage },
                                 apps = installedApps,
                                 playtime = playtime,
                                 jumpBackInGame = jumpBackInGame,
                                 driveModeUi = driveModeUi,
-                                statsStripVisible = statsStripVisible && homePage == 0,
+                                statsStripVisible = statsStripVisible && (continuousCanvas || homePage == 0),
                                 hiddenStats = hiddenStats,
                                 statSizes = statSizes,
                                 statOrder = statOrder,
                                 batterySamples = batterySamples,
                                 driveModeCompact = driveModeCompact,
-                                driveModeVisible = driveModeVisible && homePage == 0,
+                                driveModeVisible = driveModeVisible && (continuousCanvas || homePage == 0),
                                 driveModeSize = driveModeSize,
                                 driveModeAtTop = driveModeAtTop,
                                 onToggleDriveModePosition = {
@@ -3322,7 +3484,8 @@ fun LauncherApp(
                                 },
                                 onRemoveWidget = onRemoveWidget,
                                 onMoveWidget = { widget, col, row ->
-                                    scope.launch { repository.moveHomeWidgetToGrid(widget.id, col, row) }
+                                    if (continuousCanvas) moveContinuousWidget(widget, col, row)
+                                    else scope.launch { repository.moveHomeWidgetToGrid(widget.id, col, row) }
                                 },
                                 onResizeWidget = { widget, size ->
                                     scope.launch { repository.resizeHomeWidget(widget.id, size) }
@@ -3330,13 +3493,16 @@ fun LauncherApp(
                                 onPickUpPinned = ::pickUpPinned,
                                 onRemovePinned = onRemovePinned,
                                 onMovePinned = { item, col, row ->
-                                    scope.launch { repository.movePinnedItemToGrid(item.packageName, col, row) }
+                                    if (continuousCanvas) moveContinuousPinned(item, col, row)
+                                    else scope.launch { repository.movePinnedItemToGrid(item.packageName, col, row) }
                                 },
                                 onResizePinned = { item, size ->
                                     scope.launch { repository.resizePinnedItem(item.packageName, size) }
                                 },
                                 onPickUpStat = ::pickUpStat,
                                 onTapStat = { statDetail = it },
+                                updateState = updateState,
+                                onTapUpdates = ::checkUpdatesFromWidget,
                                 onRemoveStat = onRemoveStat,
                                 onResizeStat = { statKey, size ->
                                     scope.launch { repository.setStatSize(statKey, size) }
@@ -3385,8 +3551,28 @@ fun LauncherApp(
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
+                                gridColumns = if (continuousCanvas) canvasCols else HOME_GRID_COLUMNS,
+                                canvasWidth = if (continuousCanvas) canvasWidthDp else null,
                                 modifier = Modifier.fillMaxSize()
                             )
+                            }
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                SideEffect {
+                                    homeViewportWidthDp = maxWidth.value
+                                    homeViewportHeightDp = maxHeight.value
+                                }
+                                HomePagesHost(
+                                    mode = homeLayoutMode,
+                                    pages = homePages,
+                                    currentPage = currentHomePage,
+                                    onPageChange = { currentHomePage = it },
+                                    editing = homeEditing,
+                                    onAddPage = ::addHomePage,
+                                    onDeletePage = { index -> deletePageConfirm = index },
+                                    modifier = Modifier.fillMaxSize(),
+                                    pageContent = homeScreenContent,
+                                    continuousContent = { homeScreenContent(0) }
+                                )
                             }
                         }
                         Screen.LIBRARY -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
@@ -4639,6 +4825,27 @@ fun LauncherApp(
                                 androidx.compose.material.icons.Icons.Filled.Star
                             ) { retargetAchievementWidget = widget }
                         )
+                    } ?: emptyList()) + (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.TODAY_SESSION
+                    }?.let { widget ->
+                        // 0.5.6: cycle the Today widget's daily goal
+                        // (stored in its target, in minutes).
+                        val goals = listOf(60, 120, 150, 180, 300)
+                        val currentGoal = widget.target.toIntOrNull() ?: 150
+                        val nextGoal = goals[(goals.indexOf(currentGoal) + 1).mod(goals.size)]
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Today goal: ${formatPlaytime(currentGoal)} (tap for ${formatPlaytime(nextGoal)})",
+                                com.overclocked.launcher.controlcenter.CcIcons.Clock
+                            ) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id, nextGoal.toString(), widget.label
+                                    )
+                                }
+                            }
+                        )
                     } ?: emptyList()) + listOf(
                         com.overclocked.launcher.ui.components.YMenuRow(
                             "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
@@ -4812,6 +5019,24 @@ fun LauncherApp(
                 )
             }
             if (addWidgetPickerOpen) {
+                val pickerConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+                val pickerMetrics = homeGridMetrics(
+                    viewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
+                        else pickerConfiguration.screenWidthDp.toFloat() / uiScale.coerceAtLeast(0.1f),
+                    viewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
+                        else pickerConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f),
+                    statsStripVisible = statsStripVisible &&
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                    statSizes = statSizes,
+                    hiddenStats = hiddenStats,
+                    statOrder = statOrder,
+                    driveModeVisible = driveModeVisible &&
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                    driveModeAtTop = driveModeAtTop,
+                    driveModeSize = driveModeSize,
+                    bottomClearanceDp = dockClearance.value,
+                    dockHidden = !dockVisible
+                )
                 AddWidgetPickerSheet(
                     games = visibleGames,
                     apps = installedApps,
@@ -4820,10 +5045,17 @@ fun LauncherApp(
                     // only where they actually render (page 1). The
                     // add-a-page ghost index clamps to the last real
                     // page so the preview never edits a phantom page.
-                    widgets = homeWidgets.filter {
+                    // Scroll right: the picker previews the whole
+                    // continuous canvas (global columns), not one
+                    // page slice.
+                    widgets = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) {
+                        homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                    } else homeWidgets.filter {
                         it.page == currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
                     },
-                    pinnedItems = pinnedItems.filter {
+                    pinnedItems = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) {
+                        pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                    } else pinnedItems.filter {
                         it.page == currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
                     },
                     layoutMode = homeLayoutMode,
@@ -4832,10 +5064,14 @@ fun LauncherApp(
                     pageName = homePages.getOrNull(
                         currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
                     )?.name ?: "Home",
-                    statsStripVisible = statsStripVisible && currentHomePage == 0,
+                    statsStripVisible = statsStripVisible &&
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                    pageRowCapacity = pickerMetrics.rowCapacity,
+                    homeGridMetrics = pickerMetrics,
                     hiddenStats = hiddenStats,
                     statOrder = statOrder,
-                    driveModeVisible = driveModeVisible && currentHomePage == 0,
+                    driveModeVisible = driveModeVisible &&
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
                     controllerType = controllerType,
                     playtime = playtime,
                     jumpBackInGame = jumpBackInGame,
@@ -4844,6 +5080,7 @@ fun LauncherApp(
                     gameArtwork = gameArtwork,
                     gameHeroArtwork = gameHeroArtwork,
                     batterySamples = batterySamples,
+                    updateState = updateState,
                     homeBackground = homeBackground,
                     onBuiltInBackgroundSelected = { bg ->
                         scope.launch { repository.setBuiltInBackground(bg) }
@@ -4869,13 +5106,22 @@ fun LauncherApp(
                             // side; games sits right of storage when
                             // storage was actually added, else it takes
                             // the ghost cell itself.
+                            val statPage = placement.page.takeIf { it >= 0 } ?: currentHomePage
                             val storageAdded = repository.addStatWidget(
-                                "storage", size, currentHomePage, placement
+                                "storage", size, statPage, placement
                             )
                             repository.addStatWidget(
-                                "games", size, currentHomePage,
-                                if (storageAdded) placement.copy(col = placement.col + size.spanCols())
-                                else placement
+                                "games", size, statPage,
+                                if (storageAdded) {
+                                    if (placement.continuous) {
+                                        val gamesGlobal = placement.page * HOME_GRID_COLUMNS +
+                                            placement.col + size.spanCols()
+                                        placement.copy(
+                                            page = gamesGlobal / HOME_GRID_COLUMNS,
+                                            col = gamesGlobal % HOME_GRID_COLUMNS
+                                        )
+                                    } else placement.copy(col = placement.col + size.spanCols())
+                                } else placement
                             )
                         }
                     },
@@ -4887,6 +5133,10 @@ fun LauncherApp(
                     onAddDriveModes = ::addDriveModesWidget,
                     onAddAchievementPoints = ::addAchievementPointsWidget,
                     onAddAchievementGame = ::addAchievementGameWidget,
+                    onAddStorage = ::addStorageWidget,
+                    onAddUpdates = ::addUpdatesWidget,
+                    onAddBatteryForecast = ::addBatteryForecastWidget,
+                    onAddTodaySession = ::addTodaySessionWidget,
                     onDismiss = { addWidgetPickerOpen = false }
                 )
             }
