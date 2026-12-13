@@ -404,6 +404,9 @@ fun LibraryScreen(
 
     val coverFlowActive = subTab == LibrarySubTab.GAMES && !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW && games.isNotEmpty()
     val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
+    // Dec 12 takeover: while a Cover Flow game's detail is open the
+    // header hides and Cover Flow gets the full height (see below).
+    var coverDetailOpen by remember { mutableStateOf(false) }
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
     val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
 
@@ -453,12 +456,16 @@ fun LibraryScreen(
                 onToggleFavorite = onToggleFavorite,
                 onFetchMetadata = onFetchGameMetadata,
                 onYPressGame = { detailGame = it },
+                onDetailOpenChanged = { coverDetailOpen = it },
                 // B77: Cover Flow reaches down to just above the dock. bottomClearance
                 // carries a 24dp scroll gap meant for lists; the caption only needs a
                 // few dp, so the covers get that space.
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = 96.dp, bottom = (bottomClearance - 20.dp).coerceAtLeast(8.dp))
+                    .padding(
+                        top = if (coverDetailOpen) 56.dp else 96.dp,
+                        bottom = if (coverDetailOpen) 12.dp else (bottomClearance - 20.dp).coerceAtLeast(8.dp)
+                    )
             )
         } else {
         LazyVerticalGrid(
@@ -882,6 +889,8 @@ fun LibraryScreen(
         // fade) — the visible "slide in" Chris saw. A plain 52dp
         // spacer keeps the tabs row at the exact same Y; the only
         // fade left is the top bar's own, byte-identical to Home.
+        // Hidden while a Cover Flow detail takes over the screen.
+        if (!coverDetailOpen) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -964,6 +973,7 @@ fun LibraryScreen(
                 }
             }
             }
+        }
         }
 
         // Console games menu (v0.1.9, item 7): grows out of the

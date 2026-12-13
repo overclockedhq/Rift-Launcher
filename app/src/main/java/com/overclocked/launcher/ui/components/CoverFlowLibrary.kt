@@ -151,6 +151,8 @@ fun CoverFlowLibrary(
     onFetchMetadata: (GameEntry) -> Unit,
     modifier: Modifier = Modifier,
     onYPressGame: (GameEntry) -> Unit = {},
+    /** Dec 12 takeover: reports when a game's detail is open so the library header can hide. */
+    onDetailOpenChanged: (Boolean) -> Unit = {},
     /** Render-test hooks. */
     initialIndex: Int = 0,
     initiallySelected: Boolean = false,
@@ -172,6 +174,7 @@ fun CoverFlowLibrary(
     var target by remember { mutableIntStateOf(start) }
     var selected by remember { mutableStateOf<Int?>(if (initiallySelected) start else null) }
     val open = remember { Animatable(if (initiallySelected) 1f else 0f) }
+    LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
     val carouselFocus = remember { FocusRequester() }
     var carouselFocused by remember { mutableStateOf(false) }
     // A smaller library: keep the position valid.
@@ -736,35 +739,53 @@ internal fun CoverFlowDetailPanel(
             }
         }
         // Video preview (ScreenScraper mp4 snap), muted and looping. YouTube links (IGDB) are not inline.
+        // Dec 12 takeover: the video takes whatever height is left
+        // between the actions row and the About block, fitted to
+        // 16:9 inside it, so art, video, facts and About are all
+        // on screen with no scrolling at any UI scale.
         val video = metadata?.videoUrl?.takeIf { !it.contains("youtube.com") && !it.contains("youtu.be") }
+        val description = metadata?.description
+        val aboutText = when {
+            description != null -> description
+            metadata == null -> "Fetching details from ScreenScraper..."
+            else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
+        }
         if (video != null) {
             Spacer(Modifier.height(16.dp))
-            GamePreviewVideo(
-                url = video,
-                gameId = game.id,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black)
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val videoH = minOf(maxHeight, maxWidth * 9f / 16f)
+                val videoW = videoH * 16f / 9f
+                GamePreviewVideo(
+                    url = video,
+                    gameId = game.id,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(videoW, videoH)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black)
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("ABOUT", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.14f))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                aboutText,
+                style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis
             )
+        } else {
+            Spacer(Modifier.height(16.dp))
+            Text("ABOUT", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.14f))
+            Spacer(Modifier.height(6.dp))
+            Text(
+                aboutText,
+                style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
+                maxLines = 10,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.weight(1f))
         }
-        Spacer(Modifier.height(16.dp))
-        Text("ABOUT", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.14f))
-        Spacer(Modifier.height(6.dp))
-        val description = metadata?.description
-        Text(
-            when {
-                description != null -> description
-                metadata == null -> "Fetching details from ScreenScraper..."
-                else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
-            },
-            style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
-            // Dec 12: capped so the whole panel fits without
-            // scrolling — art, video and About all on screen.
-            maxLines = 5,
-            overflow = TextOverflow.Ellipsis
-        )
         Spacer(Modifier.height(14.dp))
         Text("B back", style = mono(9.5f, 500, OverclockedColors.TextMuted.copy(alpha = 0.75f), spacingEm = 0.06f))
     }
