@@ -187,6 +187,10 @@ fun ArtworkBrowserScreen(
     region: SteamGridDb.ArtworkRegion,
     /** B76: the per-source logins for ScreenScraper, TheGamesDB and IGDB. */
     metadataCreds: com.overclocked.launcher.data.MetadataCredentials = com.overclocked.launcher.data.MetadataCredentials(),
+    /** Big PR: the game's current metadata record, shown in the Metadata category (games only). */
+    currentMetadata: com.overclocked.launcher.data.GameMetadata? = null,
+    /** Big PR: fetch/refresh this game's metadata (ScreenScraper-primary aggregator). */
+    onFetchMetadata: (() -> Unit)? = null,
     /** B76: a game target gets the Box art and Spine categories; apps and consoles keep Icon, Hero, Logo. */
     isGame: Boolean = false,
     gameSystem: com.overclocked.launcher.data.GameSystem? = null,
@@ -228,6 +232,18 @@ fun ArtworkBrowserScreen(
             .filter { it != ArtType.SPINE || metadataCreds.hasScreenScraper }
     }
     var artType by remember(isGame) { mutableStateOf(if (isGame) ArtType.BOX else ArtType.ICON) }
+    // Big PR: Metadata is a category of its own in per-game Browse
+    // (not an image slot) — it shows the stored record and offers
+    // a ScreenScraper-primary fetch.
+    var showMetadata by remember { mutableStateOf(false) }
+    // Big PR: Spine is ScreenScraper-only. Selecting it while the
+    // source is SteamGridDB used to show an empty grid that read
+    // as "spines are broken" — auto-route to ScreenScraper.
+    LaunchedEffect(artType, source) {
+        if (artType == ArtType.SPINE && source.searchable && source != ArtSource.SCREENSCRAPER) {
+            source = ArtSource.SCREENSCRAPER
+        }
+    }
     /** Whether the source has its key or login set (SteamGridDB key, or the source's settings entry). */
     fun configured(src: ArtSource): Boolean = when (src) {
         ArtSource.STEAMGRIDDB -> apiKey.isNotBlank()
@@ -376,10 +392,16 @@ fun ArtworkBrowserScreen(
             if (source.searchable) {
                 Spacer(modifier = Modifier.width(12.dp))
                 BrowserSegmentedPill(
-                    options = artTypes.map { it.label },
-                    selected = artType.label,
+                    options = artTypes.map { it.label } +
+                        if (isGame && onFetchMetadata != null) listOf("Metadata") else emptyList(),
+                    selected = if (showMetadata) "Metadata" else artType.label,
                     onSelect = { label ->
-                        artTypes.firstOrNull { it.label == label }?.let { artType = it }
+                        if (label == "Metadata") {
+                            showMetadata = true
+                        } else {
+                            showMetadata = false
+                            artTypes.firstOrNull { it.label == label }?.let { artType = it }
+                        }
                     }
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -477,7 +499,48 @@ fun ArtworkBrowserScreen(
 
             // Right pane.
             Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                if (source == ArtSource.BUILT_IN) {
+                if (showMetadata) {
+                    // Big PR: Metadata category — the stored record
+                    // (ScreenScraper-primary aggregator) plus a
+                    // fetch/refresh action. Fetching also lands the
+                    // spine file via setGameMetadata.
+                    val md = currentMetadata
+                    Column(
+                        modifier = Modifier.fillMaxSize()
+                            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
+                            .border(1.dp, OverclockedColors.CardElevated, RoundedCornerShape(14.dp))
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("Metadata", style = OverclockedTypography.titleMedium, color = OverclockedColors.TextPrimary)
+                        Text(
+                            "Game info from ScreenScraper first; other sources only fill gaps it leaves.",
+                            style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted,
+                        )
+                        if (md == null) {
+                            Text("No metadata fetched for this game yet.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                        } else {
+                            md.description?.let { Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary, maxLines = 4, overflow = TextOverflow.Ellipsis) }
+                            val facts = listOfNotNull(
+                                md.releaseDate?.let { "Released $it" } ?: md.releaseYear?.let { "Released $it" },
+                                md.developer?.let { "Developer $it" },
+                                md.publisher?.let { "Publisher $it" },
+                                (md.genres.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: md.genre)?.let { "Genres $it" },
+                                md.players?.let { "Players $it" },
+                                md.rating?.let { "Rating ${"%.1f".format(it)}${md.ratingSource?.let { src -> " ($src)" } ?: ""}" },
+                                if (md.spineUrl != null) "Spine: ScreenScraper box-2D-side" else "Spine: none from ScreenScraper yet (drawn from box art edge)",
+                            )
+                            facts.forEach { Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted) }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { onFetchMetadata?.invoke() },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.focusOutline(),
+                        ) { Text(if (md == null) "Fetch metadata" else "Refresh metadata") }
+                    }
+                } else if (source == ArtSource.BUILT_IN) {
                     ArtPreviewCard(
                         bitmap = currentBitmap,
                         tintArgb = previewTint,

@@ -70,7 +70,7 @@ fun airplaneEnabled(context: Context): Boolean = runCatching {
     Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
 }.getOrDefault(false)
 
-private fun batterySaverOn(context: Context): Boolean = runCatching {
+fun batterySaverOn(context: Context): Boolean = runCatching {
     (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
 }.getOrDefault(false)
 
