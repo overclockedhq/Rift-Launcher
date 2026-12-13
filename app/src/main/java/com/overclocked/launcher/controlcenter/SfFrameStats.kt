@@ -64,9 +64,42 @@ object SfFrameStats {
             ?: candidates.firstOrNull { '/' in it }
     }
 
-    /** Layer names are interpolated into a fixed PServer command shape; keep the charset tight. */
+    /**
+     * Ordered layer candidates for the focused app (big PR): the
+     * single-pick [chooseLayer] dashed in Xenia — one wrong pick
+     * (window layer instead of the presenting surface, or a layer
+     * name the safety gate rejected) meant no FPS at all. Callers
+     * try these in order until one yields fresh frames:
+     * SurfaceView/BLAST children of the focused package first, then
+     * its window layer, then any other SurfaceView.
+     */
+    fun candidateLayers(layers: List<String>, focusedPkg: String?, ownPkg: String): List<String> {
+        val candidates = layers.filter { layer ->
+            systemLayerHints.none { it in layer } &&
+                (focusedPkg == ownPkg || ownPkg !in layer)
+        }
+        val out = mutableListOf<String>()
+        fun addAll(list: List<String>) { list.forEach { if (it !in out) out += it } }
+        if (focusedPkg != null) {
+            val mine = candidates.filter { focusedPkg in it }
+            addAll(mine.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
+            addAll(mine)
+        }
+        addAll(candidates.filter { it.startsWith("SurfaceView[") })
+        addAll(candidates.filter { '/' in it })
+        return out
+    }
+
+    /**
+     * Layer names are interpolated into a fixed PServer command
+     * shape; keep the charset tight but wide enough for real layer
+     * names (BLAST-style names carry parentheses/@ — the old
+     * charset rejected them outright, one cause of the Xenia
+     * dash). Still excludes quotes, $, backticks, and shell
+     * metacharacters.
+     */
     fun isSafeLayerName(name: String): Boolean =
-        name.length in 1..220 && name.all { it.isLetterOrDigit() || it in " ._/#[]-" }
+        name.length in 1..220 && name.all { it.isLetterOrDigit() || it in " ._/#[]-()@:+~," }
 
     /**
      * FPS from a `dumpsys SurfaceFlinger --latency <layer>` dump.

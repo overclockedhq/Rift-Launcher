@@ -411,7 +411,7 @@ fun ArtworkScreen(
                         color = OverclockedColors.TextPrimary
                     )
                     Text(
-                        "Box art is the portrait cover from SteamGridDB. ScreenScraper spines are coming soon; until then spines are drawn from the edge of the box art. Metadata is the game info — description, year, developer, publisher, genres and players — fetched from the metadata sources.",
+                        "Box art is the portrait cover from SteamGridDB. Spines come from ScreenScraper (its box-2D-side art); when ScreenScraper has none, the spine is drawn from the edge of the box art. Metadata is the game info — description, year, developer, publisher, genres and players — fetched ScreenScraper-first, with other sources filling gaps.",
                         style = OverclockedTypography.bodyMedium,
                         color = OverclockedColors.TextMuted
                     )
