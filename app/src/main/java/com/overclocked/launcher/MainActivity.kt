@@ -884,7 +884,6 @@ fun LauncherApp(
     // renders in scroll-down mode).
     var homeLayoutMenuOpen by remember { mutableStateOf(false) }
     var addPageDialogOpen by remember { mutableStateOf(false) }
-    var managePagesMenuOpen by remember { mutableStateOf(false) }
     var deletePageConfirm by remember { mutableStateOf<Int?>(null) }
     var pagesOverviewOpen by remember { mutableStateOf(false) }
     var retargetAchievementWidget by remember { mutableStateOf<HomeWidget?>(null) }
@@ -4000,11 +3999,19 @@ fun LauncherApp(
                             controllerType = controllerType,
                             onLaunchApp = { app -> launchPackage(app.packageName) },
                             onPinApp = { app ->
+                                // Round 2: Pin toggles — the sheet
+                                // shows "Pinned to home" pressed.
                                 scope.launch {
-                                    repository.pinApp(app)
-                                    Toast.makeText(context, "${app.label} pinned to home", Toast.LENGTH_SHORT).show()
+                                    if (pinnedItems.any { it.packageName == app.packageName }) {
+                                        repository.unpinApp(app.packageName)
+                                        Toast.makeText(context, "${app.label} unpinned from home", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        repository.pinApp(app)
+                                        Toast.makeText(context, "${app.label} pinned to home", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             },
+                            pinnedAppPackages = pinnedItems.map { it.packageName }.toSet(),
                             appGameOverrides = appGameOverrides,
                             onSetAppGame = { app, isGame ->
                                 scope.launch { repository.setAppGameOverride(app.packageName, isGame) }
@@ -4972,39 +4979,69 @@ fun LauncherApp(
             // edit-mode bar, the "Add widget" card, or the controller's
             // top button (Y / Triangle / X, per the controller setting).
             // v0.2.3, bug 48: Y context menu over a focused item.
+            // Round 2: the Home Y menu as the approved wide sheet.
+            // One sheet for both Y entry points: over a focused
+            // game/app the band carries that item's rows; over the
+            // home itself it carries the focused widget's rows (or
+            // nothing). Build / Layout / Pages sit below either way.
+            val homeSheetTileCounts = homePages.indices.map { index ->
+                homeWidgets.count { it.page == index } + pinnedItems.count { it.page == index }
+            }
+            val homeSheetSelectPage: (Int) -> Unit = { index ->
+                if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN && index > 0) {
+                    scope.launch { repository.setHomeLayoutMode(HomeLayoutMode.PAGES) }
+                }
+                currentHomePage = index
+            }
+            val homeSheetLayout: (HomeLayoutMode) -> Unit = { mode ->
+                scope.launch { repository.setHomeLayoutMode(mode) }
+                if (mode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
+            }
+            val homeSheetAddWidget: () -> Unit = {
+                if (currentHomePage >= homePages.size) addPageDialogOpen = true
+                else addWidgetPickerOpen = true
+            }
             yMenuTarget?.let { target ->
                 when (target) {
                     is YMenuTarget.Game -> {
                         val game = target.game
                         val hidden = game.id in hiddenGameIds
                         val favorite = game.id in favoriteGameIds
-                        com.overclocked.launcher.ui.components.YContextMenu(
-                            title = game.title,
-                            rows = listOf(
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Open", androidx.compose.material.icons.Icons.Filled.PlayArrow
+                        com.overclocked.launcher.ui.components.HomeMenuSheet(
+                            contextualWhere = "Focused game",
+                            contextualTitle = game.title,
+                            contextualRows = listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Play,
+                                    "Open", "Launch it now", primary = true
                                 ) { launchGame(game) },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Edit artwork", androidx.compose.material.icons.Icons.Filled.Edit, badge = "Y"
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                                    "Edit artwork", "SteamGridDB and your own images", chevron = true
                                 ) { artworkBrowserTarget = ArtworkBrowserTarget.forGame(game) },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    if (hidden) "Unhide" else "Hide",
-                                    androidx.compose.material.icons.Icons.Filled.Close
-                                ) { scope.launch { repository.setGameHidden(game.id, !hidden) } },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    if (favorite) "Unfavorite" else "Favorite",
-                                    androidx.compose.material.icons.Icons.Filled.Favorite, badge = "R1"
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Star,
+                                    "Favorite",
+                                    if (favorite) "On — tap to remove" else "Off — tap to add",
+                                    toggle = favorite, dismissOnClick = false
                                 ) { scope.launch { repository.setGameFavorite(game.id, !favorite) } },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
-                                ) { addWidgetPickerOpen = true },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Edit home", androidx.compose.material.icons.Icons.Filled.Edit
-                                ) { homeEditing = true },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Home layout & pages", androidx.compose.material.icons.Icons.Filled.Edit
-                                ) { homeLayoutMenuOpen = true }
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.EyeOff,
+                                    if (hidden) "Unhide" else "Hide",
+                                    if (hidden) "Show it on Home again" else "Off Home, still in the library"
+                                ) { scope.launch { repository.setGameHidden(game.id, !hidden) } }
                             ),
+                            layoutMode = homeLayoutMode,
+                            onLayoutModeSelected = homeSheetLayout,
+                            pages = homePages,
+                            currentPage = currentHomePage,
+                            tileCounts = homeSheetTileCounts,
+                            onSelectPage = homeSheetSelectPage,
+                            onDeletePage = { index -> deleteHomePage(index) },
+                            onAddPage = { kind -> addHomePage(kind) },
+                            onPagesOverview = { pagesOverviewOpen = true },
+                            onAddWidget = homeSheetAddWidget,
+                            onEditHome = { homeEditing = true },
                             onDismiss = { yMenuTarget = null }
                         )
                     }
@@ -5012,36 +5049,48 @@ fun LauncherApp(
                         val targetApp = installedApps.firstOrNull { it.packageName == target.packageName }
                         val label = targetApp?.label ?: target.packageName
                         val appIsGame = targetApp?.isGame(appGameOverrides) ?: false
-                        com.overclocked.launcher.ui.components.YContextMenu(
-                            title = label,
-                            rows = listOf(
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Open", androidx.compose.material.icons.Icons.Filled.PlayArrow
+                        val appFavorite = target.packageName in favoriteAppPackages
+                        com.overclocked.launcher.ui.components.HomeMenuSheet(
+                            contextualWhere = "Focused app",
+                            contextualTitle = label,
+                            contextualRows = listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Play,
+                                    "Open", "Open it now", primary = true
                                 ) { launchPackage(target.packageName) },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    if (appIsGame) "Mark as app" else "Mark as game",
-                                    androidx.compose.material.icons.Icons.Filled.PlayArrow
-                                ) {
-                                    scope.launch { repository.setAppGameOverride(target.packageName, !appIsGame) }
-                                },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Change icon (SteamGridDB)", androidx.compose.material.icons.Icons.Filled.Edit, badge = "Y"
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                                    "Change icon", "Pick a different icon for the tile", chevron = true
                                 ) { artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, target.packageName) },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Star,
+                                    "Favorite",
+                                    if (appFavorite) "On — tap to remove" else "Off — tap to add",
+                                    toggle = appFavorite, dismissOnClick = false
+                                ) { scope.launch { repository.setAppFavorite(target.packageName, !appFavorite) } },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                                    if (appIsGame) "Mark as app" else "Mark as game",
+                                    if (appIsGame) "Treat it as an app everywhere" else "Treat it as a game everywhere",
+                                    dismissOnClick = false
+                                ) { scope.launch { repository.setAppGameOverride(target.packageName, !appIsGame) } },
                             ) + (if (appArtwork.containsKey(target.packageName)) listOf(
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Reset icon", androidx.compose.material.icons.Icons.Filled.Close
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                                    "Reset icon", "Back to the app's own icon"
                                 ) { scope.launch { repository.setAppArtwork(target.packageName, null) } }
-                            ) else emptyList()) + listOf(
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
-                                ) { addWidgetPickerOpen = true },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Edit home", androidx.compose.material.icons.Icons.Filled.Edit
-                                ) { homeEditing = true },
-                                com.overclocked.launcher.ui.components.YMenuRow(
-                                    "Home layout & pages", androidx.compose.material.icons.Icons.Filled.Edit
-                                ) { homeLayoutMenuOpen = true }
-                            ),
+                            ) else emptyList()),
+                            layoutMode = homeLayoutMode,
+                            onLayoutModeSelected = homeSheetLayout,
+                            pages = homePages,
+                            currentPage = currentHomePage,
+                            tileCounts = homeSheetTileCounts,
+                            onSelectPage = homeSheetSelectPage,
+                            onDeletePage = { index -> deleteHomePage(index) },
+                            onAddPage = { kind -> addHomePage(kind) },
+                            onPagesOverview = { pagesOverviewOpen = true },
+                            onAddWidget = homeSheetAddWidget,
+                            onEditHome = { homeEditing = true },
                             onDismiss = { yMenuTarget = null }
                         )
                     }
@@ -5093,31 +5142,38 @@ fun LauncherApp(
             // pages — from home, where Chris looks for it. Settings >
             // Customization keeps the same layout-mode control.
             if (homeLayoutMenuOpen) {
-                com.overclocked.launcher.ui.components.YContextMenu(
-                    title = "Home",
-                    rows = (homeWidgets.firstOrNull {
+                // Round 2: same sheet as Y over a game/app; the band
+                // carries the focused widget's own rows.
+                val focusedWidget = homeWidgets.firstOrNull { it.id == focusedHomeItem?.widgetId }
+                val widgetRows: List<com.overclocked.launcher.ui.components.CtxRow> =
+                    (homeWidgets.firstOrNull {
                         it.id == focusedHomeItem?.widgetId &&
                             it.type == HomeWidgetType.ACHIEVEMENT_GAME
                     }?.let { widget ->
                         listOf(
-                            com.overclocked.launcher.ui.components.YMenuRow(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Trophy,
                                 "Change achievements game",
-                                androidx.compose.material.icons.Icons.Filled.Star
+                                "Pick which game this widget tracks",
+                                chevron = true
                             ) { retargetAchievementWidget = widget }
                         )
                     } ?: emptyList()) + (homeWidgets.firstOrNull {
                         it.id == focusedHomeItem?.widgetId &&
                             it.type == HomeWidgetType.TODAY_SESSION
                     }?.let { widget ->
-                        // 0.5.6: cycle the Today widget's daily goal
+                        // 0.5.6: step the Today widget's daily goal
                         // (stored in its target, in minutes).
                         val goals = listOf(60, 120, 150, 180, 300)
                         val currentGoal = widget.target.toIntOrNull() ?: 150
                         val nextGoal = goals[(goals.indexOf(currentGoal) + 1).mod(goals.size)]
                         listOf(
-                            com.overclocked.launcher.ui.components.YMenuRow(
-                                "Today goal: ${formatPlaytime(currentGoal)} (tap for ${formatPlaytime(nextGoal)})",
-                                com.overclocked.launcher.controlcenter.CcIcons.Clock
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Target,
+                                "Today goal",
+                                "Tap to step the daily goal up",
+                                monoValue = "$currentGoal min → $nextGoal min",
+                                dismissOnClick = false
                             ) {
                                 scope.launch {
                                     repository.retargetHomeWidget(
@@ -5135,9 +5191,10 @@ fun LauncherApp(
                         // (off the main thread) so the menu never
                         // waits on MediaStore.
                         listOf(
-                            com.overclocked.launcher.ui.components.YMenuRow(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Share,
                                 "Share latest capture",
-                                com.overclocked.launcher.controlcenter.CcIcons.Cam
+                                "Send your newest shot"
                             ) {
                                 scope.launch {
                                     val latest = withContext(Dispatchers.IO) {
@@ -5156,9 +5213,10 @@ fun LauncherApp(
                                     }
                                 }
                             },
-                            com.overclocked.launcher.ui.components.YMenuRow(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
                                 "Set latest shot as wallpaper",
-                                com.overclocked.launcher.controlcenter.CcIcons.Cam
+                                "Behind the whole launcher"
                             ) {
                                 scope.launch {
                                     val shot = withContext(Dispatchers.IO) {
@@ -5185,12 +5243,12 @@ fun LauncherApp(
                         it.id == focusedHomeItem?.widgetId &&
                             it.type == HomeWidgetType.UP_NEXT
                     }?.let { widget ->
-                        // 0.5.6: re-pick the up next queue (the same
-                        // Y-menu shape as Change achievements game).
                         listOf(
-                            com.overclocked.launcher.ui.components.YMenuRow(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.ListIcon,
                                 "Edit queue",
-                                com.overclocked.launcher.controlcenter.CcIcons.ListIcon
+                                "Reorder what is up next",
+                                chevron = true
                             ) { editUpNextWidget = widget }
                         )
                     } ?: emptyList()) + (homeWidgets.firstOrNull {
@@ -5199,14 +5257,16 @@ fun LauncherApp(
                     }?.let { widget ->
                         // 0.5.6: the pick's pool mode (stored as the
                         // target's "|unplayed" suffix) and a menu
-                        // reroll, mirroring the Today goal row.
+                        // reroll.
                         val (pickId, unplayedOnly) =
                             com.overclocked.launcher.ui.components.parsePickTarget(widget.target)
                         listOf(
-                            com.overclocked.launcher.ui.components.YMenuRow(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Pad,
                                 "Only unplayed games",
-                                com.overclocked.launcher.controlcenter.CcIcons.Dice,
-                                badge = if (unplayedOnly) "On" else null
+                                "Keep the pick to the backlog",
+                                toggle = unplayedOnly,
+                                dismissOnClick = false
                             ) {
                                 scope.launch {
                                     repository.retargetHomeWidget(
@@ -5217,9 +5277,11 @@ fun LauncherApp(
                                     )
                                 }
                             },
-                            com.overclocked.launcher.ui.components.YMenuRow(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Shuffle,
                                 "Reroll pick",
-                                com.overclocked.launcher.controlcenter.CcIcons.Refresh
+                                "Roll a different game",
+                                dismissOnClick = false
                             ) {
                                 val drawn = com.overclocked.launcher.ui.components.pickForMeGame(
                                     visibleGames, playtime, unplayedOnly,
@@ -5238,43 +5300,29 @@ fun LauncherApp(
                                 }
                             }
                         )
-                    } ?: emptyList()) + listOf(
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
-                        ) {
-                            if (currentHomePage >= homePages.size) addPageDialogOpen = true
-                            else addWidgetPickerOpen = true
-                        },
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Edit home", androidx.compose.material.icons.Icons.Filled.Edit
-                        ) { homeEditing = true }
-                    ) + HomeLayoutMode.entries.map { mode ->
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Layout: ${mode.label}",
-                            if (mode == homeLayoutMode) androidx.compose.material.icons.Icons.Filled.Star
-                            else androidx.compose.material.icons.Icons.Filled.Edit,
-                            badge = if (mode == homeLayoutMode) "On" else null
-                        ) {
-                            scope.launch { repository.setHomeLayoutMode(mode) }
-                            if (mode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
-                        }
-                    } + listOf(
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Pages overview", androidx.compose.material.icons.Icons.Filled.Edit
-                        ) { pagesOverviewOpen = true },
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Add page", com.overclocked.launcher.controlcenter.CcIcons.Plus
-                        ) { addPageDialogOpen = true },
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Manage pages (${homePages.size})",
-                            androidx.compose.material.icons.Icons.Filled.Edit
-                        ) { managePagesMenuOpen = true },
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Delete this page",
-                            androidx.compose.material.icons.Icons.Filled.Close,
-                            enabled = currentHomePage in 1 until homePages.size
-                        ) { deletePageConfirm = currentHomePage }
-                    ),
+                    } ?: emptyList())
+                com.overclocked.launcher.ui.components.HomeMenuSheet(
+                    contextualWhere = if (widgetRows.isNotEmpty()) "Focused widget" else null,
+                    contextualTitle = when (focusedWidget?.type) {
+                        HomeWidgetType.ACHIEVEMENT_GAME -> "Achievements widget"
+                        HomeWidgetType.TODAY_SESSION -> "Today widget"
+                        HomeWidgetType.RECENT_CAPTURES -> "Captures widget"
+                        HomeWidgetType.UP_NEXT -> "Up next widget"
+                        HomeWidgetType.PICK_FOR_ME -> "Random pick widget"
+                        else -> focusedWidget?.label
+                    },
+                    contextualRows = widgetRows,
+                    layoutMode = homeLayoutMode,
+                    onLayoutModeSelected = homeSheetLayout,
+                    pages = homePages,
+                    currentPage = currentHomePage,
+                    tileCounts = homeSheetTileCounts,
+                    onSelectPage = homeSheetSelectPage,
+                    onDeletePage = { index -> deleteHomePage(index) },
+                    onAddPage = { kind -> addHomePage(kind) },
+                    onPagesOverview = { pagesOverviewOpen = true },
+                    onAddWidget = homeSheetAddWidget,
+                    onEditHome = { homeEditing = true },
                     onDismiss = { homeLayoutMenuOpen = false }
                 )
             }
@@ -5282,28 +5330,6 @@ fun LauncherApp(
                 AddPageTemplateDialog(
                     onAddPage = { kind -> addHomePage(kind) },
                     onDismiss = { addPageDialogOpen = false }
-                )
-            }
-            if (managePagesMenuOpen) {
-                com.overclocked.launcher.ui.components.YContextMenu(
-                    title = "Manage pages",
-                    rows = homePages.mapIndexed { index, page ->
-                        val tiles = homeWidgets.count { it.page == index } +
-                            pinnedItems.count { it.page == index }
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            if (index == 0) "Page 1: ${page.name}"
-                            else "Delete page ${index + 1}: ${page.name} ($tiles tiles)",
-                            if (index == 0) androidx.compose.material.icons.Icons.Filled.Star
-                            else androidx.compose.material.icons.Icons.Filled.Close,
-                            badge = if (index == currentHomePage) "Here" else null,
-                            enabled = index > 0 && homePages.size > 1
-                        ) { deletePageConfirm = index }
-                    } + listOf(
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            "Add page", com.overclocked.launcher.controlcenter.CcIcons.Plus
-                        ) { addPageDialogOpen = true }
-                    ),
-                    onDismiss = { managePagesMenuOpen = false }
                 )
             }
             deletePageConfirm?.let { index ->
