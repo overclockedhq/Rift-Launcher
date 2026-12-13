@@ -52,6 +52,7 @@ import com.overclocked.launcher.R
 import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.SteamChat
 import com.overclocked.launcher.ui.theme.LocalTileAlpha
@@ -391,7 +392,7 @@ fun SocialPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Friends", style = sans(26f, 800, Cc.Ink, 1.1f))
+                    Text("Friends", style = riftTitle(26f, 800, Cc.Ink, 1.1f))
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "L2 or B to close · L1 / R1 to switch tabs",

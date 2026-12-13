@@ -86,6 +86,7 @@ import com.overclocked.launcher.controlcenter.LiveStats
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.AppUpdate
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.BackgroundTarget
 import com.overclocked.launcher.data.BatterySample
 import com.overclocked.launcher.data.BuiltInBackground
@@ -781,7 +782,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.APP -> "Pick an app"
                                     PickerStep.ACHIEVEMENT -> "Pick a game"
                                 },
-                                style = sans(21f, 700, MockText)
+                                style = riftTitle(21f, 700, MockText)
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
@@ -939,7 +940,7 @@ fun AddWidgetPickerSheet(
                                             subApps.getOrNull(subIndex)?.label ?: entry.name
                                         PickerStep.MAIN -> entry.name
                                     },
-                                    style = sans(16f, 700, MockText),
+                                    style = riftTitle(16f, 700, MockText),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -3059,7 +3060,7 @@ private fun WallpaperSettingsPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Wallpaper", style = sans(21f, 700, MockText))
+                Text("Wallpaper", style = riftTitle(21f, 700, MockText))
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "Live wallpapers up top, plain colors along the bottom.",
@@ -3155,7 +3156,7 @@ private fun WallpaperSettingsPanel(
                             contentAlignment = Alignment.Center
                         ) {
                             if (selected) {
-                                Text("✓", style = sans(16f, 800, Color.White))
+                                Text("✓", style = riftTitle(16f, 800, Color.White))
                             }
                         }
                         Spacer(Modifier.height(7.dp))

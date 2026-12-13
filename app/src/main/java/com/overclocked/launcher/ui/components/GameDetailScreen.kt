@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.PlaytimeEntry
@@ -201,7 +202,7 @@ fun GameDetailScreen(
                             Kicker("GAME DETAILS")
                             Text(
                                 game.title,
-                                style = sans(22f, 800, OverclockedColors.TextPrimary),
+                                style = riftTitle(22f, 800, OverclockedColors.TextPrimary),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )

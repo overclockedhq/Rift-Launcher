@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.Milestones
 import com.overclocked.launcher.data.PlaySessions
@@ -146,6 +147,6 @@ private fun MilestoneStat(label: String, value: String, modifier: Modifier = Mod
             .padding(0.dp)
     ) {
         Text(label, style = sans(10.5f, 700, OverclockedColors.TextMuted))
-        Text(value, style = sans(16f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+        Text(value, style = riftTitle(16f, 800, OverclockedColors.TextPrimary), maxLines = 1)
     }
 }

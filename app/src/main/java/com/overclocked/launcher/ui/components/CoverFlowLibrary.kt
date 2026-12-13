@@ -63,6 +63,7 @@ import androidx.compose.ui.zIndex
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.SpineArt
@@ -347,7 +348,7 @@ fun CoverFlowLibrary(
             ) {
                 Text(
                     game.title,
-                    style = sans(18f, 800, OverclockedColors.TextPrimary),
+                    style = riftTitle(18f, 800, OverclockedColors.TextPrimary),
                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(2.dp))
@@ -689,7 +690,7 @@ internal fun CoverFlowDetailPanel(
             style = mono(10.5f, 600, accent, spacingEm = 0.1f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(4.dp))
-        Text(game.title, style = sans(24f, 800, OverclockedColors.TextPrimary, lineHeight = 1.15f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(game.title, style = riftTitle(24f, 800, OverclockedColors.TextPrimary, lineHeight = 1.15f), maxLines = 3, overflow = TextOverflow.Ellipsis)
         val facts = listOfNotNull(
             metadata?.releaseYear?.toString() ?: metadata?.releaseDate?.take(4),
             metadata?.developer,

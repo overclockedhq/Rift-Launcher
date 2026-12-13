@@ -118,21 +118,21 @@ import kotlinx.coroutines.withContext
 fun Kicker(text: String, color: Color? = null) {
     Text(
         text = text.uppercase(),
-        // v0.3.0: the control center kicker (Plex Mono 10, tracked .14em).
+        // Control center kicker (mono 10, tracked .14em).
         style = com.overclocked.launcher.controlcenter.mono(10f, 600, color ?: LocalAccentColor.current, 0.14f),
     )
 }
 
 /**
- * Home-widget title in the newer house font (Manrope ExtraBold, the
- * sans() style the polished surfaces use) instead of the mono kicker.
- * Widget titles read as headings, not kickers.
+ * Home-widget title in the title font (Space Grotesk via riftTitle())
+ * instead of the mono kicker. Widget titles read as headings, not
+ * kickers.
  */
 @Composable
 fun WidgetTitle(text: String, color: Color = OverclockedColors.TextPrimary) {
     Text(
         text = text,
-        style = com.overclocked.launcher.controlcenter.sans(13f, 800, color),
+        style = com.overclocked.launcher.controlcenter.riftTitle(13f, 800, color),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -140,8 +140,8 @@ fun WidgetTitle(text: String, color: Color = OverclockedColors.TextPrimary) {
 
 /**
  * Pill-shaped action button in the house style (the segmented-pill /
- * emulator-chip look): filled rounded pill, hairline border, Manrope
- * ExtraBold label, focus ring via the house clickable wrapper. Use
+ * emulator-chip look): filled rounded pill, hairline border, Plus
+ * Jakarta ExtraBold label, focus ring via the house clickable wrapper. Use
  * instead of a bare TextButton where the action should look tappable.
  */
 @Composable
@@ -1294,7 +1294,7 @@ fun StatCard(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         value,
-                        style = com.overclocked.launcher.controlcenter.sans(20f, 800, OverclockedColors.TextPrimary),
+                        style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800, OverclockedColors.TextPrimary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -1383,7 +1383,7 @@ fun DeviceVisual(device: ShowroomDevice, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             WidgetTitle("Device")
-            Text("AYN ".takeIf { device == ShowroomDevice.ODIN_3 }.orEmpty() + device.label, style = com.overclocked.launcher.controlcenter.sans(17f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+            Text("AYN ".takeIf { device == ShowroomDevice.ODIN_3 }.orEmpty() + device.label, style = com.overclocked.launcher.controlcenter.riftTitle(17f, 800, OverclockedColors.TextPrimary), maxLines = 1)
             Text("Your handheld, front and center. Pick the device in Settings.", style = com.overclocked.launcher.controlcenter.sans(10.5f, 600, OverclockedColors.TextMuted), maxLines = 2)
         }
     }

@@ -60,8 +60,55 @@ val PlexMono = FontFamily(
     Font(R.font.ibm_plex_mono_600, FontWeight.SemiBold),
 )
 
+/**
+ * Font system C (picked from the Rift font mockups, Dec 2026):
+ * Space Grotesk for titles, Plus Jakarta Sans for buttons and body,
+ * JetBrains Mono for numbers and kickers.
+ *
+ * Bundled as TTFs in res/font (same pattern as [Manrope] and
+ * [PlexMono]), so the house fonts render instantly at first paint
+ * and on devices without Google Play services — no runtime
+ * download. All three families are SIL OFL 1.1; license texts live
+ * in the repo-root licenses/ folder. Space Grotesk tops out at
+ * Bold (700); ExtraBold requests resolve to Bold.
+ */
+
+/** Title role: screen/widget/game headings. */
+val RiftTitleFont = FontFamily(
+    Font(R.font.space_grotesk_400, FontWeight.Normal),
+    Font(R.font.space_grotesk_500, FontWeight.Medium),
+    Font(R.font.space_grotesk_600, FontWeight.SemiBold),
+    Font(R.font.space_grotesk_700, FontWeight.Bold),
+)
+
+/** Button + body role: pill/chip labels, settings text, paragraphs. */
+val RiftBodyFont = FontFamily(
+    Font(R.font.plus_jakarta_sans_400, FontWeight.Normal),
+    Font(R.font.plus_jakarta_sans_500, FontWeight.Medium),
+    Font(R.font.plus_jakarta_sans_600, FontWeight.SemiBold),
+    Font(R.font.plus_jakarta_sans_700, FontWeight.Bold),
+    Font(R.font.plus_jakarta_sans_800, FontWeight.ExtraBold),
+)
+
+/** Mono role: stats, numbers, kickers, axis labels. */
+val RiftMonoFont = FontFamily(
+    Font(R.font.jetbrains_mono_400, FontWeight.Normal),
+    Font(R.font.jetbrains_mono_500, FontWeight.Medium),
+    Font(R.font.jetbrains_mono_600, FontWeight.SemiBold),
+    Font(R.font.jetbrains_mono_700, FontWeight.Bold),
+)
+
+/** Title style (Space Grotesk): headings, widget titles, game titles. */
+fun riftTitle(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = null) = TextStyle(
+    fontFamily = RiftTitleFont,
+    fontSize = size.sp,
+    fontWeight = FontWeight(weight),
+    color = color,
+    lineHeight = lineHeight?.let { (size * it).sp } ?: TextUnit.Unspecified,
+)
+
 fun sans(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = null) = TextStyle(
-    fontFamily = Manrope,
+    fontFamily = RiftBodyFont,
     fontSize = size.sp,
     fontWeight = FontWeight(weight),
     color = color,
@@ -69,7 +116,7 @@ fun sans(size: Float, weight: Int, color: Color = Cc.Ink, lineHeight: Float? = n
 )
 
 fun mono(size: Float, weight: Int = 500, color: Color = Cc.Muted, spacingEm: Float = 0f) = TextStyle(
-    fontFamily = PlexMono,
+    fontFamily = RiftMonoFont,
     fontSize = size.sp,
     fontWeight = FontWeight(weight),
     color = color,
