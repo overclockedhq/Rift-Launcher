@@ -41,6 +41,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Path
@@ -789,7 +790,7 @@ private fun MsGameCard(
             .background(tileCardColor(), RoundedCornerShape(16.dp))
             .border(
                 if (mastered) 1.5.dp else 1.dp,
-                if (mastered) MsGold.copy(alpha = 0.7f) else TileBorder.brush,
+                if (mastered) SolidColor(MsGold.copy(alpha = 0.7f)) else TileBorder.brush,
                 RoundedCornerShape(16.dp),
             )
             .ccClick(16.dp, onClick = onOpen)

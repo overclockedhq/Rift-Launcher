@@ -2173,10 +2173,10 @@ private fun TodaySessionWidgetCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val sw = size.minDimension * 0.13f
+                        val sw = this.size.minDimension * 0.13f
                         drawCircle(
                             WidgetRingTrack,
-                            radius = size.minDimension / 2 - sw / 2,
+                            radius = this.size.minDimension / 2 - sw / 2,
                             style = Stroke(sw)
                         )
                         drawArc(
@@ -2185,7 +2185,7 @@ private fun TodaySessionWidgetCard(
                             sweepAngle = 360f * fraction.coerceIn(0f, 1f),
                             useCenter = false,
                             topLeft = Offset(sw / 2, sw / 2),
-                            size = Size(size.width - sw, size.height - sw),
+                            size = Size(this.size.width - sw, this.size.height - sw),
                             style = Stroke(sw, cap = StrokeCap.Round)
                         )
                     }

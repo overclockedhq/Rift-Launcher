@@ -2,7 +2,6 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.foundation.focusable
 
-import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -654,10 +653,14 @@ private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, mo
 private fun open(context: Context, n: PostedNotification) {
     val pi = n.contentIntent
     val sent = pi != null && runCatching {
+        // ActivityOptions.toBundle() is not public on compileSdk 34,
+        // so write the same BAL opt-in keys the framework reads
+        // (boolean legacy key + start-mode int, 1 = allowed).
         val options = if (Build.VERSION.SDK_INT >= 34) {
-            ActivityOptions.makeBasic()
-                .setPendingIntentBackgroundActivityLaunchAllowed(true)
-                .toBundle()
+            android.os.Bundle().apply {
+                putBoolean("android.pendingIntent.backgroundActivityAllowed", true)
+                putInt("android.pendingIntent.backgroundActivityStartMode", 1)
+            }
         } else null
         pi.send(context, 0, null, null, null, null, options)
         true
