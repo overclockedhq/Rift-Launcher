@@ -435,7 +435,10 @@ fun LibraryScreen(
                     com.overclocked.launcher.ui.components.MilestonesTab(
                         playtime = playtime,
                         games = games,
-                        beatenGameIds = beatenGameIds
+                        beatenGameIds = beatenGameIds,
+                        gameArtwork = gameArtwork,
+                        gameHeroArtwork = gameHeroArtwork,
+                        gameLogoArtwork = gameLogoArtwork
                     )
                 }
             } else if (subTab == LibrarySubTab.ACHIEVEMENTS) {

@@ -13,8 +13,11 @@ package com.overclocked.launcher.data
  * collectible milestones exist — Rift cannot see inside a game, and
  * the UI copy must say so honestly.
  *
- * Points are Rift's own scale (5 / 10 / 25 / 50 by tier) and are
- * never mixed with RetroAchievements points.
+ * Points are Rift's own scale (5 / 10 / 25 / 50 by tier). Since
+ * 0.5.6 RetroAchievements unlocks also earn Rift points on the same
+ * scale (see [riftPointsForRa] and RiftPoints) — the two sources are
+ * shown as a breakdown wherever the combined total appears, so it is
+ * always clear where a point came from.
  */
 object Milestones {
 
@@ -127,6 +130,36 @@ object Milestones {
 
     /** Total Rift points from the unlocked milestones in [states]. */
     fun totalPoints(states: List<State>): Int = states.filter { it.unlocked }.sumOf { it.def.points }
+
+    /**
+     * Rift points one RetroAchievements unlock is worth (0.5.6).
+     * RA points are tiered onto Rift's own 5 / 10 / 25 / 50 scale so
+     * the two sources stay comparable: a standard 5-point RA
+     * achievement earns 5 Rift points, a 25-pointer earns 25, and the
+     * rare 50/100-point feats earn 50. Awarded once per achievement
+     * ID, persisted — see RiftPoints.
+     */
+    fun riftPointsForRa(raPoints: Int): Int = when {
+        raPoints <= 0 -> 0
+        raPoints <= 5 -> 5
+        raPoints <= 10 -> 10
+        raPoints <= 25 -> 25
+        else -> 50
+    }
+
+    /** Percent of [states] unlocked, 0-100 (the cover-grid badge). */
+    fun percentOf(states: List<State>): Int =
+        if (states.isEmpty()) 0
+        else (states.count { it.unlocked } * 100f / states.size).let { kotlin.math.round(it).toInt() }
+
+    /**
+     * The locked milestone closest to unlocking (highest progress
+     * fraction; ties go to the lower threshold), or null when every
+     * milestone in [states] is unlocked.
+     */
+    fun nextMilestone(states: List<State>): State? =
+        states.filter { !it.unlocked }
+            .maxWithOrNull(compareBy<State> { it.progressFraction }.thenBy { -it.def.threshold })
 
     /** Hours with one decimal under 10, whole hours at 10+. */
     fun formatHours(minutes: Int): String {
