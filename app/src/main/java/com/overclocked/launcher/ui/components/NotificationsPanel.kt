@@ -2,8 +2,13 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.foundation.focusable
 
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -74,6 +79,7 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.services.LauncherNotificationListener
 import com.overclocked.launcher.services.PostedNotification
+import com.overclocked.launcher.services.ScrapeProgressCenter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,10 +119,19 @@ fun NotificationsPanel(
     batteryDisplay: com.overclocked.launcher.data.BatteryDisplayMode = com.overclocked.launcher.data.BatteryDisplayMode.ICON_AND_PERCENT,
     /** Renders only: pin the morph at this progress (0 = pill, 1 = open). */
     previewProgress: Float? = null,
+    /**
+     * Chris, Dec 12: selecting the scrape-progress item returns to
+     * the SteamGridDB artwork screen. The caller closes the panel
+     * and navigates; default keeps renders/previews inert.
+     */
+    onOpenScraper: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val live by LauncherNotificationListener.notifications.collectAsState()
     val notes = preview ?: live
+    // Chris, Dec 12: live scrape progress rides at the top of the
+    // panel while a scrape runs in the background.
+    val scrapeItem by ScrapeProgressCenter.item.collectAsState()
     var granted by remember { mutableStateOf(if (preview != null) previewGranted else LauncherNotificationListener.isEnabled(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
@@ -140,6 +155,7 @@ fun NotificationsPanel(
     val panelFocus = remember { FocusRequester() }
     val firstRowFocus = remember { FocusRequester() }
     val grantFocus = remember { FocusRequester() }
+    val progressFocus = remember { FocusRequester() }
     // Whether focus is anywhere inside the panel (container or a
     // descendant), and whether it sits on the container itself.
     var panelHasFocus by remember { mutableStateOf(false) }
@@ -147,6 +163,9 @@ fun NotificationsPanel(
     /** The node focus should land on for the current content. */
     fun primaryFocusTarget(): FocusRequester = when {
         !granted -> grantFocus
+        // The progress item sits above every notification row, so
+        // it is the first D-pad stop while a scrape is showing.
+        scrapeItem != null -> progressFocus
         notes.isNotEmpty() -> firstRowFocus
         else -> panelFocus
     }
@@ -341,6 +360,13 @@ fun NotificationsPanel(
                     alpha = a; translationY = (1f - a) * 22.dp.toPx()
                 }
             ) {
+            scrapeItem?.let { item ->
+                ScrapeProgressRow(item, accent, Modifier.focusRequester(progressFocus)) {
+                    onOpenScraper()
+                    onClose()
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             if (!granted) {
                 GrantCard(accent, Modifier.focusRequester(grantFocus)) {
                     runCatching {
@@ -507,7 +533,16 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
             .background(Cc.Card2.copy(alpha = 0.55f), sh)
             .border(1.dp, Cc.Line, sh)
             .onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && e.key == Key.ButtonX) { onDismiss(); true } else false
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    // Chris, Dec 12: A on a focused notification must
+                    // OPEN it (fire its content intent), not just
+                    // close the panel. Handled explicitly here so A
+                    // can never fall through to a panel-level close.
+                    Key.ButtonA, Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> { onOpen(); true }
+                    Key.ButtonX -> { onDismiss(); true }
+                    else -> false
+                }
             }
             .ccClick(14.dp, onClick = onOpen)
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -540,9 +575,140 @@ private fun appLabel(context: Context, pkg: String): String = runCatching {
     pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
 }.getOrDefault(pkg)
 
+/**
+ * Chris, Dec 12: the scrape-progress item. Same row language as
+ * [NoteRow] (glass card, accent icon tile), plus a progress bar
+ * and percentage that update live while the scrape runs in the
+ * background. A / tap returns to the SteamGridDB artwork screen.
+ */
+@Composable
+private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, modifier: Modifier, onOpen: () -> Unit) {
+    val sh = RoundedCornerShape(14.dp)
+    val barColor = when {
+        item.running -> accent
+        item.finishedOk -> Cc.Ok
+        else -> Cc.Bad
+    }
+    Column(
+        modifier.fillMaxWidth()
+            .background(Cc.Card2.copy(alpha = 0.55f), sh)
+            .border(1.dp, accent.copy(alpha = 0.45f), sh)
+            .onPreviewKeyEvent { e ->
+                if (e.type == KeyEventType.KeyDown &&
+                    (e.key == Key.ButtonA || e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.DirectionCenter)
+                ) { onOpen(); true } else false
+            }
+            .ccClick(14.dp, onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                CcIcon(CcIcons.Bell, accent, 16.dp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = sans(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val sub = when {
+                    item.running && item.detail.isNotBlank() -> item.detail
+                    item.running -> "Scraping in the background…"
+                    else -> item.detail
+                }
+                if (sub.isNotBlank()) Text(sub, style = sans(17f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("${item.percent}%", style = mono(13f, 700, barColor))
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(
+            Modifier.fillMaxWidth().height(6.dp)
+                .background(Cc.OrbOff, RoundedCornerShape(3.dp))
+        ) {
+            Box(
+                Modifier.fillMaxWidth(item.fraction).height(6.dp)
+                    .background(barColor, RoundedCornerShape(3.dp))
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (item.running) "${item.done} of ${item.total} · press ${controllerKeyName("A", LocalControllerType.current)} to open the scraper"
+            else "${item.done} of ${item.total}",
+            style = mono(11f, 600, Cc.Muted)
+        )
+    }
+}
+
+/**
+ * Open a notification the way Android does (Chris, Dec 12): fire
+ * its content intent — a finished download opens its install/file,
+ * a Play Store notification opens Play Store. The send carries
+ * the background-activity-launch opt-in (API 34+): without it,
+ * sending another app's content intent from a listener can be
+ * silently dropped by BAL rules, which is how A used to just
+ * close the panel. Fallbacks, in order: launch the posting app;
+ * for system storage notifications (the USB-drive one, posted by
+ * "android", which has no launcher activity) open Files at the
+ * drive; last resort, that app's notification settings — A
+ * always lands somewhere real.
+ */
 private fun open(context: Context, n: PostedNotification) {
-    val sent = runCatching { n.contentIntent?.send(); n.contentIntent != null }.getOrDefault(false)
-    if (!sent) runCatching {
-        context.packageManager.getLaunchIntentForPackage(n.packageName)?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    val pi = n.contentIntent
+    val sent = pi != null && runCatching {
+        val options = if (Build.VERSION.SDK_INT >= 34) {
+            ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityLaunchAllowed(true)
+                .toBundle()
+        } else null
+        pi.send(context, 0, null, null, null, null, options)
+        true
+    }.getOrDefault(false)
+    if (sent) return
+    val launched = runCatching {
+        context.packageManager.getLaunchIntentForPackage(n.packageName)?.let {
+            context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+        } ?: false
+    }.getOrDefault(false)
+    if (launched) return
+    if (n.packageName == "android" ||
+        n.packageName == "com.android.externalstorage" ||
+        n.packageName == "com.android.providers.media.module"
+    ) {
+        openStorage(context)
+        return
+    }
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, n.packageName)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+}
+
+/** Open Files at the external drive (or primary storage) — the
+ * USB-drive notification's normal Android behavior. */
+private fun openStorage(context: Context) {
+    val opened = runCatching {
+        val sm = context.getSystemService(StorageManager::class.java)
+        val volume = sm?.storageVolumes?.firstOrNull { it.isRemovable && it.state == android.os.Environment.MEDIA_MOUNTED }
+            ?: sm?.primaryStorageVolume
+        val intent = volume?.createOpenDocumentTreeIntent()
+        if (intent != null) {
+            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
+        } else false
+    }.getOrDefault(false)
+    if (opened) return
+    val rootOpened = runCatching {
+        val rootUri = DocumentsContract.buildRootUri("com.android.externalstorage.documents", "primary")
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(rootUri, DocumentsContract.Root.MIME_TYPE_ITEM)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ); true
+    }.getOrDefault(false)
+    if (rootOpened) return
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }

@@ -104,7 +104,16 @@ class LauncherNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        if (sbn.isOngoing && sbn.packageName == "android") return
+        // Ongoing "android" notifications are mostly persistent
+        // system noise — except storage ones (Chris, Dec 12: his
+        // external SSD's USB-drive notification must show so A can
+        // open it into Files). Storage notifications carry a
+        // storage/usb/media channel id.
+        if (sbn.isOngoing && sbn.packageName == "android") {
+            val channel = sbn.notification.channelId?.lowercase() ?: ""
+            val isStorage = listOf("storage", "usb", "media", "volume").any { it in channel }
+            if (!isStorage) return
+        }
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
         val text = extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() ?: ""

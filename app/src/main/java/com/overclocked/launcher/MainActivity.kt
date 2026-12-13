@@ -2063,10 +2063,14 @@ fun LauncherApp(
     suspend fun scrapeExtrasFor(game: GameEntry): Int {
         val heroNow = repository.gameHeroArtwork.first()[game.id]
         val logoNow = repository.gameLogoArtwork.first()[game.id]
+        // Chris, Dec 12: icons scrape too, into the icon slot the
+        // artwork browser already fills by hand.
+        val iconNow = repository.gameIconArtwork.first()[game.id]
         fun open(p: String?) = p == null || SteamGridDb.isDownloadedArtwork(p, dataFolderUri)
         val wanted = buildSet {
             if (open(heroNow) && "HERO" !in scrapeTypesOff) add(com.overclocked.launcher.data.ArtworkSlot.HERO)
             if (open(logoNow) && "LOGO" !in scrapeTypesOff) add(com.overclocked.launcher.data.ArtworkSlot.LOGO)
+            if (open(iconNow) && "ICON" !in scrapeTypesOff) add(com.overclocked.launcher.data.ArtworkSlot.ICON)
         }
         if (wanted.isEmpty()) return 0
         val got = SteamGridDb.scrapeGameExtras(
@@ -2108,6 +2112,8 @@ fun LauncherApp(
     fun scrapeGame(game: GameEntry) {
         if (steamGridDbKey.isBlank()) { needsApiKeyPrompt = true; return }
         scope.launch {
+            val progressRun = com.overclocked.launcher.services.ScrapeProgressCenter.start("Scraping artwork", 1)
+            com.overclocked.launcher.services.ScrapeProgressCenter.update(progressRun, 0, game.title)
             val outcome = SteamGridDb.scrapeGameArtwork(
                 context, steamGridDbKey, game.title, game.id, scrapeRegion, dataFolderUri,
                 steamAppId = game.launchSpec?.takeIf { it.startsWith("steam:") }?.removePrefix("steam:")
@@ -2122,8 +2128,17 @@ fun LauncherApp(
                     fetchMetadataFor(game, force = "SPINE" !in scrapeTypesOff)
                 }
             }
-            // Box art, hero and logo together; a missing type is skipped.
+            // Box art, hero, logo and icon together; a missing type is skipped.
             runCatching { scrapeExtrasFor(game) }
+            com.overclocked.launcher.services.ScrapeProgressCenter.finish(
+                progressRun,
+                if (outcome is SteamGridDb.ScrapeOutcome.Found) "Artwork found for ${game.title}" else "No artwork for ${game.title}",
+                ok = outcome is SteamGridDb.ScrapeOutcome.Found
+            )
+            scope.launch {
+                kotlinx.coroutines.delay(9_000)
+                com.overclocked.launcher.services.ScrapeProgressCenter.clear(progressRun)
+            }
             outcomeToast(outcome, game.title)
         }
     }
@@ -2145,12 +2160,13 @@ fun LauncherApp(
         val boxOn = "BOX" !in scrapeTypesOff
         val heroOn = "HERO" !in scrapeTypesOff
         val logoOn = "LOGO" !in scrapeTypesOff
+        val iconOn = "ICON" !in scrapeTypesOff
         val spineOn = "SPINE" !in scrapeTypesOff
         // METADATA toggle: the standalone game-info fetch below.
         // Spine fetches still pull their ScreenScraper record even
         // with metadata off — the spine comes from that record.
         val metadataOn = "METADATA" !in scrapeTypesOff
-        val sgdbNeeded = boxOn || heroOn || logoOn
+        val sgdbNeeded = boxOn || heroOn || logoOn || iconOn
         if (sgdbNeeded && steamGridDbKey.isBlank()) { needsApiKeyPrompt = true; return }
         scope.launch {
             scrapingArtwork = true
@@ -2176,6 +2192,7 @@ fun LauncherApp(
             val currentGameArt = repository.gameArtwork.first()
             val currentHero = repository.gameHeroArtwork.first()
             val currentLogo = repository.gameLogoArtwork.first()
+            val currentIcon = repository.gameIconArtwork.first()
             val currentSpine = repository.gameSpineArtwork.first()
             val currentMeta = repository.gameMetadata.first()
             val creds = repository.metadataCredentials.first()
@@ -2187,8 +2204,26 @@ fun LauncherApp(
                     ((boxOn && game.id !in currentGameArt) ||
                         (heroOn && game.id !in currentHero) ||
                         (logoOn && game.id !in currentLogo) ||
+                        (iconOn && game.id !in currentIcon) ||
                         (spineWork && needsSpine(game, currentMeta, currentSpine)) ||
                         (metadataOn && needsMetadataRefresh(game, currentMeta)))
+            }
+            // Consoles are counted up front so the notification-center
+            // progress total covers the whole run (Chris, Dec 12).
+            val currentConsoleArt = repository.consoleArtwork.first()
+            val targetSystems = if (!sgdbNeeded) emptyList() else GameSystem.romSystems.filter { system ->
+                (scrapePlatforms.isEmpty() || system.name in scrapePlatforms) &&
+                    system.name !in currentConsoleArt
+            }
+            val progressRun = com.overclocked.launcher.services.ScrapeProgressCenter.start(
+                "Scraping artwork", targetGames.size + targetSystems.size
+            )
+            fun finishProgress(detail: String, ok: Boolean = true) {
+                com.overclocked.launcher.services.ScrapeProgressCenter.finish(progressRun, detail, ok)
+                scope.launch {
+                    kotlinx.coroutines.delay(9_000)
+                    com.overclocked.launcher.services.ScrapeProgressCenter.clear(progressRun)
+                }
             }
             var found = 0
             var noArt = 0
@@ -2196,6 +2231,7 @@ fun LauncherApp(
             var metadataRequested = 0
             for ((index, game) in targetGames.withIndex()) {
                 scrapeProgress = "Scraping ${index + 1}/${targetGames.size}…"
+                com.overclocked.launcher.services.ScrapeProgressCenter.update(progressRun, index, game.title)
                 var got = false
                 if (boxOn && game.id !in currentGameArt) {
                     val outcome = SteamGridDb.scrapeGameArtwork(
@@ -2216,12 +2252,13 @@ fun LauncherApp(
                             scrapingArtwork = false
                             scrapeProgress = null
                             scrapeStatus = "API key was rejected. Check the key in Settings"
+                            finishProgress("API key was rejected. Check the key in Settings", ok = false)
                             return@launch
                         }
                         else -> failed++
                     }
                 }
-                if ((heroOn || logoOn) && runCatching { scrapeExtrasFor(game) }.getOrDefault(0) > 0) got = true
+                if ((heroOn || logoOn || iconOn) && runCatching { scrapeExtrasFor(game) }.getOrDefault(0) > 0) got = true
                 var spineDone = false
                 if (spineWork && needsSpine(game, currentMeta, currentSpine) &&
                     runCatching { scrapeSpineFor(game) }.getOrDefault(false)) {
@@ -2236,13 +2273,12 @@ fun LauncherApp(
                     metadataRequested++
                 }
                 if (got) found++ else noArt++
+                com.overclocked.launcher.services.ScrapeProgressCenter.update(progressRun, index + 1, game.title)
             }
-            val currentConsoleArt = repository.consoleArtwork.first()
-            val targetSystems = if (!sgdbNeeded) emptyList() else GameSystem.romSystems.filter { system ->
-                (scrapePlatforms.isEmpty() || system.name in scrapePlatforms) &&
-                    system.name !in currentConsoleArt
-            }
-            for (system in targetSystems) {
+            for ((sysIndex, system) in targetSystems.withIndex()) {
+                com.overclocked.launcher.services.ScrapeProgressCenter.update(
+                    progressRun, targetGames.size + sysIndex, system.label
+                )
                 val outcome = SteamGridDb.scrapeConsoleArtwork(
                     context, steamGridDbKey, system, scrapeRegion, dataFolderUri
                 )
@@ -2259,14 +2295,18 @@ fun LauncherApp(
                         scrapingArtwork = false
                         scrapeProgress = null
                         scrapeStatus = "API key was rejected. Check the key in Settings"
+                        finishProgress("API key was rejected. Check the key in Settings", ok = false)
                         return@launch
                     }
                     else -> failed++
                 }
+                com.overclocked.launcher.services.ScrapeProgressCenter.update(
+                    progressRun, targetGames.size + sysIndex + 1, system.label
+                )
             }
             scrapingArtwork = false
             scrapeProgress = null
-            scrapeStatus = if (!boxOn && !heroOn && !logoOn && !spineOn && metadataOn) {
+            scrapeStatus = if (!boxOn && !heroOn && !logoOn && !iconOn && !spineOn && metadataOn) {
                 // Metadata-only pass: no art was attempted, so the
                 // art counts would read as "0 found · N with no art".
                 if (metadataRequested > 0) "Metadata refresh started for $metadataRequested games"
@@ -2276,6 +2316,7 @@ fun LauncherApp(
                     (if (failed > 0) " · $failed failed" else "") +
                     (if (metadataRequested > 0) " · metadata for $metadataRequested" else "")
             }
+            finishProgress(scrapeStatus ?: "Scrape complete")
         }
     }
 
@@ -4351,6 +4392,14 @@ fun LauncherApp(
                             },
                             use24Hour = clock24Hour,
                             batteryDisplay = batteryDisplay,
+                            // Chris, Dec 12: the scrape-progress
+                            // item lands back on the SteamGridDB
+                            // artwork screen (the panel closes
+                            // itself right after this).
+                            onOpenScraper = {
+                                if (screen != Screen.ARTWORK) artworkReturnTo = screen
+                                screen = Screen.ARTWORK
+                            },
                         )
                     }
                     // B62: the overlay copy of the status pill is gone —
