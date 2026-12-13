@@ -1100,6 +1100,7 @@ private fun EditableWidgetFrame(
     val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     var wasPickedUp by remember { mutableStateOf(false) }
     var frameFocused by remember { mutableStateOf(false) }
+    var frameHasFocus by remember { mutableStateOf(false) }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // Edit-focus rework (Dec 12 night): in edit mode the FRAME is
     // the one focus target per widget. Before, focus lived on the
@@ -1109,25 +1110,47 @@ private fun EditableWidgetFrame(
     // broken. Now: frame takes focus on edit start, keeps it
     // through grab/place/cancel, and hands it back to the card
     // only when edit mode ends.
+    // Focus requests retry until the frame actually holds focus:
+    // a single request at edit start can lose to the Y sheet's
+    // close/restore-focus pass (focus ends up invisible on the
+    // home group), which is exactly the no-focus-bar bug Chris
+    // hit on-device after the first frame-focus rework.
+    suspend fun claimFrameFocus() {
+        repeat(6) {
+            if (frameFocused) return
+            runCatching { frameFocus.requestFocus() }
+            kotlinx.coroutines.delay(120)
+        }
+    }
     LaunchedEffect(editing, pickedUp) {
         if (pickedUp) {
             wasPickedUp = true
             provCol = widget.gridCol
             provRow = widget.gridRow
-            runCatching { frameFocus.requestFocus() }
+            claimFrameFocus()
         } else if (editing && wasPickedUp) {
             // Placed / cancelled: the frame keeps focus.
             wasPickedUp = false
-            runCatching { frameFocus.requestFocus() }
+            claimFrameFocus()
         } else if (editing && autoFocusOnEdit) {
             // Edit mode just started: first frame takes focus.
             kotlinx.coroutines.delay(60)
-            runCatching { frameFocus.requestFocus() }
+            claimFrameFocus()
         } else if (!editing && frameFocused) {
             // Edit mode ended with the frame focused: hand focus
             // back to the card so normal navigation resumes.
             kotlinx.coroutines.delay(60)
             runCatching { contentFocus.requestFocus() }
+        }
+    }
+    // Self-heal: in edit mode, any focus landing inside this frame
+    // (card, inner button — via touch, focus restore, or search)
+    // is pulled up to the frame itself, so the ring always shows
+    // on the frame and A/directions always act on this widget.
+    LaunchedEffect(editing, frameHasFocus, frameFocused) {
+        if (editing && frameHasFocus && !frameFocused) {
+            kotlinx.coroutines.delay(16)
+            runCatching { frameFocus.requestFocus() }
         }
     }
     fun applyProvisional() {
@@ -1159,7 +1182,10 @@ private fun EditableWidgetFrame(
             )
             .focusRequester(frameFocus)
             .focusable(enabled = editing)
-            .onFocusChanged { frameFocused = it.isFocused }
+            .onFocusChanged {
+                frameFocused = it.isFocused
+                frameHasFocus = it.hasFocus
+            }
             // The frame ring shows only in edit mode, where the
             // frame is the focus target. Outside edit mode the
             // card draws the only ring (before, both drew — the
