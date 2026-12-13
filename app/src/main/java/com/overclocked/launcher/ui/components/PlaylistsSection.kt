@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.Playlist
 import com.overclocked.launcher.data.PlaytimeEntry
@@ -273,7 +274,7 @@ private fun NewPlaylistDialog(
             border = BorderStroke(1.dp, accent.copy(alpha = 0.34f))
         ) {
             Column(Modifier.padding(22.dp)) {
-                Text(title, style = sans(20f, 800, OverclockedColors.TextPrimary))
+                Text(title, style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800, OverclockedColors.TextPrimary))
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     "A named group of games across systems. Add games from a game's detail menu (Y).",

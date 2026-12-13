@@ -56,9 +56,11 @@ import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.ccClick
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RetroAchievements
+import com.overclocked.launcher.data.RiftPoints
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.readableOn
 import com.overclocked.launcher.ui.theme.tileCardColor
@@ -174,17 +176,26 @@ fun AchievementsTab(
             .sortedWith(compareBy({ it.system.label }, { it.title }))
     }
 
-    // Resolve sequentially while this tab is showing (unchanged).
+    // Resolve sequentially while this tab is showing. Each Ok result
+    // also awards Rift points for newly unlocked achievements
+    // (0.5.6) — RiftPoints guards once-per-achievement, so re-syncs
+    // never double-pay.
     LaunchedEffect(username, games) {
-        if (username == null) {
+        val user = username
+        if (user == null) {
             states = emptyMap()
             return@LaunchedEffect
         }
+        RiftPoints.init(context)
         val next = mutableMapOf<String, RetroAchievements.ResolveResult>()
         for (game in raGames) {
             next[game.id] = RetroAchievements.ResolveResult.Loading
             states = next.toMap()
-            next[game.id] = RetroAchievements.resolveGame(context, game)
+            val result = RetroAchievements.resolveGame(context, game)
+            if (result is RetroAchievements.ResolveResult.Ok) {
+                RiftPoints.award(context, user, result.progress)
+            }
+            next[game.id] = result
             states = next.toMap()
         }
     }
@@ -205,7 +216,7 @@ fun AchievementsTab(
     Column(modifier = modifier.fillMaxWidth()) {
         // Mockup app-head: 27px ExtraBold title, muted sub-line.
         Spacer(Modifier.height(8.dp))
-        Text("Achievements", style = sans(27f, 800, AchInk, lineHeight = 1.1f), maxLines = 1)
+        Text("Achievements", style = riftTitle(27f, 800, AchInk, lineHeight = 1.1f), maxLines = 1)
         Spacer(Modifier.height(3.dp))
         Text(
             when {
@@ -341,7 +352,7 @@ fun AchievementsTab(
         if (unmatched.isNotEmpty()) {
             Spacer(Modifier.height(24.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("Not matched", style = sans(16f, 700, AchInk), modifier = Modifier.weight(1f))
+                Text("Not matched", style = riftTitle(16f, 700, AchInk), modifier = Modifier.weight(1f))
                 Text("${unmatched.size}", style = mono(13f, 600, AchFaint))
             }
             Spacer(Modifier.height(12.dp))
@@ -480,7 +491,7 @@ private fun AchOverallCard(sets: List<RetroAchievements.RaGameProgress>) {
                 style = mono(11f, 700, AchMuted, spacingEm = 0.14f),
                 modifier = Modifier.weight(1f),
             )
-            Text("$unlocked of $total", style = sans(19f, 800, AchInk))
+            Text("$unlocked of $total", style = riftTitle(19f, 800, AchInk))
             Spacer(Modifier.width(6.dp))
             Text("achievements · $percent%", style = sans(15f, 500, AchMuted))
         }
@@ -501,7 +512,7 @@ private fun AchOverallCard(sets: List<RetroAchievements.RaGameProgress>) {
 @Composable
 private fun AchStat(value: String, label: String) {
     Column {
-        Text(value, style = sans(18f, 700, AchInk), maxLines = 1)
+        Text(value, style = riftTitle(18f, 700, AchInk), maxLines = 1)
         Text(
             label.uppercase(Locale.US),
             style = mono(12f, 500, AchFaint, spacingEm = 0.08f),
@@ -669,7 +680,7 @@ private fun AchCover(
                 if (logo == null) {
                     Text(
                         achMonogram(game.title),
-                        style = sans(40f, 800, Color.White.copy(alpha = 0.94f)).copy(
+                        style = riftTitle(40f, 800, Color.White.copy(alpha = 0.94f)).copy(
                             shadow = Shadow(Color.Black.copy(alpha = 0.45f), Offset(0f, 2f), 14f)
                         ),
                         maxLines = 1,
@@ -769,7 +780,7 @@ private fun AchGameCard(
         ) {
             Text(
                 game.title,
-                style = sans(16f, 700, AchInk, lineHeight = 1.25f),
+                style = riftTitle(16f, 700, AchInk, lineHeight = 1.25f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.height(40.dp),
@@ -880,7 +891,7 @@ private fun AchGameDetail(
         Column(Modifier.weight(1f)) {
             Text(
                 game.title,
-                style = sans(26f, 800, AchInk, lineHeight = 1.15f),
+                style = riftTitle(26f, 800, AchInk, lineHeight = 1.15f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1049,7 +1060,7 @@ private fun AchInspector(
         Column(Modifier.weight(1f)) {
             Text(
                 achievement.title,
-                style = sans(17.5f, 700, AchInk),
+                style = riftTitle(17.5f, 700, AchInk),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

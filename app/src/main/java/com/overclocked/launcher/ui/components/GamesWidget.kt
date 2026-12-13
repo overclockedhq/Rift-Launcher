@@ -46,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GamesWidgetStyle
@@ -165,7 +166,7 @@ private fun Header(count: Int, title: String?, modifier: Modifier) {
         WidgetTitle("Games · $count in library")
         if (title != null) {
             Text(
-                title, style = sans(16f, 800, OverclockedColors.TextPrimary),
+                title, style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary),
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }

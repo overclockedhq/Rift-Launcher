@@ -94,4 +94,46 @@ class MilestonesTest {
         // first-launch 5 + getting-into-it 5 + first-steps 5 = 15.
         assertEquals(15, Milestones.totalPoints(states))
     }
+
+    @Test fun raPointsConvertOntoRiftScale() {
+        // 0.5.6 conversion: RA points tiered onto 5 / 10 / 25 / 50.
+        assertEquals(0, Milestones.riftPointsForRa(0))
+        assertEquals(0, Milestones.riftPointsForRa(-5))
+        assertEquals(5, Milestones.riftPointsForRa(1))
+        assertEquals(5, Milestones.riftPointsForRa(5))
+        assertEquals(10, Milestones.riftPointsForRa(6))
+        assertEquals(10, Milestones.riftPointsForRa(10))
+        assertEquals(25, Milestones.riftPointsForRa(11))
+        assertEquals(25, Milestones.riftPointsForRa(25))
+        assertEquals(50, Milestones.riftPointsForRa(26))
+        assertEquals(50, Milestones.riftPointsForRa(100))
+    }
+
+    @Test fun percentOfCountsUnlockedShare() {
+        assertEquals(0, Milestones.percentOf(emptyList()))
+        val states = Milestones.forGame(entry(minutes = 61, sessions = 3, longest = 61), "Test Game")
+        // 9 per-game milestones; first-launch + getting-into-it unlocked.
+        assertEquals(9, states.size)
+        assertEquals(22, Milestones.percentOf(states))
+        val none = Milestones.forGame(null, "Test Game")
+        assertEquals(0, Milestones.percentOf(none))
+    }
+
+    @Test fun nextMilestoneIsClosestLocked() {
+        val states = Milestones.forGame(entry(minutes = 61, sessions = 3, longest = 61), "Test Game")
+        val next = Milestones.nextMilestone(states)
+        // Marathon (61 / 180 longest-session minutes) is proportionally
+        // closest, ahead of Regular (3 / 10 sessions).
+        assertEquals("marathon", next?.def?.id)
+        assertEquals("1.0 / 3.0 hrs", next?.progressText)
+        // Everything unlocked: no next milestone.
+        val mastered = Milestones.forGame(
+            entry(minutes = 6000, sessions = 25, longest = 180),
+            "Test Game"
+        )
+        assertTrue(mastered.all { it.unlocked })
+        assertEquals(null, Milestones.nextMilestone(mastered))
+        assertEquals(180, Milestones.totalPoints(mastered))
+        assertEquals(100, Milestones.percentOf(mastered))
+    }
 }

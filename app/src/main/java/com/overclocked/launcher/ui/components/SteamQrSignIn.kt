@@ -33,6 +33,7 @@ import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.ccClick
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.SteamApi
 import com.overclocked.launcher.data.SteamAuth
 import kotlinx.coroutines.Dispatchers
@@ -150,7 +151,7 @@ fun SteamQrSignIn(
                         )
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("Scan with the Steam app", style = sans(16f, 800))
+                    Text("Scan with the Steam app", style = riftTitle(16f, 800))
                     Spacer(Modifier.height(6.dp))
                     Text(
                         "Open Steam on your phone, scan this code and approve — your friends list shows up here.",
@@ -191,7 +192,7 @@ private sealed interface QrUiState {
 @Composable
 private fun QrRetry(title: String, body: String, buttonText: String, onRetry: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = sans(16f, 800))
+        Text(title, style = riftTitle(16f, 800))
         Spacer(Modifier.height(6.dp))
         Text(body, style = sans(12.5f, 600, Cc.Muted), modifier = Modifier.padding(horizontal = 24.dp))
         Spacer(Modifier.height(16.dp))

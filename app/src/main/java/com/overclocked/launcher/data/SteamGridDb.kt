@@ -481,7 +481,8 @@ object SteamGridDb {
 
     /**
      * v0.4.0 (32): hero and logo for one game, fetched with the box art so a
-     * scrape grabs all three. Returns the slots that were found (a missing
+     * scrape grabs all three; icons joined them (Chris, Dec 12). Returns
+     * the slots that were found (a missing
      * type is just left out, never an error). [wanted] limits the slots.
      */
     suspend fun scrapeGameExtras(
@@ -500,7 +501,11 @@ object SteamGridDb {
         if (failure != null || gridId == null) return@withContext emptyMap()
         val out = mutableMapOf<ArtworkSlot, String>()
         for (slot in wanted) {
-            val endpoint = when (slot) { ArtworkSlot.HERO -> "heroes"; ArtworkSlot.LOGO -> "logos"; else -> continue }
+            // Icons come from /icons (Chris, Dec 12) — same response
+            // shape as heroes/logos. Icon files get the "-icon" key
+            // suffix the artwork browser uses, so an icon can never
+            // overwrite the box art file (ICON's keySuffix is "").
+            val endpoint = when (slot) { ArtworkSlot.HERO -> "heroes"; ArtworkSlot.LOGO -> "logos"; ArtworkSlot.ICON -> "icons"; else -> continue }
             val res = get("$BASE/$endpoint/game/$gridId?limit=10", apiKey) as? GetResult.Ok ?: continue
             val items = runCatching {
                 json.parseToJsonElement(res.body).jsonObject["data"]?.jsonArray?.mapNotNull { e ->
@@ -513,7 +518,8 @@ object SteamGridDb {
             val picked = region.preferredLanguages.firstNotNullOfOrNull { lang ->
                 items.filter { it.second.equals(lang, ignoreCase = true) }.maxByOrNull { it.third }
             } ?: items.maxByOrNull { it.third } ?: continue
-            saveArtworkImage(context, picked.first, "game-$gameId${slot.keySuffix}", dataFolderUri)?.let { out[slot] = it }
+            val suffix = if (slot == ArtworkSlot.ICON) "-icon" else slot.keySuffix
+            saveArtworkImage(context, picked.first, "game-$gameId$suffix", dataFolderUri)?.let { out[slot] = it }
         }
         out
     }
