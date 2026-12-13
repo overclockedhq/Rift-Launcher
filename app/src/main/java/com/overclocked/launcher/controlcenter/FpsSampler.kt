@@ -19,6 +19,13 @@ import kotlin.math.roundToInt
  * window as before. [latestEstimate] is the same count over the frames
  * seen so far (at least 3), so a first value appears within a few
  * frames (~50 ms at 60 Hz) while the stable window fills.
+ *
+ * IMPORTANT: Choreographer ticks on Rift's own vsync cadence. This
+ * sampler measures Rift's UI frame rate only — over another app it
+ * reports the panel refresh (e.g. 120) regardless of the game's real
+ * frame rate. [LiveStats] therefore only uses it while Rift's UI is
+ * in the foreground; foreground-app FPS comes from SurfaceFlinger
+ * layer timestamps (see [SfFrameStats]).
  */
 object FpsSampler {
     @Volatile

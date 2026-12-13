@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.Color
 
 enum class CcView { OPEN, EDIT, CURVE }
 
+/** GAME_FRAMES = the foreground app's presented frames; LAUNCHER_UI = Rift's own UI cadence. */
+enum class FpsSource { GAME_FRAMES, LAUNCHER_UI }
+
 data class CcStats(
     val cpuTemp: Int? = null,
     val gpuTemp: Int? = null,
@@ -12,9 +15,13 @@ data class CcStats(
     /** Fan duty in percent, only when the device actually reports one. */
     val fanPct: Int? = null,
     val fps: Int? = null,
+    /** Where [fps] came from, so the UI can label it honestly. Null when fps is null. */
+    val fpsSource: FpsSource? = null,
     val displayRefreshHz: Int = 60,
     val ramUsedGb: Float = 0f,
     val ramTotalGb: Float = 0f,
+    /** Reclaimable page cache (Buffers + Cached); DroidDeck-style readouts count it as used. */
+    val ramCachedGb: Float = 0f,
     val batteryPct: Int = 0,
     val batteryNote: String? = null,
     /** Power the system is pulling, in watts — null when the device does not expose current/voltage. */

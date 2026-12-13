@@ -1,0 +1,94 @@
+package com.overclocked.launcher.controlcenter
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Real-FPS / RAM parser checks (pure JVM, no Robolectric needed). */
+class SfFrameStatsTest {
+
+    private fun latencyDump(fps: Double, frames: Int, lastNs: Long): String {
+        val step = (1_000_000_000.0 / fps).toLong()
+        val sb = StringBuilder("8333333\n")
+        for (i in frames - 1 downTo 0) {
+            val actual = lastNs - i * step
+            sb.append("${actual - step / 2}\t$actual\t${actual - step / 4}\n")
+        }
+        return sb.toString()
+    }
+
+    @Test fun fpsFromLatencyCountsPresentedFrames() {
+        val now = 100_000_000_000L
+        // ~43 fps game on a 120 Hz panel: the dump's refresh line says
+        // 120 Hz, but the presented frames say 43 — 43 must win.
+        assertEquals(43, SfFrameStats.fpsFromLatency(latencyDump(43.0, 60, now), now))
+        assertEquals(120, SfFrameStats.fpsFromLatency(latencyDump(120.0, 130, now), now))
+        assertEquals(60, SfFrameStats.fpsFromLatency(latencyDump(60.0, 70, now), now))
+    }
+
+    @Test fun fpsFromLatencyRejectsStaleAndPendingFrames() {
+        val now = 100_000_000_000L
+        // Newest frame 10 s old → stale layer, no number.
+        assertNull(SfFrameStats.fpsFromLatency(latencyDump(60.0, 60, now - 10_000_000_000L), now))
+        // Pending rows (0 / Long.MAX_VALUE) are skipped, not counted.
+        val dump = "8333333\n0\t0\t0\n1\t${Long.MAX_VALUE}\t1\n" + latencyDump(30.0, 40, now).substringAfter("\n")
+        assertEquals(30, SfFrameStats.fpsFromLatency(dump, now))
+        assertNull(SfFrameStats.fpsFromLatency("8333333\n", now))
+    }
+
+    @Test fun focusedPackageAndLayerChoice() {
+        val windowDump = """
+            mCurrentFocus=Window{9f3a1b2 u0 com.droiddeck.app/com.droiddeck.app.MainActivity}
+        """.trimIndent()
+        assertEquals("com.droiddeck.app", SfFrameStats.parseFocusedPackage(windowDump))
+
+        val layers = SfFrameStats.parseLayerList(
+            """
+            StatusBar#12
+            com.droiddeck.app/com.droiddeck.app.MainActivity#34
+            SurfaceView[com.droiddeck.app/com.droiddeck.app.MainActivity]#35
+            com.overclocked.launcher/com.overclocked.launcher.MainActivity#36
+            """.trimIndent(),
+        )
+        // The game's SurfaceView wins over its window layer; Rift's own
+        // layer is never picked while another app is focused.
+        assertEquals(
+            "SurfaceView[com.droiddeck.app/com.droiddeck.app.MainActivity]#35",
+            SfFrameStats.chooseLayer(layers, "com.droiddeck.app", "com.overclocked.launcher"),
+        )
+        assertEquals(
+            "com.overclocked.launcher/com.overclocked.launcher.MainActivity#36",
+            SfFrameStats.chooseLayer(layers, "com.overclocked.launcher", "com.overclocked.launcher"),
+        )
+    }
+
+    @Test fun layerNameSafety() {
+        assertTrue(SfFrameStats.isSafeLayerName("SurfaceView[com.example/.Main]#1"))
+        assertFalse(SfFrameStats.isSafeLayerName("x\"; rm -rf /"))
+        assertFalse(SfFrameStats.isSafeLayerName(""))
+    }
+
+    @Test fun meminfoReconcilesWithCacheInclusiveReadouts() {
+        // 16 GB device, game streaming assets: 8 GB held by apps,
+        // ~4.8 GB reclaimable cache → Rift headline ~50%, DroidDeck-style
+        // (cache counted as used) ~80%. Both must fall out of one parse.
+        val meminfo = """
+            MemTotal:       16384000 kB
+            MemFree:         3276800 kB
+            MemAvailable:    8192000 kB
+            Buffers:          204800 kB
+            Cached:          4710400 kB
+        """.trimIndent()
+        val ram = SfFrameStats.parseMeminfo(meminfo)!!
+        assertEquals(15.625f, ram.totalGb, 0.01f)
+        assertEquals(7.8125f, ram.usedGb, 0.01f)
+        assertEquals(4.6875f, ram.cachedGb, 0.01f)
+        val headlinePct = ram.usedGb / ram.totalGb * 100
+        val withCachePct = (ram.usedGb + ram.cachedGb) / ram.totalGb * 100
+        assertEquals(50f, headlinePct, 0.5f)
+        assertEquals(80f, withCachePct, 0.5f)
+        assertNull(SfFrameStats.parseMeminfo("MemFree: 1 kB"))
+    }
+}
