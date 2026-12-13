@@ -182,6 +182,13 @@ fun HomeWidgetsSection(
     onLaunchGame: (GameEntry) -> Unit,
     editing: Boolean = false,
     pickedUpId: String? = null,
+    // Edit-mode focus (Dec 12 night): explicit grid navigation.
+    // Compose focus search kept landing on the edit chrome pills
+    // and the dock, which read as focus vanishing. Directions now
+    // move frame-to-frame by grid geometry; Up from the top row
+    // goes to the chrome via this requester.
+    chromeFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onFrameFocused: (androidx.compose.ui.focus.FocusRequester) -> Unit = {},
     onPickUp: (HomeWidget) -> Unit = {},
     onDrop: () -> Unit = {},
     onRemoveWidget: (HomeWidget) -> Unit = {},
@@ -280,6 +287,39 @@ fun HomeWidgetsSection(
         }
         cells
     }
+    val frameRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    fun navigateFrom(from: HomeWidget, dir: androidx.compose.ui.focus.FocusDirection) {
+        val fromCell = placed[from.id] ?: (from.gridCol to from.gridRow)
+        val fromCx = fromCell.first + from.size.spanCols() / 2f
+        val fromCy = fromCell.second + from.size.gridRows() / 2f
+        var best: HomeWidget? = null
+        var bestScore = Float.MAX_VALUE
+        for (cand in ordered) {
+            if (cand.id == from.id) continue
+            val cell = placed[cand.id] ?: (cand.gridCol to cand.gridRow)
+            val dx = cell.first + cand.size.spanCols() / 2f - fromCx
+            val dy = cell.second + cand.size.gridRows() / 2f - fromCy
+            val primary: Float
+            val secondary: Float
+            when (dir) {
+                androidx.compose.ui.focus.FocusDirection.Left -> { if (dx >= -0.01f) continue; primary = -dx; secondary = kotlin.math.abs(dy) }
+                androidx.compose.ui.focus.FocusDirection.Right -> { if (dx <= 0.01f) continue; primary = dx; secondary = kotlin.math.abs(dy) }
+                androidx.compose.ui.focus.FocusDirection.Up -> { if (dy >= -0.01f) continue; primary = -dy; secondary = kotlin.math.abs(dx) }
+                androidx.compose.ui.focus.FocusDirection.Down -> { if (dy <= 0.01f) continue; primary = dy; secondary = kotlin.math.abs(dx) }
+                else -> continue
+            }
+            val score = primary + 2f * secondary
+            if (score < bestScore) { bestScore = score; best = cand }
+        }
+        val target = best
+        if (target != null) {
+            runCatching { frameRequesters[target.id]?.requestFocus() }
+        } else if (dir == androidx.compose.ui.focus.FocusDirection.Up) {
+            runCatching { chromeFocusRequester?.requestFocus() }
+        }
+        // No neighbor in other directions: stay put. The dock and
+        // chrome are never focus-search targets in edit mode.
+    }
     if (ordered.isEmpty() && !editing) return@CompositionLocalProvider
     BoxWithConstraints(modifier = modifier) {
         val availableWidth = maxWidth
@@ -321,6 +361,9 @@ fun HomeWidgetsSection(
                     EditableWidgetFrame(
                         widget = widget,
                         editing = editing,
+                        externalFocusRequester = frameRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
+                        onNavigate = { dir -> navigateFrom(widget, dir) },
+                        onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
                         autoFocusOnEdit = widget.id == ordered.firstOrNull()?.id,
                         pickedUp = pickedUpId == widget.id,
                         availableWidth = availableWidth,
@@ -1078,6 +1121,9 @@ private fun EditableWidgetFrame(
     // into its content when edit mode starts, so the controller
     // always has a visible starting point.
     autoFocusOnEdit: Boolean = false,
+    externalFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onNavigate: (androidx.compose.ui.focus.FocusDirection) -> Unit = {},
+    onFrameFocused: () -> Unit = {},
     content: @Composable (TileSize) -> Unit
 ) {
     val density = LocalDensity.current
@@ -1092,7 +1138,8 @@ private fun EditableWidgetFrame(
     // original cell. A never opens another screen.
     var provCol by remember { mutableIntStateOf(widget.gridCol) }
     var provRow by remember { mutableIntStateOf(widget.gridRow) }
-    val frameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val ownFrameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val frameFocus = externalFocusRequester ?: ownFrameFocus
     // Focus model (Dec 12 night rework): outside edit mode focus
     // lives on the widget card (outline + X options there). In
     // edit mode the frame is the focus target and draws the ring;
@@ -1101,7 +1148,6 @@ private fun EditableWidgetFrame(
     var wasPickedUp by remember { mutableStateOf(false) }
     var frameFocused by remember { mutableStateOf(false) }
     var frameHasFocus by remember { mutableStateOf(false) }
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     // Edit-focus rework (Dec 12 night): in edit mode the FRAME is
     // the one focus target per widget. Before, focus lived on the
     // card while the frame's outline also lit up from the card's
@@ -1185,6 +1231,7 @@ private fun EditableWidgetFrame(
             .onFocusChanged {
                 frameFocused = it.isFocused
                 frameHasFocus = it.hasFocus
+                if (it.isFocused) onFrameFocused()
             }
             // The frame ring shows only in edit mode, where the
             // frame is the focus target. Outside edit mode the
@@ -1207,20 +1254,16 @@ private fun EditableWidgetFrame(
                         // from the whole tile, not from a badge or
                         // an inner button.
                         androidx.compose.ui.input.key.Key.DirectionLeft -> {
-                            runCatching { frameFocus.requestFocus() }
-                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Left); true
+                            onNavigate(androidx.compose.ui.focus.FocusDirection.Left); true
                         }
                         androidx.compose.ui.input.key.Key.DirectionRight -> {
-                            runCatching { frameFocus.requestFocus() }
-                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right); true
+                            onNavigate(androidx.compose.ui.focus.FocusDirection.Right); true
                         }
                         androidx.compose.ui.input.key.Key.DirectionUp -> {
-                            runCatching { frameFocus.requestFocus() }
-                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up); true
+                            onNavigate(androidx.compose.ui.focus.FocusDirection.Up); true
                         }
                         androidx.compose.ui.input.key.Key.DirectionDown -> {
-                            runCatching { frameFocus.requestFocus() }
-                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down); true
+                            onNavigate(androidx.compose.ui.focus.FocusDirection.Down); true
                         }
                         else -> false
                     }

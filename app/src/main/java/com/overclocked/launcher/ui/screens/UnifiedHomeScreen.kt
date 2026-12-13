@@ -127,6 +127,8 @@ fun UnifiedHomeScreen(
     driveModeAtTop: Boolean = false,
     onToggleDriveModePosition: () -> Unit = {},
     editing: Boolean = false,
+    editChromeFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onEditFrameFocused: (androidx.compose.ui.focus.FocusRequester) -> Unit = {},
     pickedUpWidgetId: String? = null,
     pickedUpPinned: String? = null,
     pickedUpStat: String? = null,
@@ -490,6 +492,8 @@ fun UnifiedHomeScreen(
                     onLaunchApp = onLaunchApp,
                     onLaunchGame = onLaunchGame,
                     editing = editing,
+                    chromeFocusRequester = editChromeFocusRequester,
+                    onFrameFocused = onEditFrameFocused,
                     pickedUpId = pickedUpWidgetId
                         ?: pickedUpPinned?.let { "pinned:$it" },
                     onPickUp = onPickUpWidgetInFlow,
