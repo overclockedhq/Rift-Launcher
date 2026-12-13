@@ -368,14 +368,19 @@ private fun BatteryGraph(samples: List<BatterySample>, lineColor: Color) {
  * SD card, or an external SSD / other connected volume — only volumes
  * actually present are listed.
  */
-private data class VolumeStats(
+// 0.5.6: shared with the home Storage widget (same package) —
+// [removable] marks the SD card / external volume, [primary] the
+// internal storage, so the widget can label and order its rows.
+data class VolumeStats(
     val label: String,
     val total: Long,
     val free: Long,
-    val used: Long
+    val used: Long,
+    val removable: Boolean = false,
+    val primary: Boolean = false
 )
 
-private fun storageVolumes(context: Context): List<VolumeStats> {
+fun storageVolumes(context: Context): List<VolumeStats> {
     val manager = context.getSystemService(Context.STORAGE_SERVICE)
         as android.os.storage.StorageManager
     val volumes = runCatching {
@@ -392,7 +397,9 @@ private fun storageVolumes(context: Context): List<VolumeStats> {
                         ?: if (volume.isPrimary) "Internal storage" else "External volume",
                     total = total,
                     free = free,
-                    used = (total - free).coerceAtLeast(0L)
+                    used = (total - free).coerceAtLeast(0L),
+                    removable = volume.isRemovable,
+                    primary = volume.isPrimary
                 )
             }
     }.getOrNull().orEmpty()
@@ -400,7 +407,7 @@ private fun storageVolumes(context: Context): List<VolumeStats> {
     // Fallback: the internal data partition, the same numbers the
     // old sheet showed.
     val (total, free, used) = storageStats()
-    return listOf(VolumeStats("Internal storage", total, free, used))
+    return listOf(VolumeStats("Internal storage", total, free, used, primary = true))
 }
 
 @Composable
