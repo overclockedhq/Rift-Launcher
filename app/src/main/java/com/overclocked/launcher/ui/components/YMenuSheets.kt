@@ -591,7 +591,7 @@ private fun LayoutDiagram(mode: HomeLayoutMode, selected: Boolean) {
                     repeat(3) { DiagramTile(tileColor) }
                 }
                 Icon(
-                    androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                    androidx.compose.material.icons.Icons.Filled.ArrowDropDown,
                     contentDescription = null,
                     tint = if (selected) accent else MenuSheetColors.Faint,
                     modifier = Modifier.size(12.dp)
