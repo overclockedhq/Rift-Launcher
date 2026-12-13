@@ -170,7 +170,7 @@ private val MockGreen = Color(0xFF4ADE80)
 private val MockYellow = Color(0xFFFACC15)
 private val MockRed = Color(0xFFF87171)
 
-private enum class PickerStep { MAIN, GAME, HERO, APP, ACHIEVEMENT }
+private enum class PickerStep { MAIN, GAME, HERO, APP, ACHIEVEMENT, UP_NEXT }
 private enum class FocusZone { LIST, WALLPAPER, SIZE, ADD, PANEL }
 
 /** S / M / L as grid footprints: the mockup labels (2 x 2, 4 x 2, 4 x 3). */
@@ -277,6 +277,10 @@ fun AddWidgetPickerSheet(
     onAddThermals: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddQuickToggles: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddRecentCaptures: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddRaNextUnlock: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddUpNext: (List<String>, TileSize, HomePlacement) -> Unit = { _, _, _ -> },
+    onAddPickForMe: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddFreeThisWeek: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -427,6 +431,45 @@ fun AddWidgetPickerSheet(
                 },
                 disabledText = "No RetroAchievements games in your library",
                 step = PickerStep.ACHIEVEMENT
+            ),
+            PickerEntry(
+                "ra-next", "Next unlock",
+                "Your closest RetroAchievements unlock, with points and rank.",
+                ::wideSize,
+                enabled = widgets.none { it.type == HomeWidgetType.RA_NEXT_UNLOCK },
+                disabledText = "Already on this page"
+            ),
+            PickerEntry(
+                "up-next", "Up next",
+                "Your backlog queue — pin up to 3 games to play next.",
+                ::wideSize,
+                enabled = games.isNotEmpty() &&
+                    widgets.none { it.type == HomeWidgetType.UP_NEXT },
+                disabledText = if (games.isEmpty()) {
+                    "No games. Link a ROM folder first"
+                } else {
+                    "Already on this page"
+                },
+                step = PickerStep.UP_NEXT
+            ),
+            PickerEntry(
+                "pick-for-me", "Pick for me",
+                "Can't decide? One weighted-random pick from your library.",
+                ::squareSize,
+                enabled = games.isNotEmpty() &&
+                    widgets.none { it.type == HomeWidgetType.PICK_FOR_ME },
+                disabledText = if (games.isEmpty()) {
+                    "No games. Link a ROM folder first"
+                } else {
+                    "Already on this page"
+                }
+            ),
+            PickerEntry(
+                "free-week", "Free this week",
+                "Free-to-keep PC games from Overclocked Weekly × FreeGG.",
+                ::wideSize,
+                enabled = widgets.none { it.type == HomeWidgetType.FREE_THIS_WEEK },
+                disabledText = "Already on this page"
             )
         )
     }
@@ -434,6 +477,16 @@ fun AddWidgetPickerSheet(
     var selectedIndex by remember { mutableIntStateOf(0) }
     var sizeIndex by remember { mutableIntStateOf(entries[0].defaultSizeIndex) }
     var subIndex by remember { mutableIntStateOf(0) }
+    // 0.5.6: the up next queue being picked (max 3 game ids, in
+    // pin order). Pre-selected with the defaults on step entry.
+    var upNextSelected by remember { mutableStateOf<List<String>>(emptyList()) }
+    fun toggleUpNext(gameId: String) {
+        upNextSelected = when {
+            gameId in upNextSelected -> upNextSelected - gameId
+            upNextSelected.size >= 3 -> upNextSelected
+            else -> upNextSelected + gameId
+        }
+    }
     val entry = entries[selectedIndex.coerceIn(0, entries.lastIndex)]
 
     // Placement preview: the real home tiles (widgets + pinned apps
@@ -509,6 +562,8 @@ fun AddWidgetPickerSheet(
                 com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(g.system) &&
                     widgets.none { it.type == HomeWidgetType.ACHIEVEMENT_GAME && it.target == g.id }
             }
+            // 0.5.6: every game can join the queue (max 3 picked).
+            PickerStep.UP_NEXT -> games
             else -> emptyList()
         }
     }
@@ -536,6 +591,7 @@ fun AddWidgetPickerSheet(
             PickerStep.HERO -> subGames.getOrNull(subIndex)?.let { onAddHero(it, size, placement); onDismiss() }
             PickerStep.APP -> subApps.getOrNull(subIndex)?.let { onAddApp(it, size, placement); onDismiss() }
             PickerStep.ACHIEVEMENT -> subGames.getOrNull(subIndex)?.let { onAddAchievementGame(it, size, placement); onDismiss() }
+            PickerStep.UP_NEXT -> { onAddUpNext(upNextSelected, size, placement); onDismiss() }
             PickerStep.MAIN -> {
                 if (!entry.enabled) return
                 when (entry.id) {
@@ -557,6 +613,9 @@ fun AddWidgetPickerSheet(
                     "thermals" -> onAddThermals(size, placement)
                     "quick-toggles" -> onAddQuickToggles(size, placement)
                     "captures" -> onAddRecentCaptures(size, placement)
+                    "ra-next" -> onAddRaNextUnlock(size, placement)
+                    "pick-for-me" -> onAddPickForMe(size, placement)
+                    "free-week" -> onAddFreeThisWeek(size, placement)
                 }
                 onDismiss()
             }
@@ -572,6 +631,11 @@ fun AddWidgetPickerSheet(
             if (!entry.enabled) return
             entry.step?.let { target ->
                 subIndex = 0
+                if (target == PickerStep.UP_NEXT) {
+                    // Continue-playing first, then unplayed in
+                    // library order — the queue starts useful.
+                    upNextSelected = upNextDefaults(games, playtime).map { it.id }
+                }
                 step = target
                 return
             }
@@ -630,7 +694,15 @@ fun AddWidgetPickerSheet(
                             // then confirm at the ghost's cell; on the
                             // header, size and wallpaper controls the
                             // focused control handles its own activation.
-                            if (!wallpaperOpen && (placing || focusZone == FocusZone.LIST || focusZone == FocusZone.ADD)) {
+                            // 0.5.6: in the up next step, A on the list
+                            // pins / unpins instead — placing starts
+                            // from the Add button.
+                            if (!wallpaperOpen && step == PickerStep.UP_NEXT &&
+                                !placing && focusZone == FocusZone.LIST
+                            ) {
+                                subGames.getOrNull(subIndex)?.let { toggleUpNext(it.id) }
+                                true
+                            } else if (!wallpaperOpen && (placing || focusZone == FocusZone.LIST || focusZone == FocusZone.ADD)) {
                                 primaryAction()
                                 true
                             } else false
@@ -656,6 +728,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.HERO -> "Pick a game"
                                     PickerStep.APP -> "Pick an app"
                                     PickerStep.ACHIEVEMENT -> "Pick a game"
+                                    PickerStep.UP_NEXT -> "Pick up to 3 games"
                                 },
                                 style = sans(21f, 700, MockText)
                             )
@@ -667,6 +740,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.HERO -> "The Now Playing hero card for this game."
                                     PickerStep.APP -> "Pin it to your home screen."
                                     PickerStep.ACHIEVEMENT -> "Its achievement progress, on your home screen."
+                                    PickerStep.UP_NEXT -> "A pins or unpins — your backlog queue, in order."
                                 },
                                 style = sans(13f, 500, MockMuted)
                             )
@@ -701,6 +775,7 @@ fun AddWidgetPickerSheet(
                                             PickerStep.APP -> "Every app is already pinned."
                                             PickerStep.HERO -> "Every game already has a hero card."
                                             PickerStep.ACHIEVEMENT -> "Every RetroAchievements game already has a widget."
+                                            PickerStep.UP_NEXT -> "No games yet. Link a ROM folder first."
                                             else -> "Every game is already pinned."
                                         },
                                         style = sans(14f, 500, MockMuted),
@@ -725,16 +800,29 @@ fun AddWidgetPickerSheet(
                                 }
                             } else {
                                 itemsIndexed(subGames, key = { _, g -> g.id }) { index, game ->
+                                    val queuePos = if (step == PickerStep.UP_NEXT) {
+                                        upNextSelected.indexOf(game.id)
+                                    } else {
+                                        -1
+                                    }
                                     SubCard(
                                         title = game.title,
-                                        sub = game.system.label,
+                                        sub = if (step == PickerStep.UP_NEXT) {
+                                            upNextSub(game, data.playtime["game:${game.id}"])
+                                        } else {
+                                            game.system.label
+                                        },
                                         selected = index == subIndex,
+                                        badgeText = if (queuePos >= 0) "${queuePos + 1}" else null,
                                         autoFocus = index == 0,
                                         onFocused = {
                                             focusZone = FocusZone.LIST
                                             subIndex = index
                                         },
-                                        onClick = { subIndex = index }
+                                        onClick = {
+                                            subIndex = index
+                                            if (step == PickerStep.UP_NEXT) toggleUpNext(game.id)
+                                        }
                                     ) {
                                         CoverArt(game, data.gameArtwork[game.id], Modifier.width(56.dp).aspectRatio(3f / 4.1f), 8f)
                                     }
@@ -774,6 +862,9 @@ fun AddWidgetPickerSheet(
                             step = step,
                             subGame = subGames.getOrNull(subIndex),
                             subApp = subApps.getOrNull(subIndex),
+                            upNextGames = upNextSelected.mapNotNull { id ->
+                                games.firstOrNull { it.id == id }
+                            },
                             sizeIndex = sizeIndex,
                             data = data,
                             homeBackground = homeBackground,
@@ -807,6 +898,7 @@ fun AddWidgetPickerSheet(
                                             subGames.getOrNull(subIndex)?.title ?: entry.name
                                         PickerStep.APP ->
                                             subApps.getOrNull(subIndex)?.label ?: entry.name
+                                        PickerStep.UP_NEXT -> "Up next · ${upNextSelected.size}/3 pinned"
                                         PickerStep.MAIN -> entry.name
                                     },
                                     style = sans(16f, 700, MockText),
@@ -861,7 +953,14 @@ fun AddWidgetPickerSheet(
                         "${controllerType.leftBumper} / ${controllerType.rightBumper}",
                         "Change size"
                     )
-                    HintKey(controllerType.bottomButton, if (placing) "Add here" else "Place widget")
+                    HintKey(
+                        controllerType.bottomButton,
+                        when {
+                            placing -> "Add here"
+                            step == PickerStep.UP_NEXT -> "Pin / unpin"
+                            else -> "Place widget"
+                        }
+                    )
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -984,6 +1083,9 @@ private fun SubCard(
     autoFocus: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
+    // 0.5.6: queue position chip for the up next step ("1".."3");
+    // replaces the focus check while a game is pinned.
+    badgeText: String? = null,
     thumb: @Composable () -> Unit
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -1013,7 +1115,14 @@ private fun SubCard(
             Spacer(Modifier.height(2.dp))
             Text(sub, style = sans(12.5f, 500, MockMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (selected) {
+        if (badgeText != null) {
+            Box(
+                Modifier.size(20.dp).clip(CircleShape).background(MockCoral),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(badgeText, style = sans(11f, 800, Color.White))
+            }
+        } else if (selected) {
             Box(
                 Modifier.size(20.dp).clip(CircleShape).background(MockCoral),
                 contentAlignment = Alignment.Center
@@ -1298,6 +1407,7 @@ private fun HomePreview(
     step: PickerStep,
     subGame: GameEntry?,
     subApp: InstalledApp?,
+    upNextGames: List<GameEntry> = emptyList(),
     sizeIndex: Int,
     data: PreviewData,
     homeBackground: HomeBackground,
@@ -1569,7 +1679,7 @@ private fun HomePreview(
                             }
                             .padding(6.dp)
                     ) {
-                        SlotWidget(entry, step, subGame, subApp, data, sizeIndex)
+                        SlotWidget(entry, step, subGame, subApp, data, sizeIndex, upNextGames)
                     }
                     Box(
                         modifier = Modifier
@@ -1685,6 +1795,10 @@ private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Fl
             HomeWidgetType.THERMALS -> "THERMALS"
             HomeWidgetType.QUICK_TOGGLES -> "QUICK TOGGLES"
             HomeWidgetType.RECENT_CAPTURES -> "CAPTURES"
+            HomeWidgetType.RA_NEXT_UNLOCK -> "NEXT UNLOCK"
+            HomeWidgetType.UP_NEXT -> "UP NEXT"
+            HomeWidgetType.PICK_FOR_ME -> "PICK FOR ME"
+            HomeWidgetType.FREE_THIS_WEEK -> "FREE THIS WEEK"
         }
     }
     Column(
@@ -1727,7 +1841,8 @@ private fun SlotWidget(
     subGame: GameEntry?,
     subApp: InstalledApp?,
     data: PreviewData,
-    sizeIndex: Int
+    sizeIndex: Int,
+    upNextGames: List<GameEntry> = emptyList()
 ) {
     val fs = if (sizeIndex == 0) 10f else 12f
     when {
@@ -1739,6 +1854,8 @@ private fun SlotWidget(
             AppPreview(subApp, fs)
         step == PickerStep.ACHIEVEMENT && subGame != null ->
             AchievementGamePreview(subGame, fs, fillHeight = true)
+        step == PickerStep.UP_NEXT ->
+            UpNextPreview(upNextGames, data, fs, fillHeight = true)
         else -> WidgetPreview(entry.id, data, fs = fs, fillHeight = true)
     }
 }
@@ -1888,6 +2005,10 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
         "captures" -> CapturesPreview(fs, fillHeight)
         "quick" -> QuickPreview(fs, fillHeight)
         "ach-points" -> AchievementPointsPreview(data, fs, fillHeight)
+        "ra-next" -> RaNextPreview(data, fs, fillHeight)
+        "up-next" -> UpNextPreview(upNextDefaults(data.games, data.playtime), data, fs, fillHeight)
+        "pick-for-me" -> PickForMePreview(data, fs, fillHeight)
+        "free-week" -> FreeThisWeekPreview(fs, fillHeight)
         "ach-game" -> {
             val game = data.games.firstOrNull {
                 com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
@@ -3535,6 +3656,287 @@ private fun CapturesPreview(fs: Float, fillHeight: Boolean) {
             },
             style = sans(fs * 1.35f, 500, MockMuted),
             maxLines = 2
+        )
+    }
+}
+
+/**
+ * Live preview of the next-unlock widget: the same matched-set
+ * resolve and closest-unlock heuristic the home card uses, so
+ * the preview names the real next unlock. Signed out (or no
+ * matched sets) shows the same honest states as the card.
+ */
+@Composable
+private fun RaNextPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    var next by remember(username) {
+        mutableStateOf<com.overclocked.launcher.data.RetroAchievements.RaNextUnlock?>(null)
+    }
+    var resolved by remember(username) { mutableStateOf(false) }
+    var totalPoints by remember(username) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(username, data.games) {
+        if (username == null) return@LaunchedEffect
+        totalPoints = com.overclocked.launcher.data.RetroAchievements
+            .userSummary(context)?.totalPoints
+        val matched = com.overclocked.launcher.data.RetroAchievements
+            .matchedProgress(context, data.games)
+        next = com.overclocked.launcher.data.RetroAchievements.closestUnlock(matched) { id ->
+            data.playtime["game:$id"]?.lastPlayedEpochMs ?: 0L
+        }
+        resolved = true
+    }
+    MockWidgetCard(
+        "RetroAchievements",
+        totalPoints?.let { "%,d pts".format(java.util.Locale.US, it) },
+        fs, fillHeight
+    ) {
+        when {
+            username == null -> Text(
+                "Sign in to RetroAchievements in Settings",
+                style = sans(fs * 1.6f, 600, MockMuted)
+            )
+            !resolved -> Text(
+                "Checking your sets…",
+                style = sans(fs * 1.6f, 600, MockMuted)
+            )
+            next == null -> Text(
+                "No matched sets with an unlock left to chase.",
+                style = sans(fs * 1.6f, 600, MockMuted)
+            )
+            else -> {
+                val unlock = next!!
+                Text(
+                    "Closest unlock: \"${unlock.achievement.title}\"",
+                    style = sans(fs * 1.9f, 800, MockText),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height((fs * 0.4f).dp))
+                Text(
+                    "${unlock.game.title} · ${unlock.progress.unlockedCount} of ${unlock.progress.achievements.size} in set · ${unlock.achievement.points} pts",
+                    style = sans(fs * 1.4f, 500, MockMuted),
+                    maxLines = 2
+                )
+                Spacer(Modifier.height((fs * 0.8f).dp))
+                ProgressBar(
+                    if (unlock.progress.achievements.isNotEmpty()) {
+                        unlock.progress.unlockedCount.toFloat() /
+                            unlock.progress.achievements.size.toFloat()
+                    } else {
+                        0f
+                    },
+                    fs,
+                    Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Preview of the up next queue: the games that would be pinned
+ * (the picker's current selection, or the defaults on the main
+ * list), with the same playtime sub-lines the home card shows.
+ */
+@Composable
+private fun UpNextPreview(
+    queue: List<GameEntry>,
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean
+) {
+    MockWidgetCard("Up next", "${queue.size} pinned", fs, fillHeight) {
+        if (queue.isEmpty()) {
+            Text(
+                "Pin up to 3 games for your backlog queue.",
+                style = sans(fs * 1.6f, 600, MockMuted)
+            )
+        } else {
+            queue.take(3).forEachIndexed { index, game ->
+                if (index > 0) Spacer(Modifier.height((fs * 0.7f).dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CoverArt(
+                        game, data.gameArtwork[game.id],
+                        Modifier.width((fs * 4.2f).dp).aspectRatio(1f), fs, square = true
+                    )
+                    Spacer(Modifier.width((fs * 1.2f).dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            game.title,
+                            style = sans(fs * 1.7f, 800, MockText),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            upNextSub(game, data.playtime["game:${game.id}"]),
+                            style = sans(fs * 1.3f, 500, MockMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Preview of Pick for me: a real weighted draw from the library
+ * (drawn once per picker open, so the preview is stable while
+ * browsing), with the same chips the home card shows.
+ */
+@Composable
+private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val pick = remember(data.games, data.playtime) {
+        pickForMeGame(
+            data.games, data.playtime, unplayedOnly = false,
+            excludeId = null, random = kotlin.random.Random.Default
+        )
+    }
+    MockWidgetCard("Pick for me", null, fs, fillHeight) {
+        if (pick == null) {
+            Text(
+                "No games yet — link a ROM folder to get a pick.",
+                style = sans(fs * 1.6f, 600, MockMuted)
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CoverArt(
+                    pick, data.gameArtwork[pick.id],
+                    Modifier.width((fs * 5f).dp).aspectRatio(1f), fs, square = true
+                )
+                Spacer(Modifier.width((fs * 1.2f).dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        pick.title,
+                        style = sans(fs * 1.9f, 800, MockText),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        pickSub(pick, data.playtime["game:${pick.id}"]),
+                        style = sans(fs * 1.4f, 500, MockMuted),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.height((fs * 0.9f).dp))
+            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MockCoral)
+                        .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
+                ) {
+                    Text("▶ Play this", style = sans(fs * 1.4f, 800, Color.White), maxLines = 1)
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MockCard2)
+                        .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
+                ) {
+                    Text("↻ Reroll", style = sans(fs * 1.4f, 800, MockText), maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Preview of Free this week: the cached FreeGG picks when there
+ * are any (one fetch is allowed to fill an empty cache, like
+ * the home card's first load), otherwise clearly labeled sample
+ * rows so the shape is still honest about being a sample.
+ */
+@Composable
+private fun FreeThisWeekPreview(fs: Float, fillHeight: Boolean) {
+    val context = LocalContext.current
+    var picks by remember {
+        mutableStateOf<List<com.overclocked.launcher.data.FreeThisWeek.FreePick>?>(null)
+    }
+    LaunchedEffect(Unit) {
+        val cache = com.overclocked.launcher.data.FreeThisWeek.cached(context)
+        picks = if (cache != null && cache.picks.isNotEmpty()) {
+            cache.picks
+        } else {
+            com.overclocked.launcher.data.FreeThisWeek.load(context).picks
+                .takeIf { it.isNotEmpty() }
+        }
+    }
+    val sample = picks == null
+    val shown = picks ?: listOf(
+        com.overclocked.launcher.data.FreeThisWeek.FreePick(
+            "Sample game one", "Epic Games Store", "9.99"
+        ),
+        com.overclocked.launcher.data.FreeThisWeek.FreePick(
+            "Sample game two", "Steam", "14.99"
+        ),
+        com.overclocked.launcher.data.FreeThisWeek.FreePick(
+            "Sample game three", "GOG", "4.99"
+        )
+    )
+    MockWidgetCard(
+        "Free this week",
+        if (sample) "Sample" else com.overclocked.launcher.data.FreeThisWeek.endsLabel(shown),
+        fs, fillHeight
+    ) {
+        shown.take(3).forEachIndexed { index, pick ->
+            if (index > 0) Spacer(Modifier.height((fs * 0.7f).dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val gradient = CoverGradients[
+                    (pick.title.hashCode() and 0x7fffffff) % CoverGradients.size
+                ]
+                Box(
+                    Modifier
+                        .size((fs * 4.2f).dp)
+                        .clip(RoundedCornerShape((fs * 0.9f).dp))
+                        .background(Brush.linearGradient(gradient)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        pick.title.take(1).uppercase(),
+                        style = sans(fs * 1.9f, 800, Color.White),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width((fs * 1.2f).dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        pick.title,
+                        style = sans(fs * 1.7f, 800, MockText),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        buildString {
+                            append(pick.store.ifBlank { "FreeGG" })
+                            pick.price?.let {
+                                append(" · normally $")
+                                append(it)
+                            }
+                        },
+                        style = sans(fs * 1.3f, 500, MockMuted),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MockGreen)
+                        .padding(horizontal = (fs * 0.9f).dp, vertical = (fs * 0.3f).dp)
+                ) {
+                    Text("FREE", style = mono(fs * 1.1f, 800, Color(0xFF08130D)), maxLines = 1)
+                }
+            }
+        }
+        Spacer(Modifier.height((fs * 0.8f).dp))
+        Text(
+            "Picks from FreeGG (freegg.gg) · Overclocked Weekly",
+            style = sans(fs * 1.25f, 500, MockFaint),
+            maxLines = 1
         )
     }
 }
