@@ -870,6 +870,11 @@ fun LauncherApp(
     // minus badges, move / resize controls, and the picked-up item can
     // be dragged. Exactly one item is "picked up" at a time.
     var homeEditing by remember { mutableStateOf(false) }
+    // Edit-mode focus (Dec 12 night): Up from the top widget row
+    // lands on the edit chrome; Down from the chrome returns to
+    // the last focused widget frame.
+    val editChromeFocus = remember { FocusRequester() }
+    var lastEditFrameFocus by remember { mutableStateOf<FocusRequester?>(null) }
     var pickedUpWidgetId by remember { mutableStateOf<String?>(null) }
     var pickedUpPinned by remember { mutableStateOf<String?>(null) }
     var pickedUpStat by remember { mutableStateOf<String?>(null) }
@@ -3671,6 +3676,8 @@ fun LauncherApp(
                             }
                             val homeScreenContent: @Composable (Int) -> Unit = { homePage ->
                             UnifiedHomeScreen(
+                                editChromeFocusRequester = editChromeFocus,
+                                onEditFrameFocused = { lastEditFrameFocus = it },
                                 device = showroomDevice,
                                 games = visibleGames,
                                 pinnedItems = if (continuousCanvas) {
@@ -4579,7 +4586,16 @@ fun LauncherApp(
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 56.dp, end = 20.dp),
+                            .padding(top = 56.dp, end = 20.dp)
+                            .focusRequester(editChromeFocus)
+                            .onPreviewKeyEvent { e ->
+                                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                    e.key == androidx.compose.ui.input.key.Key.DirectionDown
+                                ) {
+                                    runCatching { lastEditFrameFocus?.requestFocus() }
+                                    true
+                                } else false
+                            },
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // v0.3.0: the redesign's glass and accent pills.
