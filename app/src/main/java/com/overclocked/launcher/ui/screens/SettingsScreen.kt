@@ -2513,10 +2513,10 @@ if (profileDialogOpen) {
         } ?: homeBackground
         LaunchedEffect(backgroundDialogOpen) {
             if (backgroundDialogOpen) {
-                onPreviewWallpaperChange( stockWallpapers.firstOrNull {
-                    it.stockUri == StockWallpapers.normalize(homeBackground.gifUri))
-                } ?: stockWallpapers.firstOrNull()
-                onApplyTargetChange( BackgroundTarget.BOTH)
+                onPreviewWallpaperChange(stockWallpapers.firstOrNull {
+                    it.stockUri == StockWallpapers.normalize(homeBackground.gifUri)
+                } ?: stockWallpapers.firstOrNull())
+                onApplyTargetChange(BackgroundTarget.BOTH)
                 firstWallpaperFocus.requestFocus()
             }
         }
