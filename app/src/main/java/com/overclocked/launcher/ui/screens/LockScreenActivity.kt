@@ -713,8 +713,8 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
                                 } else {
                                     now.format(DateTimeFormatter.ofPattern("h:mm"))
                                 },
-                                // v0.3.0: Manrope, with the redesign's soft accent glow.
-                            style = com.overclocked.launcher.controlcenter.sans(20f, 800).copy(
+                                // Title font (Space Grotesk), with the redesign soft accent glow.
+                            style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800).copy(
                                 fontSize = clockFontSize,
                                 letterSpacing = (-2).sp,
                                 shadow = androidx.compose.ui.graphics.Shadow(
@@ -726,7 +726,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
                             if (!clock24Hour) {
                                 Text(
                                     text = now.format(DateTimeFormatter.ofPattern("a")),
-                                    style = com.overclocked.launcher.controlcenter.sans(20f, 700).copy(
+                                    style = com.overclocked.launcher.controlcenter.riftTitle(20f, 700).copy(
                                     fontSize = (clockFontSize.value * 0.29f).coerceAtLeast(18f).sp
                                 ),
                                     color = OverclockedColors.TextPrimary,
@@ -855,7 +855,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
                     .padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("⌃", style = com.overclocked.launcher.controlcenter.sans(16f, 800, LocalAccentColor.current))
+                Text("⌃", style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, LocalAccentColor.current))
                 Text(
                     text = "Swipe up to unlock",
                     style = com.overclocked.launcher.controlcenter.sans(14f, 700, OverclockedColors.TextPrimary),

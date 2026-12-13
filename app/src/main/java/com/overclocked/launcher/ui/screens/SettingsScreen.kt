@@ -533,7 +533,7 @@ fun SettingsScreen(
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
                     text = "Settings",
-                    style = com.overclocked.launcher.controlcenter.sans(24f, 800, OverclockedColors.TextPrimary)
+                    style = com.overclocked.launcher.controlcenter.riftTitle(24f, 800, OverclockedColors.TextPrimary)
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(page.title, style = com.overclocked.launcher.controlcenter.sans(11f, 600, OverclockedColors.TextMuted), modifier = Modifier.padding(bottom = 4.dp), maxLines = 1)
@@ -2961,7 +2961,7 @@ private fun DownloadRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     title,
-                    style = com.overclocked.launcher.controlcenter.sans(16f, 800, OverclockedColors.TextPrimary),
+                    style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
