@@ -1596,6 +1596,20 @@ fun LauncherApp(
     fun requestBluetoothPermission() {
         bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
     }
+    // 0.5.6: photo/video access for the Recent captures widget.
+    // Registered at the root like the launchers above; the widget
+    // re-reads the grant on resume, so the result needs no handler.
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* granted state is re-read on resume; nothing to do here */ }
+    fun requestMediaPermission() {
+        mediaPermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+        )
+    }
     fun requestHomeRole() {
         val intent = Permissions.homeRoleIntent(context)
         if (intent != null) {
@@ -2918,6 +2932,57 @@ fun LauncherApp(
         }
     }
 
+    /** 0.5.6: CPU / GPU / battery temps + throttling status (one per page). */
+    fun addThermalsWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "thermals",
+                    type = HomeWidgetType.THERMALS,
+                    label = "Thermals",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: profile / fan / radios / brightness toggled in place (one per page). */
+    fun addQuickTogglesWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "quick-toggles",
+                    type = HomeWidgetType.QUICK_TOGGLES,
+                    label = "Quick toggles",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
+    /** 0.5.6: latest screenshots and clips (one per page). */
+    fun addRecentCapturesWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+        scope.launch {
+            repository.addHomeWidget(
+                HomeWidget(
+                    id = "recent-captures",
+                    type = HomeWidgetType.RECENT_CAPTURES,
+                    label = "Recent captures",
+                    target = "",
+                    position = 0, page = currentHomePage,
+                    size = size
+                ),
+                placement
+            )
+        }
+    }
+
     /**
      * 0.5.6: the Updates widget's tap. A ready Rift update opens
      * the full-screen update prompt (the same flow a manual
@@ -3445,6 +3510,7 @@ fun LauncherApp(
                                 onTapStat = { statDetail = it },
                                 updateState = updateState,
                                 onTapUpdates = ::checkUpdatesFromWidget,
+                                onRequestMediaPermission = ::requestMediaPermission,
                                 onRemoveStat = onRemoveStat,
                                 onResizeStat = { statKey, size ->
                                     scope.launch { repository.setStatSize(statKey, size) }
@@ -4768,6 +4834,61 @@ fun LauncherApp(
                                 }
                             }
                         )
+                    } ?: emptyList()) + (homeWidgets.firstOrNull {
+                        it.id == focusedHomeItem?.widgetId &&
+                            it.type == HomeWidgetType.RECENT_CAPTURES
+                    }?.let {
+                        // 0.5.6: share / wallpaper actions for the
+                        // latest capture. The lookup runs on tap
+                        // (off the main thread) so the menu never
+                        // waits on MediaStore.
+                        listOf(
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Share latest capture",
+                                com.overclocked.launcher.controlcenter.CcIcons.Cam
+                            ) {
+                                scope.launch {
+                                    val latest = withContext(Dispatchers.IO) {
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .latest(context, 1).firstOrNull()
+                                    }
+                                    if (latest != null) {
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .shareCapture(context, latest)
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            "No captures yet",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            com.overclocked.launcher.ui.components.YMenuRow(
+                                "Set latest shot as wallpaper",
+                                com.overclocked.launcher.controlcenter.CcIcons.Cam
+                            ) {
+                                scope.launch {
+                                    val shot = withContext(Dispatchers.IO) {
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .latest(context, 20)
+                                            .firstOrNull { c -> !c.isVideo }
+                                    }
+                                    val done = shot != null &&
+                                        com.overclocked.launcher.data.RecentCaptures
+                                            .setWallpaper(context, shot)
+                                    Toast.makeText(
+                                        context,
+                                        when {
+                                            shot == null -> "No screenshots yet"
+                                            done -> "Wallpaper set"
+                                            else -> "Could not set wallpaper"
+                                        },
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
                     } ?: emptyList()) + listOf(
                         com.overclocked.launcher.ui.components.YMenuRow(
                             "Add widget", com.overclocked.launcher.controlcenter.CcIcons.Plus
@@ -5021,6 +5142,9 @@ fun LauncherApp(
                     onAddUpdates = ::addUpdatesWidget,
                     onAddBatteryForecast = ::addBatteryForecastWidget,
                     onAddTodaySession = ::addTodaySessionWidget,
+                    onAddThermals = ::addThermalsWidget,
+                    onAddQuickToggles = ::addQuickTogglesWidget,
+                    onAddRecentCaptures = ::addRecentCapturesWidget,
                     onDismiss = { addWidgetPickerOpen = false }
                 )
             }
