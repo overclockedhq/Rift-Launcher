@@ -15,6 +15,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -1092,24 +1093,39 @@ private fun EditableWidgetFrame(
     var provCol by remember { mutableIntStateOf(widget.gridCol) }
     var provRow by remember { mutableIntStateOf(widget.gridRow) }
     val frameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    // Focus fix (Dec 12): the frame itself is a focus target ONLY
-    // while picked up (so direction keys step the provisional cell
-    // instead of moving focus). The rest of the time focus lives on
-    // the widget card, which draws the outline and receives X.
-    // Before this, the frame was focusable for all of edit mode, so
-    // focus landed on the invisible frame and the outline vanished.
+    // Focus model (Dec 12 night rework): outside edit mode focus
+    // lives on the widget card (outline + X options there). In
+    // edit mode the frame is the focus target and draws the ring;
+    // see the LaunchedEffect below.
     val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     var wasPickedUp by remember { mutableStateOf(false) }
+    var frameFocused by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    // Edit-focus rework (Dec 12 night): in edit mode the FRAME is
+    // the one focus target per widget. Before, focus lived on the
+    // card while the frame's outline also lit up from the card's
+    // focus (double ring), and D-pad focus could wander onto
+    // badges and inner buttons, which made A-grab moving feel
+    // broken. Now: frame takes focus on edit start, keeps it
+    // through grab/place/cancel, and hands it back to the card
+    // only when edit mode ends.
     LaunchedEffect(editing, pickedUp) {
         if (pickedUp) {
             wasPickedUp = true
             provCol = widget.gridCol
             provRow = widget.gridRow
             runCatching { frameFocus.requestFocus() }
-        } else if (editing && (wasPickedUp || autoFocusOnEdit)) {
-            // Placed / cancelled, or edit mode just started: hand
-            // focus back to the card inside this frame.
+        } else if (editing && wasPickedUp) {
+            // Placed / cancelled: the frame keeps focus.
             wasPickedUp = false
+            runCatching { frameFocus.requestFocus() }
+        } else if (editing && autoFocusOnEdit) {
+            // Edit mode just started: first frame takes focus.
+            kotlinx.coroutines.delay(60)
+            runCatching { frameFocus.requestFocus() }
+        } else if (!editing && frameFocused) {
+            // Edit mode ended with the frame focused: hand focus
+            // back to the card so normal navigation resumes.
             kotlinx.coroutines.delay(60)
             runCatching { contentFocus.requestFocus() }
         }
@@ -1142,19 +1158,46 @@ private fun EditableWidgetFrame(
                 else Modifier
             )
             .focusRequester(frameFocus)
-            .focusable(enabled = editing && pickedUp)
-            .focusOutline()
+            .focusable(enabled = editing)
+            .onFocusChanged { frameFocused = it.isFocused }
+            // The frame ring shows only in edit mode, where the
+            // frame is the focus target. Outside edit mode the
+            // card draws the only ring (before, both drew — the
+            // double focus bar).
+            .then(if (editing) Modifier.focusOutline() else Modifier)
             .onPreviewKeyEvent { e ->
                 if (!editing || e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
                 }
                 val key = e.key
                 if (!pickedUp) {
-                    // A grabs the focused widget in place.
-                    if (key == androidx.compose.ui.input.key.Key.ButtonA ||
-                        key == androidx.compose.ui.input.key.Key.Enter ||
-                        key == androidx.compose.ui.input.key.Key.DirectionCenter
-                    ) { onPickUp(); true } else false
+                    when (key) {
+                        // A grabs the focused widget in place.
+                        androidx.compose.ui.input.key.Key.ButtonA,
+                        androidx.compose.ui.input.key.Key.Enter,
+                        androidx.compose.ui.input.key.Key.DirectionCenter -> { onPickUp(); true }
+                        // Directions step frame-to-frame: refocus
+                        // this frame first so focus search starts
+                        // from the whole tile, not from a badge or
+                        // an inner button.
+                        androidx.compose.ui.input.key.Key.DirectionLeft -> {
+                            runCatching { frameFocus.requestFocus() }
+                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Left); true
+                        }
+                        androidx.compose.ui.input.key.Key.DirectionRight -> {
+                            runCatching { frameFocus.requestFocus() }
+                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right); true
+                        }
+                        androidx.compose.ui.input.key.Key.DirectionUp -> {
+                            runCatching { frameFocus.requestFocus() }
+                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up); true
+                        }
+                        androidx.compose.ui.input.key.Key.DirectionDown -> {
+                            runCatching { frameFocus.requestFocus() }
+                            focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down); true
+                        }
+                        else -> false
+                    }
                 } else {
                     when (key) {
                         androidx.compose.ui.input.key.Key.DirectionLeft -> {
@@ -1296,6 +1339,7 @@ private fun EditableWidgetFrame(
             RemoveBadge(
                 onClick = onRemove,
                 modifier = Modifier.align(Alignment.TopEnd)
+                    .focusProperties { canFocus = false }
             )
             ResizeHandle(
                 size = size,
@@ -1311,6 +1355,7 @@ private fun EditableWidgetFrame(
                     onResize(it)
                 },
                 modifier = Modifier.align(Alignment.BottomEnd)
+                    .focusProperties { canFocus = false }
             )
         }
     }
