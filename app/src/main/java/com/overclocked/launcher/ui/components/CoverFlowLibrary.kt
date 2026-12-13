@@ -683,7 +683,6 @@ internal fun CoverFlowDetailPanel(
                 if (e.type == KeyEventType.KeyDown && e.key == Key.ButtonB) { onBack(); true } else false
             }
             .padding(20.dp)
-            .verticalScroll(rememberScrollState())
     ) {
         Text(
             "${game.system.label.uppercase()}  ·  ${emulatorLabel.uppercase()}",
@@ -761,8 +760,10 @@ internal fun CoverFlowDetailPanel(
                 else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
             },
             style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
-            // Focusable so the D-pad can move down into the text; focus scrolls it into view.
-            modifier = Modifier.focusable()
+            // Dec 12: capped so the whole panel fits without
+            // scrolling — art, video and About all on screen.
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(14.dp))
         Text("B back", style = mono(9.5f, 500, OverclockedColors.TextMuted.copy(alpha = 0.75f), spacingEm = 0.06f))

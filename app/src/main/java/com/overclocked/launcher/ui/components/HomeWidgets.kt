@@ -15,6 +15,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -320,6 +321,7 @@ fun HomeWidgetsSection(
                     EditableWidgetFrame(
                         widget = widget,
                         editing = editing,
+                        autoFocusOnEdit = widget.id == ordered.firstOrNull()?.id,
                         pickedUp = pickedUpId == widget.id,
                         availableWidth = availableWidth,
                         minSize = minSize,
@@ -1072,6 +1074,10 @@ private fun EditableWidgetFrame(
     // v0.1.12: drag auto-scroll — the dragged tile's center Y in px
     // below the section's top, reported live while dragging.
     onDragFingerY: (Float) -> Unit = {},
+    // Focus fix (Dec 12): the first frame on the page takes focus
+    // into its content when edit mode starts, so the controller
+    // always has a visible starting point.
+    autoFocusOnEdit: Boolean = false,
     content: @Composable (TileSize) -> Unit
 ) {
     val density = LocalDensity.current
@@ -1087,11 +1093,26 @@ private fun EditableWidgetFrame(
     var provCol by remember { mutableIntStateOf(widget.gridCol) }
     var provRow by remember { mutableIntStateOf(widget.gridRow) }
     val frameFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(pickedUp) {
+    // Focus fix (Dec 12): the frame itself is a focus target ONLY
+    // while picked up (so direction keys step the provisional cell
+    // instead of moving focus). The rest of the time focus lives on
+    // the widget card, which draws the outline and receives X.
+    // Before this, the frame was focusable for all of edit mode, so
+    // focus landed on the invisible frame and the outline vanished.
+    val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var wasPickedUp by remember { mutableStateOf(false) }
+    LaunchedEffect(editing, pickedUp) {
         if (pickedUp) {
+            wasPickedUp = true
             provCol = widget.gridCol
             provRow = widget.gridRow
             runCatching { frameFocus.requestFocus() }
+        } else if (editing && (wasPickedUp || autoFocusOnEdit)) {
+            // Placed / cancelled, or edit mode just started: hand
+            // focus back to the card inside this frame.
+            wasPickedUp = false
+            kotlinx.coroutines.delay(60)
+            runCatching { contentFocus.requestFocus() }
         }
     }
     fun applyProvisional() {
@@ -1122,7 +1143,8 @@ private fun EditableWidgetFrame(
                 else Modifier
             )
             .focusRequester(frameFocus)
-            .focusable(enabled = editing)
+            .focusable(enabled = editing && pickedUp)
+            .focusOutline()
             .onPreviewKeyEvent { e ->
                 if (!editing || e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
@@ -1267,6 +1289,8 @@ private fun EditableWidgetFrame(
             modifier = Modifier
                 .padding(4.dp)
                 .heightIn(max = (size.heightDp - 8f).coerceAtLeast(8f).dp)
+                .focusRequester(contentFocus)
+                .focusGroup()
         ) {
             content(size)
         }

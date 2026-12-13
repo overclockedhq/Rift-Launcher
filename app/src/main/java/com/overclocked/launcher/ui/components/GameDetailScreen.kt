@@ -217,10 +217,12 @@ fun GameDetailScreen(
                         .weight(0.60f)
                         .fillMaxHeight()
                 ) {
+                    // Dec 12: no scrolling — the whole overview
+                    // (About, facts, stats) fits on one screen;
+                    // About and the facts grid are capped below.
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .verticalScroll(rememberScrollState())
                     ) {
                         Kicker("GAME DETAILS")
                         Spacer(modifier = Modifier.height(4.dp))
@@ -283,7 +285,7 @@ fun GameDetailScreen(
                                 add("Sessions" to "${playtime.sessions}")
                             }
                         }
-                        facts.chunked(2).forEach { pair ->
+                        facts.chunked(2).take(4).forEach { pair ->
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
