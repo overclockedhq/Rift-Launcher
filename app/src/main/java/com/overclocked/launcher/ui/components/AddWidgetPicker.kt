@@ -492,6 +492,12 @@ fun AddWidgetPickerSheet(
     }
 
     var selectedIndex by remember { mutableIntStateOf(0) }
+    // The entry/sub-item that actually holds focus right now. A acts
+    // on this, not on selectedIndex alone: selection follows focus,
+    // but a focus bounce (list scroll, async preview load) must never
+    // make A land on the widget above the one on screen.
+    var focusedIndex by remember { mutableIntStateOf(0) }
+    var focusedSubIndex by remember { mutableIntStateOf(0) }
     var sizeIndex by remember { mutableIntStateOf(entries[0].defaultSizeIndex) }
     var subIndex by remember { mutableIntStateOf(0) }
     // 0.5.6: the up next queue being picked (max 3 game ids, in
@@ -730,12 +736,21 @@ fun AddWidgetPickerSheet(
 
     fun confirmAdd() {
         if (wallpaperOpen) return
+        // Act on the focused item (see focusedIndex): sync selection
+        // to focus first so a stale selectedIndex can't add the
+        // widget above the focused one.
+        if (focusZone == FocusZone.LIST) {
+            if (step == PickerStep.MAIN && focusedIndex != selectedIndex) selectEntry(focusedIndex)
+            if (step != PickerStep.MAIN) subIndex = focusedSubIndex
+        }
         // Fixed modes: a placement whose reflow would push a tile
         // off the page never confirms — existing tiles stay put.
         if (!placementValid) return
+        val sizeEntry = entries[(if (focusZone == FocusZone.LIST) focusedIndex else selectedIndex)
+            .coerceIn(0, entries.lastIndex)]
         val size = if (customSpan != null && customRows != null) {
             TileSize(customSpan!! / HOME_GRID_COLUMNS.toFloat(), customRows!! * HOME_GRID_ROW_DP)
-        } else entry.sizeFor(sizeIndex)
+        } else sizeEntry.sizeFor(sizeIndex)
         val placement = currentPlacement()
         when (step) {
             PickerStep.GAME -> subGames.getOrNull(subIndex)?.let { onAddGame(it, size, placement); onDismiss() }
@@ -744,8 +759,10 @@ fun AddWidgetPickerSheet(
             PickerStep.ACHIEVEMENT -> subGames.getOrNull(subIndex)?.let { onAddAchievementGame(it, size, placement); onDismiss() }
             PickerStep.UP_NEXT -> { onAddUpNext(upNextSelected, size, placement); onDismiss() }
             PickerStep.MAIN -> {
-                if (!entry.enabled) return
-                when (entry.id) {
+                val activeEntry = entries[(if (focusZone == FocusZone.LIST) focusedIndex else selectedIndex)
+                    .coerceIn(0, entries.lastIndex)]
+                if (!activeEntry.enabled) return
+                when (activeEntry.id) {
                     "clock" -> onAddClock(size, placement)
                     "jump" -> onAddJumpBackIn(size, placement)
                     "favorites" -> onAddFavorites(size, placement)
@@ -779,8 +796,11 @@ fun AddWidgetPickerSheet(
     fun primaryAction() {
         if (wallpaperOpen) return
         if (step == PickerStep.MAIN) {
-            if (!entry.enabled) return
-            entry.step?.let { target ->
+            if (focusZone == FocusZone.LIST && focusedIndex != selectedIndex) selectEntry(focusedIndex)
+            val activeEntry = entries[(if (focusZone == FocusZone.LIST) focusedIndex else selectedIndex)
+                .coerceIn(0, entries.lastIndex)]
+            if (!activeEntry.enabled) return
+            activeEntry.step?.let { target ->
                 subIndex = 0
                 if (target == PickerStep.UP_NEXT) {
                     // Continue-playing first, then unplayed in
@@ -904,6 +924,41 @@ fun AddWidgetPickerSheet(
                                 style = sans(13f, 500, MockMuted)
                             )
                         }
+                        if (step == PickerStep.MAIN) {
+                            // MAIN entries live in a plain scroll Column,
+                            // not a LazyColumn: with ~22 entries every
+                            // card stays composed, so focus can never be
+                            // dropped by item disposal mid-scroll and
+                            // bounce to the widget above (the A-press
+                            // focus jump Chris hit). Sub-lists (games /
+                            // apps) stay lazy below.
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                entries.forEachIndexed { index, e ->
+                                    WidgetCard(
+                                        entry = e,
+                                        selected = index == selectedIndex,
+                                        data = data,
+                                        autoFocus = index == 0,
+                                        onFocused = {
+                                            focusZone = FocusZone.LIST
+                                            focusedIndex = index
+                                            if (index != selectedIndex) selectEntry(index)
+                                        },
+                                        onClick = {
+                                            focusedIndex = index
+                                            selectEntry(index)
+                                        }
+                                    )
+                                }
+                            }
+                        } else {
                         val listState = rememberLazyListState()
                         LazyColumn(
                             state = listState,
@@ -913,21 +968,7 @@ fun AddWidgetPickerSheet(
                             ),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (step == PickerStep.MAIN) {
-                                itemsIndexed(entries, key = { _, e -> e.id }) { index, e ->
-                                    WidgetCard(
-                                        entry = e,
-                                        selected = index == selectedIndex,
-                                        data = data,
-                                        autoFocus = index == 0,
-                                        onFocused = {
-                                            focusZone = FocusZone.LIST
-                                            if (index != selectedIndex) selectEntry(index)
-                                        },
-                                        onClick = { selectEntry(index) }
-                                    )
-                                }
-                            } else if (subCount == 0) {
+                            if (subCount == 0) {
                                 item {
                                     Text(
                                         when (step) {
@@ -950,9 +991,10 @@ fun AddWidgetPickerSheet(
                                         autoFocus = index == 0,
                                         onFocused = {
                                             focusZone = FocusZone.LIST
+                                            focusedSubIndex = index
                                             subIndex = index
                                         },
-                                        onClick = { subIndex = index }
+                                        onClick = { focusedSubIndex = index; subIndex = index }
                                     ) {
                                         AppIconTile(app.label, app.icon, 56.dp, packageName = app.packageName)
                                     }
@@ -976,9 +1018,11 @@ fun AddWidgetPickerSheet(
                                         autoFocus = index == 0,
                                         onFocused = {
                                             focusZone = FocusZone.LIST
+                                            focusedSubIndex = index
                                             subIndex = index
                                         },
                                         onClick = {
+                                            focusedSubIndex = index
                                             subIndex = index
                                             if (step == PickerStep.UP_NEXT) toggleUpNext(game.id)
                                         }
@@ -987,6 +1031,7 @@ fun AddWidgetPickerSheet(
                                     }
                                 }
                             }
+                        }
                         }
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(MockLine))
@@ -1242,8 +1287,16 @@ private fun WidgetCard(
             }
         }
         Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().alpha(if (entry.enabled) 1f else 0.45f)) {
-            WidgetPreview(entry.id, data, fs = 8f)
+        // Fixed preview height: async artwork loads must not resize
+        // the card mid-scroll — a height change under focus is what
+        // bounced focus to the widget above on A presses.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(104.dp)
+                .alpha(if (entry.enabled) 1f else 0.45f)
+        ) {
+            WidgetPreview(entry.id, data, fs = 8f, fillHeight = true)
         }
     }
 }
