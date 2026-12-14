@@ -178,6 +178,16 @@ fun CenteredMenu(
     // Round 2: the wide Y-menu sheets need more vertical room than
     // the 640dp the older menus were capped at.
     maxHeight: androidx.compose.ui.unit.Dp = 640.dp,
+    // The fallback scroll wraps content taller than maxHeight so
+    // plain menus stay reachable. Sheets that scroll their own
+    // body (MenuSheet) turn it off: nested same-direction
+    // scrollables measure the sheet with unbounded height, which
+    // left the sheet body's own scroll with no bounded viewport
+    // to scroll inside (console settings sheet would not scroll
+    // by finger or D-pad). With the fallback off, the sheet is
+    // measured against maxHeight directly and its body is the
+    // single scrollable.
+    scrollFallback: Boolean = true,
     content: @Composable () -> Unit
 ) {
     Dialog(
@@ -209,7 +219,11 @@ fun CenteredMenu(
             androidx.compose.runtime.CompositionLocalProvider(
                 com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides (progress.value >= 0.999f)
             ) {
-                androidx.compose.foundation.layout.Box(Modifier.verticalScroll(rememberScrollState())) { content() }
+                if (scrollFallback) {
+                    androidx.compose.foundation.layout.Box(Modifier.verticalScroll(rememberScrollState())) { content() }
+                } else {
+                    content()
+                }
             }
         }
     }
