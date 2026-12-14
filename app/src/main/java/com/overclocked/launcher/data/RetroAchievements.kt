@@ -97,6 +97,9 @@ import org.json.JSONObject
  */
 object RetroAchievements {
     private const val TAG = "RetroAchievements"
+
+    /** Exit-refresh decision log (0.5.6 follow-up): one tag for the whole unlock-surfacing path. */
+    private const val RA_REFRESH_TAG = "RiftRaRefresh"
     private const val BASE = "https://retroachievements.org/API"
 
     // ---- console IDs (RetroAchievements numbering) ----
@@ -239,6 +242,7 @@ object RetroAchievements {
         summaryCache = null
         summaryCacheAtMs = 0L
         progressCache.clear()
+        _progressVersion.value += 1
         gameListCache.clear()
         md5Cache.clear()
     }
@@ -350,6 +354,24 @@ object RetroAchievements {
     private val progressCache = mutableMapOf<Int, RaGameProgress>()
     private val md5Cache = mutableMapOf<String, String>()
 
+    /**
+     * Bumped on every [progressCache] write (resolve fetch or
+     * exit-refresh pull). The Achievements tab keys its resolve
+     * pass on this, so a pull that lands after the tab composed
+     * still refreshes what the tab shows instead of leaving it
+     * on the pre-pull snapshot (Chris, Dec 13: NFS Underground
+     * unlock verified on the RA site, tab showed nothing).
+     * Cache-hit resolves do not bump it, so the tab's re-resolve
+     * cannot loop.
+     */
+    private val _progressVersion = MutableStateFlow(0)
+    val progressVersion: StateFlow<Int> = _progressVersion.asStateFlow()
+
+    private fun cacheProgress(progress: RaGameProgress) {
+        progressCache[progress.gameId] = progress
+        _progressVersion.value += 1
+    }
+
     /** The RA game id + credentials for [game], or the failure that stopped the lookup. */
     private sealed interface IdLookup {
         data class Found(val gameId: Int, val user: String, val key: String) : IdLookup
@@ -420,8 +442,10 @@ object RetroAchievements {
             progressCache[found.gameId]?.let { return@withContext ResolveResult.Ok(it) }
             val progress = fetchGameProgress(found.key, found.user, found.gameId)
                 ?: return@withContext ResolveResult.NetworkError
-            progressCache[found.gameId] = progress
-            lastPullAtMs = System.currentTimeMillis()
+            cacheProgress(progress)
+            synchronized(this@RetroAchievements) {
+                lastPullAtMsByGame[found.gameId] = System.currentTimeMillis()
+            }
             ResolveResult.Ok(progress)
         }
 
@@ -437,8 +461,16 @@ object RetroAchievements {
      */
     const val MIN_PULL_GAP_MS: Long = 45_000L
 
-    @Volatile
-    private var lastPullAtMs: Long = 0L
+    /**
+     * Last progress pull per RA game id (guarded by
+     * synchronized(this)). Per-game, not global: the buffer exists
+     * so close -> reopen -> close of the SAME game costs one pull,
+     * but a resolve fetch for some other game (a home widget
+     * resolving on the exit composition) must not swallow the
+     * exit pull for the game that just closed (Dec 13: NFS
+     * Underground exit produced no pull, no toast).
+     */
+    private val lastPullAtMsByGame = mutableMapOf<Int, Long>()
 
     @Volatile
     private var pullInFlight: Boolean = false
@@ -468,14 +500,22 @@ object RetroAchievements {
      * refresh button ([force] = true).
      *
      * Buffer semantics: exit-triggered calls ([force] = false)
-     * coalesce — if a pull is in flight or the last pull (any
-     * game, including a tab resolve) landed inside
-     * [MIN_PULL_GAP_MS], no API call is made and the cached
-     * progress is returned with pulled=false. Newly found unlocks
-     * are paid Rift points exactly once via [RiftPoints.award]
-     * (persisted ID set; repeat pulls pay 0). Returns null when
-     * the game cannot resolve (signed out, unsupported, no set)
-     * or the pull itself failed.
+     * coalesce per game — if a pull is in flight or this game's
+     * last pull landed inside [MIN_PULL_GAP_MS], no API call is
+     * made. A coalesced call still diffs the cached progress
+     * against the awarded set and pays/toasts anything new in
+     * it: when a resolve fetch landed seconds earlier (home
+     * widgets resolve on the exit composition), the cache is
+     * already fresh, and returning an empty diff would silently
+     * eat the unlock's toast (Dec 13 NFS Underground). Newly
+     * found unlocks are paid Rift points exactly once via
+     * [RiftPoints.award] (persisted ID set; repeat pulls pay 0,
+     * and toast dedupe keys stop a second celebration). Returns
+     * null when the game cannot resolve (signed out,
+     * unsupported, no set) or the pull itself failed.
+     *
+     * Every decision lands in logcat under RiftRaRefresh so a
+     * retest names the exact step that failed.
      */
     suspend fun refreshProgress(
         context: Context,
@@ -483,26 +523,58 @@ object RetroAchievements {
         force: Boolean = false,
     ): RaRefreshResult? = withContext(Dispatchers.IO) {
         val lookup = lookupGameId(context, game)
-        if (lookup is IdLookup.Failed) return@withContext null
+        if (lookup is IdLookup.Failed) {
+            Log.i(RA_REFRESH_TAG, "refresh ${game.title} lookup failed: ${lookup.result}")
+            return@withContext null
+        }
         val found = lookup as IdLookup.Found
-        synchronized(this@RetroAchievements) {
-            if (pullInFlight) {
-                return@withContext RaRefreshResult(progressCache[found.gameId], emptyList(), 0, pulled = false)
+        val coalesceReason: String? = synchronized(this@RetroAchievements) {
+            when {
+                pullInFlight -> "pull in flight"
+                !force -> {
+                    val sinceLast = System.currentTimeMillis() -
+                        (lastPullAtMsByGame[found.gameId] ?: 0L)
+                    if (sinceLast < MIN_PULL_GAP_MS) {
+                        "gap ${MIN_PULL_GAP_MS - sinceLast}ms remaining"
+                    } else {
+                        pullInFlight = true
+                        null
+                    }
+                }
+                else -> {
+                    pullInFlight = true
+                    null
+                }
             }
-            if (!force && System.currentTimeMillis() - lastPullAtMs < MIN_PULL_GAP_MS) {
-                return@withContext RaRefreshResult(progressCache[found.gameId], emptyList(), 0, pulled = false)
+        }
+        if (coalesceReason != null) {
+            val cached = progressCache[found.gameId]
+            if (cached == null) {
+                Log.i(RA_REFRESH_TAG, "refresh ${game.title} gameId=${found.gameId} coalesced ($coalesceReason), no cache to diff")
+                return@withContext RaRefreshResult(null, emptyList(), 0, pulled = false)
             }
-            pullInFlight = true
+            val awardedBefore = RiftPoints.awardedIds(context, found.user)
+            val newly = cached.achievements.filter { it.unlocked && it.id !in awardedBefore }
+            val points = if (newly.isEmpty()) 0 else RiftPoints.award(context, found.user, cached)
+            Log.i(RA_REFRESH_TAG, "refresh ${game.title} gameId=${found.gameId} coalesced ($coalesceReason), cache diff newly=${newly.size} points=$points")
+            return@withContext RaRefreshResult(cached, newly, points, pulled = false)
         }
         try {
+            Log.i(RA_REFRESH_TAG, "refresh ${game.title} gameId=${found.gameId} pull fired force=$force")
             val awardedBefore = RiftPoints.awardedIds(context, found.user)
             val fresh = fetchGameProgress(found.key, found.user, found.gameId)
-                ?: return@withContext null
-            lastPullAtMs = System.currentTimeMillis()
-            progressCache[found.gameId] = fresh
+            if (fresh == null) {
+                Log.i(RA_REFRESH_TAG, "refresh ${game.title} gameId=${found.gameId} pull failed (network/parse)")
+                return@withContext null
+            }
+            synchronized(this@RetroAchievements) {
+                lastPullAtMsByGame[found.gameId] = System.currentTimeMillis()
+            }
+            cacheProgress(fresh)
             val newly = fresh.achievements.filter { it.unlocked && it.id !in awardedBefore }
             val points = RiftPoints.award(context, found.user, fresh)
             Log.i(TAG, "RA refresh ${game.title} gameId=${found.gameId} newly=${newly.size} points=$points")
+            Log.i(RA_REFRESH_TAG, "refresh ${game.title} gameId=${found.gameId} pull ok newly=${newly.size} points=$points")
             RaRefreshResult(fresh, newly, points, pulled = true)
         } finally {
             synchronized(this@RetroAchievements) { pullInFlight = false }
@@ -510,11 +582,18 @@ object RetroAchievements {
     }
 
     /**
-     * True when [earnedDate] (RA's "yyyy-MM-ddTHH:mm:ss" shape)
+     * True when [earnedDate] (RA's "yyyy-MM-dd HH:mm:ss" shape)
      * falls inside the last [windowMs] — the exit-refresh toast
      * only celebrates unlocks earned in this session's window, so
      * the one-time retroactive award of a long history never
      * fires a toast storm. Unparseable dates count as not recent.
+     *
+     * RA timestamps are UTC. The first version of this gate
+     * parsed them as device-local time, which put a just-earned
+     * unlock hours in the future on any negative-offset timezone
+     * (Chris's Odin: UTC-8) and silently suppressed every
+     * same-day toast. Parse as UTC, with a 10-minute tolerance
+     * for clock skew between the device and RA's servers.
      */
     fun earnedRecently(earnedDate: String?, windowMs: Long = 48L * 60 * 60 * 1000): Boolean {
         val date = earnedDate?.takeIf { it.isNotBlank() } ?: return false
@@ -522,9 +601,9 @@ object RetroAchievements {
             // RA sends both "2026-12-09 21:04:00" and ISO "T"
             // shapes depending on endpoint; normalize to ISO.
             java.time.LocalDateTime.parse(date.take(19).replace(' ', 'T'))
-                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                .toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
         }.getOrNull() ?: return false
-        return System.currentTimeMillis() - parsed in 0..windowMs
+        return System.currentTimeMillis() - parsed in -600_000L..windowMs
     }
 
     // ---- 0.5.6: next-unlock widget support ----

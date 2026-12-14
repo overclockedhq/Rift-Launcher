@@ -202,11 +202,15 @@ class LiveStats(private val context: Context) {
                 if (mins in 1..(48 * 60)) hm(mins.toLong()) else null
             } else null
         }
-        // RAM from /proc/meminfo (same source DroidDeck reads): headline
-        // used excludes reclaimable page cache (MemTotal − MemAvailable,
-        // like Android Settings); the cache figure is carried separately
-        // so the panel can show the DroidDeck-style total too. Falls back
-        // to ActivityManager.MemoryInfo when meminfo is unreadable.
+        // RAM from /proc/meminfo (same source DroidDeck reads): the
+        // one used figure every surface shows excludes reclaimable
+        // page cache (MemTotal − MemAvailable, like Android
+        // Settings). The cache figure is still parsed into
+        // ramCachedGb for diagnostics but no surface displays it —
+        // Chris, Dec 13: one exact used number everywhere, no
+        // second cache-inclusive total to confuse against the
+        // overlay. Falls back to ActivityManager.MemoryInfo when
+        // meminfo is unreadable.
         // meminfo is multi-line too: through the first-line-only
         // capture it parsed as MemTotal alone and fell back.
         val ram = (readText(File("/proc/meminfo")) ?: OdinControl.pserverReadLines("cat /proc/meminfo"))

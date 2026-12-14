@@ -1580,14 +1580,27 @@ fun LauncherApp(
                     // signature toast (badge + points).
                     val endedTarget = repository.activePlaySessionTarget()
                     repository.endPlaySession()
+                    // RiftRaRefresh: the exit path logs every branch
+                    // so a missing toast names its step (no session,
+                    // non-game target, game not found, pull result)
+                    // instead of failing silently.
+                    android.util.Log.i("RiftRaRefresh", "exit check target=$endedTarget")
                     if (endedTarget != null && endedTarget.startsWith("game:")) {
                         val endedGameId = endedTarget.removePrefix("game:")
                         val endedGame = repository.scannedGames.first()
                             .firstOrNull { it.id == endedGameId }
                             ?: scannedGames.firstOrNull { it.id == endedGameId }
-                        if (endedGame != null) {
+                        if (endedGame == null) {
+                            android.util.Log.i("RiftRaRefresh", "exit game $endedGameId not in scanned games — no RA pull")
+                        } else {
                             val raResult = com.overclocked.launcher.data.RetroAchievements
                                 .refreshProgress(context, endedGame)
+                            android.util.Log.i(
+                                "RiftRaRefresh",
+                                "exit refresh ${endedGame.title} result=" +
+                                    if (raResult == null) "null (lookup/pull failed)"
+                                    else "pulled=${raResult.pulled} newly=${raResult.newlyUnlocked.size} points=${raResult.pointsAwarded}",
+                            )
                             if (raResult != null) {
                                 enqueueRaUnlockToasts(
                                     endedGame.id, endedGame.title,
