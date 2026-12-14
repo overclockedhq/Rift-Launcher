@@ -178,8 +178,9 @@ object UpdateAlerts {
             val seeded = prefs[ALERTS_SEEDED_KEY] ?: false
             val lastSeen = decodeMap(prefs[ALERTS_LAST_SEEN_KEY])
             val etags = decodeMap(prefs[ALERTS_ETAGS_KEY]).toMutableMap()
+            val storedHeads = decodeLiveHeads(prefs[LIVE_DRIVERS_KEY])
 
-            val poll = pollCatalog(context, etags)
+            val poll = pollCatalog(context, etags, force, storedHeads)
             // Live driver heads feed the Downloads display merge
             // (DownloadsHub.drivers): persist them whenever a poll
             // brought fresh ones, independent of whether any alert
@@ -264,15 +265,30 @@ object UpdateAlerts {
     )
 
     /**
-     * Polls every catalog repo once (ETag-conditional) and returns
-     * the current version per tracked key. Repos that fail or 304
-     * contribute their last-known tag via [etags] bookkeeping: a
-     * 304 means "unchanged", so the key is simply absent here and
-     * last-seen stands.
+     * Polls every catalog repo once and returns the current version
+     * per tracked key. Polls are ETag-conditional in steady state:
+     * repos that fail or 304 contribute their last-known tag via
+     * [etags] bookkeeping — a 304 means "unchanged", so the key is
+     * simply absent here and last-seen stands.
+     *
+     * Two cases fetch unconditionally (no If-None-Match):
+     * - [force] (the Downloads Refresh button): a manual refresh
+     *   re-reads GitHub for real instead of re-confirming ETags.
+     * - A driver with no stored live heads ([storedHeads] has no
+     *   entry for its id): an ETag stored before live heads existed
+     *   (or before this driver entered the catalog) would 304
+     *   forever, so the heads the Downloads display merge needs
+     *   would never be captured and the catalog snapshot would
+     *   show stale versions permanently. One unconditional fetch
+     *   captures the heads and refreshes the ETag; steady state
+     *   resumes from there. Alert semantics are untouched — the
+     *   currents diff against last-seen exactly as on a 200.
      */
     private suspend fun pollCatalog(
         context: Context,
         etags: MutableMap<String, String>,
+        force: Boolean,
+        storedHeads: Map<String, List<LiveDriverRelease>>,
     ): PollResult {
         val out = mutableMapOf<String, Current>()
         val liveHeads = mutableMapOf<String, List<LiveDriverRelease>>()
@@ -289,7 +305,7 @@ object UpdateAlerts {
                     } else {
                         "https://git.eden-emu.dev/api/v1/repos/$repo/releases?limit=10"
                     }
-                    val fetch = fetchReleases(url, repo, etags)
+                    val fetch = fetchReleases(url, repo, etags, unconditional = force)
                     if (fetch.responded) synchronized(out) { sawResponse = true }
                     val releases = fetch.releases ?: return@async
                     val latest = releases.firstOrNull { !it.draft && !it.prerelease && it.tag_name.isNotBlank() }
@@ -316,7 +332,16 @@ object UpdateAlerts {
                 if (driver.repo.isBlank()) continue
                 jobs += async(Dispatchers.IO) {
                     val url = "https://api.github.com/repos/${driver.repo}/releases?per_page=15"
-                    val fetch = fetchReleases(url, driver.repo, etags)
+                    // No stored heads for this driver yet: fetch
+                    // unconditionally, or a pre-live-heads ETag
+                    // would 304 forever and the heads would never
+                    // be captured (Downloads stuck on the catalog
+                    // snapshot). See pollCatalog's doc.
+                    val unconditional = force || driver.id !in storedHeads
+                    if (unconditional && !force) {
+                        Log.i(TAG, "Update check: fetching ${driver.repo} unconditionally (no live heads stored for ${driver.id})")
+                    }
+                    val fetch = fetchReleases(url, driver.repo, etags, unconditional = unconditional)
                     if (fetch.responded) synchronized(out) { sawResponse = true }
                     val releases = fetch.releases ?: return@async
                     val byStream = releases
@@ -356,7 +381,12 @@ object UpdateAlerts {
                             out["drv:${driver.id}:$stream"] =
                                 Current("driver", driver.name.ifBlank { driver.id }, head.tag_name)
                         }
-                        if (heads.isNotEmpty()) liveHeads[driver.id] = heads
+                        // Record the entry even when empty (a repo
+                        // whose every stream is EOL/nightly): the
+                        // stored key is what lets the next poll go
+                        // back to conditional requests instead of
+                        // fetching this repo unconditionally forever.
+                        liveHeads[driver.id] = heads
                     }
                 }
             }
@@ -375,12 +405,15 @@ object UpdateAlerts {
         fresh: Map<String, List<LiveDriverRelease>>,
     ) {
         val prefs = context.downloadsDataStore.data.first()
-        val stored = runCatching {
-            json.decodeFromString<Map<String, List<LiveDriverRelease>>>(prefs[LIVE_DRIVERS_KEY] ?: "{}")
-        }.getOrElse { emptyMap() }
+        val stored = decodeLiveHeads(prefs[LIVE_DRIVERS_KEY])
         val merged = stored + fresh
         context.downloadsDataStore.edit { it[LIVE_DRIVERS_KEY] = json.encodeToString(merged) }
     }
+
+    private fun decodeLiveHeads(raw: String?): Map<String, List<LiveDriverRelease>> =
+        runCatching {
+            json.decodeFromString<Map<String, List<LiveDriverRelease>>>(raw ?: "{}")
+        }.getOrElse { emptyMap() }
 
     /**
      * The release stream a driver tag belongs to. Multi-stream
@@ -425,23 +458,29 @@ object UpdateAlerts {
     private val DATE_NIGHTLY_TAG = Regex("""-\d{8}(-r\d+)?$""")
 
     /**
-     * One conditional GET. Returns the release list on 200, null on
-     * 304 (unchanged — [etags] already holds the current ETag) or
-     * any failure. A fresh ETag is stored for the next poll; 304s
+     * One GET. Conditional by default: returns the release list on
+     * 200, null on 304 (unchanged — [etags] already holds the
+     * current ETag) or any failure. With [unconditional], no
+     * If-None-Match is sent, so GitHub always answers with the
+     * release list (see pollCatalog for when that is required).
+     * A fresh ETag is stored for the next poll either way; 304s
      * do not count against GitHub's unauthenticated rate limit.
      */
     private fun fetchReleases(
         url: String,
         repo: String,
         etags: MutableMap<String, String>,
+        unconditional: Boolean = false,
     ): ReleaseFetch {
         var connection: HttpURLConnection? = null
         return try {
             connection = URL(url).openConnection() as HttpURLConnection
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("User-Agent", "Rift-Launcher")
-            synchronized(etags) { etags[repo] }?.let {
-                connection.setRequestProperty("If-None-Match", it)
+            if (!unconditional) {
+                synchronized(etags) { etags[repo] }?.let {
+                    connection.setRequestProperty("If-None-Match", it)
+                }
             }
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
