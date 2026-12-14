@@ -98,27 +98,48 @@ fun MenuSheet(
 ) {
     // 0.5.6 follow-up: bound the sheet to the actual screen height.
     // The 720dp cap alone exceeds the Odin's ~360-411dp-tall screen,
-    // so the card overflowed the dialog viewport: CenteredMenu's
-    // fallback scroll took over, the body viewport below extended
-    // off-screen, and D-pad focus reveal across the nested
-    // scrollables never brought the lower settings into view (the
-    // console settings sheet still would not scroll on-device).
-    // Capping at screen height minus a small margin keeps the whole
-    // card on-screen, leaves CenteredMenu's fallback scroll nothing
-    // to scroll, and makes the body column the single scrollable —
-    // header and footer stay pinned and focus reveal works.
+    // so the card overflowed the dialog viewport and the body
+    // viewport extended off-screen. Capping at screen height minus
+    // a small margin keeps the whole card on-screen.
+    //
+    // The cap alone did not restore scrolling on-device: the card
+    // was still measured inside CenteredMenu's fallback scrollable,
+    // which measures its content with unbounded height, so the
+    // body's weight() allocation and scroll viewport depended on
+    // heightIn coercion surviving that infinite measure — on the
+    // Odin the body ended up with no scroll range (neither finger
+    // drag nor D-pad reveal moved it, lower sections unreachable).
+    // The sheet now opts out of the fallback scroll
+    // (scrollFallback = false): the card is measured against the
+    // height cap directly, the body column gets a plainly bounded
+    // viewport, and it is the single scrollable — touch drags and
+    // focus reveal both act on it, header and footer pinned.
     val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
     val effectiveMaxHeight = minOf(maxHeight, (screenHeight - 32.dp).coerceAtLeast(240.dp))
-    CenteredMenu(onDismiss = onDismiss, maxWidth = maxWidth, maxHeight = effectiveMaxHeight) {
+    val bodyScroll = rememberScrollState()
+    // 0.5.6 diagnostics (logcat only, invisible to users): the sheet
+    // scroll survived two fix attempts, so log the numbers that
+    // distinguish a measure problem (maxValue 0 = body viewport
+    // swallowed the whole content) from a gesture/focus problem
+    // (maxValue > 0 but nothing moves). One logcat pass on the
+    // RiftSheetScroll tag names the failing layer if this regresses.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.LaunchedEffect(bodyScroll, effectiveMaxHeight) {
+        androidx.compose.runtime.snapshotFlow { bodyScroll.maxValue }.collect { max ->
+            android.util.Log.d(
+                "RiftSheetScroll",
+                "screenHeight=$screenHeight cap=$effectiveMaxHeight " +
+                    "bodyViewport=${with(density) { bodyScroll.viewportSize.toDp() }} maxValue=$max"
+            )
+        }
+    }
+    CenteredMenu(onDismiss = onDismiss, maxWidth = maxWidth, maxHeight = effectiveMaxHeight, scrollFallback = false) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MenuSheetColors.Sheet),
             border = androidx.compose.foundation.BorderStroke(1.dp, MenuSheetColors.SheetBorder),
-            // 0.5.6: cap the card itself so the body below gets a
-            // bounded height to scroll inside (CenteredMenu measures
-            // its content with an unbounded height for its own
-            // fallback scroll, which would otherwise leave the
-            // weight() below with nothing to divide).
+            // Cap the card itself so the body below gets a bounded
+            // height to scroll inside.
             modifier = Modifier.heightIn(max = effectiveMaxHeight)
         ) {
             Column {
@@ -139,7 +160,7 @@ fun MenuSheet(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(bodyScroll)
                 ) {
                     content()
                 }
