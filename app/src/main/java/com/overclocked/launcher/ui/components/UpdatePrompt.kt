@@ -88,7 +88,7 @@ import kotlinx.coroutines.withContext
 fun UpdatePrompt(
     repository: LauncherRepository,
     tag: String,
-    versionCode: Int,
+    versionCode: Int?,
     onLater: () -> Unit,
     onInstallStarted: () -> Unit
 ) {
@@ -98,7 +98,7 @@ fun UpdatePrompt(
     var notes by remember(tag) { mutableStateOf<String?>(null) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
-    var error by remember { mutableStateOf(false) }
+    var errorKind by remember { mutableStateOf<AppUpdate.UpdateErrorKind?>(null) }
     val downloadFocus = remember { FocusRequester() }
     val notesScroll = rememberScrollState()
     var notesFocused by remember { mutableStateOf(false) }
@@ -107,7 +107,7 @@ fun UpdatePrompt(
     // What's-new excerpt, best-effort — the prompt shows immediately
     // and the notes fill in when they land (or never, offline).
     LaunchedEffect(tag) {
-        notes = AppUpdate.fetchReleaseNotesExcerpt()
+        notes = AppUpdate.fetchReleaseNotesExcerpt(context, repository)
     }
 
     // Land focus on "Download now" — retry once after the window
@@ -123,24 +123,27 @@ fun UpdatePrompt(
         if (downloading) return
         downloading = true
         downloadProgress = 0f
-        error = false
+        errorKind = null
         scope.launch {
-            val file = runCatching {
-                // The check already cached the APK when it first saw
-                // this release; only download when it's missing.
-                withContext(Dispatchers.IO) { AppUpdate.cachedApkLocation(context, tag) }
-                    ?: AppUpdate.downloadUpdateApk(context, repository) { downloaded, total ->
-                        downloadProgress = if (total > 0) {
-                            (downloaded.toFloat() / total).coerceIn(0f, 1f)
-                        } else {
-                            null
-                        }
+            var file: String? = withContext(Dispatchers.IO) {
+                AppUpdate.cachedApkLocation(context, tag)
+            }
+            if (file == null) {
+                when (val result = AppUpdate.downloadUpdateApk(context, repository) { downloaded, total ->
+                    downloadProgress = if (total > 0) {
+                        (downloaded.toFloat() / total).coerceIn(0f, 1f)
+                    } else {
+                        null
                     }
-            }.getOrNull()
+                }) {
+                    is AppUpdate.DownloadResult.Ok -> file = result.location
+                    is AppUpdate.DownloadResult.Failed -> errorKind = result.kind
+                }
+            }
             downloading = false
             downloadProgress = null
             if (file == null) {
-                error = true
+                if (errorKind == null) errorKind = AppUpdate.UpdateErrorKind.DownloadFailed
                 return@launch
             }
             when (AppUpdate.installLocation(context, file)) {
@@ -150,7 +153,7 @@ fun UpdatePrompt(
                     "Allow installing from Rift, then tap Download now again",
                     Toast.LENGTH_LONG
                 ).show()
-                AppUpdate.InstallResult.Failed -> error = true
+                AppUpdate.InstallResult.Failed -> errorKind = AppUpdate.UpdateErrorKind.DownloadFailed
             }
         }
     }
@@ -206,7 +209,7 @@ fun UpdatePrompt(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Version ${AppUpdate.displayTag(tag)} (build $versionCode) is out — " +
+                    "Version ${AppUpdate.displayTag(tag)}" + (versionCode?.let { " (build $it)" } ?: "") + " is out — " +
                         "you're on ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}). " +
                         "Grab it now and stay current.",
                     style = sans(15f, 600, OverclockedColors.TextMuted)
@@ -314,10 +317,20 @@ fun UpdatePrompt(
                         )
                     }
                 }
-                if (error) {
+                errorKind?.let { kind ->
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Couldn't download the update — check your connection and try again.",
+                        when (kind) {
+                            is AppUpdate.UpdateErrorKind.RateLimited ->
+                                "GitHub's hourly limit is used up — downloads resume at " +
+                                    java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+                                        .format(java.util.Date(kind.resetAtMs)) + "."
+                            AppUpdate.UpdateErrorKind.Truncated ->
+                                "The download came down incomplete — tap Download now to retry."
+                            AppUpdate.UpdateErrorKind.Offline ->
+                                "Couldn't reach GitHub — check your connection and try again."
+                            else -> "Couldn't download the update — try again in a bit."
+                        },
                         style = sans(13f, 600, OverclockedColors.TextMuted)
                     )
                 }

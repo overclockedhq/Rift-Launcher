@@ -141,6 +141,8 @@ import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.DetectedGpu
 import com.overclocked.launcher.data.DownloadsHub
 import com.overclocked.launcher.data.UpdateAlerts
+import com.overclocked.launcher.data.GitHubBudget
+import com.overclocked.launcher.data.UpdateSchedule
 import com.overclocked.launcher.data.DriverEntry
 import com.overclocked.launcher.data.DriversCache
 import com.overclocked.launcher.data.EmulatorCatalog
@@ -390,7 +392,7 @@ fun SettingsScreen(
     updateAutoDownload: Boolean = false,
     onUpdateAutoDownloadConsumed: () -> Unit = {},
     // 0.5.2: manual check found a newer build — pop the prompt.
-    onUpdateAvailable: (tag: String, versionCode: Int) -> Unit = { _, _ -> }
+    onUpdateAvailable: (tag: String, versionCode: Int?) -> Unit = { _, _ -> }
 ) {
     val accent = LocalAccentColor.current
     // Position memory: Settings unmounts when a sub-screen (Platforms,
@@ -1777,6 +1779,12 @@ private fun ColumnScope.SettingsDownloadsPage(
     // 0.5.6: update-alerts toggle (toast + Notification Center +
     // badge when a dev publishes a new emulator/driver release).
     val updateAlertsOn by UpdateAlerts.enabled(context).collectAsState(initial = true)
+    // 0.5.7: shared GitHub budget state (honest rate-limit status)
+    // and the daily check-time schedule.
+    val githubBudget by GitHubBudget.stateFlow(context)
+        .collectAsState(initial = GitHubBudget.BudgetState())
+    val updateSchedule by UpdateSchedule.flow(context)
+        .collectAsState(initial = UpdateSchedule.Schedule())
     var detectedGpu by remember { mutableStateOf<DetectedGpu?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var downloadingEmuId by remember { mutableStateOf<String?>(null) }
@@ -1807,7 +1815,7 @@ private fun ColumnScope.SettingsDownloadsPage(
         refreshInstalled()
         DownloadsHub.refreshIfStale(context)
         // Opening Downloads clears the badge and runs the
-        // update-alerts poll (30-min floor inside).
+        // update-alerts poll (60-min floor inside).
         UpdateAlerts.markSeen(context)
         UpdateAlerts.check(context)
     }
@@ -1837,6 +1845,8 @@ private fun ColumnScope.SettingsDownloadsPage(
     )
     val statusText = when {
         refreshing -> "Checking GitHub…"
+        githubBudget.exhausted() ->
+            "GitHub rate limit reached — versions refresh at ${formatClockTime(githubBudget.resetAtMs)}. Showing cached versions."
         emuStates.isEmpty() && driversCache.drivers == null ->
             if (driversCache.error) "Couldn't reach GitHub or overclockedhq.com — check the connection, then tap Refresh."
             else "No versions fetched yet."
@@ -1875,6 +1885,77 @@ private fun ColumnScope.SettingsDownloadsPage(
             onCheckedChange = { on -> raScope.launch { UpdateAlerts.setEnabled(context, on) } }
         )
     }
+    // 0.5.7: daily background check time (both update workers).
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Text(
+            "Daily check time",
+            style = OverclockedTypography.titleSmall,
+            color = OverclockedColors.TextPrimary
+        )
+        Text(
+            "When the daily background checks run. Launch and Downloads checks stay immediate; a custom time is approximate.",
+            style = OverclockedTypography.bodySmall,
+            color = OverclockedColors.TextMuted
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        com.overclocked.launcher.ui.components.SegTrack {
+            com.overclocked.launcher.ui.components.SegPill(
+                "Automatic", updateSchedule.mode == UpdateSchedule.Mode.AUTO,
+                onClick = {
+                    raScope.launch {
+                        UpdateSchedule.setSchedule(
+                            context, updateSchedule.copy(mode = UpdateSchedule.Mode.AUTO)
+                        )
+                    }
+                }
+            )
+            com.overclocked.launcher.ui.components.SegPill(
+                "Custom", updateSchedule.mode == UpdateSchedule.Mode.CUSTOM,
+                onClick = {
+                    raScope.launch {
+                        UpdateSchedule.setSchedule(
+                            context, updateSchedule.copy(mode = UpdateSchedule.Mode.CUSTOM)
+                        )
+                    }
+                }
+            )
+        }
+        if (updateSchedule.mode == UpdateSchedule.Mode.CUSTOM) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Around ${formatScheduleTime(updateSchedule.hour, updateSchedule.minute)}",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = {
+                    raScope.launch {
+                        UpdateSchedule.setSchedule(
+                            context,
+                            updateSchedule.copy(hour = (updateSchedule.hour + 23) % 24)
+                        )
+                    }
+                }) { Text("Hour −", style = OverclockedTypography.labelLarge, color = LocalAccentColor.current) }
+                TextButton(onClick = {
+                    raScope.launch {
+                        UpdateSchedule.setSchedule(
+                            context,
+                            updateSchedule.copy(hour = (updateSchedule.hour + 1) % 24)
+                        )
+                    }
+                }) { Text("Hour +", style = OverclockedTypography.labelLarge, color = LocalAccentColor.current) }
+                TextButton(onClick = {
+                    raScope.launch {
+                        UpdateSchedule.setSchedule(
+                            context,
+                            updateSchedule.copy(minute = (updateSchedule.minute + 15) % 60)
+                        )
+                    }
+                }) { Text("Min +15", style = OverclockedTypography.labelLarge, color = LocalAccentColor.current) }
+            }
+        }
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1882,8 +1963,10 @@ private fun ColumnScope.SettingsDownloadsPage(
         TextButton(onClick = {
             if (!refreshing) raScope.launch {
                 refreshing = true
+                // 0.5.7: one shared poll — refreshAll's forced
+                // emulator refresh runs the catalog poll, which
+                // also raises update alerts.
                 DownloadsHub.refreshAll(context, force = true)
-                UpdateAlerts.check(context, force = true)
                 refreshing = false
             }
         }) {
@@ -2078,7 +2161,7 @@ private fun ColumnScope.SettingsAboutPage(
     repository: LauncherRepository?,
     updateAutoDownload: Boolean,
     onUpdateAutoDownloadConsumed: () -> Unit,
-    onUpdateAvailable: (tag: String, versionCode: Int) -> Unit
+    onUpdateAvailable: (tag: String, versionCode: Int?) -> Unit
 ) {
 
     com.overclocked.launcher.ui.components.AboutCard()
@@ -3452,6 +3535,20 @@ private fun SettingValueRow(
             modifier = Modifier.padding(start = 8.dp)
         )
     }
+}
+
+/** "3:42 PM" for rate-limit reset times. */
+private fun formatClockTime(epochMs: Long): String =
+    java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
+        .format(java.util.Date(epochMs))
+
+/** "9:00 AM" for the daily check-time picker. */
+private fun formatScheduleTime(hour: Int, minute: Int): String {
+    val cal = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, hour)
+        set(java.util.Calendar.MINUTE, minute)
+    }
+    return java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(cal.time)
 }
 
 /** "Updated … ago" for the Downloads refresh status. */
