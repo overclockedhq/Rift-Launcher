@@ -152,6 +152,13 @@ import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.LauncherRepository
+import com.overclocked.launcher.data.MilestoneTracker
+import com.overclocked.launcher.data.RiftToastBus
+import com.overclocked.launcher.data.RiftToastEvent
+import com.overclocked.launcher.data.RiftToastKind
+import com.overclocked.launcher.data.RiftToastTarget
+import com.overclocked.launcher.data.UpdateAlerts
+import com.overclocked.launcher.data.enqueueRaUnlockToasts
 import com.overclocked.launcher.data.MetadataFetcher
 import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.PinnedItem
@@ -164,7 +171,8 @@ import com.overclocked.launcher.ui.components.ArtworkFitSheet
 import com.overclocked.launcher.ui.components.StatusBarContent
 import com.overclocked.launcher.ui.components.BatteryDetailSheet
 import com.overclocked.launcher.ui.components.formatPlaytime
-import com.overclocked.launcher.ui.components.DiscordDmToast
+import com.overclocked.launcher.ui.components.RiftToastHost
+import com.overclocked.launcher.ui.components.RiftEditFocus
 import com.overclocked.launcher.ui.components.DriveModeUi
 import com.overclocked.launcher.ui.components.GamesDetailSheet
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
@@ -1057,7 +1065,56 @@ fun LauncherApp(
             val versionCode = prefs.lastSeenVersionCode
             if (tag != null && versionCode != null && AppUpdate.shouldPrompt(prefs)) {
                 updatePrompt = tag to versionCode
+                // 0.5.6: the smaller app-update heads-up toast. The
+                // host parks it behind the full-screen prompt while
+                // the prompt is open; after a snooze it remains as
+                // the reminder, and A reopens the prompt.
+                RiftToastBus.enqueue(
+                    kind = RiftToastKind.APP_UPDATE,
+                    kicker = "RIFT UPDATE",
+                    title = "Rift ${AppUpdate.displayTag(tag)} is available",
+                    body = "Open to download the new build",
+                    target = RiftToastTarget.AppUpdate,
+                    small = true,
+                    dedupeKey = "app-update:$tag",
+                )
             }
+        }
+    }
+    // 0.5.6: where a toast's A press (or tap) lands, per source.
+    fun openToastTarget(event: RiftToastEvent) {
+        when (val target = event.target) {
+            is RiftToastTarget.Discord -> {
+                DiscordSocial.dismissIncomingDmToast()
+                DiscordSocial.friendById(target.friendId)?.let { DiscordSocial.openDm(it) }
+                socialTab = com.overclocked.launcher.ui.components.SocialTab.DISCORD
+                socialPanelOpen = true
+            }
+            is RiftToastTarget.RaGame -> {
+                achievementsFocusGameId = target.gameId
+                librarySubTabRequest = com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS
+                screen = Screen.LIBRARY
+            }
+            RiftToastTarget.Milestones -> {
+                librarySubTabRequest = com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES
+                screen = Screen.LIBRARY
+            }
+            RiftToastTarget.Downloads -> {
+                settingsInitialPage = "DOWNLOADS"
+                updatePageRequest += 1
+                screen = Screen.SETTINGS
+            }
+            RiftToastTarget.AppUpdate -> {
+                // A on the heads-up reopens the full-screen prompt
+                // even inside its snooze — the user asked for it.
+                scope.launch {
+                    val prefs = repository.updatePrefs.first()
+                    val tag = prefs.lastSeenTag
+                    val code = prefs.lastSeenVersionCode
+                    if (tag != null && code != null) updatePrompt = tag to code
+                }
+            }
+            RiftToastTarget.None -> Unit
         }
     }
     val openUpdatesCount by openUpdatesRequests.collectAsState()
@@ -1513,7 +1570,32 @@ fun LauncherApp(
                         }
                     }
                     refreshClusterTune()
+                    // 0.5.6 item 4: an emulator session just ended —
+                    // re-pull RetroAchievements for that game (the
+                    // emulator is what talks to RA, so exit is when
+                    // a fresh unlock exists server-side). The 45 s
+                    // buffer inside refreshProgress coalesces rapid
+                    // close/reopen/close into at most one pull.
+                    // New unlocks pay Rift points once and fire the
+                    // signature toast (badge + points).
+                    val endedTarget = repository.activePlaySessionTarget()
                     repository.endPlaySession()
+                    if (endedTarget != null && endedTarget.startsWith("game:")) {
+                        val endedGameId = endedTarget.removePrefix("game:")
+                        val endedGame = repository.scannedGames.first()
+                            .firstOrNull { it.id == endedGameId }
+                            ?: scannedGames.firstOrNull { it.id == endedGameId }
+                        if (endedGame != null) {
+                            val raResult = com.overclocked.launcher.data.RetroAchievements
+                                .refreshProgress(context, endedGame)
+                            if (raResult != null) {
+                                enqueueRaUnlockToasts(
+                                    endedGame.id, endedGame.title,
+                                    raResult.newlyUnlocked, raResult.pointsAwarded,
+                                )
+                            }
+                        }
+                    }
                     repository.recordBatterySample(
                         com.overclocked.launcher.ui.components.batteryPercent(context)
                     )
@@ -1522,6 +1604,30 @@ fun LauncherApp(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // 0.5.6: milestone-earned toasts. Milestones are computed
+    // live from tracked data; MilestoneTracker diffs the unlocked
+    // set against its persisted seen set (first run seeds silently)
+    // so each milestone toasts exactly once when its threshold is
+    // crossed — a session ending, a game marked beaten.
+    LaunchedEffect(playtime, visibleGames, beatenGameIds) {
+        val states = com.overclocked.launcher.data.Milestones.evaluate(
+            playtime, visibleGames, beatenGameIds,
+        )
+        val newly = MilestoneTracker.check(context, states)
+        for (state in newly) {
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.MILESTONE,
+                kicker = "MILESTONE EARNED",
+                title = state.def.title,
+                body = state.bestGameTitle?.let { "$it · ${state.def.description}" }
+                    ?: state.def.description,
+                points = state.def.points,
+                target = RiftToastTarget.Milestones,
+                dedupeKey = "milestone:${state.def.id}",
+            )
+        }
     }
 
     // Battery sampling (v0.1.4): one sample every ~15 minutes while the
@@ -1673,6 +1779,10 @@ fun LauncherApp(
     // observer above; the loop below covers Rift left in the
     // foreground for hours.
     LaunchedEffect(Unit) {
+        // 0.5.6: daily Downloads update-alerts worker + a launch
+        // check (30-min floor inside; first run seeds silently).
+        UpdateAlerts.scheduleDailyCheck(context)
+        scope.launch { UpdateAlerts.check(context) }
         AppUpdate.scheduleDailyCheck(context)
         AppUpdate.maybeRequestNotificationPermission(context, repository) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -3498,6 +3608,19 @@ fun LauncherApp(
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         // Stick-down arrives as a DPAD_DOWN key event.
                         if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return@onPreviewKeyEvent false
+                        // 0.5.6 item 1: edit mode owns D-pad Down (grid
+                        // navigation). This interceptor runs in the
+                        // preview phase, BEFORE the edit frame sees the
+                        // key, and its spatial moveFocus / strip
+                        // fallback yanked focus out of the edit grid
+                        // whenever the dock was auto-hidden — the
+                        // "focus drops after moving a widget, pressing
+                        // Down" bug. Stand down while editing (the
+                        // third interceptor already did).
+                        if (homeEditing) {
+                            RiftEditFocus.log("root Down interceptor stands down (editing)")
+                            return@onPreviewKeyEvent false
+                        }
                         if (dockVisible || dockAutoHide == DockAutoHide.OFF) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
@@ -3523,6 +3646,14 @@ fun LauncherApp(
                     .onPreviewKeyEvent { event ->
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_UP) return@onPreviewKeyEvent false
+                        // 0.5.6 item 1: same edit-mode stand-down as
+                        // the Down interceptor — Up in edit mode is
+                        // grid navigation (top row -> edit chrome),
+                        // never dock rescue.
+                        if (homeEditing) {
+                            RiftEditFocus.log("root Up interceptor stands down (editing)")
+                            return@onPreviewKeyEvent false
+                        }
                         if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS) return@onPreviewKeyEvent false
                         if (!dockVisible) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
@@ -3568,6 +3699,34 @@ fun LauncherApp(
                         if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
                         homeFocusRequester.requestFocus()
                         true
+                    }
+                    // Signature toast A/B (0.5.6): while a Blade First
+                    // toast sits in its hold phase, A opens its
+                    // target and B dismisses it. The toast never
+                    // takes focus; this preview interceptor is the
+                    // only place the keys are claimed, and only in
+                    // the hold window (RiftToastBus.actionable), so
+                    // a press during seed/beat/extend still belongs
+                    // to the UI underneath.
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        if (event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent false
+                        val actionable = RiftToastBus.actionable.value
+                            ?: return@onPreviewKeyEvent false
+                        when (event.key) {
+                            androidx.compose.ui.input.key.Key.ButtonA,
+                            androidx.compose.ui.input.key.Key.Enter,
+                            androidx.compose.ui.input.key.Key.DirectionCenter -> {
+                                openToastTarget(actionable)
+                                RiftToastBus.requestDismiss(actionable.id)
+                                true
+                            }
+                            androidx.compose.ui.input.key.Key.ButtonB -> {
+                                RiftToastBus.requestDismiss(actionable.id)
+                                true
+                            }
+                            else -> false
+                        }
                     }
             ) {
                 // Home background (v0.1.3, item 4): the custom background
@@ -4584,6 +4743,21 @@ fun LauncherApp(
                 // covers the tile drag area. Buttons, styling and
                 // behavior are unchanged.
                 if (homeEditing && screen == Screen.HOME) {
+                    // 0.5.6 item 1 instrumentation: the live edit-
+                    // focus readout (same lines as the RiftEditFocus
+                    // logcat tag) so one reproduction on-device names
+                    // the exact step that loses focus.
+                    val editFocusReadout by RiftEditFocus.readout.collectAsState()
+                    Text(
+                        editFocusReadout,
+                        style = com.overclocked.launcher.controlcenter.mono(10f, 600, accent),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 56.dp, start = 20.dp)
+                            .background(Color(0xCC121116), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        maxLines = 2,
+                    )
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -4643,6 +4817,11 @@ fun LauncherApp(
                             onOpenScraper = {
                                 if (screen != Screen.ARTWORK) artworkReturnTo = screen
                                 screen = Screen.ARTWORK
+                            },
+                            onOpenDownloads = {
+                                settingsInitialPage = "DOWNLOADS"
+                                updatePageRequest += 1
+                                screen = Screen.SETTINGS
                             },
                         )
                     }
@@ -4733,44 +4912,43 @@ fun LauncherApp(
                     }
                 }
 
-                // Discord DM toast (Xbox-style): a DM that arrives
-                // while the social panel is hidden pops a card
-                // top-right, below the top bar. Tap opens the
-                // thread; it dismisses itself after 6 s. It never
-                // takes controller focus — the toast is touch-tap
-                // only, so the stick keeps working underneath.
-                // Stale events (arrived while the panel was open)
-                // are dropped instead of popping late.
+                // Signature toast (0.5.6, Blade First): one
+                // bottom-middle toast for every source — Discord
+                // DMs enqueue here; RA unlocks, milestones,
+                // downloads, update alerts and the app-update
+                // heads-up enqueue from their own call sites into
+                // RiftToastBus. A DM that arrives while the social
+                // panel is open (or stale) never enqueues. The
+                // toast never takes controller focus; A/B act on
+                // it through the root interceptor above, only in
+                // its hold phase.
                 val dmToast by DiscordSocial.incomingDmToast.collectAsState()
                 LaunchedEffect(dmToast?.messageId) {
                     val toast = dmToast ?: return@LaunchedEffect
+                    if (!socialPanelOpen &&
+                        System.currentTimeMillis() - toast.receivedMs < 10_000
+                    ) {
+                        RiftToastBus.enqueue(
+                            kind = RiftToastKind.DISCORD,
+                            kicker = "DISCORD · NEW MESSAGE",
+                            title = toast.friendName,
+                            body = toast.preview,
+                            target = RiftToastTarget.Discord(toast.friendId),
+                            dedupeKey = "discord:${toast.messageId}",
+                        )
+                    }
                     kotlinx.coroutines.delay(6_000)
                     if (DiscordSocial.incomingDmToast.value?.messageId == toast.messageId) {
                         DiscordSocial.dismissIncomingDmToast()
                     }
                 }
-                dmToast?.let { toast ->
-                    if (!socialPanelOpen &&
-                        System.currentTimeMillis() - toast.receivedMs < 10_000
-                    ) {
-                        DiscordDmToast(
-                            event = toast,
-                            accent = accent,
-                            visible = true,
-                            onOpen = {
-                                DiscordSocial.dismissIncomingDmToast()
-                                DiscordSocial.friendById(toast.friendId)?.let {
-                                    DiscordSocial.openDm(it)
-                                }
-                                socialTab = com.overclocked.launcher.ui.components.SocialTab.DISCORD
-                                socialPanelOpen = true
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 76.dp, end = 22.dp),
-                        )
-                    }
-                }
+                RiftToastHost(
+                    holdAppUpdate = updatePrompt != null,
+                    onOpen = { event -> openToastTarget(event) },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 92.dp),
+                )
 
                 // SteamGridDB artwork browser (v0.1.8, item 7): a full
                 // overlay — browse the images for a game or console

@@ -288,6 +288,15 @@ fun HomeWidgetsSection(
         cells
     }
     val frameRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    // 0.5.6 item 1 instrumentation: which frame actually holds
+    // focus right now, reported by each frame's onFocusChanged.
+    // navigateFrom retries its focus request until this names the
+    // target — the old single silent requestFocus() could lose to
+    // a recomposition (the placed widget's cell change re-keys the
+    // grid) and focus simply vanished.
+    val focusedFrameId = remember { mutableStateOf<String?>(null) }
+    val navScope = rememberCoroutineScope()
+    val navRetryJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     fun navigateFrom(from: HomeWidget, dir: androidx.compose.ui.focus.FocusDirection) {
         val fromCell = placed[from.id] ?: (from.gridCol to from.gridRow)
         val fromCx = fromCell.first + from.size.spanCols() / 2f
@@ -312,10 +321,34 @@ fun HomeWidgetsSection(
             if (score < bestScore) { bestScore = score; best = cand }
         }
         val target = best
+        val dirName = when (dir) {
+            androidx.compose.ui.focus.FocusDirection.Left -> "Left"
+            androidx.compose.ui.focus.FocusDirection.Right -> "Right"
+            androidx.compose.ui.focus.FocusDirection.Up -> "Up"
+            androidx.compose.ui.focus.FocusDirection.Down -> "Down"
+            else -> "?"
+        }
         if (target != null) {
-            runCatching { frameRequesters[target.id]?.requestFocus() }
+            RiftEditFocus.log("nav ${from.id} $dirName -> ${target.id}")
+            navRetryJob.value?.cancel()
+            navRetryJob.value = navScope.launch {
+                repeat(10) { attempt ->
+                    if (focusedFrameId.value == target.id) return@launch
+                    val ok = runCatching { frameRequesters[target.id]?.requestFocus() }.getOrNull()
+                    if (attempt > 0) {
+                        RiftEditFocus.log("nav retry $attempt -> ${target.id} req=$ok focused=${focusedFrameId.value}")
+                    }
+                    kotlinx.coroutines.delay(90)
+                }
+                if (focusedFrameId.value != target.id) {
+                    RiftEditFocus.log("nav FAILED -> ${target.id} focused=${focusedFrameId.value}")
+                }
+            }
         } else if (dir == androidx.compose.ui.focus.FocusDirection.Up) {
+            RiftEditFocus.log("nav ${from.id} Up -> chrome (no widget above)")
             runCatching { chromeFocusRequester?.requestFocus() }
+        } else {
+            RiftEditFocus.log("nav ${from.id} $dirName -> none (edge; staying)")
         }
         // No neighbor in other directions: stay put. The dock and
         // chrome are never focus-search targets in edit mode.
@@ -364,6 +397,13 @@ fun HomeWidgetsSection(
                         externalFocusRequester = frameRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
                         onNavigate = { dir -> navigateFrom(widget, dir) },
                         onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
+                        onFrameFocusChanged = { focused ->
+                            if (focused) {
+                                focusedFrameId.value = widget.id
+                            } else if (focusedFrameId.value == widget.id) {
+                                focusedFrameId.value = null
+                            }
+                        },
                         autoFocusOnEdit = widget.id == ordered.firstOrNull()?.id,
                         pickedUp = pickedUpId == widget.id,
                         availableWidth = availableWidth,
@@ -1124,6 +1164,7 @@ private fun EditableWidgetFrame(
     externalFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onNavigate: (androidx.compose.ui.focus.FocusDirection) -> Unit = {},
     onFrameFocused: () -> Unit = {},
+    onFrameFocusChanged: (Boolean) -> Unit = {},
     content: @Composable (TileSize) -> Unit
 ) {
     val density = LocalDensity.current
@@ -1162,11 +1203,16 @@ private fun EditableWidgetFrame(
     // home group), which is exactly the no-focus-bar bug Chris
     // hit on-device after the first frame-focus rework.
     suspend fun claimFrameFocus() {
-        repeat(6) {
-            if (frameFocused) return
-            runCatching { frameFocus.requestFocus() }
-            kotlinx.coroutines.delay(120)
+        repeat(10) { attempt ->
+            if (frameFocused) {
+                if (attempt > 0) RiftEditFocus.log("claim ${widget.id} ok after $attempt tries")
+                return
+            }
+            val ok = runCatching { frameFocus.requestFocus() }.getOrNull()
+            RiftEditFocus.log("claim ${widget.id} try $attempt req=$ok focused=$frameFocused hasFocus=$frameHasFocus")
+            kotlinx.coroutines.delay(100)
         }
+        RiftEditFocus.log("claim ${widget.id} FAILED focused=$frameFocused hasFocus=$frameHasFocus")
     }
     LaunchedEffect(editing, pickedUp) {
         if (pickedUp) {
@@ -1231,6 +1277,12 @@ private fun EditableWidgetFrame(
             .onFocusChanged {
                 frameFocused = it.isFocused
                 frameHasFocus = it.hasFocus
+                onFrameFocusChanged(it.isFocused)
+                if (editing) {
+                    RiftEditFocus.log(
+                        "frame ${widget.id} focused=${it.isFocused} hasFocus=${it.hasFocus} pickedUp=$pickedUp"
+                    )
+                }
                 if (it.isFocused) onFrameFocused()
             }
             // The frame ring shows only in edit mode, where the

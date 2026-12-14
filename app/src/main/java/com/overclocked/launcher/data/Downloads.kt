@@ -1018,7 +1018,19 @@ object DownloadsHub {
             runCatching { staged.delete() }
             return@withContext null
         }
-        RiftStorage.commit(context, RiftStorage.Folder.EMULATORS, name, staged)
+        val committed = RiftStorage.commit(context, RiftStorage.Folder.EMULATORS, name, staged)
+        if (committed != null) {
+            // 0.5.6: the signature toast's download-complete source.
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.DOWNLOAD,
+                kicker = "DOWNLOAD COMPLETE",
+                title = entry.name,
+                body = "Version ${state.tag} downloaded — ready to install",
+                target = RiftToastTarget.Downloads,
+                dedupeKey = "download:emu:${entry.id}:${state.tag}",
+            )
+        }
+        committed
     }
 
     /**
@@ -1052,7 +1064,18 @@ object DownloadsHub {
             staged.delete()
             return@withContext false
         }
-        RiftStorage.commit(context, RiftStorage.Folder.DRIVERS, fileName, staged) != null
+        val committed = RiftStorage.commit(context, RiftStorage.Folder.DRIVERS, fileName, staged) != null
+        if (committed) {
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.DOWNLOAD,
+                kicker = "DOWNLOAD COMPLETE",
+                title = fileName,
+                body = "Saved — import it in your emulator's driver manager",
+                target = RiftToastTarget.Downloads,
+                dedupeKey = "download:drv:$fileName",
+            )
+        }
+        committed
     }
 
     /**

@@ -57,6 +57,22 @@ object RiftPoints {
     }
 
     /**
+     * The RA achievement IDs already awarded Rift points for
+     * [username] (empty for a different account — awards reset on
+     * account change, see [award]). The exit-refresh diffs a fresh
+     * pull against this set to name exactly which unlocks are new.
+     */
+    fun awardedIds(context: Context, username: String): Set<Int> {
+        init(context)
+        synchronized(this) {
+            val prefs = prefs(context)
+            if (prefs.getString(KEY_OWNER, null) != username) return emptySet()
+            return (prefs.getStringSet(KEY_AWARDED_IDS, emptySet()) ?: emptySet())
+                .mapNotNull { it.toIntOrNull() }.toSet()
+        }
+    }
+
+    /**
      * Awards Rift points for every unlocked achievement in [progress]
      * that has not been awarded before. Returns the points newly
      * awarded by this call (0 when the set was already fully awarded).

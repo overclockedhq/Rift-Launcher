@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -97,7 +100,13 @@ fun MenuSheet(
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MenuSheetColors.Sheet),
-            border = androidx.compose.foundation.BorderStroke(1.dp, MenuSheetColors.SheetBorder)
+            border = androidx.compose.foundation.BorderStroke(1.dp, MenuSheetColors.SheetBorder),
+            // 0.5.6: cap the card itself so the body below gets a
+            // bounded height to scroll inside (CenteredMenu measures
+            // its content with an unbounded height for its own
+            // fallback scroll, which would otherwise leave the
+            // weight() below with nothing to divide).
+            modifier = Modifier.heightIn(max = maxHeight)
         ) {
             Column {
                 Box(
@@ -106,7 +115,21 @@ fun MenuSheet(
                         .padding(horizontal = 24.dp, vertical = 18.dp)
                 ) { header() }
                 HorizontalDivider(color = MenuSheetColors.Line)
-                content()
+                // 0.5.6: the sheet body scrolls between the pinned
+                // header and footer, so D-pad focus can reach (and
+                // reveal) settings below the fold — the console
+                // settings sheet's lower sections were clipped and
+                // unreachable by controller. fill=false keeps short
+                // sheets hugging their content instead of stretching
+                // to the full height cap.
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    content()
+                }
                 HorizontalDivider(color = MenuSheetColors.Line)
                 Row(
                     modifier = Modifier

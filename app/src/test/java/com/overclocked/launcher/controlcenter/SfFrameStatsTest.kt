@@ -64,6 +64,27 @@ class SfFrameStatsTest {
         )
     }
 
+    @Test fun parseLayerListUnwrapsRequestedLayerState() {
+        // Android 14+ --list wraps entries; the plain name (spaces
+        // included) must come back out for --latency <layer>.
+        val layers = SfFrameStats.parseLayerList(
+            """
+            RequestedLayerState{SurfaceView[com.xenia.app/.Main](BLAST)#12 parentId=3 zOrder=1}
+            RequestedLayerState{Splash Screen com.xenia.app parentId=3}
+            plain-layer#9
+            """.trimIndent(),
+        )
+        assertEquals(
+            listOf(
+                "SurfaceView[com.xenia.app/.Main](BLAST)#12",
+                "Splash Screen com.xenia.app",
+                "plain-layer#9",
+            ),
+            layers,
+        )
+        assertTrue(SfFrameStats.isSafeLayerName(layers[0]))
+    }
+
     @Test fun layerNameSafety() {
         assertTrue(SfFrameStats.isSafeLayerName("SurfaceView[com.example/.Main]#1"))
         assertFalse(SfFrameStats.isSafeLayerName("x\"; rm -rf /"))
