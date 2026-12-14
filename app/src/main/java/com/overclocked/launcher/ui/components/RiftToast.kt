@@ -288,11 +288,17 @@ private fun BladeToast(
             .drawWithContent {
                 val pivotX = size.width / 2f
                 val pivotY = size.height / 2f
+                // drawContent() lives on ContentDrawScope, but
+                // withTransform's draw block runs on a plain DrawScope
+                // and the DrawScope DSL marker hides the outer
+                // receiver — capture it and call it explicitly. Same
+                // canvas, so the shear still leans the content.
+                val contentScope = this
                 withTransform({
                     translate(pivotX, pivotY)
                     transform(Matrix().apply { values[Matrix.SkewX] = skewTan })
                     translate(-pivotX, -pivotY)
-                }) { drawContent() }
+                }) { contentScope.drawContent() }
             }
             .shadow(18.dp, BladeShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
             .clip(BladeShape)
