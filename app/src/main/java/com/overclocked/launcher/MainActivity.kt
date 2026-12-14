@@ -1096,14 +1096,14 @@ fun LauncherApp(
     // the nag rules allow it — see AppUpdate.shouldPrompt. Only
     // ever set while Rift is foreground, so it never interrupts a
     // game; a worker find surfaces here on the next resume.
-    var updatePrompt by remember { mutableStateOf<Pair<String, Int>?>(null) }
+    var updatePrompt by remember { mutableStateOf<Pair<String, Int?>?>(null) }
     fun maybeShowUpdatePrompt() {
         if (updatePrompt != null) return
         scope.launch {
             val prefs = repository.updatePrefs.first()
             val tag = prefs.lastSeenTag
             val versionCode = prefs.lastSeenVersionCode
-            if (tag != null && versionCode != null && AppUpdate.shouldPrompt(prefs)) {
+            if (tag != null && AppUpdate.shouldPrompt(prefs)) {
                 updatePrompt = tag to versionCode
                 // 0.5.6: the smaller app-update heads-up toast. The
                 // host parks it behind the full-screen prompt while
@@ -1151,7 +1151,7 @@ fun LauncherApp(
                     val prefs = repository.updatePrefs.first()
                     val tag = prefs.lastSeenTag
                     val code = prefs.lastSeenVersionCode
-                    if (tag != null && code != null) updatePrompt = tag to code
+                    if (tag != null) updatePrompt = tag to code
                 }
             }
             RiftToastTarget.None -> Unit
@@ -2573,22 +2573,11 @@ fun LauncherApp(
     }
 
     /**
-     * 0.5.7: start a play session and immediately evaluate
-     * milestones against the projected session, so launch-time
-     * milestones (this game's first launch, session counts,
-     * games/systems played, streaks) toast as the game starts —
-     * over the game itself when overlay toasts are on — instead
-     * of waiting for the session to end. Sessions were only ever
-     * counted at session end before, which is why a first launch
-     * never toasted at launch time.
+     * 0.5.7: evaluate milestones against the projected
+     * just-started session. Declared before
+     * startTrackedSession: local functions are only visible
+     * from their declaration point onward.
      */
-    fun startTrackedSession(key: String, packageName: String?) {
-        scope.launch {
-            repository.startPlaySession(key, packageName)
-            evaluateLaunchMilestones(key)
-        }
-    }
-
     suspend fun evaluateLaunchMilestones(key: String) {
         if (!key.startsWith("game:")) return
         val gameId = key.removePrefix("game:")
@@ -2626,6 +2615,23 @@ fun LauncherApp(
             )
         }
         enqueueMilestoneToasts(newly)
+    }
+
+    /**
+     * 0.5.7: start a play session and immediately evaluate
+     * milestones against the projected session, so launch-time
+     * milestones (this game's first launch, session counts,
+     * games/systems played, streaks) toast as the game starts —
+     * over the game itself when overlay toasts are on — instead
+     * of waiting for the session to end. Sessions were only ever
+     * counted at session end before, which is why a first launch
+     * never toasted at launch time.
+     */
+    fun startTrackedSession(key: String, packageName: String?) {
+        scope.launch {
+            repository.startPlaySession(key, packageName)
+            evaluateLaunchMilestones(key)
+        }
     }
 
     fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
@@ -3392,7 +3398,7 @@ fun LauncherApp(
         if (updateState.available) {
             val tag = updateState.latestTag
             val versionCode = updateState.latestVersionCode
-            if (tag != null && versionCode != null) {
+            if (tag != null) {
                 updatePrompt = tag to versionCode
                 return
             }
@@ -3401,9 +3407,7 @@ fun LauncherApp(
             val result = runCatching {
                 AppUpdate.checkForUpdate(context, repository)
             }.getOrNull()
-            if (result != null && result.available &&
-                result.latestTag != null && result.latestVersionCode != null
-            ) {
+            if (result != null && result.available && result.latestTag != null) {
                 updatePrompt = result.latestTag to result.latestVersionCode
             }
         }
@@ -4998,6 +5002,7 @@ fun LauncherApp(
                                 updatePrompt = null
                                 scope.launch {
                                     repository.recordUpdatePromptDismissal(
+                                        promptTag,
                                         promptVersionCode,
                                         System.currentTimeMillis() +
                                             java.util.concurrent.TimeUnit.HOURS.toMillis(24)

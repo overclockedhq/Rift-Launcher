@@ -53,14 +53,20 @@ import java.util.concurrent.atomic.AtomicBoolean
  * guard) debounces launch+wake double-fires. One small GitHub API
  * request per check, far under the unauthenticated rate limit.
  *
- * How a newer build is detected: the GitHub API's /releases/latest
- * gives the tag and the APK asset's updated_at. The APK is downloaded
- * to cache ONLY when the tag or the asset's updated_at changed since
- * the last check (tracked in DataStore), then its versionCode is read
- * with PackageManager and compared with BuildConfig.VERSION_CODE.
- * versionName alone is not enough: a same-version rebuild (0.4.1
- * build 38 -> build 39) has the same versionName and a higher
- * versionCode, and must still be detected as an update.
+ * How a newer build is detected (0.5.7, tag-first): the GitHub
+ * API's /releases/latest gives the tag; a tag newer than
+ * BuildConfig.VERSION_NAME is an update, full stop — a check
+ * never downloads the APK. The download (with byte-count
+ * verification) and the versionCode read happen on the Download
+ * tap; a versionCode learned that way is remembered for the tag,
+ * so a same-version rebuild (0.4.1 build 38 -> build 39) is
+ * still detected once its APK has been downloaded, and a rebuilt
+ * asset (new updated_at/size) re-downloads instead of reusing
+ * the stale cache. All API traffic rides [GitHubBudget] (shared
+ * 60/hour budget, ETag-conditional, reserve floor for manual
+ * checks), with a zero-API-cost web fallback when the budget is
+ * spent, and failures are typed so the UI can say "rate limited,
+ * resumes at 3:42 PM" instead of blaming the connection.
  */
 object AppUpdate {
     private const val TAG = "AppUpdate"
@@ -101,7 +107,17 @@ object AppUpdate {
         /** 0.5.2: build the user last dismissed the full-screen prompt for. */
         val promptDismissedVersionCode: Int? = null,
         /** 0.5.2: don't re-pop the prompt for that build before this time. */
-        val promptSnoozedUntil: Long = 0L
+        val promptSnoozedUntil: Long = 0L,
+        /** 0.5.7: ETag of the last /releases/latest answer, for conditional checks. */
+        val lastEtag: String? = null,
+        /** 0.5.7: last good release's APK asset, cached so a 304 or a rate-limited check still knows where the update lives. */
+        val cachedApkUrl: String? = null,
+        val cachedApkName: String? = null,
+        val cachedApkSize: Long = 0L,
+        /** 0.5.7: last good release-notes body (capped), so the prompt's what's-new survives a rate-limited check. */
+        val cachedNotesBody: String? = null,
+        /** 0.5.7: tag the user last dismissed the prompt for (tag-first dismissal; versionCode kept for pre-0.5.7 records). */
+        val promptDismissedTag: String? = null
     )
 
     /**
@@ -114,11 +130,53 @@ object AppUpdate {
      */
     fun shouldPrompt(prefs: UpdatePrefs, now: Long = System.currentTimeMillis()): Boolean {
         if (!prefs.autoCheckEnabled) return false
-        val latest = prefs.lastSeenVersionCode ?: return false
-        if (latest <= BuildConfig.VERSION_CODE) return false
+        if (!isUpdateAvailable(prefs.lastSeenTag, prefs.lastSeenVersionCode)) return false
+        val dismissedTag = prefs.promptDismissedTag
+        if (dismissedTag != null) {
+            // A tag newer than the dismissed one always pops; the
+            // dismissed tag itself waits out the snooze.
+            val latestTag = prefs.lastSeenTag
+            if (latestTag != null && compareTags(latestTag, dismissedTag) > 0) return true
+            return now >= prefs.promptSnoozedUntil
+        }
+        // Pre-0.5.7 dismissal record (versionCode only).
         val dismissed = prefs.promptDismissedVersionCode ?: return true
-        if (latest > dismissed) return true
+        val latest = prefs.lastSeenVersionCode
+        if (latest != null && latest > dismissed) return true
         return now >= prefs.promptSnoozedUntil
+    }
+
+    /**
+     * 0.5.7 tag-first availability: a release tag newer than this
+     * install's version name is an update without downloading
+     * anything; a known versionCode (read when the APK was last
+     * downloaded) still counts for same-tag rebuilds.
+     */
+    fun isUpdateAvailable(tag: String?, versionCode: Int?): Boolean =
+        (tag != null && tagNewerThanCurrent(tag)) ||
+            (versionCode != null && versionCode > BuildConfig.VERSION_CODE)
+
+    /** True when [tag] ("v0.5.7") names a newer version than this install. */
+    fun tagNewerThanCurrent(tag: String): Boolean =
+        compareTags(tag, "v" + BuildConfig.VERSION_NAME) > 0
+
+    /**
+     * Compares two release tags by their numeric version parts
+     * ("v0.5.7" vs "v0.5.6" -> positive). Non-numeric suffixes are
+     * ignored part-wise; unparseable tags compare equal.
+     */
+    fun compareTags(a: String, b: String): Int {
+        fun parts(tag: String): List<Int> =
+            displayTag(tag).split('.').map { part ->
+                part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+            }
+        val pa = parts(a)
+        val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val diff = (pa.getOrNull(i) ?: 0) - (pb.getOrNull(i) ?: 0)
+            if (diff != 0) return diff
+        }
+        return 0
     }
 
     /** What the Settings Updates section shows. */
@@ -129,8 +187,26 @@ object AppUpdate {
         val latestVersionCode: Int? = null,
         val apkCached: Boolean = false
     ) {
-        /** True when the latest seen build is newer than this install. */
-        val available: Boolean get() = latestVersionCode != null && latestVersionCode > BuildConfig.VERSION_CODE
+        /** True when the latest seen build is newer than this install (tag-first, 0.5.7). */
+        val available: Boolean get() = isUpdateAvailable(latestTag, latestVersionCode)
+    }
+
+    /** Why a check or download failed (0.5.7: typed, so the UI can say the true thing). */
+    sealed interface UpdateErrorKind {
+        /** GitHub's hourly budget is spent; checks resume at [resetAtMs]. The connection is fine. */
+        data class RateLimited(val resetAtMs: Long) : UpdateErrorKind
+        /** No network answer at all. */
+        data object Offline : UpdateErrorKind
+        /** GitHub answered with an HTTP error. */
+        data class Http(val code: Int) : UpdateErrorKind
+        /** The answer couldn't be read (bad JSON, unreadable APK). */
+        data object Parse : UpdateErrorKind
+        /** The latest release has no APK asset. */
+        data object NoApk : UpdateErrorKind
+        /** The download came down short of its known size. */
+        data object Truncated : UpdateErrorKind
+        /** The download failed some other way. */
+        data object DownloadFailed : UpdateErrorKind
     }
 
     /** One check's outcome. */
@@ -141,8 +217,16 @@ object AppUpdate {
         /** 0.5.0: stored location (Rift Launcher/Updates), content URI or path. */
         val apkFile: String?,
         val checkedAt: Long,
-        val error: Boolean
-    )
+        val errorKind: UpdateErrorKind? = null
+    ) {
+        val error: Boolean get() = errorKind != null
+    }
+
+    /** One download attempt's outcome. */
+    sealed interface DownloadResult {
+        data class Ok(val location: String) : DownloadResult
+        data class Failed(val kind: UpdateErrorKind) : DownloadResult
+    }
 
     // ---- GitHub API ----
 
@@ -170,27 +254,147 @@ object AppUpdate {
         val apkSize: Long
     )
 
-    private fun fetchLatestRelease(): LatestRelease? {
+    /** One latest-release fetch's outcome. */
+    private sealed interface FetchOutcome {
+        data class Found(val release: LatestRelease) : FetchOutcome
+        data class Failed(val kind: UpdateErrorKind) : FetchOutcome
+    }
+
+    /**
+     * Fetches the latest release through [GitHubBudget] (0.5.7):
+     * conditional on the stored ETag, budget-gated, and backed by
+     * the last-good cache on a 304. When the API is rate-limited
+     * or unreachable, falls back to the public web pages (the
+     * releases/latest redirect names the tag; expanded_assets
+     * names the APK) at zero API cost — so an update still
+     * surfaces while the API budget is spent. Every good answer
+     * refreshes the cache (ETag, asset, notes body).
+     */
+    private suspend fun fetchLatest(
+        context: Context,
+        repository: LauncherRepository,
+        manual: Boolean,
+    ): FetchOutcome {
+        val prefs = repository.updatePrefs.first()
+        when (val result = GitHubBudget.get(context, API_URL, prefs.lastEtag, manual)) {
+            is GitHubBudget.GhResult.Ok -> {
+                val parsed = runCatching { json.decodeFromString<GhRelease>(result.body) }
+                    .getOrElse {
+                        Log.w(TAG, "GitHub releases parse failed: ${it.message}")
+                        return FetchOutcome.Failed(UpdateErrorKind.Parse)
+                    }
+                val apk = parsed.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+                    ?: run {
+                        Log.w(TAG, "Latest release ${parsed.tag_name} has no APK asset")
+                        return FetchOutcome.Failed(UpdateErrorKind.NoApk)
+                    }
+                val release = LatestRelease(
+                    parsed.tag_name, apk.browser_download_url, apk.updated_at, apk.name, apk.size
+                )
+                repository.recordUpdateReleaseCache(
+                    etag = result.etag ?: prefs.lastEtag,
+                    apkUrl = release.apkUrl,
+                    apkName = release.apkName,
+                    apkSize = release.apkSize,
+                    notesBody = parsed.body?.take(8000),
+                )
+                return FetchOutcome.Found(release)
+            }
+            GitHubBudget.GhResult.NotModified -> {
+                // The cached release is still the latest.
+                val tag = prefs.lastSeenTag
+                val url = prefs.cachedApkUrl
+                if (tag != null && url != null) {
+                    return FetchOutcome.Found(
+                        LatestRelease(
+                            tag, url, prefs.lastSeenAssetUpdatedAt ?: "",
+                            prefs.cachedApkName ?: "", prefs.cachedApkSize
+                        )
+                    )
+                }
+                Log.w(TAG, "304 with no cached release; falling back to web")
+                return fetchLatestViaWeb(repository)
+                    ?: FetchOutcome.Failed(UpdateErrorKind.Parse)
+            }
+            is GitHubBudget.GhResult.RateLimited -> {
+                Log.i(TAG, "API rate limited until ${result.resetAtMs}; trying web fallback")
+                return fetchLatestViaWeb(repository)
+                    ?: FetchOutcome.Failed(UpdateErrorKind.RateLimited(result.resetAtMs))
+            }
+            is GitHubBudget.GhResult.HttpError -> {
+                Log.w(TAG, "GitHub releases API HTTP ${result.code}; trying web fallback")
+                return fetchLatestViaWeb(repository)
+                    ?: FetchOutcome.Failed(UpdateErrorKind.Http(result.code))
+            }
+            GitHubBudget.GhResult.NetworkError -> {
+                return fetchLatestViaWeb(repository)
+                    ?: FetchOutcome.Failed(UpdateErrorKind.Offline)
+            }
+        }
+    }
+
+    /**
+     * Non-API fallback (0.5.7): github.com's releases/latest
+     * redirect names the tag in its Location header, and the
+     * release's expanded_assets fragment links the APK. Costs no
+     * API budget. Asset size is unknown on this path, so download
+     * byte-verification falls back to Content-Length.
+     */
+    private suspend fun fetchLatestViaWeb(repository: LauncherRepository): FetchOutcome.Found? {
+        val tag = fetchLatestTagViaWeb() ?: return null
+        val apkUrl = fetchApkUrlViaWeb(tag) ?: return null
+        val release = LatestRelease(
+            tag = tag,
+            apkUrl = apkUrl,
+            apkUpdatedAt = "",
+            apkName = apkUrl.substringAfterLast('/'),
+            apkSize = 0L,
+        )
+        repository.recordUpdateReleaseCache(
+            etag = null,
+            apkUrl = release.apkUrl,
+            apkName = release.apkName,
+            apkSize = 0L,
+            notesBody = null,
+        )
+        return FetchOutcome.Found(release)
+    }
+
+    private fun fetchLatestTagViaWeb(): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(API_URL).openConnection() as HttpURLConnection
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
+            connection = URL("https://github.com/overclockedhq/Rift-Launcher/releases/latest")
+                .openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "Rift-Launcher")
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "GitHub releases API ${connection.responseCode}")
-                return null
-            }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val release = json.decodeFromString<GhRelease>(body)
-            val apk = release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) } ?: run {
-                Log.w(TAG, "Latest release ${release.tag_name} has no APK asset")
-                return null
-            }
-            LatestRelease(release.tag_name, apk.browser_download_url, apk.updated_at, apk.name, apk.size)
+            val location = connection.getHeaderField("Location") ?: return null
+            location.substringAfter("/releases/tag/", "").takeIf { it.isNotBlank() }
         } catch (e: Exception) {
-            Log.w(TAG, "GitHub releases check failed: ${e.message}")
+            Log.w(TAG, "Web latest-tag fetch failed: ${e.message}")
+            null
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private fun fetchApkUrlViaWeb(tag: String): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(
+                "https://github.com/overclockedhq/Rift-Launcher/releases/expanded_assets/$tag"
+            ).openConnection() as HttpURLConnection
+            connection.setRequestProperty("User-Agent", "Rift-Launcher")
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val html = connection.inputStream.bufferedReader().use { it.readText() }
+            val href = Regex("""href="([^"]+\.apk)"""").find(html)?.groupValues?.getOrNull(1)
+                ?: return null
+            if (href.startsWith("http")) href else "https://github.com$href"
+        } catch (e: Exception) {
+            Log.w(TAG, "Web APK-asset fetch failed: ${e.message}")
             null
         } finally {
             connection?.disconnect()
@@ -205,19 +409,23 @@ object AppUpdate {
      * links, emphasis) and the result is capped so the prompt stays
      * a prompt, not a changelog.
      */
-    suspend fun fetchReleaseNotesExcerpt(maxChars: Int = 420): String? =
+    suspend fun fetchReleaseNotesExcerpt(
+        context: Context,
+        repository: LauncherRepository,
+        maxChars: Int = 420,
+    ): String? =
         withContext(Dispatchers.IO) {
-            var connection: HttpURLConnection? = null
+            // 0.5.7: the cached notes body first (every good check
+            // stores it); only a cache miss spends a request, and
+            // that request rides the shared budget + ETag.
+            var notes = repository.updatePrefs.first().cachedNotesBody
+            if (notes == null) {
+                fetchLatest(context, repository, manual = false)
+                notes = repository.updatePrefs.first().cachedNotesBody
+            }
+            val notesBody = notes ?: return@withContext null
             try {
-                connection = URL(API_URL).openConnection() as HttpURLConnection
-                connection.setRequestProperty("Accept", "application/vnd.github+json")
-                connection.setRequestProperty("User-Agent", "Rift-Launcher")
-                connection.connectTimeout = 15_000
-                connection.readTimeout = 30_000
-                if (connection.responseCode != HttpURLConnection.HTTP_OK) return@withContext null
-                val body = connection.inputStream.bufferedReader().use { it.readText() }
-                val notes = json.decodeFromString<GhRelease>(body).body ?: return@withContext null
-                val lines = notes.lines()
+                val lines = notesBody.lines()
                     .map { line ->
                         line.trim()
                             .removePrefix("#").trim()
@@ -230,18 +438,23 @@ object AppUpdate {
                 if (excerpt.length <= maxChars) excerpt
                 else excerpt.take(maxChars).substringBeforeLast("\n").trimEnd() + "…"
             } catch (e: Exception) {
-                Log.w(TAG, "Release notes fetch failed: ${e.message}")
+                Log.w(TAG, "Release notes excerpt failed: ${e.message}")
                 null
-            } finally {
-                connection?.disconnect()
             }
         }
 
+    /**
+     * Downloads to [file], verifying the byte count (0.5.7): the
+     * asset's known size when the API provided one, else the
+     * response's Content-Length. A short download is Truncated,
+     * never a silent success.
+     */
     private fun downloadToFile(
         url: String,
         file: File,
+        expectedSize: Long = 0L,
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
-    ): Boolean {
+    ): UpdateErrorKind? {
         var connection: HttpURLConnection? = null
         return try {
             file.parentFile?.mkdirs()
@@ -249,7 +462,9 @@ object AppUpdate {
             connection.setRequestProperty("User-Agent", "Rift-Launcher")
             connection.connectTimeout = 15_000
             connection.readTimeout = 60_000
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return false
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                return UpdateErrorKind.Http(connection.responseCode)
+            }
             val total = connection.contentLengthLong.takeIf { it > 0 } ?: -1L
             var downloaded = 0L
             val buffer = ByteArray(8192)
@@ -264,10 +479,22 @@ object AppUpdate {
                     }
                 }
             }
-            file.length() > 0
+            val length = file.length()
+            when {
+                length <= 0 -> UpdateErrorKind.DownloadFailed
+                expectedSize > 0 && length != expectedSize -> {
+                    Log.w(TAG, "Update APK truncated: $length of $expectedSize bytes")
+                    UpdateErrorKind.Truncated
+                }
+                total > 0 && downloaded != total -> {
+                    Log.w(TAG, "Update APK truncated: $downloaded of $total bytes")
+                    UpdateErrorKind.Truncated
+                }
+                else -> null
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Update APK download failed: ${e.message}")
-            false
+            UpdateErrorKind.DownloadFailed
         } finally {
             connection?.disconnect()
         }
@@ -302,65 +529,70 @@ object AppUpdate {
 
     /**
      * Checks the latest GitHub release and works out whether this
-     * install is behind it. Downloads the APK only when the tag or
-     * the asset's updated_at changed since the last check — never on
-     * every check — then reads its versionCode. On a failed check the
-     * last-known state is kept (and the attempt time recorded), so a
-     * bad network day never wipes a known update.
+     * install is behind it. Tag-first (0.5.7): a tag newer than
+     * this install's version name is an update — the APK is NOT
+     * downloaded during a check (pre-0.5.7 checks downloaded it
+     * just to read the versionCode); downloading and parsing
+     * happen on the Download tap. A versionCode already known for
+     * the same tag (from an earlier download) is carried over, so
+     * same-tag rebuilds stay detected once downloaded. On a
+     * failed check the last-known state is kept (and the attempt
+     * time recorded), so a bad network day never wipes a known
+     * update, and the failure comes back typed.
      */
-    suspend fun checkForUpdate(context: Context, repository: LauncherRepository): UpdateCheckResult =
+    suspend fun checkForUpdate(
+        context: Context,
+        repository: LauncherRepository,
+        manual: Boolean = false,
+    ): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val prefs = repository.updatePrefs.first()
             val now = System.currentTimeMillis()
-            val release = fetchLatestRelease()
-            if (release == null) {
-                repository.recordUpdateCheck(
-                    prefs.lastSeenTag, prefs.lastSeenAssetUpdatedAt, prefs.lastSeenVersionCode, now
-                )
-                val storedAvailable = prefs.lastSeenVersionCode != null &&
-                    prefs.lastSeenVersionCode > BuildConfig.VERSION_CODE
-                return@withContext UpdateCheckResult(
-                    available = storedAvailable,
-                    latestTag = prefs.lastSeenTag,
-                    latestVersionCode = prefs.lastSeenVersionCode,
-                    apkFile = prefs.lastSeenTag
-                        ?.let { cachedApkLocation(context, it) }
-                        ?.takeIf { storedAvailable },
-                    checkedAt = now,
-                    error = true
-                )
-            }
-            val changed = release.tag != prefs.lastSeenTag ||
-                release.apkUpdatedAt != prefs.lastSeenAssetUpdatedAt
-            var newTag = prefs.lastSeenTag
-            var newAssetUpdatedAt = prefs.lastSeenAssetUpdatedAt
-            var newVersionCode = prefs.lastSeenVersionCode
-            var apkFile: String? = cachedApkLocation(context, release.tag)
-            var error = false
-            if (changed) {
-                // New tag or a rebuilt asset: download the APK once so
-                // its versionCode can be read (from the staging file),
-                // then move it into Rift Launcher/Updates.
-                val target = RiftStorage.stagingFile(context, apkName(release.tag))
-                deleteStaleCachedApks(context, keepName = apkName(release.tag))
-                val ok = downloadToFile(release.apkUrl, target)
-                val parsed = if (ok) readApkVersionCode(context, target) else null
-                if (parsed != null) {
-                    newTag = release.tag
-                    newAssetUpdatedAt = release.apkUpdatedAt
-                    newVersionCode = parsed
-                    apkFile = RiftStorage.commit(context, RiftStorage.Folder.UPDATES, apkName(release.tag), target)
-                } else {
-                    // Download or parse failed: keep the old record so
-                    // the next check retries instead of forgetting it.
-                    target.delete()
-                    apkFile = null
-                    error = true
+            when (val outcome = fetchLatest(context, repository, manual)) {
+                is FetchOutcome.Failed -> {
+                    repository.recordUpdateCheck(
+                        prefs.lastSeenTag, prefs.lastSeenAssetUpdatedAt, prefs.lastSeenVersionCode, now
+                    )
+                    val storedAvailable = isUpdateAvailable(prefs.lastSeenTag, prefs.lastSeenVersionCode)
+                    UpdateCheckResult(
+                        available = storedAvailable,
+                        latestTag = prefs.lastSeenTag,
+                        latestVersionCode = prefs.lastSeenVersionCode,
+                        apkFile = prefs.lastSeenTag
+                            ?.let { cachedApkLocation(context, it) }
+                            ?.takeIf { storedAvailable },
+                        checkedAt = now,
+                        errorKind = outcome.kind
+                    )
+                }
+                is FetchOutcome.Found -> {
+                    val release = outcome.release
+                    // Carry the known versionCode only while the tag
+                    // (and asset, when known) is the one it was read
+                    // from; a new tag starts unknown until download.
+                    val knownVersionCode = if (
+                        release.tag == prefs.lastSeenTag &&
+                        (release.apkUpdatedAt.isBlank() ||
+                            release.apkUpdatedAt == prefs.lastSeenAssetUpdatedAt)
+                    ) prefs.lastSeenVersionCode else null
+                    repository.recordUpdateCheck(
+                        release.tag,
+                        release.apkUpdatedAt.ifBlank { prefs.lastSeenAssetUpdatedAt },
+                        knownVersionCode,
+                        now
+                    )
+                    val available = isUpdateAvailable(release.tag, knownVersionCode)
+                    UpdateCheckResult(
+                        available = available,
+                        latestTag = release.tag,
+                        latestVersionCode = knownVersionCode,
+                        apkFile = cachedApkLocation(context, release.tag)
+                            ?.takeIf { available },
+                        checkedAt = now,
+                        errorKind = null
+                    )
                 }
             }
-            repository.recordUpdateCheck(newTag, newAssetUpdatedAt, newVersionCode, now)
-            val available = newVersionCode != null && newVersionCode > BuildConfig.VERSION_CODE
-            UpdateCheckResult(available, newTag, newVersionCode, apkFile.takeIf { available }, now, error)
         }
 
     /**
@@ -374,25 +606,43 @@ object AppUpdate {
         context: Context,
         repository: LauncherRepository,
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
-    ): String? =
+    ): DownloadResult =
         withContext(Dispatchers.IO) {
-            val release = fetchLatestRelease() ?: return@withContext null
+            val release = when (val outcome = fetchLatest(context, repository, manual = true)) {
+                is FetchOutcome.Found -> outcome.release
+                is FetchOutcome.Failed -> return@withContext DownloadResult.Failed(outcome.kind)
+            }
             val name = apkName(release.tag)
+            val prefs = repository.updatePrefs.first()
             cachedApkLocation(context, release.tag)?.let { existing ->
-                // Already downloaded: re-read nothing, just hand it back.
-                return@withContext existing
+                // Already downloaded: hand it back only when it is
+                // still the current asset — a same-tag rebuild (new
+                // asset updated_at or size) re-downloads.
+                val sameAsset = (release.apkUpdatedAt.isBlank() ||
+                    release.apkUpdatedAt == prefs.lastSeenAssetUpdatedAt) &&
+                    (release.apkSize <= 0 ||
+                        RiftStorage.size(context, existing) == release.apkSize)
+                if (sameAsset) return@withContext DownloadResult.Ok(existing)
             }
             deleteStaleCachedApks(context, keepName = name)
             val target = RiftStorage.stagingFile(context, name)
-            if (!downloadToFile(release.apkUrl, target, onProgress)) { target.delete(); return@withContext null }
+            downloadToFile(release.apkUrl, target, release.apkSize, onProgress)?.let { kind ->
+                target.delete()
+                return@withContext DownloadResult.Failed(kind)
+            }
             val versionCode = readApkVersionCode(context, target) ?: run {
                 target.delete()
-                return@withContext null
+                return@withContext DownloadResult.Failed(UpdateErrorKind.Parse)
             }
             repository.recordUpdateCheck(
-                release.tag, release.apkUpdatedAt, versionCode, System.currentTimeMillis()
+                release.tag,
+                release.apkUpdatedAt.ifBlank { prefs.lastSeenAssetUpdatedAt },
+                versionCode,
+                System.currentTimeMillis()
             )
-            RiftStorage.commit(context, RiftStorage.Folder.UPDATES, name, target)
+            val committed = RiftStorage.commit(context, RiftStorage.Folder.UPDATES, name, target)
+            if (committed != null) DownloadResult.Ok(committed)
+            else DownloadResult.Failed(UpdateErrorKind.DownloadFailed)
         }
 
     /** True when a network with internet capability is up. */
@@ -439,9 +689,16 @@ object AppUpdate {
 
     // ---- Daily schedule ----
 
-    /** Schedules the once-a-day check (KEEP: an existing schedule is left alone). */
-    fun scheduleDailyCheck(context: Context) {
+    /**
+     * Schedules the once-a-day check at the user's chosen time
+     * (0.5.7; Automatic = no initial delay). REPLACE with a
+     * recomputed delay keeps the daily target stable across
+     * relaunches.
+     */
+    suspend fun scheduleDailyCheck(context: Context) {
+        val delayMs = UpdateSchedule.initialDelayMs(UpdateSchedule.current(context))
         val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(
                 Constraints.Builder()
                     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -449,7 +706,7 @@ object AppUpdate {
             )
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+            WORK_NAME, ExistingPeriodicWorkPolicy.REPLACE, request
         )
     }
 
@@ -486,7 +743,7 @@ object AppUpdate {
      * If notifications are denied, the update still shows in
      * Settings > About.
      */
-    fun notifyUpdateAvailable(context: Context, tag: String, versionCode: Int) {
+    fun notifyUpdateAvailable(context: Context, tag: String, versionCode: Int?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
@@ -512,7 +769,11 @@ object AppUpdate {
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(com.overclocked.launcher.R.drawable.ic_launcher_foreground)
             .setContentTitle("Rift update available")
-            .setContentText("Version ${displayTag(tag)} (build $versionCode) is ready to download")
+            .setContentText(
+                "Version ${displayTag(tag)}" +
+                    (versionCode?.let { " (build $it)" } ?: "") +
+                    " is ready to download"
+            )
             .setContentIntent(openPending)
             .addAction(
                 com.overclocked.launcher.R.drawable.ic_launcher_foreground,

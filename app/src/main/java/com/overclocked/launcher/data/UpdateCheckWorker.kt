@@ -31,7 +31,7 @@ class UpdateCheckWorker(appContext: Context, params: WorkerParameters) :
                 return Result.success()
             }
             val result = AppUpdate.checkForUpdate(applicationContext, repository)
-            if (result.available && result.latestTag != null && result.latestVersionCode != null) {
+            if (result.available && result.latestTag != null) {
                 AppUpdate.notifyUpdateAvailable(applicationContext, result.latestTag, result.latestVersionCode)
             }
             Result.success()

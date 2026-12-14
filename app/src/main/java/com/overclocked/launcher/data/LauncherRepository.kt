@@ -286,6 +286,14 @@ class LauncherRepository(private val context: Context) {
     // 0.5.2: full-screen update prompt nag control ("Later" snooze).
     private val updatePromptDismissedVersionCodeKey = intPreferencesKey("update_prompt_dismissed_version_code")
     private val updatePromptSnoozedUntilKey = longPreferencesKey("update_prompt_snoozed_until")
+    // 0.5.7: GitHub budget-era update cache (ETag, last good
+    // release asset + notes, tag-first prompt dismissal).
+    private val updateLastEtagKey = stringPreferencesKey("update_last_etag")
+    private val updateCachedApkUrlKey = stringPreferencesKey("update_cached_apk_url")
+    private val updateCachedApkNameKey = stringPreferencesKey("update_cached_apk_name")
+    private val updateCachedApkSizeKey = longPreferencesKey("update_cached_apk_size")
+    private val updateCachedNotesBodyKey = stringPreferencesKey("update_cached_notes_body")
+    private val updatePromptDismissedTagKey = stringPreferencesKey("update_prompt_dismissed_tag")
     private val notificationPermissionAskedKey = booleanPreferencesKey("notification_permission_asked")
     private val riftFolderPromptShownKey = booleanPreferencesKey("rift_folder_prompt_shown")
 
@@ -836,7 +844,13 @@ class LauncherRepository(private val context: Context) {
             lastSeenAssetUpdatedAt = prefs[updateLastSeenAssetUpdatedAtKey],
             lastSeenVersionCode = prefs[updateLastSeenVersionCodeKey],
             promptDismissedVersionCode = prefs[updatePromptDismissedVersionCodeKey],
-            promptSnoozedUntil = prefs[updatePromptSnoozedUntilKey] ?: 0L
+            promptSnoozedUntil = prefs[updatePromptSnoozedUntilKey] ?: 0L,
+            lastEtag = prefs[updateLastEtagKey],
+            cachedApkUrl = prefs[updateCachedApkUrlKey],
+            cachedApkName = prefs[updateCachedApkNameKey],
+            cachedApkSize = prefs[updateCachedApkSizeKey] ?: 0L,
+            cachedNotesBody = prefs[updateCachedNotesBodyKey],
+            promptDismissedTag = prefs[updatePromptDismissedTagKey]
         )
     }
 
@@ -893,13 +907,43 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
-     * 0.5.2: records a "Later" dismissal of the full-screen update
-     * prompt — the prompt stays away for [versionCode] until
-     * [snoozedUntil] (24h), and a newer build pops immediately.
+     * 0.5.7: caches the last good release answer — ETag for
+     * conditional checks, the APK asset for 304/rate-limited
+     * checks, and the notes body for the prompt's what's-new.
+     * A null [etag] or [notesBody] leaves the stored value alone
+     * (the web fallback has neither), except that a changed APK
+     * URL with no fresh notes clears the stale notes.
      */
-    suspend fun recordUpdatePromptDismissal(versionCode: Int, snoozedUntil: Long) {
+    suspend fun recordUpdateReleaseCache(
+        etag: String?,
+        apkUrl: String,
+        apkName: String,
+        apkSize: Long,
+        notesBody: String?,
+    ) {
         context.launcherDataStore.edit { prefs ->
-            prefs[updatePromptDismissedVersionCodeKey] = versionCode
+            if (etag != null) prefs[updateLastEtagKey] = etag
+            val urlChanged = prefs[updateCachedApkUrlKey] != apkUrl
+            prefs[updateCachedApkUrlKey] = apkUrl
+            prefs[updateCachedApkNameKey] = apkName
+            prefs[updateCachedApkSizeKey] = apkSize
+            if (notesBody != null) prefs[updateCachedNotesBodyKey] = notesBody
+            else if (urlChanged) prefs.remove(updateCachedNotesBodyKey)
+        }
+    }
+
+    /**
+     * Records a "Later" dismissal of the full-screen update
+     * prompt — the prompt stays away for [tag] until
+     * [snoozedUntil] (24h), and a newer tag pops immediately.
+     * Tag-first since 0.5.7; [versionCode] is stored when known
+     * for continuity with pre-0.5.7 records.
+     */
+    suspend fun recordUpdatePromptDismissal(tag: String, versionCode: Int?, snoozedUntil: Long) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[updatePromptDismissedTagKey] = tag
+            if (versionCode != null) prefs[updatePromptDismissedVersionCodeKey] = versionCode
+            else prefs.remove(updatePromptDismissedVersionCodeKey)
             prefs[updatePromptSnoozedUntilKey] = snoozedUntil
         }
     }
