@@ -96,7 +96,20 @@ fun MenuSheet(
     header: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    CenteredMenu(onDismiss = onDismiss, maxWidth = maxWidth, maxHeight = maxHeight) {
+    // 0.5.6 follow-up: bound the sheet to the actual screen height.
+    // The 720dp cap alone exceeds the Odin's ~360-411dp-tall screen,
+    // so the card overflowed the dialog viewport: CenteredMenu's
+    // fallback scroll took over, the body viewport below extended
+    // off-screen, and D-pad focus reveal across the nested
+    // scrollables never brought the lower settings into view (the
+    // console settings sheet still would not scroll on-device).
+    // Capping at screen height minus a small margin keeps the whole
+    // card on-screen, leaves CenteredMenu's fallback scroll nothing
+    // to scroll, and makes the body column the single scrollable —
+    // header and footer stay pinned and focus reveal works.
+    val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
+    val effectiveMaxHeight = minOf(maxHeight, (screenHeight - 32.dp).coerceAtLeast(240.dp))
+    CenteredMenu(onDismiss = onDismiss, maxWidth = maxWidth, maxHeight = effectiveMaxHeight) {
         Card(
             shape = RoundedCornerShape(24.dp),
             colors = CardDefaults.cardColors(containerColor = MenuSheetColors.Sheet),
@@ -106,7 +119,7 @@ fun MenuSheet(
             // its content with an unbounded height for its own
             // fallback scroll, which would otherwise leave the
             // weight() below with nothing to divide).
-            modifier = Modifier.heightIn(max = maxHeight)
+            modifier = Modifier.heightIn(max = effectiveMaxHeight)
         ) {
             Column {
                 Box(
