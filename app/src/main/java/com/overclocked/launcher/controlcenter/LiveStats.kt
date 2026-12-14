@@ -116,8 +116,17 @@ class LiveStats(private val context: Context) {
         if (OdinControl.pserver() == null) return null
         val nowMs = android.os.SystemClock.elapsedRealtime()
         if (sfLayer == null || nowMs - sfLayerResolvedAtMs > 5_000) {
-            val layersDump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency") ?: return null
-            val focused = OdinControl.pserverRead("dumpsys window windows")
+            // 0.5.6: multi-line reads through pserverReadLines —
+            // PServer capture returns only the first line, so the
+            // old direct reads collapsed every dump to one line and
+            // FPS never parsed. Layers come from --list (the
+            // dedicated listing), with the old --latency no-arg list
+            // as fallback; the focused package comes from the full
+            // window dump, where mCurrentFocus actually appears.
+            val layersDump = OdinControl.pserverReadLines("dumpsys SurfaceFlinger --list")
+                ?: OdinControl.pserverReadLines("dumpsys SurfaceFlinger --latency")
+                ?: return null
+            val focused = OdinControl.pserverReadLines("dumpsys window windows")
                 ?.let { SfFrameStats.parseFocusedPackage(it) }
             sfCandidates = SfFrameStats.candidateLayers(
                 SfFrameStats.parseLayerList(layersDump), focused, context.packageName,
@@ -136,7 +145,7 @@ class LiveStats(private val context: Context) {
         // the next sample.
         val ordered = listOfNotNull(sfLayer) + sfCandidates.filter { it != sfLayer }
         for (layer in ordered) {
-            val dump = OdinControl.pserverRead("dumpsys SurfaceFlinger --latency \"$layer\"") ?: continue
+            val dump = OdinControl.pserverReadLines("dumpsys SurfaceFlinger --latency \"$layer\"") ?: continue
             val fps = SfFrameStats.fpsFromLatency(dump, System.nanoTime())
             if (fps != null) {
                 if (sfLayer != layer) {
@@ -198,7 +207,9 @@ class LiveStats(private val context: Context) {
         // like Android Settings); the cache figure is carried separately
         // so the panel can show the DroidDeck-style total too. Falls back
         // to ActivityManager.MemoryInfo when meminfo is unreadable.
-        val ram = (readText(File("/proc/meminfo")) ?: OdinControl.pserverRead("cat /proc/meminfo"))
+        // meminfo is multi-line too: through the first-line-only
+        // capture it parsed as MemTotal alone and fell back.
+        val ram = (readText(File("/proc/meminfo")) ?: OdinControl.pserverReadLines("cat /proc/meminfo"))
             ?.let { SfFrameStats.parseMeminfo(it) }
         val (fps, fpsSource) = screenFps()
         return CcStats(

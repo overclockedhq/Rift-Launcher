@@ -80,6 +80,8 @@ import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.services.LauncherNotificationListener
 import com.overclocked.launcher.services.PostedNotification
 import com.overclocked.launcher.services.ScrapeProgressCenter
+import com.overclocked.launcher.data.UpdateAlerts
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -125,6 +127,11 @@ fun NotificationsPanel(
      * and navigates; default keeps renders/previews inert.
      */
     onOpenScraper: () -> Unit = {},
+    /**
+     * 0.5.6: a Downloads update-alert entry lands on Settings ->
+     * Downloads. The caller closes the panel and navigates.
+     */
+    onOpenDownloads: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val live by LauncherNotificationListener.notifications.collectAsState()
@@ -132,6 +139,11 @@ fun NotificationsPanel(
     // Chris, Dec 12: live scrape progress rides at the top of the
     // panel while a scrape runs in the background.
     val scrapeItem by ScrapeProgressCenter.item.collectAsState()
+    // 0.5.6: Downloads update alerts are internal entries (not
+    // system notifications): they render above the posted list
+    // and show even without notification access.
+    val updateAlerts by UpdateAlerts.entries(context).collectAsState(initial = emptyList())
+    val panelScope = androidx.compose.runtime.rememberCoroutineScope()
     var granted by remember { mutableStateOf(if (preview != null) previewGranted else LauncherNotificationListener.isEnabled(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
@@ -156,16 +168,20 @@ fun NotificationsPanel(
     val firstRowFocus = remember { FocusRequester() }
     val grantFocus = remember { FocusRequester() }
     val progressFocus = remember { FocusRequester() }
+    val alertFocus = remember { FocusRequester() }
     // Whether focus is anywhere inside the panel (container or a
     // descendant), and whether it sits on the container itself.
     var panelHasFocus by remember { mutableStateOf(false) }
     var containerFocused by remember { mutableStateOf(false) }
     /** The node focus should land on for the current content. */
     fun primaryFocusTarget(): FocusRequester = when {
-        !granted -> grantFocus
         // The progress item sits above every notification row, so
-        // it is the first D-pad stop while a scrape is showing.
+        // it is the first D-pad stop while a scrape is showing;
+        // update-alert entries come next (they are Rift's own and
+        // actionable without notification access).
         scrapeItem != null -> progressFocus
+        updateAlerts.isNotEmpty() -> alertFocus
+        !granted -> grantFocus
         notes.isNotEmpty() -> firstRowFocus
         else -> panelFocus
     }
@@ -260,7 +276,11 @@ fun NotificationsPanel(
                 // not apply here (no nested dialog).
                 when (e.key) {
                     Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
-                    Key.ButtonY -> { LauncherNotificationListener.clearAllNotifications(); true }
+                    Key.ButtonY -> {
+                        LauncherNotificationListener.clearAllNotifications()
+                        panelScope.launch { UpdateAlerts.clearAll(context) }
+                        true
+                    }
                     else -> false
                 }
             }
@@ -367,6 +387,21 @@ fun NotificationsPanel(
                 }
                 Spacer(Modifier.height(10.dp))
             }
+            if (updateAlerts.isNotEmpty()) {
+                Kicker("Downloads updates", accent)
+                Spacer(Modifier.height(8.dp))
+                updateAlerts.forEachIndexed { index, alert ->
+                    UpdateAlertRow(
+                        alert = alert,
+                        accent = accent,
+                        modifier = if (index == 0) Modifier.focusRequester(alertFocus) else Modifier,
+                        onOpen = { onOpenDownloads(); onClose() },
+                        onDismiss = { panelScope.launch { UpdateAlerts.dismiss(context, alert.id) } },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             if (!granted) {
                 GrantCard(accent, Modifier.focusRequester(grantFocus)) {
                     runCatching {
@@ -374,6 +409,9 @@ fun NotificationsPanel(
                     }
                 }
             } else if (notes.isEmpty()) {
+                // With update alerts above, there is no "caught up"
+                // state to show — the alerts ARE the content.
+                if (updateAlerts.isEmpty()) {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.size(58.dp).background(Cc.OrbOff, CircleShape), contentAlignment = Alignment.Center) {
@@ -383,6 +421,7 @@ fun NotificationsPanel(
                         Text("You're all caught up", style = riftTitle(16f, 800))
                         Text("New notifications will show up here.", style = sans(12.5f, 600, Cc.Muted))
                     }
+                }
                 }
             } else {
                 val groups = notes.groupBy { it.packageName }
@@ -522,6 +561,57 @@ private fun GrantCard(accent: Color, modifier: Modifier, onGrant: () -> Unit) {
             modifier = modifier.glow(accent.copy(alpha = 0.45f), 18.dp, Pill).background(accent, Pill).ccClick(onClick = onGrant)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         )
+    }
+}
+
+/**
+ * 0.5.6: one Downloads update-alert entry — same row language as
+ * [NoteRow]. A opens Downloads, X dismisses the entry.
+ */
+@Composable
+private fun UpdateAlertRow(
+    alert: UpdateAlerts.AlertEntry,
+    accent: Color,
+    modifier: Modifier,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sh = RoundedCornerShape(14.dp)
+    val kindColor = if (alert.kind == "driver") Color(0xFFC258A0) else Color(0xFF4CC9E8)
+    Row(
+        modifier.fillMaxWidth()
+            .background(Cc.Card2.copy(alpha = 0.55f), sh)
+            .border(1.dp, kindColor.copy(alpha = 0.45f), sh)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.ButtonA, Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> { onOpen(); true }
+                    Key.ButtonX -> { onDismiss(); true }
+                    else -> false
+                }
+            }
+            .ccClick(14.dp, onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+            CcIcon(if (alert.kind == "driver") CcIcons.Ram else CcIcons.Pad, kindColor, 16.dp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(alert.name, style = riftTitle(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "Version ${alert.tag} is out — open Downloads to grab it",
+                style = sans(17f, 400, Cc.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(alert.atMs)), style = mono(11f, 600, Cc.Muted))
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.size(28.dp).background(Cc.OrbOff, CircleShape).ccClick(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+        ) { Text("×", style = sans(14f, 800, Cc.Muted)) }
     }
 }
 

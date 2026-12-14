@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,8 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.enqueueRaUnlockToasts
+import kotlinx.coroutines.launch
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.data.RiftPoints
@@ -172,12 +175,43 @@ fun AchievementsTab(
     var sort by remember { mutableStateOf(AchSort.RECENT) }
     var restoreFocusId by remember { mutableStateOf<String?>(null) }
     val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
-
+    // 0.5.6 item 4: manual RA refresh (the fallback next to the
+    // automatic exit-refresh). force=true bypasses the 45 s buffer
+    // gap; the in-flight coalesce still applies inside
+    // RetroAchievements.refreshProgress.
+    val refreshScope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    fun refreshGame(game: GameEntry) {
+        refreshScope.launch {
+            val result = RetroAchievements.refreshProgress(context, game, force = true)
+            val progress = result?.progress ?: return@launch
+            states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
+            enqueueRaUnlockToasts(game.id, game.title, result.newlyUnlocked, result.pointsAwarded)
+        }
+    }
     // Only games that can resolve in this slice: a supported
     // cartridge system AND a ROM file to hash (unchanged).
     val raGames = remember(games) {
         games.filter { RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null }
             .sortedWith(compareBy({ it.system.label }, { it.title }))
+    }
+
+    fun refreshAllMatched() {
+        if (refreshing) return
+        refreshScope.launch {
+            refreshing = true
+            try {
+                val matchedGames = raGames.filter { states[it.id] is RetroAchievements.ResolveResult.Ok }
+                for (game in matchedGames) {
+                    val result = RetroAchievements.refreshProgress(context, game, force = true)
+                    val progress = result?.progress ?: continue
+                    states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
+                    enqueueRaUnlockToasts(game.id, game.title, result.newlyUnlocked, result.pointsAwarded)
+                }
+            } finally {
+                refreshing = false
+            }
+        }
     }
 
     // Resolve sequentially while this tab is showing, through the
@@ -264,6 +298,7 @@ fun AchievementsTab(
                     restoreFocusId = detailId
                     detailId = null
                 },
+                onRefresh = { refreshGame(detail.first) },
             )
             return@Column
         }
@@ -291,6 +326,15 @@ fun AchievementsTab(
                     onClick = { sort = option },
                 )
             }
+            Spacer(Modifier.weight(1f))
+            // 0.5.6: manual refresh — re-pulls every matched set
+            // from RA now (unlocks also refresh automatically when
+            // an emulator session ends).
+            AchChip(
+                label = if (refreshing) "Refreshing…" else "Refresh",
+                selected = false,
+                onClick = { refreshAllMatched() },
+            )
         }
         Spacer(Modifier.height(14.dp))
 
@@ -829,6 +873,7 @@ private fun AchGameDetail(
     logoArtPath: String?,
     lastLabel: String,
     onBack: () -> Unit,
+    onRefresh: () -> Unit = {},
 ) {
     val percent = achPercent(progress)
     var filter by remember(game.id) { mutableStateOf(AchFilter.ALL) }
@@ -841,7 +886,12 @@ private fun AchGameDetail(
         runCatching { backFocus.requestFocus() }
     }
 
-    // Mockup .back-btn
+    // Mockup .back-btn, with the 0.5.6 manual-refresh chip at the
+    // far end of the same row.
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
     Row(
         Modifier
             .focusRequester(backFocus)
@@ -864,6 +914,9 @@ private fun AchGameDetail(
         }
         Spacer(Modifier.width(8.dp))
         Text("All games", style = sans(14.5f, 600, AchMuted), maxLines = 1)
+    }
+    Spacer(Modifier.weight(1f))
+    AchChip(label = "Refresh", selected = false, onClick = onRefresh)
     }
     Spacer(Modifier.height(6.dp))
 

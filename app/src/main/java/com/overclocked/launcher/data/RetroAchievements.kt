@@ -350,6 +350,63 @@ object RetroAchievements {
     private val progressCache = mutableMapOf<Int, RaGameProgress>()
     private val md5Cache = mutableMapOf<String, String>()
 
+    /** The RA game id + credentials for [game], or the failure that stopped the lookup. */
+    private sealed interface IdLookup {
+        data class Found(val gameId: Int, val user: String, val key: String) : IdLookup
+        data class Failed(val result: ResolveResult) : IdLookup
+    }
+
+    /**
+     * Hash -> game-list -> title-fallback: everything [resolveGame]
+     * did before the progress fetch, shared with [refreshProgress]
+     * so an exit-refresh re-pulls progress for the same game id the
+     * tab resolved (never a second matching path).
+     */
+    private suspend fun lookupGameId(context: Context, game: GameEntry): IdLookup {
+        val creds = loadCredentials(context) ?: return IdLookup.Failed(ResolveResult.NotSignedIn)
+        val (user, key) = creds
+        val consoleId = RA_CONSOLE_IDS[game.system]
+            ?: return IdLookup.Failed(ResolveResult.NotSupportedSystem)
+        val uriString = game.fileUri ?: return IdLookup.Failed(ResolveResult.NoFile)
+        // 0.5.0: memory first, then Rift Launcher/RetroAchievements on disk, then the work itself.
+        val md5 = md5Cache[game.id]
+            ?: RaDiskCache.romHash(context, game.id, uriString)?.also { md5Cache[game.id] = it }
+            ?: md5ForGame(context, game)
+                ?.also { md5Cache[game.id] = it; RaDiskCache.putRomHash(context, game.id, uriString, it) }
+        if (md5 == null) {
+            Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=<hash failed>")
+            return IdLookup.Failed(ResolveResult.HashFailed)
+        }
+        Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=$md5")
+        val byHash = gameListCache[consoleId]
+            ?: RaDiskCache.gameList(context, consoleId)?.also { gameListCache[consoleId] = it }
+            ?: fetchGameList(key, consoleId)?.takeIf { it.byHash.isNotEmpty() }
+                ?.also { gameListCache[consoleId] = it.byHash; titleListCache[consoleId] = it.titles; RaDiskCache.putGameList(context, consoleId, it.byHash); RaDiskCache.putGameTitles(context, consoleId, it.titles) }
+                ?.byHash
+        if (byHash == null) {
+            Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NetworkError")
+            return IdLookup.Failed(ResolveResult.NetworkError)
+        }
+        // Hash first — it always wins. Only when it misses do we fall
+        // back to matching by title (Cocoon-style): a different
+        // revision or dump hashes differently, but the title still
+        // names the same game. The fallback only ever applies on a
+        // unique match — zero or several candidates means NoSet.
+        val hashGameId = byHash[md5.lowercase()]
+        if (hashGameId != null) {
+            Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$hashGameId")
+            return IdLookup.Found(hashGameId, user, key)
+        }
+        val titleGameId = loadTitles(context, key, consoleId)
+            ?.let { matchTitleByFallback(game.title, it) }
+        if (titleGameId == null) {
+            Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NoSet")
+            return IdLookup.Failed(ResolveResult.NoSet)
+        }
+        Log.i(TAG, "RA title fallback ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$titleGameId")
+        return IdLookup.Found(titleGameId, user, key)
+    }
+
     /**
      * Resolves one game to its RA set: hash the ROM, match the hash
      * against the console's game list, load the set with the user's
@@ -357,56 +414,118 @@ object RetroAchievements {
      */
     suspend fun resolveGame(context: Context, game: GameEntry): ResolveResult =
         withContext(Dispatchers.IO) {
-            val creds = loadCredentials(context) ?: return@withContext ResolveResult.NotSignedIn
-            val (user, key) = creds
-            val consoleId = RA_CONSOLE_IDS[game.system]
-                ?: return@withContext ResolveResult.NotSupportedSystem
-            val uriString = game.fileUri ?: return@withContext ResolveResult.NoFile
-            // 0.5.0: memory first, then Rift Launcher/RetroAchievements on disk, then the work itself.
-            val md5 = md5Cache[game.id]
-                ?: RaDiskCache.romHash(context, game.id, uriString)?.also { md5Cache[game.id] = it }
-                ?: md5ForGame(context, game)
-                    ?.also { md5Cache[game.id] = it; RaDiskCache.putRomHash(context, game.id, uriString, it) }
-            if (md5 == null) {
-                Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=<hash failed>")
-                return@withContext ResolveResult.HashFailed
-            }
-            Log.i(TAG, "RA resolve ${game.title} [${game.system} console=$consoleId] uri=$uriString md5=$md5")
-            val byHash = gameListCache[consoleId]
-                ?: RaDiskCache.gameList(context, consoleId)?.also { gameListCache[consoleId] = it }
-                ?: fetchGameList(key, consoleId)?.takeIf { it.byHash.isNotEmpty() }
-                    ?.also { gameListCache[consoleId] = it.byHash; titleListCache[consoleId] = it.titles; RaDiskCache.putGameList(context, consoleId, it.byHash); RaDiskCache.putGameTitles(context, consoleId, it.titles) }
-                    ?.byHash
-            if (byHash == null) {
-                Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NetworkError")
-                return@withContext ResolveResult.NetworkError
-            }
-            // Hash first — it always wins. Only when it misses do we fall
-            // back to matching by title (Cocoon-style): a different
-            // revision or dump hashes differently, but the title still
-            // names the same game. The fallback only ever applies on a
-            // unique match — zero or several candidates means NoSet.
-            val hashGameId = byHash[md5.lowercase()]
-            val gameId = if (hashGameId != null) {
-                Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$hashGameId")
-                hashGameId
-            } else {
-                val titleGameId = loadTitles(context, key, consoleId)
-                    ?.let { matchTitleByFallback(game.title, it) }
-                if (titleGameId == null) {
-                    Log.i(TAG, "RA lookup ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=NoSet")
-                    return@withContext ResolveResult.NoSet
-                }
-                Log.i(TAG, "RA title fallback ${game.title} [${game.system} console=$consoleId] md5=$md5 outcome=Ok gameId=$titleGameId")
-                titleGameId
-            }
-            progressCache[gameId]?.let { return@withContext ResolveResult.Ok(it) }
-            val progress = fetchGameProgress(key, user, gameId)
+            val lookup = lookupGameId(context, game)
+            if (lookup is IdLookup.Failed) return@withContext lookup.result
+            val found = lookup as IdLookup.Found
+            progressCache[found.gameId]?.let { return@withContext ResolveResult.Ok(it) }
+            val progress = fetchGameProgress(found.key, found.user, found.gameId)
                 ?: return@withContext ResolveResult.NetworkError
-            progressCache[gameId] = progress
+            progressCache[found.gameId] = progress
+            lastPullAtMs = System.currentTimeMillis()
             ResolveResult.Ok(progress)
         }
 
+    // ---- 0.5.6 item 4: exit-refresh ----
+
+    /**
+     * Minimum gap between RA progress pulls (Chris's buffer): an
+     * emulator exit asks for a re-pull, but exits inside this window
+     * coalesce into at most ONE pull, so close -> reopen -> close
+     * can never double-call the RA API. 45 s sits inside his
+     * 30-60 s window. The manual refresh button bypasses the gap
+     * (it is the fallback), never the in-flight coalesce.
+     */
+    const val MIN_PULL_GAP_MS: Long = 45_000L
+
+    @Volatile
+    private var lastPullAtMs: Long = 0L
+
+    @Volatile
+    private var pullInFlight: Boolean = false
+
+    /**
+     * The outcome of one [refreshProgress] call. [pulled] is false
+     * when the buffer coalesced the request (a pull already ran
+     * inside [MIN_PULL_GAP_MS] or is in flight) — [progress] then
+     * carries the cached copy when there is one. [newlyUnlocked]
+     * is what this pull found that RiftPoints had not already
+     * awarded; [pointsAwarded] is what it paid for them.
+     */
+    data class RaRefreshResult(
+        val progress: RaGameProgress?,
+        val newlyUnlocked: List<RaAchievement>,
+        val pointsAwarded: Int,
+        val pulled: Boolean,
+    )
+
+    /**
+     * Re-pull [game]'s RA progress NOW, bypassing the progress
+     * cache — the fix for unlocks only appearing after a
+     * logout/login (the cache was only ever filled on resolve and
+     * never re-pulled). Called when an emulator session ends (the
+     * emulator is what talks to RA, so exit is when a fresh unlock
+     * exists server-side) and by the Achievements tab's manual
+     * refresh button ([force] = true).
+     *
+     * Buffer semantics: exit-triggered calls ([force] = false)
+     * coalesce — if a pull is in flight or the last pull (any
+     * game, including a tab resolve) landed inside
+     * [MIN_PULL_GAP_MS], no API call is made and the cached
+     * progress is returned with pulled=false. Newly found unlocks
+     * are paid Rift points exactly once via [RiftPoints.award]
+     * (persisted ID set; repeat pulls pay 0). Returns null when
+     * the game cannot resolve (signed out, unsupported, no set)
+     * or the pull itself failed.
+     */
+    suspend fun refreshProgress(
+        context: Context,
+        game: GameEntry,
+        force: Boolean = false,
+    ): RaRefreshResult? = withContext(Dispatchers.IO) {
+        val lookup = lookupGameId(context, game)
+        if (lookup is IdLookup.Failed) return@withContext null
+        val found = lookup as IdLookup.Found
+        synchronized(this@RetroAchievements) {
+            if (pullInFlight) {
+                return@withContext RaRefreshResult(progressCache[found.gameId], emptyList(), 0, pulled = false)
+            }
+            if (!force && System.currentTimeMillis() - lastPullAtMs < MIN_PULL_GAP_MS) {
+                return@withContext RaRefreshResult(progressCache[found.gameId], emptyList(), 0, pulled = false)
+            }
+            pullInFlight = true
+        }
+        try {
+            val awardedBefore = RiftPoints.awardedIds(context, found.user)
+            val fresh = fetchGameProgress(found.key, found.user, found.gameId)
+                ?: return@withContext null
+            lastPullAtMs = System.currentTimeMillis()
+            progressCache[found.gameId] = fresh
+            val newly = fresh.achievements.filter { it.unlocked && it.id !in awardedBefore }
+            val points = RiftPoints.award(context, found.user, fresh)
+            Log.i(TAG, "RA refresh ${game.title} gameId=${found.gameId} newly=${newly.size} points=$points")
+            RaRefreshResult(fresh, newly, points, pulled = true)
+        } finally {
+            synchronized(this@RetroAchievements) { pullInFlight = false }
+        }
+    }
+
+    /**
+     * True when [earnedDate] (RA's "yyyy-MM-ddTHH:mm:ss" shape)
+     * falls inside the last [windowMs] — the exit-refresh toast
+     * only celebrates unlocks earned in this session's window, so
+     * the one-time retroactive award of a long history never
+     * fires a toast storm. Unparseable dates count as not recent.
+     */
+    fun earnedRecently(earnedDate: String?, windowMs: Long = 48L * 60 * 60 * 1000): Boolean {
+        val date = earnedDate?.takeIf { it.isNotBlank() } ?: return false
+        val parsed = runCatching {
+            // RA sends both "2026-12-09 21:04:00" and ISO "T"
+            // shapes depending on endpoint; normalize to ISO.
+            java.time.LocalDateTime.parse(date.take(19).replace(' ', 'T'))
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }.getOrNull() ?: return false
+        return System.currentTimeMillis() - parsed in 0..windowMs
+    }
 
     // ---- 0.5.6: next-unlock widget support ----
 

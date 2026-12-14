@@ -140,6 +140,7 @@ import com.overclocked.launcher.data.stockWallpaperLabelFor
 import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.DetectedGpu
 import com.overclocked.launcher.data.DownloadsHub
+import com.overclocked.launcher.data.UpdateAlerts
 import com.overclocked.launcher.data.DriverEntry
 import com.overclocked.launcher.data.DriversCache
 import com.overclocked.launcher.data.EmulatorCatalog
@@ -485,6 +486,9 @@ fun SettingsScreen(
     val discordLinkState by DiscordSocial.linkState.collectAsState()
     val discordConnected = discordLinkState is DiscordLinkState.Linked
     val context = LocalContext.current
+    // 0.5.6: Downloads update-alerts badge (unseen count on the
+    // Downloads sidebar item, cleared when Downloads opens).
+    val downloadsBadge by UpdateAlerts.unseenCount(context).collectAsState(initial = 0)
     // 0.5.2 fingerprint fix: is the lock-screen accessibility service on?
     // Re-checked on resume so returning from Android's accessibility
     // settings flips the pill without leaving Settings.
@@ -559,6 +563,7 @@ fun SettingsScreen(
                     SidebarItem(
                         page = entry,
                         selected = page == entry,
+                        badgeCount = if (entry == SettingsPage.DOWNLOADS) downloadsBadge else 0,
                         onClick = { page = entry }
                     )
                     Spacer(modifier = Modifier.height(4.dp))
@@ -1749,6 +1754,9 @@ private fun ColumnScope.SettingsDownloadsPage(
         .collectAsState(initial = DriversCache(null, null, 0L, false))
     val gpuFilterKey by DownloadsHub.gpuFilter(context)
         .collectAsState(initial = GpuChip.THIS_DEVICE.key)
+    // 0.5.6: update-alerts toggle (toast + Notification Center +
+    // badge when a dev publishes a new emulator/driver release).
+    val updateAlertsOn by UpdateAlerts.enabled(context).collectAsState(initial = true)
     var detectedGpu by remember { mutableStateOf<DetectedGpu?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var downloadingEmuId by remember { mutableStateOf<String?>(null) }
@@ -1778,6 +1786,10 @@ private fun ColumnScope.SettingsDownloadsPage(
         detectedGpu = GpuDetect.detect()
         refreshInstalled()
         DownloadsHub.refreshIfStale(context)
+        // Opening Downloads clears the badge and runs the
+        // update-alerts poll (30-min floor inside).
+        UpdateAlerts.markSeen(context)
+        UpdateAlerts.check(context)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -1826,10 +1838,32 @@ private fun ColumnScope.SettingsDownloadsPage(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Update alerts",
+                style = OverclockedTypography.titleSmall,
+                color = OverclockedColors.TextPrimary
+            )
+            Text(
+                "Toast when an emulator or GPU driver publishes a new release on GitHub",
+                style = OverclockedTypography.bodySmall,
+                color = OverclockedColors.TextMuted
+            )
+        }
+        androidx.compose.material3.Switch(
+            checked = updateAlertsOn,
+            onCheckedChange = { on -> raScope.launch { UpdateAlerts.setEnabled(context, on) } }
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         TextButton(onClick = {
             if (!refreshing) raScope.launch {
                 refreshing = true
                 DownloadsHub.refreshAll(context, force = true)
+                UpdateAlerts.check(context, force = true)
                 refreshing = false
             }
         }) {
@@ -3241,7 +3275,7 @@ private fun lockScreenWidgetOptions(): List<Pair<HomeWidget, String>> = listOf(
 /** One category in the left sidebar: icon + label, the selected one
  * with a soft accent glow and its subtitle underneath. */
 @Composable
-private fun SidebarItem(page: SettingsPage, selected: Boolean, onClick: () -> Unit) {
+private fun SidebarItem(page: SettingsPage, selected: Boolean, badgeCount: Int = 0, onClick: () -> Unit) {
     val accent = LocalAccentColor.current
     Row(
         modifier = Modifier
@@ -3275,7 +3309,7 @@ private fun SidebarItem(page: SettingsPage, selected: Boolean, onClick: () -> Un
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Column {
+        Column(Modifier.weight(1f)) {
             Text(
                 page.title,
                 style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
@@ -3287,6 +3321,20 @@ private fun SidebarItem(page: SettingsPage, selected: Boolean, onClick: () -> Un
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )
+        }
+        if (badgeCount > 0) {
+            Box(
+                Modifier
+                    .background(accent, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    badgeCount.toString(),
+                    style = com.overclocked.launcher.controlcenter.mono(10f, 700, accent.readableOn()),
+                    maxLines = 1
+                )
+            }
         }
     }
 }
