@@ -4756,21 +4756,6 @@ fun LauncherApp(
                 // covers the tile drag area. Buttons, styling and
                 // behavior are unchanged.
                 if (homeEditing && screen == Screen.HOME) {
-                    // 0.5.6 item 1 instrumentation: the live edit-
-                    // focus readout (same lines as the RiftEditFocus
-                    // logcat tag) so one reproduction on-device names
-                    // the exact step that loses focus.
-                    val editFocusReadout by RiftEditFocus.readout.collectAsState()
-                    Text(
-                        editFocusReadout,
-                        style = com.overclocked.launcher.controlcenter.mono(10f, 600, accent),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(top = 56.dp, start = 20.dp)
-                            .background(Color(0xCC121116), androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        maxLines = 2,
-                    )
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)

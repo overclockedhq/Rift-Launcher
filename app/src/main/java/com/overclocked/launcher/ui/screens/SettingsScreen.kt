@@ -2015,6 +2015,7 @@ private fun ColumnScope.SettingsDownloadsPage(
         DriverVersionsDialog(
             driver = driverDetail!!,
             siteChecked = driversCache.checked,
+            liveTags = driversCache.liveTags[driverDetail!!.id].orEmpty(),
             onClose = { driverDetail = null }
         )
     }
@@ -3568,6 +3569,7 @@ private fun DownloadRow(
 private fun DriverVersionsDialog(
     driver: DriverEntry,
     siteChecked: String?,
+    liveTags: Set<String> = emptySet(),
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -3599,7 +3601,8 @@ private fun DriverVersionsDialog(
                     items(versions, key = { it.tag }) { release ->
                         Text(
                             release.tag +
-                                (if (release.tag == recommendedTag) " · Site recommended" else "") +
+                                (if (release.tag in liveTags) " · New on GitHub"
+                                 else if (release.tag == recommendedTag) " · Site recommended" else "") +
                                 (if (release.date.isNotBlank()) " · ${release.date}" else ""),
                             style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
                             modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
