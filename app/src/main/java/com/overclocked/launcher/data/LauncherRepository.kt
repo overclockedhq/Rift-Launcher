@@ -267,9 +267,10 @@ class LauncherRepository(private val context: Context) {
     // position; the lock screen renders them in a plain vertical
     // list, ignoring grid position/size.
     private val lockScreenEnabledKey = booleanPreferencesKey("lock_screen_enabled")
-    // 0.5.7: toasts over other apps (system overlay). Opt-in; the
-    // grant it needs is the same "Display over other apps" the
-    // lock screen and Control Center overlay already use.
+    // 0.5.7: toasts over other apps (system overlay). On by
+    // default (Chris, Dec 14: headline feature — opt out, not in);
+    // the grant it needs is the same "Display over other apps"
+    // the lock screen and Control Center overlay already use.
     private val toastOverlayEnabledKey = booleanPreferencesKey("toast_overlay_enabled")
     private val lockScreenWidgetsKey = stringPreferencesKey("lock_screen_widgets_json")
     // v0.2.0, item 8: how the battery shows in the status bar.
@@ -974,14 +975,18 @@ class LauncherRepository(private val context: Context) {
     /**
      * 0.5.7: signature toasts draw over other apps (games,
      * browsers, video) through the shared overlay service while
-     * Rift is in the background. Off by default; turning it on
-     * needs "Display over other apps" — the same grant the lock
-     * screen and metrics overlay use, so most users already hold
-     * it. Without the grant the toggle stays off and toasts keep
-     * today's in-Rift-only behavior.
+     * Rift is in the background. On by default (Chris, Dec 14:
+     * headline feature, opt-out); it needs "Display over other
+     * apps" — the same grant the lock screen and metrics overlay
+     * use, so most users already hold it. Without the grant the
+     * toggle still reads On but nothing prompts: toasts keep
+     * today's in-Rift-only behavior until the user grants it
+     * (Settings → Controls pill row, or tapping On). A stored
+     * false — the user turned it off — always wins over the
+     * default.
      */
     val toastOverlayEnabled: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
-        prefs[toastOverlayEnabledKey] ?: false
+        prefs[toastOverlayEnabledKey] ?: true
     }
 
     suspend fun setToastOverlayEnabled(enabled: Boolean) {

@@ -352,7 +352,7 @@ fun SettingsScreen(
     lockScreenEnabled: Boolean = false,
     onLockScreenChanged: (Boolean) -> Unit = {},
     // 0.5.7: toasts over other apps.
-    toastOverlayEnabled: Boolean = false,
+    toastOverlayEnabled: Boolean = true,
     onToastOverlayChanged: (Boolean) -> Unit = {},
     lockScreenWidgets: List<HomeWidget> = emptyList(),
     onLockScreenWidgetsChanged: (List<HomeWidget>) -> Unit = {},
@@ -1182,9 +1182,10 @@ private fun ColumnScope.SettingsControlsPage(
     )
     // 0.5.7: signature toasts over whatever is foreground —
     // games, browser, video. Display-only (never takes input);
-    // needs the same "Display over other apps" grant above, so
-    // the toggle only sticks once it is granted. Off = toasts
-    // wait inside Rift exactly as before.
+    // needs the same "Display over other apps" grant above. On
+    // by default: without the grant toasts wait inside Rift
+    // until it is granted (the pill row above, or tapping On).
+    // Off = toasts wait inside Rift exactly as before.
     SettingSegmentedRow(
         icon = Icons.Filled.Notifications,
         title = "Toasts over other apps",
