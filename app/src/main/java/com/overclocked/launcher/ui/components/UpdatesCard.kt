@@ -65,7 +65,7 @@ fun UpdatesCard(
     onAutoDownloadConsumed: () -> Unit = {},
     // 0.5.2: a manual check that finds a newer build also pops the
     // full-screen prompt (the user asked, so snooze doesn't apply).
-    onUpdateAvailable: (tag: String, versionCode: Int) -> Unit = { _, _ -> }
+    onUpdateAvailable: (tag: String, versionCode: Int?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -78,7 +78,7 @@ fun UpdatesCard(
     var checking by remember { mutableStateOf(false) }
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
-    var error by remember { mutableStateOf(false) }
+    var errorKind by remember { mutableStateOf<AppUpdate.UpdateErrorKind?>(null) }
 
     val notificationsDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -87,14 +87,15 @@ fun UpdatesCard(
     fun checkNow() {
         if (checking) return
         checking = true
-        error = false
+        errorKind = null
         scope.launch {
-            val result = runCatching { AppUpdate.checkForUpdate(context, repository) }.getOrNull()
+            val result = runCatching {
+                AppUpdate.checkForUpdate(context, repository, manual = true)
+            }.getOrNull()
             checking = false
-            if (result == null || result.error) error = true
-            if (result != null && result.available &&
-                result.latestTag != null && result.latestVersionCode != null
-            ) {
+            errorKind = result?.errorKind
+                ?: if (result == null) AppUpdate.UpdateErrorKind.Offline else null
+            if (result != null && result.available && result.latestTag != null) {
                 onUpdateAvailable(result.latestTag, result.latestVersionCode)
             }
         }
@@ -104,25 +105,31 @@ fun UpdatesCard(
         if (downloading) return
         downloading = true
         downloadProgress = 0f
-        error = false
+        errorKind = null
         scope.launch {
-            val file = runCatching {
-                if (state.apkCached && latestTag != null) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { AppUpdate.cachedApkLocation(context, latestTag) }
-                } else {
-                    AppUpdate.downloadUpdateApk(context, repository) { downloaded, total ->
-                        downloadProgress = if (total > 0) {
-                            (downloaded.toFloat() / total).coerceIn(0f, 1f)
-                        } else {
-                            null
-                        }
-                    }
+            var file: String? = if (state.apkCached && latestTag != null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    AppUpdate.cachedApkLocation(context, latestTag)
                 }
-            }.getOrNull()
+            } else {
+                null
+            }
+            if (file == null) {
+                when (val result = AppUpdate.downloadUpdateApk(context, repository) { downloaded, total ->
+                    downloadProgress = if (total > 0) {
+                        (downloaded.toFloat() / total).coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                }) {
+                    is AppUpdate.DownloadResult.Ok -> file = result.location
+                    is AppUpdate.DownloadResult.Failed -> errorKind = result.kind
+                }
+            }
             downloading = false
             downloadProgress = null
             if (file == null) {
-                error = true
+                if (errorKind == null) errorKind = AppUpdate.UpdateErrorKind.DownloadFailed
                 return@launch
             }
             when (AppUpdate.installLocation(context, file)) {
@@ -132,7 +139,7 @@ fun UpdatesCard(
                     "Allow installing from Rift, then tap Download again",
                     Toast.LENGTH_LONG
                 ).show()
-                AppUpdate.InstallResult.Failed -> error = true
+                AppUpdate.InstallResult.Failed -> errorKind = AppUpdate.UpdateErrorKind.DownloadFailed
             }
         }
     }
@@ -196,9 +203,10 @@ fun UpdatesCard(
                 style = sans(12.5f, 600, OverclockedColors.TextMuted)
             )
             Spacer(Modifier.height(12.dp))
-            if (state.available && latestTag != null && latestVersionCode != null) {
+            if (state.available && latestTag != null) {
                 Text(
-                    "Version ${AppUpdate.displayTag(latestTag)} (build $latestVersionCode) is available",
+                    "Version ${AppUpdate.displayTag(latestTag)}" +
+                        (latestVersionCode?.let { " (build $it)" } ?: "") + " is available",
                     style = sans(14f, 800, OverclockedColors.TextPrimary)
                 )
                 if (notificationsDenied) {
@@ -275,10 +283,27 @@ fun UpdatesCard(
                     )
                 }
             }
-            if (error) {
+            errorKind?.let { kind ->
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Couldn't reach GitHub — check your connection and try again.",
+                    when (kind) {
+                        is AppUpdate.UpdateErrorKind.RateLimited ->
+                            "GitHub's hourly limit is used up — checks resume at " +
+                                formatCheckedAt(kind.resetAtMs).substringAfter(", ") +
+                                ". Nothing's wrong with your connection."
+                        AppUpdate.UpdateErrorKind.Offline ->
+                            "Couldn't reach GitHub — check your connection and try again."
+                        is AppUpdate.UpdateErrorKind.Http ->
+                            "GitHub answered with an error (HTTP ${kind.code}) — try again in a bit."
+                        AppUpdate.UpdateErrorKind.Parse ->
+                            "GitHub's reply couldn't be read — try again."
+                        AppUpdate.UpdateErrorKind.NoApk ->
+                            "The latest release has no APK to download yet."
+                        AppUpdate.UpdateErrorKind.Truncated ->
+                            "The download came down incomplete — tap Download to retry."
+                        AppUpdate.UpdateErrorKind.DownloadFailed ->
+                            "The download didn't finish — tap Download to retry."
+                    },
                     style = sans(12.5f, 600, OverclockedColors.TextMuted)
                 )
             }
