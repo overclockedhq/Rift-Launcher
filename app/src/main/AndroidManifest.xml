@@ -266,7 +266,7 @@
             android:exported="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Shows live device metrics over other apps" />
+                android:value="Shows live device metrics and notification toasts over other apps" />
         </service>
 
         <service

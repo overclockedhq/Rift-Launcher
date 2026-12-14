@@ -57,6 +57,23 @@ data class RiftToastEvent(
     val dedupeKey: String? = null,
 )
 
+/**
+ * Whether Rift's own window is in the foreground (0.5.7). Set by
+ * MainActivity on resume/pause; read by both toast renderers so
+ * exactly one draws the queue head: the in-app host while Rift is
+ * foreground, the system overlay (ToastOverlayService) everywhere
+ * else — over games, browsers, video apps, anything. Defaults to
+ * true so a cold start renders in-app until the first pause.
+ */
+object RiftForeground {
+    private val _isForeground = MutableStateFlow(true)
+    val isForeground: StateFlow<Boolean> = _isForeground.asStateFlow()
+
+    fun set(foreground: Boolean) {
+        _isForeground.value = foreground
+    }
+}
+
 object RiftToastBus {
 
     private val _queue = MutableStateFlow<List<RiftToastEvent>>(emptyList())
