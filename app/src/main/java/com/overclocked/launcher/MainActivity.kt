@@ -153,7 +153,9 @@ import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.MilestoneTracker
+import com.overclocked.launcher.data.RiftForeground
 import com.overclocked.launcher.data.RiftToastBus
+import com.overclocked.launcher.data.enqueueMilestoneToasts
 import com.overclocked.launcher.data.RiftToastEvent
 import com.overclocked.launcher.data.RiftToastKind
 import com.overclocked.launcher.data.RiftToastTarget
@@ -624,6 +626,17 @@ fun LauncherApp(
     }
     val hiddenGameIds by repository.hiddenGameIds.collectAsState(initial = emptySet())
     val playtimeRaw by repository.playtime.collectAsState(initial = emptyMap())
+    // 0.5.7: milestone checks wait for the first REAL playtime +
+    // library values. Checking against the flows' initial empty
+    // values seeds MilestoneTracker's seen set empty, and the
+    // real data landing a moment later then toasts every
+    // historical milestone at once (the first-0.5.6-load bunch).
+    var milestoneDataReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        repository.playtime.first()
+        repository.scannedGames.first()
+        milestoneDataReady = true
+    }
     // v0.3.3: Game-vs-App classification: per-app overrides, and the
     // home Games widget's style.
     val appGameOverrides by repository.appGameOverrides.collectAsState(initial = emptyMap())
@@ -732,6 +745,7 @@ fun LauncherApp(
     // Custom lock screen (v0.1.13): toggle + the widgets the user
     // chose for it. Off by default; the service only runs while on.
     val lockScreenEnabled by repository.lockScreenEnabled.collectAsState(initial = false)
+    val toastOverlayEnabled by repository.toastOverlayEnabled.collectAsState(initial = false)
     val lockScreenWidgets by repository.lockScreenWidgets.collectAsState(initial = emptyList())
     // Grant states for the lock-screen Settings rows, re-read on
     // every resume (same pattern as the setup wizard) so returning
@@ -771,6 +785,32 @@ fun LauncherApp(
                 Toast.makeText(
                     context,
                     "Turn on “Display over other apps” to enable the lock screen",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+    // 0.5.7: the overlay-toasts toggle. Same grant and same
+    // grant page as the lock screen and the Control Center
+    // overlay — one "Display over other apps" permission covers
+    // all three, so turning this on usually just works. Without
+    // the grant the toggle stays off and toasts keep today's
+    // in-Rift-only behavior.
+    val onToastOverlayChanged: (Boolean) -> Unit = { enabled ->
+        scope.launch {
+            if (!enabled) {
+                repository.setToastOverlayEnabled(false)
+                com.overclocked.launcher.controlcenter.MetricsOverlayService.syncFromConfig(context)
+            } else if (Permissions.canDrawOverlays(context)) {
+                repository.setToastOverlayEnabled(true)
+                com.overclocked.launcher.controlcenter.MetricsOverlayService.syncFromConfig(context)
+            } else {
+                context.startActivity(
+                    Permissions.overlayPermissionIntent(context)
+                )
+                Toast.makeText(
+                    context,
+                    "Turn on “Display over other apps” to show toasts over other apps",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -1509,7 +1549,18 @@ fun LauncherApp(
     // drain graph fills in while the launcher runs (v0.1.4).
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
+            // 0.5.7: the toast renderers key off this — in-app
+            // while Rift is foreground, system overlay (in the
+            // shared overlay service) everywhere else.
+            if (event == Lifecycle.Event.ON_PAUSE) {
+                RiftForeground.set(false)
+            }
             if (event == Lifecycle.Event.ON_RESUME) {
+                RiftForeground.set(true)
+                // Re-sync the overlay service: the "Display over
+                // other apps" grant may have just been given on
+                // the system page we sent the user to.
+                com.overclocked.launcher.controlcenter.MetricsOverlayService.syncFromConfig(context)
                 hideSystemBars()
                 applyKeepScreenOn() // v0.2.3, bug 39
                 // Back in the foreground (device wake, back from a
@@ -1624,23 +1675,13 @@ fun LauncherApp(
     // set against its persisted seen set (first run seeds silently)
     // so each milestone toasts exactly once when its threshold is
     // crossed — a session ending, a game marked beaten.
-    LaunchedEffect(playtime, visibleGames, beatenGameIds) {
+    LaunchedEffect(playtime, visibleGames, beatenGameIds, milestoneDataReady) {
+        if (!milestoneDataReady) return@LaunchedEffect
         val states = com.overclocked.launcher.data.Milestones.evaluate(
             playtime, visibleGames, beatenGameIds,
         )
         val newly = MilestoneTracker.check(context, states)
-        for (state in newly) {
-            RiftToastBus.enqueue(
-                kind = RiftToastKind.MILESTONE,
-                kicker = "MILESTONE EARNED",
-                title = state.def.title,
-                body = state.bestGameTitle?.let { "$it · ${state.def.description}" }
-                    ?: state.def.description,
-                points = state.def.points,
-                target = RiftToastTarget.Milestones,
-                dedupeKey = "milestone:${state.def.id}",
-            )
-        }
+        enqueueMilestoneToasts(newly)
     }
 
     // Battery sampling (v0.1.4): one sample every ~15 minutes while the
@@ -2531,6 +2572,62 @@ fun LauncherApp(
         }
     }
 
+    /**
+     * 0.5.7: start a play session and immediately evaluate
+     * milestones against the projected session, so launch-time
+     * milestones (this game's first launch, session counts,
+     * games/systems played, streaks) toast as the game starts —
+     * over the game itself when overlay toasts are on — instead
+     * of waiting for the session to end. Sessions were only ever
+     * counted at session end before, which is why a first launch
+     * never toasted at launch time.
+     */
+    fun startTrackedSession(key: String, packageName: String?) {
+        scope.launch {
+            repository.startPlaySession(key, packageName)
+            evaluateLaunchMilestones(key)
+        }
+    }
+
+    suspend fun evaluateLaunchMilestones(key: String) {
+        if (!key.startsWith("game:")) return
+        val gameId = key.removePrefix("game:")
+        val playtimeNow = repository.playtime.first()
+        val games = repository.scannedGames.first()
+        val game = games.firstOrNull { it.id == gameId } ?: return
+        val beaten = repository.beatenGameIds.first()
+        val today = System.currentTimeMillis() / 86_400_000L
+        val alreadyPlayed = playtimeNow.entries
+            .filter { (k, v) -> k.startsWith("game:") && v.sessions > 0 }
+            .map { it.key.removePrefix("game:") }
+            .toSet()
+        val projected = com.overclocked.launcher.data.Milestones.projectSession(
+            playtimeNow, gameId, elapsedMinutes = 0, today = today,
+        )
+        val states = com.overclocked.launcher.data.Milestones.evaluate(
+            projected, games, beaten, today,
+        )
+        val newly = MilestoneTracker.check(context, states)
+        // The per-game first launch leads: it is the moment the
+        // player just caused. No points — the catalogue's First
+        // Launch points are a one-time global award, and showing
+        // points this toast did not pay would be a lie.
+        val sessionsBefore = playtimeNow[key]?.sessions ?: 0
+        if (sessionsBefore == 0 &&
+            MilestoneTracker.checkFirstLaunch(context, gameId, alreadyPlayed)
+        ) {
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.MILESTONE,
+                kicker = "FIRST LAUNCH",
+                title = game.title,
+                body = "First time playing in Rift",
+                target = RiftToastTarget.Milestones,
+                dedupeKey = "first-launch:$gameId",
+            )
+        }
+        enqueueMilestoneToasts(newly)
+    }
+
     fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
         if (!repository.launchApp(packageName)) {
             Toast.makeText(context, "Could not launch $packageName", Toast.LENGTH_SHORT).show()
@@ -2542,13 +2639,13 @@ fun LauncherApp(
         val isPlainApp = trackAs?.startsWith("app:") == true &&
             installedApps.firstOrNull { it.packageName == trackAs.removePrefix("app:") }
                 ?.isGame(appGameOverrides) != true
-        if (!isPlainApp) trackAs?.let { key -> scope.launch { repository.startPlaySession(key, packageName) } }
+        if (!isPlainApp) trackAs?.let { key -> startTrackedSession(key, packageName) }
     }
 
     /** v0.3.4: start any intent and track it as [trackAs] against [packageName]. */
     fun launchTracked(intent: Intent, packageName: String, trackAs: String): Boolean {
         val ok = runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)
-        if (ok) scope.launch { repository.startPlaySession(trackAs, packageName) }
+        if (ok) startTrackedSession(trackAs, packageName)
         return ok
     }
 
@@ -2648,7 +2745,7 @@ fun LauncherApp(
         val spec = game.launchSpec
         if (spec != null && spec.startsWith("shortcut:")) {
             val (pkg, id) = spec.removePrefix("shortcut:").split("/", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-            if (repository.startShortcut(pkg, id)) { scope.launch { repository.startPlaySession(key, pkg) }; return }
+            if (repository.startShortcut(pkg, id)) { startTrackedSession(key, pkg); return }
         }
         val frontEnd = emulatorChoices[game.id] ?: consoleDefaultEmulators[GameSystem.PC.name] ?: GameSystem.PC.defaultEmulator
         // v0.4.0: DroidDeck games (Steam or another store) go through DroidDeck.
@@ -4372,6 +4469,8 @@ fun LauncherApp(
                             },
                             lockScreenEnabled = lockScreenEnabled,
                             onLockScreenChanged = onLockScreenChanged,
+                            toastOverlayEnabled = toastOverlayEnabled,
+                            onToastOverlayChanged = onToastOverlayChanged,
                             lockScreenWidgets = lockScreenWidgets,
                             onLockScreenWidgetsChanged = { widgets ->
                                 scope.launch { repository.setLockScreenWidgets(widgets) }

@@ -349,6 +349,9 @@ fun SettingsScreen(
     // Custom lock screen (v0.1.13).
     lockScreenEnabled: Boolean = false,
     onLockScreenChanged: (Boolean) -> Unit = {},
+    // 0.5.7: toasts over other apps.
+    toastOverlayEnabled: Boolean = false,
+    onToastOverlayChanged: (Boolean) -> Unit = {},
     lockScreenWidgets: List<HomeWidget> = emptyList(),
     onLockScreenWidgetsChanged: (List<HomeWidget>) -> Unit = {},
     overlayGranted: Boolean = false,
@@ -656,6 +659,8 @@ fun SettingsScreen(
                             quickSettingsToggles = quickSettingsToggles,
                             lockScreenEnabled = lockScreenEnabled,
                             onLockScreenChanged = onLockScreenChanged,
+                            toastOverlayEnabled = toastOverlayEnabled,
+                            onToastOverlayChanged = onToastOverlayChanged,
                             lockScreenWidgets = lockScreenWidgets,
                             overlayGranted = overlayGranted,
                             notificationAccessGranted = notificationAccessGranted,
@@ -1117,6 +1122,8 @@ private fun ColumnScope.SettingsControlsPage(
     quickSettingsToggles: List<String>,
     lockScreenEnabled: Boolean,
     onLockScreenChanged: (Boolean) -> Unit,
+    toastOverlayEnabled: Boolean,
+    onToastOverlayChanged: (Boolean) -> Unit,
     lockScreenWidgets: List<HomeWidget>,
     overlayGranted: Boolean,
     notificationAccessGranted: Boolean,
@@ -1167,9 +1174,22 @@ private fun ColumnScope.SettingsControlsPage(
     SettingPillRow(
         icon = Icons.Filled.Warning,
         label = "Display over other apps",
-        description = "Lets the lock screen appear on wake",
+        description = "Lets the lock screen, metrics overlay, and toasts appear over other apps",
         granted = overlayGranted,
         onClick = onOpenOverlaySettings
+    )
+    // 0.5.7: signature toasts over whatever is foreground —
+    // games, browser, video. Display-only (never takes input);
+    // needs the same "Display over other apps" grant above, so
+    // the toggle only sticks once it is granted. Off = toasts
+    // wait inside Rift exactly as before.
+    SettingSegmentedRow(
+        icon = Icons.Filled.Notifications,
+        title = "Toasts over other apps",
+        description = "Milestones, updates, and messages pop up over games and apps",
+        options = listOf("On", "Off"),
+        selected = if (toastOverlayEnabled) "On" else "Off",
+        onSelect = { label -> onToastOverlayChanged(label == "On") }
     )
     SettingPillRow(
         icon = Icons.Filled.Notifications,

@@ -267,6 +267,10 @@ class LauncherRepository(private val context: Context) {
     // position; the lock screen renders them in a plain vertical
     // list, ignoring grid position/size.
     private val lockScreenEnabledKey = booleanPreferencesKey("lock_screen_enabled")
+    // 0.5.7: toasts over other apps (system overlay). Opt-in; the
+    // grant it needs is the same "Display over other apps" the
+    // lock screen and Control Center overlay already use.
+    private val toastOverlayEnabledKey = booleanPreferencesKey("toast_overlay_enabled")
     private val lockScreenWidgetsKey = stringPreferencesKey("lock_screen_widgets_json")
     // v0.2.0, item 8: how the battery shows in the status bar.
     private val batteryDisplayKey = stringPreferencesKey("battery_display")
@@ -921,6 +925,23 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setLockScreenEnabled(enabled: Boolean) {
         context.launcherDataStore.edit { it[lockScreenEnabledKey] = enabled }
+    }
+
+    /**
+     * 0.5.7: signature toasts draw over other apps (games,
+     * browsers, video) through the shared overlay service while
+     * Rift is in the background. Off by default; turning it on
+     * needs "Display over other apps" — the same grant the lock
+     * screen and metrics overlay use, so most users already hold
+     * it. Without the grant the toggle stays off and toasts keep
+     * today's in-Rift-only behavior.
+     */
+    val toastOverlayEnabled: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[toastOverlayEnabledKey] ?: false
+    }
+
+    suspend fun setToastOverlayEnabled(enabled: Boolean) {
+        context.launcherDataStore.edit { it[toastOverlayEnabledKey] = enabled }
     }
 
     /** Widgets the user chose for the lock screen (v0.1.13): same model as home widgets, in display order. Empty = clock + date only. */
@@ -3265,6 +3286,18 @@ class LauncherRepository(private val context: Context) {
     suspend fun activePlaySessionTarget(): String? {
         val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return null
         return runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull()?.targetKey
+    }
+
+    /**
+     * 0.5.7: the full in-progress [PlaySession] (target, start
+     * time, package), or null. The toast overlay's milestone tick
+     * reads this to project the running session's milestones
+     * mid-game; [activePlaySessionTarget] stays for the
+     * session-end RA refresh.
+     */
+    suspend fun activePlaySession(): PlaySession? {
+        val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return null
+        return runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull()
     }
 
     suspend fun endPlaySession() {

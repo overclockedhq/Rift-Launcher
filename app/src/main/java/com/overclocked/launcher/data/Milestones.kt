@@ -128,6 +128,39 @@ object Milestones {
         }
     }
 
+    /**
+     * 0.5.7: the playtime map as it will look once the in-progress
+     * session of [gameId] is folded in — one more session, today
+     * added to the played days, and [elapsedMinutes] of play so
+     * far. Evaluating milestones against this projection lets
+     * launch-time milestones (first launch, session counts, games
+     * and systems played, streaks) fire the moment a game starts,
+     * and lets time-based ones (1h / 10h / 100h, Marathon) fire
+     * mid-session from the toast overlay's tick, instead of
+     * everything waiting for the session to end. The projection
+     * mirrors [PlaySessions.apply] for the fields milestones read;
+     * the real fold at session end uses the same measurements, so
+     * a projected crossing is a real crossing.
+     */
+    fun projectSession(
+        playtime: Map<String, PlaytimeEntry>,
+        gameId: String,
+        elapsedMinutes: Int,
+        today: Long,
+    ): Map<String, PlaytimeEntry> {
+        val key = "game:$gameId"
+        val prev = playtime[key] ?: PlaytimeEntry()
+        val days = (prev.playedDays + today).distinct()
+            .filter { it >= today - 89 }.sorted()
+        val projected = prev.copy(
+            totalMinutes = prev.totalMinutes + elapsedMinutes.coerceAtLeast(0),
+            sessions = prev.sessions + 1,
+            playedDays = days,
+            longestSessionMinutes = maxOf(prev.longestSessionMinutes, elapsedMinutes.coerceAtLeast(0)),
+        )
+        return playtime + (key to projected)
+    }
+
     /** Total Rift points from the unlocked milestones in [states]. */
     fun totalPoints(states: List<State>): Int = states.filter { it.unlocked }.sumOf { it.def.points }
 

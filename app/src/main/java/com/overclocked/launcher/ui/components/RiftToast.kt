@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -148,16 +149,32 @@ private fun keyframed(p: Float, vararg points: Pair<Float, Float>): Float {
  * prompt is open (the prompt stays the primary surface; the toast
  * is the heads-up that remains after it is snoozed).
  */
+/**
+ * Renders the head of the toast queue. Two hosts share this
+ * composable (0.5.7): the in-app host ([interactive] = true)
+ * while Rift is foreground, and the system-overlay host
+ * ([interactive] = false, in MetricsOverlayService) while any
+ * other app is foreground. [RiftForeground] gates which one
+ * draws, so the two never show the same toast at once. The
+ * overlay rendering is display-only: no A/B window, no hint
+ * pill, no tap target — the foreground app keeps every input,
+ * and anything actionable waits in the queue for Rift's return
+ * only if it has not already been shown over the other app.
+ */
 @Composable
 fun RiftToastHost(
     holdAppUpdate: Boolean,
     onOpen: (RiftToastEvent) -> Unit,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
 ) {
     val queue by RiftToastBus.queue.collectAsState()
+    val foreground by com.overclocked.launcher.data.RiftForeground.isForeground.collectAsState()
+    if (interactive && !foreground) return
+    if (!interactive && foreground) return
     val head = queue.firstOrNull() ?: return
     if (holdAppUpdate && head.kind == RiftToastKind.APP_UPDATE) return
-    BladeToast(event = head, onOpen = onOpen, modifier = modifier)
+    BladeToast(event = head, onOpen = onOpen, modifier = modifier, interactive = interactive)
 }
 
 @Composable
@@ -165,6 +182,7 @@ private fun BladeToast(
     event: RiftToastEvent,
     onOpen: (RiftToastEvent) -> Unit,
     modifier: Modifier = Modifier,
+    interactive: Boolean = true,
 ) {
     val colors = accentFor(event.kind)
     val seedWidthDp = 122f
@@ -175,6 +193,7 @@ private fun BladeToast(
     val exit = remember(event.id) { Animatable(0f) }
     var phase by remember(event.id) { mutableStateOf(BladePhase.SEED_IN) }
     val dismissRequest by RiftToastBus.dismissRequestId.collectAsState()
+    val tapInteraction = remember { MutableInteractionSource() }
 
     suspend fun runExit() {
         if (phase == BladePhase.EXIT) return
@@ -205,14 +224,34 @@ private fun BladeToast(
         delay(572)
         if (phase == BladePhase.EXIT) return@LaunchedEffect
         // Settled (~1,300 ms in): A/B go live for the hold.
+        // Display-only (overlay) toasts never open the A/B
+        // window — the foreground app keeps its input — and
+        // hold a little longer since nothing can dismiss them.
         phase = BladePhase.HOLD
-        RiftToastBus.setActionable(event)
-        delay(if (event.small) 4_200 else 5_200)
+        if (interactive) RiftToastBus.setActionable(event)
+        delay(
+            when {
+                !interactive -> 6_500
+                event.small -> 4_200
+                else -> 5_200
+            }
+        )
         runExit()
     }
 
     LaunchedEffect(dismissRequest) {
         if (dismissRequest == event.id && phase != BladePhase.EXIT) runExit()
+    }
+
+    // Host handoff (Rift backgrounded mid-hold, or returned
+    // mid-overlay): leaving composition must not leave a stale
+    // A/B window pointing at a toast nobody is drawing.
+    DisposableEffect(event.id) {
+        onDispose {
+            if (RiftToastBus.actionable.value?.id == event.id) {
+                RiftToastBus.setActionable(null)
+            }
+        }
     }
 
     val p = enter.value
@@ -314,13 +353,19 @@ private fun BladeToast(
                 ),
                 BladeShape,
             )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) {
-                onOpen(event)
-                RiftToastBus.requestDismiss(event.id)
-            },
+            .then(
+                if (interactive) {
+                    Modifier.clickable(
+                        interactionSource = tapInteraction,
+                        indication = null,
+                    ) {
+                        onOpen(event)
+                        RiftToastBus.requestDismiss(event.id)
+                    }
+                } else {
+                    Modifier
+                }
+            ),
     ) {
         // The glowing slash at the leading edge (charging through
         // the beat) and the faint hairline at the trailing edge.
@@ -435,7 +480,7 @@ private fun BladeToast(
             // The mockup's single action hint pill; the glyph
             // follows the button-style setting. B dismisses too
             // (hold phase), it just carries no separate pill.
-            if (event.target != RiftToastTarget.None && hintAlpha > 0f) {
+            if (interactive && event.target != RiftToastTarget.None && hintAlpha > 0f) {
                 Spacer(Modifier.width(15.dp))
                 Row(
                     modifier = Modifier
