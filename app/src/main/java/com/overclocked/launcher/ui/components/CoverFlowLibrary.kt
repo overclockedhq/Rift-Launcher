@@ -234,17 +234,39 @@ fun CoverFlowLibrary(
             sideStep = coverW * 0.24f,
             reflH = coverH * 0.06f
         )
+        // 0.5.6 transition fix: opening a detail makes LibraryScreen
+        // shrink this view's top/bottom padding (and hide its
+        // header), so the container grows and a live-recomputed
+        // geometry scaled the whole carousel up behind the opening
+        // panel, then shrank it back on B — the zoom Chris filmed.
+        // Freeze the carousel geometry (and its area height) at the
+        // last settled, no-detail frame and keep using it for the
+        // whole open/close transition: the background covers do not
+        // move or resize at all. The detail's own end size still
+        // comes from the live bounds below, so the approved
+        // full-height takeover is unchanged.
+        var frozenGeo by remember { mutableStateOf<CfGeo?>(null) }
+        var frozenAreaH by remember { mutableStateOf<Float?>(null) }
+        SideEffect {
+            if (selected == null && open.value == 0f) {
+                frozenGeo = geo
+                frozenAreaH = areaH
+            }
+        }
+        val detailActive = selected != null || open.value > 0f
+        val effectiveGeo = if (detailActive) frozenGeo ?: geo else geo
+        val effectiveAreaH = if (detailActive) frozenAreaH ?: areaH else areaH
         // Pixels of drag per game: about half a cover, so the row moves under the finger.
-        val dragPerGame = coverW * 0.45f
-        val side = ceil(((wPx / 2f - geo.firstOffset) / geo.sideStep).toDouble()).toInt().coerceAtLeast(0) + 3
+        val dragPerGame = effectiveGeo.coverW * 0.45f
+        val side = ceil(((wPx / 2f - effectiveGeo.firstOffset) / effectiveGeo.sideStep).toDouble()).toInt().coerceAtLeast(0) + 3
         val base by remember { derivedStateOf { position.value.roundToInt() } }
         val centered by remember { derivedStateOf { position.value.roundToInt().coerceIn(0, last) } }
 
-        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.92f * open.value }) {
+        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.97f * open.value }) {
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(with(density) { areaH.toDp() })
+                    .height(with(density) { effectiveAreaH.toDp() })
                     .focusRequester(carouselFocus)
                     .onFocusChanged { carouselFocused = it.isFocused }
                     .onPreviewKeyEvent { e ->
@@ -305,9 +327,9 @@ fun CoverFlowLibrary(
                     }
                     .pointerInput(last) {
                         detectTapGestures { tap ->
-                            val rel = tap.x - geo.cx
+                            val rel = tap.x - effectiveGeo.cx
                             val p = position.value
-                            if (abs(rel) <= geo.coverW / 2f && abs(p - p.roundToInt()) < 0.2f) {
+                            if (abs(rel) <= effectiveGeo.coverW / 2f && abs(p - p.roundToInt()) < 0.2f) {
                                 select(p.roundToInt().coerceIn(0, last))
                             } else {
                                 val lo = (p.roundToInt() - side).coerceAtLeast(0)
@@ -315,11 +337,11 @@ fun CoverFlowLibrary(
                                 // Tap a side cover: flow that game to the front. Side covers
                                 // overlap (the one nearer the centre on top), so the hit is the
                                 // nearest-to-centre cover whose outer edge is past the tap.
-                                val hw = geo.coverW / 2f * kotlin.math.cos(Math.toRadians(SIDE_ANGLE.toDouble())).toFloat() * SIDE_SCALE * 1.15f
+                                val hw = effectiveGeo.coverW / 2f * kotlin.math.cos(Math.toRadians(SIDE_ANGLE.toDouble())).toFloat() * SIDE_SCALE * 1.15f
                                 val right = rel >= 0f
                                 val order = if (right) (lo..hi).filter { it - p > 0.5f } else (hi downTo lo).filter { it - p < -0.5f }
                                 val hit = order.firstOrNull { i ->
-                                    val c = geo.centerX(i - p)
+                                    val c = effectiveGeo.centerX(i - p)
                                     if (right) c + hw >= rel else c - hw <= rel
                                 } ?: order.lastOrNull()
                                 if (hit != null) goTo(hit)
@@ -337,7 +359,7 @@ fun CoverFlowLibrary(
                             game = game,
                             artworkPath = gameArtwork[game.id],
                             position = { position.value },
-                            geo = geo,
+                            geo = effectiveGeo,
                             favorite = isFavorite(game),
                         )
                     }
@@ -389,16 +411,18 @@ fun CoverFlowLibrary(
             val padPx = with(density) { 24.dp.toPx() }
             val endH = hPx - padPx * 2f
             val endW = min(endH * 0.72f, wPx * 0.38f)
-            val startX = geo.cx - geo.coverW / 2f
+            // The detail art starts exactly where the frozen
+            // carousel cover sits and grows to the live end size.
+            val startX = effectiveGeo.cx - effectiveGeo.coverW / 2f
             val left = startX + (padPx - startX) * p
-            val topY = geo.top + (padPx - geo.top) * p
-            val w = geo.coverW + (endW - geo.coverW) * p
-            val h = geo.coverH + (endH - geo.coverH) * p
+            val topY = effectiveGeo.top + (padPx - effectiveGeo.top) * p
+            val w = effectiveGeo.coverW + (endW - effectiveGeo.coverW) * p
+            val h = effectiveGeo.coverH + (endH - effectiveGeo.coverH) * p
             // Tap outside (the scrim) returns to the carousel.
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.55f * p))
+                    .background(Color.Black.copy(alpha = 0.82f * p))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closeDetail() }
             )
             CoverFlowDetailArt(

@@ -132,14 +132,49 @@ object OdinControl {
         Regex("^dumpsys window windows$"),
     )
 
+    /**
+     * Multi-line read shapes (0.5.6): PServer's capture returns only
+     * the FIRST line of a command's output, so every multi-line dump
+     * Rift read through [pserverRead] collapsed to its first line —
+     * the SurfaceFlinger latency dump became just the refresh-period
+     * line and FPS parsed to null in every emulator. [pserverReadLines]
+     * appends a fixed `tr` join (newline -> 0x1E record separator) so
+     * the whole dump arrives as one line, then splits it back. The
+     * whitelist below is the exact joined shape of each base command;
+     * the layer charset is synced character-for-character with
+     * SfFrameStats.isSafeLayerName (BLAST names carry ()@:+~,).
+     */
+    private val allowedLines = listOf(
+        Regex("""^dumpsys SurfaceFlinger --list \| tr '\\n' '\\036'$"""),
+        Regex("""^dumpsys SurfaceFlinger --latency \| tr '\\n' '\\036'$"""),
+        Regex("""^dumpsys SurfaceFlinger --latency "[A-Za-z0-9 ._/#\[\]\-()@:+~,]{1,220}" \| tr '\\n' '\\036'$"""),
+        Regex("""^dumpsys window windows \| tr '\\n' '\\036'$"""),
+        Regex("""^cat /proc/meminfo \| tr '\\n' '\\036'$"""),
+    )
+
     @Synchronized
     fun pserverExec(cmd: String, wantOutput: Boolean = false): Boolean = pserverCall(cmd, wantOutput) != null
 
     @Synchronized
     fun pserverRead(cmd: String): String? = pserverCall(cmd, true)?.takeIf { it.isNotBlank() }
 
-    private fun pserverCall(cmd: String, wantOutput: Boolean): String? {
-        if (allowed.none { it.matches(cmd) }) { Log.w(TAG, "blocked non-whitelisted command"); return null }
+    /**
+     * Multi-line variant of [pserverRead] (0.5.6): [cmd] is one of
+     * the whitelisted base commands in [allowedLines]; the fixed
+     * `tr` join is appended here, never by the caller, and the
+     * single-line reply is split back into lines. Returns the full
+     * dump text, or null when PServer is unavailable/refuses.
+     */
+    @Synchronized
+    fun pserverReadLines(cmd: String): String? {
+        val joined = cmd + " | tr '\\n' '\\036'"
+        val raw = pserverCall(joined, true, lines = true) ?: return null
+        return raw.split('\u001E').joinToString("\n").takeIf { it.isNotBlank() }
+    }
+
+    private fun pserverCall(cmd: String, wantOutput: Boolean, lines: Boolean = false): String? {
+        val shapes = if (lines) allowedLines else allowed
+        if (shapes.none { it.matches(cmd) }) { Log.w(TAG, "blocked non-whitelisted command"); return null }
         val b = pserver() ?: return null
         val data = Parcel.obtain()
         val reply = Parcel.obtain()

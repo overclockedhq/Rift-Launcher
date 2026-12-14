@@ -3256,6 +3256,17 @@ class LauncherRepository(private val context: Context) {
             .mapValues { (_, v) -> v.maxOf { it.lastTimeUsed } }
     }.getOrDefault(emptyMap())
 
+    /**
+     * The target key ("game:<id>" / "app:<pkg>") of the play
+     * session still open, or null. Read BEFORE [endPlaySession]
+     * consumes it — the session-end RA refresh (0.5.6) needs to
+     * know which game just closed.
+     */
+    suspend fun activePlaySessionTarget(): String? {
+        val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return null
+        return runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull()?.targetKey
+    }
+
     suspend fun endPlaySession() {
         val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return
         val session = runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull()

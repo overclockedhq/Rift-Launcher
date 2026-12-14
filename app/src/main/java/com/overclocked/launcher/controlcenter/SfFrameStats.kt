@@ -17,13 +17,33 @@ import kotlin.math.roundToInt
  */
 object SfFrameStats {
 
-    /** Layer names come back one per line from `dumpsys SurfaceFlinger --latency`. */
+    /**
+     * Layer names, one per line, from `dumpsys SurfaceFlinger
+     * --list` (0.5.6; the old `--latency` no-arg list is the
+     * fallback). Android 14+ wraps each entry as
+     * `RequestedLayerState{<name> parentId=... ...}` — unwrap it
+     * back to the plain layer name the `--latency <layer>` call
+     * expects. The name itself can contain spaces ("Splash Screen
+     * ..."), so the cut is at the first known field marker, never
+     * at the first space.
+     */
     fun parseLayerList(dump: String): List<String> =
         dump.lineSequence()
-            .map { it.trim() }
+            .map { unwrapLayerName(it.trim()) }
             .filter { it.isNotEmpty() && it.length <= 250 }
             .filter { !it.endsWith(":") }
             .toList()
+
+    private fun unwrapLayerName(line: String): String {
+        if (!line.startsWith("RequestedLayerState{")) return line
+        var inner = line.removePrefix("RequestedLayerState{")
+        if (inner.endsWith("}")) inner = inner.dropLast(1)
+        for (marker in listOf(" parentId=", " zOrder=", " layerStack=", " bufferId=", " flags=")) {
+            val cut = inner.indexOf(marker)
+            if (cut >= 0) inner = inner.substring(0, cut)
+        }
+        return inner.trim()
+    }
 
     /**
      * The focused window's package from `dumpsys window windows`
