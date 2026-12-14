@@ -77,6 +77,8 @@ val Context.downloadsDataStore: DataStore<Preferences> by preferencesDataStore(n
 private val EMULATOR_STATES_KEY = stringPreferencesKey("emulator_states_json")
 private val EMULATOR_FETCHED_AT_KEY = longPreferencesKey("emulator_fetched_at")
 private val DRIVERS_JSON_KEY = stringPreferencesKey("drivers_json")
+/** Live per-stream driver heads from the direct-GitHub poll (written by UpdateAlerts, read by the drivers merge below). */
+internal val LIVE_DRIVERS_KEY = stringPreferencesKey("update_alerts_live_drivers")
 private val DRIVERS_FETCHED_AT_KEY = longPreferencesKey("drivers_fetched_at")
 private val DRIVERS_ERROR_KEY = booleanPreferencesKey("drivers_error")
 private val GPU_FILTER_KEY = stringPreferencesKey("gpu_filter")
@@ -485,6 +487,19 @@ data class DriverRelease(
 )
 
 /**
+ * The newest live GitHub release of one driver stream, captured by
+ * the direct-GitHub poll (UpdateAlerts). When its tag is unknown
+ * to the drivers.json snapshot, the catalog is stale for that
+ * stream and this release is what Downloads shows (see
+ * [DownloadsHub.mergeLiveHeads]).
+ */
+@Serializable
+data class LiveDriverRelease(
+    val stream: String = "",
+    val release: DriverRelease = DriverRelease()
+)
+
+/**
  * One driver from drivers.json. Fields the site also carries but
  * Rift does not need (socs, stars, pushed) are dropped by
  * ignoreUnknownKeys. [latest] is the site's recommended-build list
@@ -524,7 +539,9 @@ data class DriversCache(
     val drivers: List<DriverEntry>?,
     val checked: String?,
     val fetchedAt: Long,
-    val error: Boolean
+    val error: Boolean,
+    /** Driver id -> live GitHub tags merged in ahead of the catalog snapshot (shown as "New on GitHub"). */
+    val liveTags: Map<String, Set<String>> = emptyMap()
 )
 
 /**
@@ -699,11 +716,18 @@ object DownloadsHub {
             } else {
                 runCatching { json.decodeFromString<DriversFile>(raw) }.fold(
                     onSuccess = { file ->
+                        val live = runCatching {
+                            json.decodeFromString<Map<String, List<LiveDriverRelease>>>(
+                                prefs[LIVE_DRIVERS_KEY] ?: "{}"
+                            )
+                        }.getOrElse { emptyMap() }
+                        val (merged, liveTags) = mergeLiveHeads(file.drivers, live)
                         DriversCache(
-                            drivers = file.drivers,
+                            drivers = merged,
                             checked = file.checked.ifBlank { null },
                             fetchedAt = fetchedAt,
-                            error = error
+                            error = error,
+                            liveTags = liveTags
                         )
                     },
                     onFailure = {
@@ -713,6 +737,63 @@ object DownloadsHub {
                 )
             }
         }
+
+    /**
+     * Folds live GitHub stream heads into the catalog snapshot.
+     * drivers.json is a snapshot: when the direct-GitHub poll finds
+     * a stream head whose tag the snapshot has never seen, the
+     * snapshot is stale for that stream and the live release (with
+     * its GitHub assets) is what Downloads shows. The catalog
+     * remains the fallback whenever no live head qualifies
+     * (offline, never polled, or a stream pattern the catalog
+     * itself never exhibits — no guessing).
+     *
+     * Promotion is per stream, evidence-based:
+     * - The head of the catalog's recommended stream (the stream
+     *   of latest[0]) becomes the new latest + heads the versions
+     *   list.
+     * - Heads of other streams the catalog itself exhibits (e.g.
+     *   StevenMXZ's Turnip line beside its Qualcomm recommended
+     *   build, Vauzi's -exp builds) join the versions list only —
+     *   they never shadow the recommended stream's latest.
+     * - Heads of streams absent from the catalog are ignored.
+     * - The EOL stream never surfaces.
+     *
+     * Returns the merged drivers plus, per driver, the live tags
+     * merged in (for the "New on GitHub" label).
+     */
+    internal fun mergeLiveHeads(
+        drivers: List<DriverEntry>,
+        live: Map<String, List<LiveDriverRelease>>,
+    ): Pair<List<DriverEntry>, Map<String, Set<String>>> {
+        if (live.isEmpty()) return drivers to emptyMap()
+        val liveTags = mutableMapOf<String, Set<String>>()
+        val merged = drivers.map { driver ->
+            val heads = live[driver.id].orEmpty().filter { it.stream != "eol" }
+            if (heads.isEmpty()) return@map driver
+            val catalogTags = (driver.latest + driver.releases).map { it.tag }.toSet()
+            val catalogStreams = catalogTags.map { UpdateAlerts.streamKey(it) }.toSet()
+            val recommendedStream = driver.latest.firstOrNull()?.let { UpdateAlerts.streamKey(it.tag) }
+            val fresh = heads.filter { it.release.tag.isNotBlank() && it.release.tag !in catalogTags }
+            val promoted = fresh.filter { it.stream == recommendedStream }
+            val listed = fresh.filter { it.stream != recommendedStream && it.stream in catalogStreams }
+            if (promoted.isEmpty() && listed.isEmpty()) return@map driver
+            val newReleases = (promoted + listed)
+                .sortedByDescending { it.release.date }
+                .map { it.release }
+            val mergedReleases = newReleases +
+                driver.releases.filterNot { r -> newReleases.any { it.tag == r.tag } }
+            val mergedLatest = if (promoted.isNotEmpty()) {
+                promoted.map { it.release } +
+                    driver.latest.filterNot { r -> promoted.any { it.release.tag == r.tag } }
+            } else {
+                driver.latest
+            }
+            liveTags[driver.id] = newReleases.map { it.tag }.toSet()
+            driver.copy(latest = mergedLatest, releases = mergedReleases)
+        }
+        return merged to liveTags
+    }
 
     /** The selected GPU filter chip key; default "this" (This device). Unknown stored keys fall back to "this". */
     fun gpuFilter(context: Context): Flow<String> =

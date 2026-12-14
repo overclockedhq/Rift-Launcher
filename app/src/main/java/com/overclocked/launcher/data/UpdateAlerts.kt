@@ -86,7 +86,11 @@ object UpdateAlerts {
     )
 
     @Serializable
-    private data class GhAsset(val name: String = "")
+    private data class GhAsset(
+        val name: String = "",
+        val browser_download_url: String = "",
+        val size: Long = 0,
+    )
 
     @Serializable
     private data class GhRelease(
@@ -94,6 +98,8 @@ object UpdateAlerts {
         val name: String = "",
         val draft: Boolean = false,
         val prerelease: Boolean = false,
+        val published_at: String = "",
+        val html_url: String = "",
         val assets: List<GhAsset> = emptyList(),
     )
 
@@ -174,6 +180,12 @@ object UpdateAlerts {
             val etags = decodeMap(prefs[ALERTS_ETAGS_KEY]).toMutableMap()
 
             val poll = pollCatalog(context, etags)
+            // Live driver heads feed the Downloads display merge
+            // (DownloadsHub.drivers): persist them whenever a poll
+            // brought fresh ones, independent of whether any alert
+            // fired — a first-run seed must still show T31v2 even
+            // though it raises no toast.
+            if (poll.liveHeads.isNotEmpty()) persistLiveHeads(context, poll.liveHeads)
             val currents = poll.currents
             if (currents.isEmpty()) {
                 if (poll.sawResponse) {
@@ -242,6 +254,8 @@ object UpdateAlerts {
         val currents: Map<String, Current>,
         /** True when at least one repo answered HTTP (200/304/error), as opposed to every request failing offline. */
         val sawResponse: Boolean,
+        /** Newest live release per stream per driver id, for drivers whose repo answered 200 this poll. */
+        val liveHeads: Map<String, List<LiveDriverRelease>> = emptyMap(),
     )
 
     private data class ReleaseFetch(
@@ -261,6 +275,7 @@ object UpdateAlerts {
         etags: MutableMap<String, String>,
     ): PollResult {
         val out = mutableMapOf<String, Current>()
+        val liveHeads = mutableMapOf<String, List<LiveDriverRelease>>()
         var sawResponse = false
         coroutineScope {
             val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
@@ -306,22 +321,65 @@ object UpdateAlerts {
                     val releases = fetch.releases ?: return@async
                     val byStream = releases
                         .filter { !it.draft && it.tag_name.isNotBlank() && it.assets.isNotEmpty() }
-                        .filter { "nightly" !in it.tag_name.lowercase() && "nightly" !in it.name.lowercase() }
+                        .filter {
+                            "nightly" !in it.tag_name.lowercase() &&
+                                "nightly" !in it.name.lowercase() &&
+                                !DATE_NIGHTLY_TAG.containsMatchIn(it.tag_name)
+                        }
                         .groupBy { streamKey(it.tag_name) }
                     synchronized(out) {
+                        val heads = mutableListOf<LiveDriverRelease>()
                         for ((stream, streamReleases) in byStream) {
+                            // The EOL line (purple-turnip's
+                            // -EOL- builds) is end-of-life: never an
+                            // alert, never a display promotion.
+                            if (stream == "eol") continue
                             // Releases arrive newest-first; the head of
                             // each stream is its current version.
                             val head = streamReleases.first()
+                            heads += LiveDriverRelease(
+                                stream = stream,
+                                release = DriverRelease(
+                                    tag = head.tag_name,
+                                    name = head.name,
+                                    date = head.published_at.take(10),
+                                    url = head.html_url,
+                                    zips = head.assets
+                                        .filter { it.browser_download_url.isNotBlank() }
+                                        .map { DriverAsset(it.name, it.browser_download_url, it.size.takeIf { s -> s > 0 }) }
+                                )
+                            )
+                            // Experimental builds (Vauzi -exp) are
+                            // listed for display but never toast as
+                            // an update.
+                            if (stream == "exp") continue
                             out["drv:${driver.id}:$stream"] =
                                 Current("driver", driver.name.ifBlank { driver.id }, head.tag_name)
                         }
+                        if (heads.isNotEmpty()) liveHeads[driver.id] = heads
                     }
                 }
             }
             jobs.awaitAll()
         }
-        return PollResult(out, sawResponse)
+        return PollResult(out, sawResponse, liveHeads)
+    }
+
+    /**
+     * Merges fresh live heads into the stored map (drivers whose
+     * repo answered 304 or failed keep their stored heads — a 304
+     * means the stored heads are still current).
+     */
+    private suspend fun persistLiveHeads(
+        context: Context,
+        fresh: Map<String, List<LiveDriverRelease>>,
+    ) {
+        val prefs = context.downloadsDataStore.data.first()
+        val stored = runCatching {
+            json.decodeFromString<Map<String, List<LiveDriverRelease>>>(prefs[LIVE_DRIVERS_KEY] ?: "{}")
+        }.getOrElse { emptyMap() }
+        val merged = stored + fresh
+        context.downloadsDataStore.edit { it[LIVE_DRIVERS_KEY] = json.encodeToString(merged) }
     }
 
     /**
@@ -337,6 +395,14 @@ object UpdateAlerts {
             t.startsWith("linux-") -> "linux"
             t.startsWith("stu_") -> "stu"
             t.startsWith("tu_") -> "tu"
+            // purple-turnip's end-of-life line
+            // (vturnip_mrpurple-EOL-24.3.4.adpkg) must never read
+            // as the main Turnip stream's latest.
+            "-eol-" in t || "_eol_" in t || t.startsWith("eol") -> "eol"
+            // Vauzi's experimental builds (4.4-exp) are their own
+            // stream so an -exp can never shadow the standard
+            // stream's latest.
+            EXP_TAG.containsMatchIn(t) -> "exp"
             QUALCOMM_TAG.matches(t) -> "qualcomm"
             "turnip" in t -> "turnip"
             MESA_TAG.matches(t) -> "mesa"
@@ -348,6 +414,15 @@ object UpdateAlerts {
     private val QUALCOMM_TAG = Regex("""^v[89]\d\d(\.\d+)?$""")
     private val MESA_TAG = Regex(""".*2[0-9]\..*""")
     private val TURNIP_NUMERIC_TAG = Regex("""^v\d{1,2}$""")
+    private val EXP_TAG = Regex("""[-_]exp($|[-_])""")
+
+    /**
+     * Date-stamped daily builds (Banner's v27.0.0-20261209-r2
+     * family) are nightlies in everything but name — the tag and
+     * release name never say "nightly" — so the date stamp itself
+     * is the exclusion signal for alerts and display promotion.
+     */
+    private val DATE_NIGHTLY_TAG = Regex("""-\d{8}(-r\d+)?$""")
 
     /**
      * One conditional GET. Returns the release list on 200, null on
