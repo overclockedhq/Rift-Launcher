@@ -135,8 +135,24 @@ fun enqueueRaUnlockToasts(
     newlyUnlocked: List<RetroAchievements.RaAchievement>,
     pointsAwarded: Int,
 ) {
-    val fresh = newlyUnlocked.filter { RetroAchievements.earnedRecently(it.earnedDate) }
-    if (fresh.isEmpty()) return
+    // Gate decisions land in logcat under RiftRaRefresh: a toast
+    // that does not fire names the achievement, its earned date,
+    // and the verdict instead of failing silently.
+    val fresh = newlyUnlocked.filter { achievement ->
+        val recent = RetroAchievements.earnedRecently(achievement.earnedDate)
+        android.util.Log.i(
+            "RiftRaRefresh",
+            "toast gate game=$gameId achievement=${achievement.id} earnedDate=${achievement.earnedDate} recent=$recent",
+        )
+        recent
+    }
+    if (fresh.isEmpty()) {
+        if (newlyUnlocked.isNotEmpty()) {
+            android.util.Log.i("RiftRaRefresh", "toast gate game=$gameId: ${newlyUnlocked.size} newly, none recent — no toast")
+        }
+        return
+    }
+    android.util.Log.i("RiftRaRefresh", "toast enqueue game=$gameId fresh=${fresh.size} points=$pointsAwarded")
     if (fresh.size > 3) {
         RiftToastBus.enqueue(
             kind = RiftToastKind.RA_UNLOCK,

@@ -219,8 +219,19 @@ fun AchievementsTab(
     // reporting this tab always did, one fetch path for tab + widgets.
     // Each Ok result also awards Rift points for newly unlocked
     // achievements — RiftPoints guards once-per-achievement, so
-    // re-syncs never double-pay.
-    LaunchedEffect(username, games) {
+    // re-syncs never double-pay — and now toasts them through the
+    // same funnel as the exit-refresh: an award made here (a
+    // resolve fetch racing ahead of the exit pull) must still
+    // celebrate, or the exit pull finds nothing new and the
+    // unlock lands silently (Dec 13 NFS Underground). Toast
+    // dedupe keys stop any double celebration.
+    //
+    // The pass re-runs when RetroAchievements.progressVersion
+    // bumps (a pull landed after this tab composed): resolves hit
+    // the cache, so the re-run costs no network and the tab
+    // stops showing the pre-pull snapshot.
+    val progressVersion by RetroAchievements.progressVersion.collectAsState()
+    LaunchedEffect(username, games, progressVersion) {
         val user = username
         if (user == null) {
             states = emptyMap()
@@ -230,7 +241,14 @@ fun AchievementsTab(
         val next = mutableMapOf<String, RetroAchievements.ResolveResult>()
         RetroAchievements.resolveMatched(context, raGames) { game, result ->
             if (result is RetroAchievements.ResolveResult.Ok) {
-                RiftPoints.award(context, user, result.progress)
+                val awardedBefore = RiftPoints.awardedIds(context, user)
+                val newly = result.progress.achievements.filter {
+                    it.unlocked && it.id !in awardedBefore
+                }
+                val points = RiftPoints.award(context, user, result.progress)
+                if (newly.isNotEmpty()) {
+                    enqueueRaUnlockToasts(game.id, game.title, newly, points)
+                }
             }
             next[game.id] = result
             states = next.toMap()

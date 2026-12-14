@@ -480,19 +480,17 @@ private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
     @Composable fun ram() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.RAM) }, a = a, section = CcSection.RAM, highlighted = ui.editHighlight == "RAM", picked = ui.pickedSection == CcSection.RAM) {
         BarCard(
             "RAM",
-            // Headline counts cache (MemTotal - MemFree) so Rift
-            // agrees with the Odin/DroidDeck overlay at a glance
-            // (Chris, Dec 12: 4.2 vs 5.3 GB); the sub-line below
-            // keeps the cache-excluded figure. Both stay honest.
-            "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb + s.ramCachedGb, s.ramTotalGb, if (s.ramTotalGb > 0) (s.ramUsedGb + s.ramCachedGb) / s.ramTotalGb * 100 else 0f),
-            if (s.ramTotalGb > 0) (s.ramUsedGb + s.ramCachedGb) / s.ramTotalGb else 0f,
+            // One number everywhere (Chris, Dec 13): the exact RAM
+            // actually in use — MemTotal - MemAvailable, reclaimable
+            // page cache excluded — the same ramUsedGb the metrics
+            // overlay shows. The Dec 12 cache-inclusive headline
+            // (used + cache) read 10 GB here while the overlay read
+            // 4.4 GB in the same PS2 session; two honest numbers
+            // side by side just look like a bug, so the cache split
+            // is gone and every surface agrees.
+            "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb, s.ramTotalGb, if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb * 100 else 0f),
+            if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f,
             accent,
-            // Page cache is reclaimable, so it stays out of the headline;
-            // shown so the number reconciles with DroidDeck-style readouts
-            // that count cache as used.
-            detail = if (s.ramCachedGb > 0.05f && s.ramTotalGb > 0)
-                "%.1f GB held by apps · %.1f GB cache".format(s.ramUsedGb, s.ramCachedGb)
-            else null,
         )
     }
     @Composable fun bat() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.BATTERY) }, a = a, section = CcSection.BATTERY, highlighted = ui.editHighlight == "BATTERY", picked = ui.pickedSection == CcSection.BATTERY) {

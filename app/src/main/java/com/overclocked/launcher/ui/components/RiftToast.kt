@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -39,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -241,6 +244,19 @@ private fun BladeToast(
     } else {
         keyframed(p, 0f to 0f, 0.22f to 1f, 1f to 1f)
     }
+    // Animated blade lean (mockup skewX): the shard pops in leaned
+    // -4 degrees, counter-leans +1.5 degrees through the extend,
+    // and is straight for the whole hold, so the copy never sits
+    // sheared while it is being read. Values are tan(angle):
+    // -4 deg -> -0.0699, 1.5 deg -> 0.0262. graphicsLayer has no
+    // skew, so the shear rides a Matrix in drawWithContent below
+    // (draw phase only — layout, hit testing, and the A/B window
+    // are untouched).
+    val skewTan = if (exiting) {
+        keyframed(e, 0f to 0f, 0.42f to -0.0699f, 1f to -0.0699f)
+    } else {
+        keyframed(p, 0f to -0.0699f, 0.34f to -0.0699f, 0.56f to 0.0262f, 0.84f to 0.0262f, 1f to 0f)
+    }
     // Slash charge: base glow, peaking through the beat (mockup
     // slashCharge keyframes), settling as the blade extends.
     val chargePeak = keyframed(p, 0f to 0f, 0.34f to 0f, 0.52f to 1f, 0.74f to 0.45f, 1f to 0.12f)
@@ -265,6 +281,18 @@ private fun BladeToast(
                 translationY = riseDp.dp.toPx()
                 this.scaleX = scaleX
                 this.scaleY = scaleY
+            }
+            // The animated lean shears everything after it in the
+            // chain — shadow, clip, background, and copy lean
+            // together like the mockup's CSS transform.
+            .drawWithContent {
+                val pivotX = size.width / 2f
+                val pivotY = size.height / 2f
+                withTransform({
+                    translate(pivotX, pivotY)
+                    transform(Matrix().apply { values[Matrix.SkewX] = skewTan })
+                    translate(-pivotX, -pivotY)
+                }) { drawContent() }
             }
             .shadow(18.dp, BladeShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
             .clip(BladeShape)

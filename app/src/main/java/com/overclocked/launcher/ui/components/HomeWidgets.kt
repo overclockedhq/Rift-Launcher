@@ -333,7 +333,10 @@ fun HomeWidgetsSection(
             navRetryJob.value?.cancel()
             navRetryJob.value = navScope.launch {
                 repeat(10) { attempt ->
-                    if (focusedFrameId.value == target.id) return@launch
+                    if (focusedFrameId.value == target.id) {
+                        RiftEditFocus.log("nav ok -> ${target.id} after $attempt tries")
+                        return@launch
+                    }
                     val ok = runCatching { frameRequesters[target.id]?.requestFocus() }.getOrNull()
                     if (attempt > 0) {
                         RiftEditFocus.log("nav retry $attempt -> ${target.id} req=$ok focused=${focusedFrameId.value}")
@@ -342,6 +345,8 @@ fun HomeWidgetsSection(
                 }
                 if (focusedFrameId.value != target.id) {
                     RiftEditFocus.log("nav FAILED -> ${target.id} focused=${focusedFrameId.value}")
+                } else {
+                    RiftEditFocus.log("nav ok -> ${target.id}")
                 }
             }
         } else if (dir == androidx.compose.ui.focus.FocusDirection.Up) {
@@ -1239,10 +1244,21 @@ private fun EditableWidgetFrame(
     // (card, inner button — via touch, focus restore, or search)
     // is pulled up to the frame itself, so the ring always shows
     // on the frame and A/directions always act on this widget.
+    // Bounded retry (10 x 100 ms, like claimFrameFocus): the old
+    // single-shot request could lose to a recomposition and never
+    // register. With the content gated by canFocus = !editing
+    // this is belt-and-braces for touch/restore paths.
     LaunchedEffect(editing, frameHasFocus, frameFocused) {
         if (editing && frameHasFocus && !frameFocused) {
-            kotlinx.coroutines.delay(16)
-            runCatching { frameFocus.requestFocus() }
+            repeat(10) { attempt ->
+                if (frameFocused) return@LaunchedEffect
+                val ok = runCatching { frameFocus.requestFocus() }.getOrNull()
+                RiftEditFocus.log("heal ${widget.id} try $attempt req=$ok focused=$frameFocused hasFocus=$frameHasFocus")
+                kotlinx.coroutines.delay(100)
+            }
+            if (!frameFocused) {
+                RiftEditFocus.log("heal ${widget.id} FAILED focused=$frameFocused hasFocus=$frameHasFocus")
+            }
         }
     }
     fun applyProvisional() {
@@ -1272,8 +1288,18 @@ private fun EditableWidgetFrame(
                 if (pickedUp) Modifier.graphicsLayer { scaleX = 1.03f; scaleY = 1.03f }
                 else Modifier
             )
-            .focusRequester(frameFocus)
-            .focusable(enabled = editing)
+            // Modifier order matters (the FocusClickable.kt rule):
+            // onFocusChanged only observes focus targets that come
+            // AFTER it in the chain. This observer and the ring sat
+            // after focusable() in the Dec 12 rework, so they
+            // watched the content card's target instead of the
+            // frame's — nav granted focus to the frame node but
+            // reporting never saw it, and every nav that started
+            // from card focus logged FAILED (Chris's Dec 13
+            // screenshot: double ring + focused=null). Observer
+            // and ring now sit BEFORE the frame's focus target,
+            // the order FocusClickable documents as the one that
+            // works.
             .onFocusChanged {
                 frameFocused = it.isFocused
                 frameHasFocus = it.hasFocus
@@ -1290,6 +1316,8 @@ private fun EditableWidgetFrame(
             // card draws the only ring (before, both drew — the
             // double focus bar).
             .then(if (editing) Modifier.focusOutline() else Modifier)
+            .focusRequester(frameFocus)
+            .focusable(enabled = editing)
             .onPreviewKeyEvent { e ->
                 if (!editing || e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                     return@onPreviewKeyEvent false
@@ -1453,6 +1481,14 @@ private fun EditableWidgetFrame(
                 .padding(4.dp)
                 .heightIn(max = (size.heightDp - 8f).coerceAtLeast(8f).dp)
                 .focusRequester(contentFocus)
+                // In edit mode the frame is the sole focus target:
+                // the card and everything inside it (inner buttons,
+                // game rows) cannot take focus, so D-pad nav can
+                // never strand focus on a card the frame's
+                // reporting does not own. Outside edit mode the
+                // card focuses exactly as before (including the
+                // hand-back when edit mode ends).
+                .focusProperties { canFocus = !editing }
         ) {
             content(size)
         }
