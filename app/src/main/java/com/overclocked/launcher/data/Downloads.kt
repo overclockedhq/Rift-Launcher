@@ -14,9 +14,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.overclocked.launcher.R
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -655,18 +652,25 @@ object DownloadsHub {
     private const val DRIVERS_URL = "https://overclockedhq.com/drivers.json"
     private const val EMULATOR_DIR = "emulators"
 
-    // ---- GitHub API models (private; same shape as AppUpdate's) ----
+    // ---- GitHub API models (shared with UpdateAlerts' poll since
+    // 0.5.7: one fetch per repo feeds both the alert diff and the
+    // Downloads live state) ----
 
     @Serializable
-    private data class GhAsset(
+    internal data class GhAsset(
         val name: String = "",
         val browser_download_url: String = "",
         val size: Long = 0
     )
 
     @Serializable
-    private data class GhRelease(
+    internal data class GhRelease(
         val tag_name: String = "",
+        val name: String = "",
+        val draft: Boolean = false,
+        val prerelease: Boolean = false,
+        val published_at: String = "",
+        val html_url: String = "",
         val assets: List<GhAsset> = emptyList()
     )
 
@@ -829,6 +833,7 @@ object DownloadsHub {
         val emulatorsDue = force || now - (prefs[EMULATOR_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
         val driversDue = force || now - (prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
         if (emulatorsDue) {
+            refreshForce = force
             runCatching { refreshEmulators(context, now) }
                 .onFailure { Log.w(TAG, "Emulator refresh failed: ${it.message}") }
         }
@@ -841,36 +846,94 @@ object DownloadsHub {
     /** [refreshAll] with force=false: a no-op while the cache is fresh. Call this when the Downloads page opens. */
     suspend fun refreshIfStale(context: Context) = refreshAll(context, force = false)
 
+    /**
+     * drivers.json only (0.5.7): the shared poll calls this when
+     * the catalog has never landed — refreshAll would recurse
+     * back into the poll through refreshEmulators.
+     */
+    internal suspend fun refreshDriversOnly(context: Context) = withContext(Dispatchers.IO) {
+        runCatching { refreshDrivers(context, System.currentTimeMillis()) }
+            .onFailure { Log.w(TAG, "Driver refresh failed: ${it.message}") }
+    }
+
     private suspend fun refreshEmulators(context: Context, now: Long) {
-        val githubEntries = EmulatorCatalog.entries.filter { it.hasDirectDownload }
+        // 0.5.7: one shared poll (UpdateAlerts.pollAndApply) feeds
+        // the alert diff, the live driver heads, AND these emulator
+        // states — the old separate /releases/latest sweep cost 14
+        // extra GitHub requests per Refresh on top of the poll's 35.
+        // A forced Refresh (the button, the widget) is manual for
+        // budget purposes; a stale-cache refresh is automatic.
+        val forced = refreshForce
+        UpdateAlerts.pollAndApply(context, force = forced, manual = forced)
+    }
+
+    /** Set by [refreshAll] so [refreshEmulators] knows a manual Refresh from a stale-cache one. */
+    @Volatile
+    private var refreshForce: Boolean = false
+
+    /**
+     * Applies one poll's emulator outcomes (0.5.7, called by
+     * UpdateAlerts.pollAndApply): fresh states replace, failed
+     * repos keep last-known-good flagged error, repos that
+     * answered 304 keep their state verified-current. The fetch
+     * clock advances only when nothing failed and every
+     * direct-download entry has a usable state — a rate-limited
+     * poll leaves states and clock untouched so the next refresh
+     * retries after the reset.
+     */
+    internal suspend fun applyEmulatorOutcomes(
+        context: Context,
+        fresh: Map<String, EmulatorLiveState>,
+        failed: Set<String>,
+        answered: Set<String>,
+        now: Long,
+    ) {
+        val directEntries = EmulatorCatalog.entries.filter { it.hasDirectDownload }
         val previous = readEmulatorStates(context)
-        // One call per repo; run them concurrently so a slow repo does
-        // not serialize fifteen 15s timeouts. Still only ~15 calls per
-        // refresh, far under the 60/hour unauthenticated limit.
-        val results: Map<String, EmulatorLiveState?> = coroutineScope {
-            githubEntries.map { entry ->
-                async(Dispatchers.IO) { entry.id to fetchEmulatorLive(entry, now) }
-            }.awaitAll().toMap()
-        }
-        var allOk = true
         val next = previous.toMutableMap()
-        for (entry in githubEntries) {
-            val fresh = results[entry.id]
-            if (fresh != null) {
-                next[entry.id] = fresh
-            } else {
-                allOk = false
-                val old = previous[entry.id]
-                next[entry.id] = if (old != null) {
-                    old.copy(error = true)
-                } else {
-                    // Never fetched and the fetch failed: record the
-                    // failure visibly (blank URL = no usable state)
-                    // instead of silently leaving the entry absent.
-                    EmulatorLiveState(
-                        tag = "", apkUrl = "", apkName = "",
-                        apkSize = 0L, fetchedAt = 0L, error = true
-                    )
+        var allOk = failed.isEmpty()
+        for (entry in directEntries) {
+            val freshState = fresh[entry.id]
+            when {
+                freshState != null -> next[entry.id] = freshState
+                entry.id in failed -> {
+                    val old = previous[entry.id]
+                    next[entry.id] = if (old != null) {
+                        old.copy(error = true)
+                    } else {
+                        // Never fetched and the fetch failed: record
+                        // the failure visibly (blank URL = no usable
+                        // state) instead of leaving the entry absent.
+                        EmulatorLiveState(
+                            tag = "", apkUrl = "", apkName = "",
+                            apkSize = 0L, fetchedAt = 0L, error = true
+                        )
+                    }
+                }
+                entry.id in answered -> {
+                    // Answered 304 (unchanged): the stored state is
+                    // verified current, so clear a stale error flag
+                    // and refresh its clock. No usable stored state
+                    // means never fetched.
+                    val old = previous[entry.id]
+                    if (old != null && old.apkUrl.isNotBlank()) {
+                        next[entry.id] = old.copy(error = false, fetchedAt = now)
+                    } else {
+                        allOk = false
+                        if (old == null) {
+                            next[entry.id] = EmulatorLiveState(
+                                tag = "", apkUrl = "", apkName = "",
+                                apkSize = 0L, fetchedAt = 0L, error = true
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    // Budget-blocked (GitHub rate limit): not a repo
+                    // failure — leave the stored state exactly as it
+                    // was and keep the fetch clock stale so the next
+                    // refresh retries after the reset.
+                    allOk = false
                 }
             }
         }
@@ -878,7 +941,7 @@ object DownloadsHub {
         if (allOk) {
             context.downloadsDataStore.edit { prefs -> prefs[EMULATOR_FETCHED_AT_KEY] = now }
         } else {
-            Log.w(TAG, "Emulator refresh partial failure; fetchedAt left stale so it retries")
+            Log.w(TAG, "Emulator refresh incomplete; fetchedAt left stale so it retries")
         }
     }
 
@@ -911,41 +974,39 @@ object DownloadsHub {
      * rate-limit, network error, or a release with no usable APK) —
      * callers keep the cached state and flag the error.
      */
-    private fun fetchEmulatorLive(entry: EmulatorEntry, now: Long): EmulatorLiveState? {
+    private suspend fun fetchEmulatorLive(context: Context, entry: EmulatorEntry, now: Long): EmulatorLiveState? {
         val repo = entry.githubRepo ?: entry.forgejoRepo ?: return null
         // Eden's Forgejo releases API mirrors GitHub's shape.
         val url = if (entry.githubRepo != null) "$GITHUB_API/$repo/releases/latest"
             else "https://git.eden-emu.dev/api/v1/repos/$repo/releases/latest"
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL(url).openConnection() as HttpURLConnection
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("User-Agent", "Rift-Launcher")
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "GitHub releases API ${connection.responseCode} for $repo")
-                return null
+        // 0.5.7: through the shared budget. This single-repo path
+        // now serves only the on-demand download tap with no cached
+        // state (a manual action); bulk refresh rides the shared
+        // UpdateAlerts poll.
+        return when (val result = GitHubBudget.get(context, url, manual = true)) {
+            is GitHubBudget.GhResult.Ok -> {
+                val release = runCatching { json.decodeFromString<GhRelease>(result.body) }
+                    .getOrElse {
+                        Log.w(TAG, "GitHub releases parse failed for $repo: ${it.message}")
+                        return null
+                    }
+                val apk = pickApkAsset(entry.apkPick, release.assets) ?: run {
+                    Log.w(TAG, "Latest ${entry.name} release ${release.tag_name} has no usable APK asset")
+                    return null
+                }
+                EmulatorLiveState(
+                    tag = release.tag_name,
+                    apkUrl = apk.browser_download_url,
+                    apkName = apk.name,
+                    apkSize = apk.size,
+                    fetchedAt = now,
+                    error = false
+                )
             }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val release = json.decodeFromString<GhRelease>(body)
-            val apk = pickApkAsset(entry.apkPick, release.assets) ?: run {
-                Log.w(TAG, "Latest ${entry.name} release ${release.tag_name} has no usable APK asset")
-                return null
+            else -> {
+                Log.w(TAG, "GitHub releases check failed for $repo: $result")
+                null
             }
-            EmulatorLiveState(
-                tag = release.tag_name,
-                apkUrl = apk.browser_download_url,
-                apkName = apk.name,
-                apkSize = apk.size,
-                fetchedAt = now,
-                error = false
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "GitHub releases check failed for $repo: ${e.message}")
-            null
-        } finally {
-            connection?.disconnect()
         }
     }
 
@@ -972,7 +1033,7 @@ object DownloadsHub {
 
     // ---- APK asset picking ----
 
-    private fun pickApkAsset(pick: ApkPick, assets: List<GhAsset>): GhAsset? {
+    internal fun pickApkAsset(pick: ApkPick, assets: List<GhAsset>): GhAsset? {
         val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
         if (apks.isEmpty()) return null
         return when (pick) {
@@ -1029,6 +1090,7 @@ object DownloadsHub {
     private fun downloadToFile(
         url: String,
         file: File,
+        expectedSize: Long = 0L,
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
     ): Boolean {
         var connection: HttpURLConnection? = null
@@ -1053,7 +1115,23 @@ object DownloadsHub {
                     }
                 }
             }
-            file.length() > 0
+            // 0.5.7: byte-count verification — a truncated download
+            // must never reach the installer. The release asset's
+            // size is authoritative when known; the response's own
+            // Content-Length is the fallback check.
+            val length = file.length()
+            when {
+                length <= 0 -> false
+                expectedSize > 0 && length != expectedSize -> {
+                    Log.w(TAG, "Emulator APK truncated: $length of $expectedSize bytes")
+                    false
+                }
+                total > 0 && downloaded != total -> {
+                    Log.w(TAG, "Emulator APK truncated: $downloaded of $total bytes")
+                    false
+                }
+                else -> true
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Emulator APK download failed: ${e.message}")
             false
@@ -1080,7 +1158,7 @@ object DownloadsHub {
         var state = readEmulatorStates(context)[entry.id]?.takeIf { it.apkUrl.isNotBlank() }
         if (state == null) {
             val now = System.currentTimeMillis()
-            val fresh = fetchEmulatorLive(entry, now) ?: return@withContext null
+            val fresh = fetchEmulatorLive(context, entry, now) ?: return@withContext null
             runCatching {
                 writeEmulatorStates(context, readEmulatorStates(context).toMutableMap().also { it[entry.id] = fresh })
             }
@@ -1094,7 +1172,7 @@ object DownloadsHub {
         // Pre-0.5.0 copies in cacheDir/emulators are dropped (re-downloadable).
         runCatching { File(context.cacheDir, EMULATOR_DIR).deleteRecursively() }
         val staged = RiftStorage.stagingFile(context, name)
-        val ok = downloadToFile(state.apkUrl, staged, onProgress)
+        val ok = downloadToFile(state.apkUrl, staged, state.apkSize, onProgress)
         if (!ok) {
             runCatching { staged.delete() }
             return@withContext null

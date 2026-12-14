@@ -13,8 +13,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -38,21 +36,33 @@ import kotlinx.serialization.json.Json
  * DIRECTLY (Chris's call: never wait on Overclocked updating
  * drivers.json — drivers.json stays the catalog of which drivers
  * exist and where their zips live; the toast fires from the dev's
- * own publish). Polls are ETag conditional requests, so unchanged
- * repos answer 304 and cost nothing against the unauthenticated
- * 60/hour limit. Multi-stream repos (StevenMXZ's Turnip +
- * Qualcomm, K11MCH1, whitebelyash stu/tu, ...) are matched by tag
- * pattern into streams and tracked per stream, never by bare
- * "latest".
+ * own publish). Polls are ETag conditional requests. Note (0.5.7
+ * correction): unauthenticated 304s DO count against GitHub's
+ * 60/hour limit — the conditional-request exemption applies only
+ * to authorized requests. Every poll therefore runs through
+ * [GitHubBudget]: one shared budget across the alert poll, the
+ * Downloads refresh, and Rift's own update check, with automatic
+ * polls stopping at a reserve floor. Since 0.5.7 this poll is
+ * also the Downloads refresh: the same per-repo fetch feeds the
+ * alert diff, the live driver heads, and the emulator live
+ * states (APK pick included), so a Refresh costs one request per
+ * repo (~35), not the poll plus a second emulator sweep (~49).
+ * Multi-stream repos (StevenMXZ's Turnip + Qualcomm, K11MCH1,
+ * whitebelyash stu/tu, ...) are matched by tag pattern into
+ * streams and tracked per stream, never by bare "latest".
  *
  * A changed tag vs last-seen raises: the Blade First toast, a
  * Notification Center entry, and the Downloads badge (unseen
  * count, cleared when Downloads opens). Checks run daily in the
- * background ([UpdateAlertsWorker]), on launch, and when
+ * background ([UpdateAlertsWorker], at the user's chosen time
+ * when set — see [UpdateSchedule]), on launch, and when
  * Downloads opens. The first run seeds last-seen silently — no
  * toast storm for everything already current — and a catalog key
  * that appears later seeds silently too. The settings toggle
- * ([setEnabled]) silences checks, toasts, and the badge together.
+ * ([setEnabled]) silences checks, toasts, and the badge together;
+ * the Downloads refresh still runs the poll for live versions
+ * while alerts are off, but leaves the alert bookkeeping
+ * untouched so re-enabling alerts on releases published meanwhile.
  */
 // Update-alerts state lives in the Downloads DataStore alongside
 // the catalog caches it diffs against.
@@ -68,8 +78,13 @@ object UpdateAlerts {
     private const val TAG = "UpdateAlerts"
     private const val WORK_NAME = "rift-update-alerts-daily"
 
-    /** Downloads-open / launch checks inside this window are skipped unless forced. */
-    const val MIN_CHECK_INTERVAL_MS: Long = 30L * 60L * 1000L
+    /**
+     * Downloads-open / launch checks inside this window are
+     * skipped unless forced. 60 minutes (0.5.7, was 30): every
+     * poll request counts against the 60/hour budget, so the
+     * automatic floor matches the budget window.
+     */
+    const val MIN_CHECK_INTERVAL_MS: Long = 60L * 60L * 1000L
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
@@ -85,22 +100,11 @@ object UpdateAlerts {
         val seen: Boolean = false,
     )
 
-    @Serializable
-    private data class GhAsset(
-        val name: String = "",
-        val browser_download_url: String = "",
-        val size: Long = 0,
-    )
-
-    @Serializable
-    private data class GhRelease(
-        val tag_name: String = "",
-        val name: String = "",
-        val draft: Boolean = false,
-        val prerelease: Boolean = false,
-        val published_at: String = "",
-        val html_url: String = "",
-        val assets: List<GhAsset> = emptyList(),
+    /** One [pollAndApply] run's outcome. */
+    data class PollOutcome(
+        val raised: List<AlertEntry>,
+        /** Non-null when GitHub's budget blocked part or all of the poll; when it refills. */
+        val rateLimitedResetAtMs: Long?,
     )
 
     // ---- Settings + state flows ----
@@ -149,61 +153,95 @@ object UpdateAlerts {
 
     // ---- Scheduling ----
 
-    fun scheduleDailyCheck(context: Context) {
+    /**
+     * Schedules the daily alerts check at the user's chosen time
+     * (0.5.7; Automatic = no initial delay). REPLACE with a
+     * recomputed delay keeps the daily target stable across
+     * relaunches.
+     */
+    suspend fun scheduleDailyCheck(context: Context) {
+        val delayMs = UpdateSchedule.initialDelayMs(UpdateSchedule.current(context))
         val request = PeriodicWorkRequestBuilder<UpdateAlertsWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setConstraints(
                 Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
             )
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request
+            WORK_NAME, ExistingPeriodicWorkPolicy.REPLACE, request
         )
     }
 
     // ---- The check ----
 
     /**
-     * One poll across the whole catalog. Returns the alerts this
-     * check raised (empty when seeding, disabled, inside the
-     * minimum interval, or nothing changed).
+     * One alert check across the whole catalog. Returns the
+     * alerts this check raised (empty when seeding, disabled,
+     * inside the minimum interval, or nothing changed).
      */
-    suspend fun check(context: Context, force: Boolean = false): List<AlertEntry> =
+    suspend fun check(context: Context, force: Boolean = false): List<AlertEntry> {
+        val prefs = context.downloadsDataStore.data.first()
+        if (!(prefs[ALERTS_ENABLED_KEY] ?: true)) return emptyList()
+        val now = System.currentTimeMillis()
+        if (!force && now - (prefs[ALERTS_LAST_CHECK_KEY] ?: 0L) < MIN_CHECK_INTERVAL_MS) {
+            return emptyList()
+        }
+        return pollAndApply(context, force = force, manual = force).raised
+    }
+
+    /**
+     * The shared catalog poll (0.5.7): one request per repo feeds
+     * the alert diff, the live driver heads, and the Downloads
+     * emulator states. [force] fetches unconditionally (manual
+     * Refresh re-reads GitHub instead of re-confirming ETags);
+     * [manual] lets the poll spend the budget reserve. While
+     * alerts are disabled the poll still refreshes Downloads
+     * live data but writes no alert bookkeeping (last-seen,
+     * ETags, seed flag, check clock), so turning alerts back on
+     * still toasts releases published in between.
+     */
+    suspend fun pollAndApply(context: Context, force: Boolean, manual: Boolean): PollOutcome =
         withContext(Dispatchers.IO) {
             val prefs = context.downloadsDataStore.data.first()
-            if (!(prefs[ALERTS_ENABLED_KEY] ?: true)) return@withContext emptyList()
+            val alertsEnabled = prefs[ALERTS_ENABLED_KEY] ?: true
             val now = System.currentTimeMillis()
-            if (!force && now - (prefs[ALERTS_LAST_CHECK_KEY] ?: 0L) < MIN_CHECK_INTERVAL_MS) {
-                return@withContext emptyList()
-            }
             val seeded = prefs[ALERTS_SEEDED_KEY] ?: false
             val lastSeen = decodeMap(prefs[ALERTS_LAST_SEEN_KEY])
             val etags = decodeMap(prefs[ALERTS_ETAGS_KEY]).toMutableMap()
             val storedHeads = decodeLiveHeads(prefs[LIVE_DRIVERS_KEY])
 
-            val poll = pollCatalog(context, etags, force, storedHeads)
+            val poll = pollCatalog(context, etags, force, manual, storedHeads, now)
             // Live driver heads feed the Downloads display merge
             // (DownloadsHub.drivers): persist them whenever a poll
             // brought fresh ones, independent of whether any alert
             // fired — a first-run seed must still show T31v2 even
             // though it raises no toast.
             if (poll.liveHeads.isNotEmpty()) persistLiveHeads(context, poll.liveHeads)
+            DownloadsHub.applyEmulatorOutcomes(
+                context, poll.emulatorFresh, poll.emulatorFailed, poll.emulatorAnswered, now
+            )
+            if (!alertsEnabled) {
+                return@withContext PollOutcome(emptyList(), poll.rateLimitedResetAtMs)
+            }
+
             val currents = poll.currents
             if (currents.isEmpty()) {
                 if (poll.sawResponse) {
                     // Steady state: every repo answered 304 (or an
-                    // HTTP error we can see). Advance the check clock
-                    // and persist any fresh ETags so opening Downloads
-                    // does not re-poll the whole catalog every time;
-                    // last-seen stands because nothing changed.
+                    // HTTP error we can see). Persist fresh ETags;
+                    // advance the check clock only when the budget
+                    // didn't block part of the poll, so a
+                    // rate-limited poll retries after the reset
+                    // instead of sleeping a full interval.
                     context.downloadsDataStore.edit { p ->
                         p[ALERTS_ETAGS_KEY] = json.encodeToString(etags)
-                        p[ALERTS_LAST_CHECK_KEY] = now
+                        if (poll.rateLimitedResetAtMs == null) p[ALERTS_LAST_CHECK_KEY] = now
                     }
                     Log.i(TAG, "Update check: catalog unchanged (all conditional hits)")
                 } else {
-                    Log.w(TAG, "Update check polled nothing (offline?); keeping last-seen")
+                    Log.w(TAG, "Update check polled nothing (offline or rate limited); keeping last-seen")
                 }
-                return@withContext emptyList()
+                return@withContext PollOutcome(emptyList(), poll.rateLimitedResetAtMs)
             }
 
             val raised = mutableListOf<AlertEntry>()
@@ -227,7 +265,7 @@ object UpdateAlerts {
             context.downloadsDataStore.edit { p ->
                 p[ALERTS_LAST_SEEN_KEY] = json.encodeToString(nextSeen)
                 p[ALERTS_ETAGS_KEY] = json.encodeToString(etags)
-                p[ALERTS_LAST_CHECK_KEY] = now
+                if (poll.rateLimitedResetAtMs == null) p[ALERTS_LAST_CHECK_KEY] = now
                 p[ALERTS_SEEDED_KEY] = true
             }
 
@@ -246,7 +284,7 @@ object UpdateAlerts {
                 }
                 Log.i(TAG, "Update alerts raised: ${raised.map { it.id }}")
             }
-            raised
+            PollOutcome(raised, poll.rateLimitedResetAtMs)
         }
 
     private data class Current(val kind: String, val name: String, val tag: String)
@@ -257,19 +295,37 @@ object UpdateAlerts {
         val sawResponse: Boolean,
         /** Newest live release per stream per driver id, for drivers whose repo answered 200 this poll. */
         val liveHeads: Map<String, List<LiveDriverRelease>> = emptyMap(),
+        /** Fresh emulator live states from repos that answered 200 with a usable APK. */
+        val emulatorFresh: Map<String, EmulatorLiveState> = emptyMap(),
+        /** Emulator ids whose fetch failed (HTTP/network/parse/no usable APK). */
+        val emulatorFailed: Set<String> = emptySet(),
+        /** Emulator ids whose repo answered 200 or 304 (not budget-blocked). */
+        val emulatorAnswered: Set<String> = emptySet(),
+        /** Non-null when the GitHub budget blocked part or all of the poll. */
+        val rateLimitedResetAtMs: Long? = null,
     )
 
     private data class ReleaseFetch(
-        val releases: List<GhRelease>?,
+        val releases: List<DownloadsHub.GhRelease>?,
         val responded: Boolean,
+        val notModified: Boolean = false,
+        val rateLimitedResetAtMs: Long? = null,
     )
 
     /**
-     * Polls every catalog repo once and returns the current version
-     * per tracked key. Polls are ETag-conditional in steady state:
-     * repos that fail or 304 contribute their last-known tag via
-     * [etags] bookkeeping — a 304 means "unchanged", so the key is
-     * simply absent here and last-seen stands.
+     * Polls every catalog repo once and returns the current
+     * version per tracked key plus the Downloads emulator
+     * outcomes. Polls are ETag-conditional in steady state: repos
+     * that fail or 304 contribute their last-known tag via
+     * [etags] bookkeeping — a 304 means "unchanged", so the key
+     * is simply absent from currents and last-seen stands.
+     *
+     * Budget (0.5.7): the whole GitHub side is gated up front —
+     * an automatic poll needs its full cost plus the reserve, a
+     * manual poll needs a non-empty budget — so a poll never
+     * spends itself into a half-updated catalog. Eden's Forgejo
+     * is not GitHub and always runs. Per-request pacing and
+     * rate-limit header recording live in [GitHubBudget.get].
      *
      * Two cases fetch unconditionally (no If-None-Match):
      * - [force] (the Downloads Refresh button): a manual refresh
@@ -288,49 +344,98 @@ object UpdateAlerts {
         context: Context,
         etags: MutableMap<String, String>,
         force: Boolean,
+        manual: Boolean,
         storedHeads: Map<String, List<LiveDriverRelease>>,
+        now: Long,
     ): PollResult {
         val out = mutableMapOf<String, Current>()
         val liveHeads = mutableMapOf<String, List<LiveDriverRelease>>()
+        val emulatorFresh = mutableMapOf<String, EmulatorLiveState>()
+        val emulatorFailed = mutableSetOf<String>()
+        val emulatorAnswered = mutableSetOf<String>()
         var sawResponse = false
+        var rateLimitedResetAtMs: Long? = null
+
+        // Drivers: catalog from drivers.json, versions from the
+        // devs' GitHub. If drivers.json has never landed, fetch
+        // it first (drivers only — refreshAll would recurse into
+        // this poll) so a first alert check does not seed with
+        // drivers silently absent.
+        var driversCache = DownloadsHub.drivers(context).first()
+        if (driversCache.drivers == null) {
+            DownloadsHub.refreshDriversOnly(context)
+            driversCache = DownloadsHub.drivers(context).first()
+        }
+        val drivers = driversCache.drivers.orEmpty()
+
+        val githubCost = EmulatorCatalog.entries.count { it.githubRepo != null } +
+            drivers.count { it.repo.isNotBlank() }
+        val budgetGate = GitHubBudget.canAfford(context, githubCost, manual)
+        if (!budgetGate) {
+            rateLimitedResetAtMs = GitHubBudget.state(context).resetAtMs
+            Log.i(TAG, "Catalog poll held by GitHub budget (cost $githubCost, manual=$manual); reset at $rateLimitedResetAtMs")
+        }
+
         coroutineScope {
             val jobs = mutableListOf<kotlinx.coroutines.Deferred<Unit>>()
 
             // Emulators: one stream each, latest stable release.
+            // The same fetch picks the Downloads APK (0.5.7 merge).
             for (entry in EmulatorCatalog.entries.filter { it.hasDirectDownload }) {
                 jobs += async(Dispatchers.IO) {
                     val repo = entry.githubRepo ?: entry.forgejoRepo ?: return@async
+                    if (entry.githubRepo != null && !budgetGate) return@async
                     val url = if (entry.githubRepo != null) {
                         "https://api.github.com/repos/$repo/releases?per_page=10"
                     } else {
                         "https://git.eden-emu.dev/api/v1/repos/$repo/releases?limit=10"
                     }
-                    val fetch = fetchReleases(url, repo, etags, unconditional = force)
-                    if (fetch.responded) synchronized(out) { sawResponse = true }
-                    val releases = fetch.releases ?: return@async
+                    val fetch = fetchReleases(context, url, repo, etags, unconditional = force, manual = manual)
+                    synchronized(out) {
+                        if (fetch.responded) sawResponse = true
+                        fetch.rateLimitedResetAtMs?.let { rateLimitedResetAtMs = it }
+                        if (fetch.notModified) emulatorAnswered += entry.id
+                    }
+                    if (fetch.notModified) return@async
+                    val releases = fetch.releases ?: run {
+                        // A rate-limited fetch is not a repo failure;
+                        // anything else (HTTP, network, parse) is.
+                        if (fetch.rateLimitedResetAtMs == null) {
+                            synchronized(out) { emulatorFailed += entry.id }
+                        }
+                        return@async
+                    }
+                    synchronized(out) { emulatorAnswered += entry.id }
                     val latest = releases.firstOrNull { !it.draft && !it.prerelease && it.tag_name.isNotBlank() }
-                        ?: return@async
+                        ?: run {
+                            synchronized(out) { emulatorFailed += entry.id }
+                            return@async
+                        }
+                    val apk = DownloadsHub.pickApkAsset(entry.apkPick, latest.assets)
                     synchronized(out) {
                         out["emu:${entry.id}"] = Current("emulator", entry.name, latest.tag_name)
+                        if (apk != null) {
+                            emulatorFresh[entry.id] = EmulatorLiveState(
+                                tag = latest.tag_name,
+                                apkUrl = apk.browser_download_url,
+                                apkName = apk.name,
+                                apkSize = apk.size,
+                                fetchedAt = now,
+                                error = false,
+                            )
+                        } else {
+                            Log.w(TAG, "Latest ${entry.name} release ${latest.tag_name} has no usable APK asset")
+                            emulatorFailed += entry.id
+                        }
                     }
                 }
             }
 
-            // Drivers: catalog from drivers.json, versions from the
-            // devs' GitHub. One poll per repo, streams by tag pattern.
-            // If drivers.json has never landed, refresh the hub first
-            // so a first alert check does not seed with drivers
-            // silently absent (their keys would still seed later,
-            // but the catalog should exist before we call it seeded).
-            var driversCache = DownloadsHub.drivers(context).first()
-            if (driversCache.drivers == null) {
-                DownloadsHub.refreshIfStale(context)
-                driversCache = DownloadsHub.drivers(context).first()
-            }
-            val drivers = driversCache.drivers.orEmpty()
+            // Drivers: one poll per repo, streams by tag pattern.
             for (driver in drivers) {
                 if (driver.repo.isBlank()) continue
                 jobs += async(Dispatchers.IO) {
+                    if (!budgetGate) return@async
                     val url = "https://api.github.com/repos/${driver.repo}/releases?per_page=15"
                     // No stored heads for this driver yet: fetch
                     // unconditionally, or a pre-live-heads ETag
@@ -341,8 +446,11 @@ object UpdateAlerts {
                     if (unconditional && !force) {
                         Log.i(TAG, "Update check: fetching ${driver.repo} unconditionally (no live heads stored for ${driver.id})")
                     }
-                    val fetch = fetchReleases(url, driver.repo, etags, unconditional = unconditional)
-                    if (fetch.responded) synchronized(out) { sawResponse = true }
+                    val fetch = fetchReleases(context, url, driver.repo, etags, unconditional = unconditional, manual = manual)
+                    synchronized(out) {
+                        if (fetch.responded) sawResponse = true
+                        fetch.rateLimitedResetAtMs?.let { rateLimitedResetAtMs = it }
+                    }
                     val releases = fetch.releases ?: return@async
                     val byStream = releases
                         .filter { !it.draft && it.tag_name.isNotBlank() && it.assets.isNotEmpty() }
@@ -392,7 +500,15 @@ object UpdateAlerts {
             }
             jobs.awaitAll()
         }
-        return PollResult(out, sawResponse, liveHeads)
+        return PollResult(
+            currents = out,
+            sawResponse = sawResponse,
+            liveHeads = liveHeads,
+            emulatorFresh = emulatorFresh,
+            emulatorFailed = emulatorFailed,
+            emulatorAnswered = emulatorAnswered,
+            rateLimitedResetAtMs = rateLimitedResetAtMs,
+        )
     }
 
     /**
@@ -458,51 +574,49 @@ object UpdateAlerts {
     private val DATE_NIGHTLY_TAG = Regex("""-\d{8}(-r\d+)?$""")
 
     /**
-     * One GET. Conditional by default: returns the release list on
-     * 200, null on 304 (unchanged — [etags] already holds the
-     * current ETag) or any failure. With [unconditional], no
-     * If-None-Match is sent, so GitHub always answers with the
-     * release list (see pollCatalog for when that is required).
-     * A fresh ETag is stored for the next poll either way; 304s
-     * do not count against GitHub's unauthenticated rate limit.
+     * One GET through [GitHubBudget] (pacing, budget gate,
+     * rate-limit header recording). Conditional by default:
+     * returns the release list on 200, null on 304 (unchanged —
+     * [etags] already holds the current ETag) or any failure.
+     * With [unconditional], no If-None-Match is sent, so GitHub
+     * always answers with the release list (see pollCatalog for
+     * when that is required). A fresh ETag is stored for the
+     * next poll either way. 304s count against the unauthenticated
+     * rate limit like any other request (0.5.7 correction — the
+     * exemption is for authorized requests only).
      */
-    private fun fetchReleases(
+    private suspend fun fetchReleases(
+        context: Context,
         url: String,
         repo: String,
         etags: MutableMap<String, String>,
         unconditional: Boolean = false,
+        manual: Boolean = false,
     ): ReleaseFetch {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL(url).openConnection() as HttpURLConnection
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("User-Agent", "Rift-Launcher")
-            if (!unconditional) {
-                synchronized(etags) { etags[repo] }?.let {
-                    connection.setRequestProperty("If-None-Match", it)
+        val etag = if (unconditional) null else synchronized(etags) { etags[repo] }
+        return when (val result = GitHubBudget.get(context, url, etag, manual)) {
+            is GitHubBudget.GhResult.Ok -> {
+                result.etag?.let { fresh -> synchronized(etags) { etags[repo] = fresh } }
+                val releases = runCatching {
+                    json.decodeFromString<List<DownloadsHub.GhRelease>>(result.body)
+                }.getOrElse {
+                    Log.w(TAG, "Releases poll parse failed for $repo: ${it.message}")
+                    return ReleaseFetch(null, responded = true)
                 }
+                ReleaseFetch(releases, responded = true)
             }
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            when (connection.responseCode) {
-                HttpURLConnection.HTTP_NOT_MODIFIED -> ReleaseFetch(null, responded = true)
-                HttpURLConnection.HTTP_OK -> {
-                    connection.getHeaderField("ETag")?.let { etag ->
-                        synchronized(etags) { etags[repo] = etag }
-                    }
-                    val body = connection.inputStream.bufferedReader().use { it.readText() }
-                    ReleaseFetch(json.decodeFromString<List<GhRelease>>(body), responded = true)
-                }
-                else -> {
-                    Log.w(TAG, "Releases poll HTTP ${connection.responseCode} for $repo")
-                    ReleaseFetch(null, responded = true)
-                }
+            GitHubBudget.GhResult.NotModified ->
+                ReleaseFetch(null, responded = true, notModified = true)
+            is GitHubBudget.GhResult.RateLimited ->
+                ReleaseFetch(null, responded = result.spent, rateLimitedResetAtMs = result.resetAtMs)
+            is GitHubBudget.GhResult.HttpError -> {
+                Log.w(TAG, "Releases poll HTTP ${result.code} for $repo")
+                ReleaseFetch(null, responded = true)
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Releases poll failed for $repo: ${e.message}")
-            ReleaseFetch(null, responded = false)
-        } finally {
-            connection?.disconnect()
+            GitHubBudget.GhResult.NetworkError -> {
+                Log.w(TAG, "Releases poll failed for $repo (network)")
+                ReleaseFetch(null, responded = false)
+            }
         }
     }
 
@@ -517,11 +631,12 @@ object UpdateAlerts {
 
 /**
  * Daily background floor for [UpdateAlerts] (0.5.6), mirroring
- * AppUpdate's UpdateCheckWorker: once a day, network-constrained,
- * never wakes the device. A find here toasts when Rift next comes
- * to the foreground (the queue holds it) and lands in the
- * Notification Center + Downloads badge immediately. Never fails
- * the work itself.
+ * AppUpdate's UpdateCheckWorker: once a day (at the user's
+ * chosen time when set), network-constrained, never wakes the
+ * device. A find here toasts when Rift next comes to the
+ * foreground (the queue holds it) and lands in the Notification
+ * Center + Downloads badge immediately. Never fails the work
+ * itself.
  */
 class UpdateAlertsWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
