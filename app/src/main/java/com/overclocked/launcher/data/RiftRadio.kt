@@ -81,7 +81,7 @@ enum class RadioMix { BED, FULL }
 /** Release-asset file name for [track] in [mix] (bed assets carry a `-bed` suffix). */
 fun radioAssetName(track: RadioTrack, mix: RadioMix): String = when (mix) {
     RadioMix.FULL -> track.full.file
-    RadioMix.BED -> track.bed.file.removeSuffix(".ogg") + "-bed.ogg"
+    RadioMix.BED -> track.bed.file
 }
 
 /** Local file name in the Radio folder — matches the asset name so the folder reads clearly. */
