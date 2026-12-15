@@ -499,7 +499,7 @@ class RiftResumeTest {
     }
 
     @Test fun sealDoesNotArmWithoutLeftEvidence() {
-        assertFalse(ResumeLogic.shouldArmSeal(null, session()))
+        assertFalse(ResumeLogic.shouldArmSeal(null as String?, session()))
         assertFalse(ResumeLogic.shouldArmSeal("game:mario", session()))
         assertFalse(ResumeLogic.shouldArmSeal("game:zelda", null))
     }
@@ -603,5 +603,212 @@ class RiftResumeTest {
         assertEquals(ext.last(), grown.last())
         val half = ResumeMath.growCrack(main, ext, 0.5f)
         assertEquals(ext.first(), half.last())
+    }
+
+    // ---- fix #3: fold requires positive, confirmed proof ----
+
+    @Test fun singleTier1AbsenceDoesNotFold() {
+        // Chris's Dec 15 failure shape: one snapshot reads the
+        // task absent while Recents still restores it. One
+        // absence is a question, not a verdict.
+        val decision = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.ABSENT, null,
+            RunningState.UNKNOWN, RunningState.UNKNOWN,
+        )
+        assertFalse(decision.fold)
+        assertEquals(RunningState.UNKNOWN, decision.state)
+    }
+
+    @Test fun tier1AbsenceWithTier2AliveDoesNotFold() {
+        // Snapshot says gone, activity events say alive: an
+        // identity conflict, never a fold.
+        val decision = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.ABSENT, ResumeLogic.Tier1Read.ABSENT,
+            RunningState.ALIVE, RunningState.ALIVE,
+        )
+        assertFalse(decision.fold)
+        assertEquals(RunningState.ALIVE, decision.state)
+    }
+
+    @Test fun confirmedTier1AbsenceFolds() {
+        val decision = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.ABSENT, ResumeLogic.Tier1Read.ABSENT,
+            RunningState.DEAD, RunningState.DEAD,
+        )
+        assertTrue(decision.fold)
+        assertEquals(RunningState.DEAD, decision.state)
+    }
+
+    @Test fun tier1PresentOverridesTier2Dead() {
+        val decision = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.PRESENT, null,
+            RunningState.DEAD, RunningState.DEAD,
+        )
+        assertFalse(decision.fold)
+        assertEquals(RunningState.ALIVE, decision.state)
+    }
+
+    @Test fun invalidTier1FallsToConfirmedTier2() {
+        // Helper error / empty snapshot is no evidence; Tier 2
+        // folds only on a confirmed second DEAD.
+        val unconfirmed = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.INVALID, null,
+            RunningState.DEAD, RunningState.UNKNOWN,
+        )
+        assertFalse(unconfirmed.fold)
+        val confirmed = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.INVALID, null,
+            RunningState.DEAD, RunningState.DEAD,
+        )
+        assertTrue(confirmed.fold)
+    }
+
+    @Test fun unknownVerdictKeepsCracksPainted() {
+        val decision = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.ABSENT, null,
+            RunningState.UNKNOWN, RunningState.UNKNOWN,
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.paintedState(RunningState.ALIVE, decision),
+        )
+        val dead = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.ABSENT, ResumeLogic.Tier1Read.ABSENT,
+            RunningState.DEAD, RunningState.DEAD,
+        )
+        assertEquals(
+            RunningState.DEAD,
+            ResumeLogic.paintedState(RunningState.ALIVE, dead),
+        )
+    }
+
+    // ---- fix #3: seal arms from the leave-time snapshot ----
+
+    @Test fun sealArmsFromLeaveSnapshot() {
+        val snapshot = ResumeLogic.LeaveSnapshot(
+            targetKey = "game:zelda", packageName = retroPkg,
+            taskId = 42, leftAtUptimeMs = 1_000, wasSuspended = false,
+        )
+        assertTrue(ResumeLogic.shouldArmSeal(snapshot, session()))
+    }
+
+    @Test fun sealDoesNotArmFromSuspendedSnapshot() {
+        // Captured while browsing Rift with the game already
+        // suspended: Rift was not left from inside the game.
+        val snapshot = ResumeLogic.LeaveSnapshot(
+            targetKey = "game:zelda", packageName = retroPkg,
+            taskId = 42, leftAtUptimeMs = 1_000, wasSuspended = true,
+        )
+        assertFalse(ResumeLogic.shouldArmSeal(snapshot, session()))
+        assertFalse(ResumeLogic.shouldArmSeal(null as ResumeLogic.LeaveSnapshot?, session()))
+        val other = snapshot.copy(targetKey = "game:mario", wasSuspended = false)
+        assertFalse(ResumeLogic.shouldArmSeal(other, session()))
+    }
+
+    // ---- fix #3: tap gate takes any positive evidence ----
+
+    @Test fun tapAttemptsResumeOnTier1TaskDespiteTier2Dead() {
+        // The restart bug: Tier 2 misread DEAD while the task
+        // was alive; Tier 1 evidence must still attempt.
+        assertTrue(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = true,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.DEAD,
+            ),
+        )
+    }
+
+    @Test fun tapAttemptsResumeOnLastKnownAlive() {
+        assertTrue(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.ALIVE,
+                tier2 = RunningState.UNKNOWN,
+            ),
+        )
+    }
+
+    @Test fun tapColdLaunchesWithoutAnyEvidence() {
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.DEAD,
+            ),
+        )
+        // Identity still gates: a different game never resumes.
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:mario",
+                tier1TaskPresent = true,
+                lastKnown = RunningState.ALIVE,
+                tier2 = RunningState.ALIVE,
+            ),
+        )
+    }
+
+    @Test fun tier1AttemptNeedsNoGameClass() {
+        val noClass = session().copy(gameActivityClass = null)
+        assertTrue(
+            ResumeLogic.shouldAttemptResume(
+                noClass, "game:zelda",
+                tier1TaskPresent = true,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.UNKNOWN,
+            ),
+        )
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                noClass, "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.ALIVE,
+                tier2 = RunningState.ALIVE,
+            ),
+        )
+    }
+
+    // ---- fix #3: task identity matching ----
+
+    private fun task(
+        id: Int,
+        pkg: String? = retroPkg,
+        top: String? = retroGame,
+        focused: Boolean = false,
+    ) = TaskSnapshot(
+        taskId = id, basePackage = pkg, baseClass = retroFront,
+        topClass = top, focused = focused, numActivities = 2,
+    )
+
+    @Test fun matchByBoundTaskIdEvenWithUnrecordedTop() {
+        // Xendroid shape: the task's top is a game activity
+        // class the session never recorded. The bound taskId
+        // is the identity; the top must not veto it.
+        val bound = session().copy(taskId = 7)
+        val tasks = listOf(task(7, top = "com.xendroid.GameActivity"))
+        assertEquals(7, TaskMatching.match(tasks, bound)?.taskId)
+    }
+
+    @Test fun matchSinglePackageTaskRegardlessOfTop() {
+        val tasks = listOf(task(9, top = "com.xendroid.GameActivity"))
+        assertEquals(9, TaskMatching.match(tasks, session())?.taskId)
+    }
+
+    @Test fun matchNeverGuessesBetweenPackageTasks() {
+        val tasks = listOf(
+            task(1, top = "com.retroarch.OtherActivity"),
+            task(2, top = "com.retroarch.AnotherActivity"),
+        )
+        assertEquals(null, TaskMatching.match(tasks, session()))
+        val withGameTop = tasks + task(3, top = retroGame)
+        assertEquals(3, TaskMatching.match(withGameTop, session())?.taskId)
+    }
+
+    @Test fun matchAbsentPackageIsNull() {
+        val tasks = listOf(task(1, pkg = "com.other.app"))
+        assertEquals(null, TaskMatching.match(tasks, session()))
     }
 }
