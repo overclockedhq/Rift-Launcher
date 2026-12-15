@@ -962,6 +962,17 @@ fun HomeWidgetsSection(
                                             )
                                         )
                                     )
+                                    // Rift Resume: the banner wears the
+                                    // lighter BANNER crack variant, drawn
+                                    // UNDER the title text so the game
+                                    // name stays legible.
+                                    if (resumeRunning && resumeUi != null) {
+                                        RunningIndicator(
+                                            modifier = Modifier.fillMaxSize(),
+                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                            variant = IndicatorVariant.BANNER,
+                                        )
+                                    }
                                     Row(
                                         Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -991,12 +1002,8 @@ fun HomeWidgetsSection(
                                             )
                                         }
                                     }
-                                    if (resumeRunning && resumeUi != null) {
-                                        RunningIndicator(
-                                            modifier = Modifier.fillMaxSize(),
-                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                                        )
-                                        if (resumeFocused) ResumeChip(Modifier.fillMaxSize())
+                                    if (resumeRunning && resumeFocused) {
+                                        ResumeChip(Modifier.fillMaxSize())
                                     }
                                 }
                             }

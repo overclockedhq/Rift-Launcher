@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -1623,6 +1624,17 @@ fun LauncherApp(
             // shared overlay service) everywhere else.
             if (event == Lifecycle.Event.ON_PAUSE) {
                 RiftForeground.set(false)
+                // Rift Resume: remember which session Rift is
+                // being left from, while it is still unsuspended
+                // (the game is in front). The seal arms on
+                // regain from this evidence alone, so a failed
+                // resume attempt in between cannot disarm it.
+                val leaving = resumeUi.session
+                if (leaving != null && leaving.suspendedAtEpochMs == 0L &&
+                    leaving.packageName != null
+                ) {
+                    resumeUi.leftSessionKey = leaving.targetKey
+                }
             }
             if (event == Lifecycle.Event.ON_RESUME) {
                 RiftForeground.set(true)
@@ -1646,12 +1658,31 @@ fun LauncherApp(
                     scope.launch { resumeUi.diveProgress.snapTo(0f) }
                 }
                 val returningSession = resumeUi.session
-                if (returningSession != null && returningSession.suspendedAtEpochMs == 0L &&
-                    returningSession.packageName != null
+                val leftKey = resumeUi.leftSessionKey
+                resumeUi.leftSessionKey = null
+                // Liveness is re-verified on every regain (the
+                // coroutine below): until it lands, cracks must
+                // not paint from a stale ALIVE verdict — a task
+                // killed from recents while Rift was away reads
+                // UNKNOWN for one beat, then folds if dead.
+                if (returningSession != null) {
+                    resumeUi.runningState = RunningState.UNKNOWN
+                }
+                if (returningSession != null &&
+                    ResumeLogic.shouldArmSeal(leftKey, returningSession)
                 ) {
                     resumeUi.sealTargetKey = returningSession.targetKey
                     resumeUi.sealPackage = returningSession.packageName
                     resumeUi.sealStartMs = android.os.SystemClock.uptimeMillis()
+                    android.util.Log.i(
+                        "RiftResume",
+                        "seal armed target=${returningSession.targetKey}",
+                    )
+                } else {
+                    android.util.Log.i(
+                        "RiftResume",
+                        "seal skipped leftKey=$leftKey session=${returningSession?.targetKey}",
+                    )
                 }
                 // Re-sync the overlay service: the "Display over
                 // other apps" grant may have just been given on
@@ -1740,9 +1771,26 @@ fun LauncherApp(
                         resumeUi.runningState = state
                         if (state == RunningState.DEAD) {
                             android.util.Log.i("RiftResume", "regain: session task dead, folding")
-                            resumeUi.sealTargetKey = null
-                            resumeUi.sealPackage = null
-                            resumeUi.sealStartMs = 0L
+                            // The game was alive when the user left
+                            // it, so an armed seal still plays out
+                            // before the fold removes the cracks —
+                            // cancelling instantly made the seal
+                            // invisible on exactly the returns it
+                            // exists for.
+                            val armedAt = resumeUi.sealStartMs
+                            val sealPlaying = armedAt > 0L &&
+                                resumeUi.sealTargetKey == resolved.targetKey
+                            if (sealPlaying) {
+                                val elapsed = android.os.SystemClock.uptimeMillis() - armedAt
+                                val remaining = (ResumeMath.SEAL_MS + 150L - elapsed)
+                                    .coerceAtLeast(0L)
+                                kotlinx.coroutines.delay(remaining)
+                                if (resumeUi.sealStartMs == armedAt) {
+                                    resumeUi.sealTargetKey = null
+                                    resumeUi.sealPackage = null
+                                    resumeUi.sealStartMs = 0L
+                                }
+                            }
                             repository.endPlaySession()
                         } else {
                             android.util.Log.i(
@@ -1750,11 +1798,16 @@ fun LauncherApp(
                                 "regain: session still running ($state), suspended; seal armed",
                             )
                             repository.markSessionSuspended()
+                            val armedAt = resumeUi.sealStartMs
                             scope.launch {
                                 kotlinx.coroutines.delay(ResumeMath.SEAL_MS + 150L)
-                                resumeUi.sealTargetKey = null
-                                resumeUi.sealPackage = null
-                                resumeUi.sealStartMs = 0L
+                                // Only clear the seal this regain
+                                // armed — a newer arm must survive.
+                                if (resumeUi.sealStartMs == armedAt) {
+                                    resumeUi.sealTargetKey = null
+                                    resumeUi.sealPackage = null
+                                    resumeUi.sealStartMs = 0L
+                                }
                             }
                         }
                     } else {
@@ -3189,19 +3242,30 @@ fun LauncherApp(
     }
 
     /**
-     * Fire the bare resume intent (launcher activity +
-     * NEW_TASK | REORDER_TO_FRONT, no extras, no CLEAR_*), then
-     * watch UsageStats for a cold start.
+     * Fire the resume intent plan (game activity first, then
+     * the neutral frontend bring-forward — never a MAIN /
+     * LAUNCHER intent, which surfaces the emulator frontend),
+     * then watch UsageStats for a cold start.
      */
     fun fireResumeIntent(pkg: String, game: GameEntry?, targetKey: String, attemptMs: Long) {
         resumeUi.diveFired = true
-        val intent = repository.resumeIntent(pkg)
-        val ok = intent != null && runCatching {
-            context.startActivity(intent)
-            (context as? android.app.Activity)?.overridePendingTransition(0, 0)
-            true
-        }.getOrDefault(false)
-        android.util.Log.i("RiftResume", "resume intent pkg=$pkg fired=$ok")
+        val session = resumeUi.session
+        val candidates = repository.resumeIntents(
+            pkg, session?.gameActivityClass, session?.frontendClass,
+        )
+        var ok = false
+        for ((index, intent) in candidates.withIndex()) {
+            ok = runCatching {
+                context.startActivity(intent)
+                (context as? android.app.Activity)?.overridePendingTransition(0, 0)
+                true
+            }.getOrDefault(false)
+            android.util.Log.i(
+                "RiftResume",
+                "resume intent pkg=$pkg step=$index target=${intent.component?.className} fired=$ok",
+            )
+            if (ok) break
+        }
         if (!ok) {
             cancelDiveAfterFire()
             coldFallback(pkg, game, targetKey)
@@ -3228,9 +3292,13 @@ fun LauncherApp(
         )
         if (game != null) applyLaunchProfile(game)
         resumeUi.diveTargetKey = targetKey
-        resumeUi.diveBounds = resumeUi.tileBounds[targetKey]
-            ?: resumeUi.tileBounds[session.targetKey]
-            ?: resumeUi.tileBounds["app:$pkg"]
+        // Tile bounds are root px; the camera layer and its
+        // sibling overlay work in layer-local px.
+        resumeUi.diveBounds = resumeUi.localBounds(
+            resumeUi.tileBounds[targetKey]
+                ?: resumeUi.tileBounds[session.targetKey]
+                ?: resumeUi.tileBounds["app:$pkg"],
+        )
         resumeUi.diveFired = false
         resumeUi.diveActive = true
         val attemptMs = System.currentTimeMillis()
@@ -3288,13 +3356,17 @@ fun LauncherApp(
     fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
         if (resumeUi.diveActive) return
         // Rift Resume: tapping the still-running session's own
-        // package (All Apps, pinned app, app-game) resumes the
-        // task instead of relaunching it cold.
+        // app (All Apps, pinned app, app-game) resumes it. The
+        // match is by identity: an app tap only resumes when
+        // the session IS that app — tapping an emulator's icon
+        // while one of its games is suspended cold-launches the
+        // emulator normally, and tapping a different game never
+        // takes the resume path (Dec 14 hijack regression).
         val session = resumeUi.session
         if (session != null && session.packageName == packageName && !resumeUi.diveActive) {
             val state = repository.runningStateFor(session)
             resumeUi.runningState = state
-            if (ResumeLogic.shouldResume(session, session.targetKey, packageName, state, resumeOptOuts)) {
+            if (ResumeLogic.shouldResume(session, "app:$packageName", packageName, state, resumeOptOuts)) {
                 val game = scannedGames.firstOrNull { "game:${it.id}" == session.targetKey }
                 startResumeDive(session.targetKey, packageName, game)
                 return
@@ -3313,9 +3385,10 @@ fun LauncherApp(
         // Rift Resume: taps during a dive are ignored (the dive
         // owns the next ~700 ms; Back/Home cancel it instead).
         if (resumeUi.diveActive) return
-        // Rift Resume: a still-running session for this game (or
-        // its emulator package) resumes through the tear instead
-        // of cold-launching.
+        // Rift Resume: a still-running session for THIS game
+        // resumes through the tear instead of cold-launching.
+        // A different game on the same emulator never matches
+        // (identity match only) and cold-launches untouched.
         if (tryResumeGame(game)) return
         applyLaunchProfile(game)
         launchGameCold(game)
@@ -4137,6 +4210,14 @@ fun LauncherApp(
             // strip. Screens run full-bleed underneath it and clear it
             // with bottomClearance inside their own scrollable content.
             val focusManager = LocalFocusManager.current
+            // Rift Resume: the dive overlay must live OUTSIDE
+            // the camera-scaled layer below — inside it, the
+            // layer transform applied a second time to the
+            // overlay's own camera math and threw the opening
+            // off-center (Chris's Dec 14 video). This outer Box
+            // holds the scaled surface and, after it, the
+            // overlay sibling in the same local coordinates.
+            Box(Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -4166,7 +4247,10 @@ fun LauncherApp(
                             }
                         }
                     }
-                    .onGloballyPositioned { resumeUi.rootSize = it.size }
+                    .onGloballyPositioned {
+                        resumeUi.rootSize = it.size
+                        resumeUi.rootOffset = it.positionInRoot()
+                    }
                     // Dock auto-hide (v0.1.5, item 1): any touch anywhere
                     // resets the idle timer. Events are only observed,
                     // never consumed, so children still receive them.
@@ -5531,11 +5615,8 @@ fun LauncherApp(
                         .padding(bottom = 92.dp),
                 )
 
-                // Rift Resume: the Through the Tear overlay
-                // (dim, jagged opening, flaring cracks, bloom).
-                // Draws only while a dive is active and swallows
-                // touches for its ~700 ms.
-                ResumeDiveOverlay(resumeUi)
+                // (The Through the Tear overlay moved out of
+                // this scaled layer — see below the Box.)
 
                 // SteamGridDB artwork browser (v0.1.8, item 7): a full
                 // overlay — browse the images for a game or console
@@ -5758,6 +5839,15 @@ fun LauncherApp(
                         onDismiss = { fitEditorTarget = null }
                     )
                 }
+            }
+
+            // Rift Resume: the Through the Tear overlay (dim,
+            // jagged opening, flaring cracks, bloom). Sibling
+            // of the camera-scaled surface above, in the same
+            // local coordinates, so its camera math is applied
+            // exactly once. Draws only while a dive is active
+            // and swallows touches for its ~700 ms.
+            ResumeDiveOverlay(resumeUi)
             }
 
             // Add-widgets picker (v0.1.3, item 3): the way back for

@@ -96,6 +96,62 @@ class RiftResumeTest {
         )
     }
 
+    @Test fun nativeDeathDetectedWhenRecordedClassDiffers() {
+        // COD Mobile shape: recorded game class is an early
+        // activity; the engine activity is what died on
+        // recents-clear. Package-level death must catch it —
+        // class-only matching left the cracks stale.
+        val splash = "com.activision.callofduty.shooter.SplashActivity"
+        val engine = "com.activision.callofduty.shooter.UnityPlayerActivity"
+        val pkg = "com.activision.callofduty.shooter"
+        val events = listOf(
+            Event(RESUMED, 1 * min, pkg, splash),
+            Event(RESUMED, 2 * min, pkg, engine),
+            Event(STOPPED, 20 * min, pkg, engine),
+            Event(DESTROYED, 30 * min, pkg, engine),
+        )
+        assertEquals(
+            RunningState.DEAD,
+            ResumeLogic.runningState(
+                events, pkg, splash, 0, hasUsageAccess = true
+            ),
+        )
+    }
+
+    @Test fun frontendFinishingAfterGameStartStaysAlive() {
+        // Some emulator frontends finish once the game activity
+        // is up; that destroy is not session death.
+        val events = listOf(
+            Event(RESUMED, 1 * min, retroPkg, retroFront),
+            Event(RESUMED, 2 * min, retroPkg, retroGame),
+            Event(DESTROYED, 3 * min, retroPkg, retroFront),
+            Event(STOPPED, 20 * min, retroPkg, retroGame),
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true
+            ),
+        )
+    }
+
+    @Test fun splashDestroyedBeforeEngineResumeStaysAlive() {
+        val splash = "com.example.SplashActivity"
+        val engine = "com.example.EngineActivity"
+        val events = listOf(
+            Event(RESUMED, 1 * min, "com.example", splash),
+            Event(DESTROYED, 2 * min, "com.example", splash),
+            Event(RESUMED, 3 * min, "com.example", engine),
+            Event(STOPPED, 20 * min, "com.example", engine),
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.runningState(
+                events, "com.example", engine, 0, hasUsageAccess = true
+            ),
+        )
+    }
+
     @Test fun noUsageAccessIsUnknown() {
         assertEquals(
             RunningState.UNKNOWN,
@@ -151,18 +207,113 @@ class RiftResumeTest {
         )
     }
 
-    @Test fun matchingPackageResumesFromAllApps() {
-        assertTrue(
+    @Test fun appTapDoesNotResumeGameSession() {
+        // Identity match only: tapping the emulator's app icon
+        // while one of its games is suspended cold-launches the
+        // emulator normally (Dec 14 hijack regression).
+        assertFalse(
             ResumeLogic.shouldResume(session(), "app:$retroPkg", retroPkg, RunningState.ALIVE, emptySet()),
         )
     }
 
-    @Test fun differentGameSameEmulatorResumes() {
-        // The task holds the running game; bringing it forward
-        // shows the running game, which is the resume contract.
+    @Test fun appSessionResumesFromItsAppTap() {
+        val appSession = session().copy(targetKey = "app:$retroPkg")
         assertTrue(
+            ResumeLogic.shouldResume(appSession, "app:$retroPkg", retroPkg, RunningState.ALIVE, emptySet()),
+        )
+    }
+
+    @Test fun differentGameSameEmulatorColdLaunches() {
+        // Regression (Chris, Dec 14): game A suspended, tap
+        // game B on the same emulator — B must cold-launch into
+        // B, never take the resume path to the frontend.
+        assertFalse(
             ResumeLogic.shouldResume(session(), "game:mario", retroPkg, RunningState.ALIVE, emptySet()),
         )
+    }
+
+    @Test fun legacyOptOutDoesNotBlockNewStrategy() {
+        // Opt-outs learned under the old launcher intent are
+        // not evidence against the game-activity intent.
+        val legacy = setOf("$retroPkg|$retroGame")
+        assertTrue(
+            ResumeLogic.shouldResume(session(), "game:zelda", retroPkg, RunningState.ALIVE, legacy),
+        )
+    }
+
+    // ---- resume intent plan ----
+
+    @Test fun planTargetsGameActivityFirst() {
+        assertEquals(
+            listOf(
+                ResumeLogic.ResumeTarget.GAME_ACTIVITY,
+                ResumeLogic.ResumeTarget.FRONTEND_TASK,
+            ),
+            ResumeLogic.resumePlan(retroGame, retroFront),
+        )
+    }
+
+    @Test fun planSingleActivityIsFrontendOnly() {
+        // PPSSPP-style: one activity runs UI and game alike, so
+        // the neutral frontend bring-forward is the game step.
+        assertEquals(
+            listOf(ResumeLogic.ResumeTarget.FRONTEND_TASK),
+            ResumeLogic.resumePlan(frontend, frontend),
+        )
+        assertEquals(
+            listOf(ResumeLogic.ResumeTarget.FRONTEND_TASK),
+            ResumeLogic.resumePlan(null, frontend),
+        )
+    }
+
+    @Test fun latestResumedClassDecidesVerdict() {
+        // Frontend transiently resumes, then the game lands on
+        // top: a true resume.
+        val resumed = listOf(
+            Event(RESUMED, 100 * min + 200, retroPkg, retroFront),
+            Event(RESUMED, 100 * min + 500, retroPkg, retroGame),
+        )
+        assertEquals(
+            ColdVerdict.RESUMED_GAME,
+            ResumeLogic.coldVerdict(resumed, retroPkg, retroGame, retroFront, 100 * min),
+        )
+        // Game, then frontend on top: the frontend won.
+        val cold = listOf(
+            Event(RESUMED, 100 * min + 200, retroPkg, retroGame),
+            Event(RESUMED, 100 * min + 500, retroPkg, retroFront),
+        )
+        assertEquals(
+            ColdVerdict.COLD_FRONTEND,
+            ResumeLogic.coldVerdict(cold, retroPkg, retroGame, retroFront, 100 * min),
+        )
+    }
+
+    // ---- wide-surface crack mapping ----
+
+    @Test fun crackPointSquareIsUniform() {
+        val (x, y) = ResumeMath.crackPoint(38f, 34f, 200f, 200f)
+        assertEquals(76.0, x.toDouble(), 0.01)
+        assertEquals(68.0, y.toDouble(), 0.01)
+    }
+
+    @Test fun crackPointAnchorsCornersOnWideSurface() {
+        // 1000x200 banner: u = 2. TL main-crack end stays
+        // 76px in; TR end anchors to the right corner.
+        val (tlx, tly) = ResumeMath.crackPoint(38f, 34f, 1000f, 200f)
+        assertEquals(76.0, tlx.toDouble(), 0.01)
+        assertEquals(68.0, tly.toDouble(), 0.01)
+        val (trx, try_) = ResumeMath.crackPoint(61f, 32f, 1000f, 200f)
+        assertEquals(1000.0 - 39.0 * 2.0, trx.toDouble(), 0.01)
+        assertEquals(64.0, try_.toDouble(), 0.01)
+        val (brx, bry) = ResumeMath.crackPoint(60f, 69f, 1000f, 200f)
+        assertEquals(1000.0 - 40.0 * 2.0, brx.toDouble(), 0.01)
+        assertEquals(200.0 - 31.0 * 2.0, bry.toDouble(), 0.01)
+    }
+
+    @Test fun cornerAnchoringOnlyForWideSurfaces() {
+        assertTrue(ResumeMath.useCornerAnchored(1000f, 200f))
+        assertFalse(ResumeMath.useCornerAnchored(290f, 185f))
+        assertFalse(ResumeMath.useCornerAnchored(200f, 200f))
     }
 
     @Test fun deadSessionNeverResumes() {
@@ -171,9 +322,18 @@ class RiftResumeTest {
         )
     }
 
-    @Test fun unknownStateStillAttemptsResume() {
-        assertTrue(
+    @Test fun unknownStateColdLaunches() {
+        // A wrong resume is worse than a cold launch: without
+        // positive liveness evidence, launch normally.
+        assertFalse(
             ResumeLogic.shouldResume(session(), "game:zelda", retroPkg, RunningState.UNKNOWN, emptySet()),
+        )
+    }
+
+    @Test fun unrecordedGameClassColdLaunches() {
+        val noClass = session().copy(gameActivityClass = null)
+        assertFalse(
+            ResumeLogic.shouldResume(noClass, "game:zelda", retroPkg, RunningState.ALIVE, emptySet()),
         )
     }
 
@@ -189,6 +349,45 @@ class RiftResumeTest {
             ResumeLogic.shouldResume(session(), "game:other", "org.dolphinemu.dolphinemu", RunningState.ALIVE, emptySet()),
         )
         assertFalse(ResumeLogic.shouldResume(null, "game:zelda", retroPkg, RunningState.ALIVE, emptySet()))
+    }
+
+    // ---- seal arming ----
+
+    @Test fun sealArmsWhenLeftFromTrackedSession() {
+        assertTrue(ResumeLogic.shouldArmSeal("game:zelda", session()))
+    }
+
+    @Test fun sealDoesNotArmWithoutLeftEvidence() {
+        assertFalse(ResumeLogic.shouldArmSeal(null, session()))
+        assertFalse(ResumeLogic.shouldArmSeal("game:mario", session()))
+        assertFalse(ResumeLogic.shouldArmSeal("game:zelda", null))
+    }
+
+    // ---- native Android game (regression guard) ----
+
+    @Test fun nativeSingleActivityGameStillResumes() {
+        // COD Mobile shape: one activity is both frontend and
+        // game. Resume stays available (neutral bring-forward)
+        // and the verdict reads resumed — the path Chris
+        // verified working on-device must not regress.
+        val native = session().copy(
+            targetKey = "app:$emu",
+            packageName = emu,
+            gameActivityClass = frontend,
+            frontendClass = frontend,
+        )
+        assertTrue(
+            ResumeLogic.shouldResume(native, "app:$emu", emu, RunningState.ALIVE, emptySet()),
+        )
+        assertEquals(
+            listOf(ResumeLogic.ResumeTarget.FRONTEND_TASK),
+            ResumeLogic.resumePlan(frontend, frontend),
+        )
+        val events = listOf(Event(RESUMED, 100 * min + 300, emu, frontend))
+        assertEquals(
+            ColdVerdict.RESUMED_GAME,
+            ResumeLogic.coldVerdict(events, emu, frontend, frontend, 100 * min),
+        )
     }
 
     // ---- playtime integrity ----
