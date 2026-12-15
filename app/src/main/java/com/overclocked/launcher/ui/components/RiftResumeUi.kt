@@ -114,6 +114,19 @@ class ResumeUiState {
     var sealPackage by mutableStateOf<String?>(null)
     var sealStartMs by mutableStateOf(0L)
 
+    /**
+     * Target key of the session Rift was in when it last
+     * paused (recorded on ON_PAUSE while the session was not
+     * yet suspended). The seal arms on regain whenever this
+     * names the still-tracked session — evidence Rift was
+     * left from inside the game — independent of how any
+     * resume attempt in between turned out.
+     */
+    var leftSessionKey by mutableStateOf<String?>(null)
+
+    /** Camera layer origin in root px (for dive-local math). */
+    var rootOffset by mutableStateOf(Offset.Zero)
+
     // Dive (resume): Through the Tear, t 0 -> 1.
     var diveActive by mutableStateOf(false)
     var diveTargetKey by mutableStateOf<String?>(null)
@@ -121,18 +134,23 @@ class ResumeUiState {
     var diveFired by mutableStateOf(false)
     val diveProgress = Animatable(0f)
 
-    /** True when [targetKey] is the tracked still-running session. */
+    /**
+     * True when [targetKey] is the tracked still-running
+     * session. Requires positive liveness (ALIVE): the cracks
+     * promise a resume, and resume now requires ALIVE too —
+     * UNKNOWN cold-launches, so it must not wear the cracks.
+     */
     fun isRunning(targetKey: String?): Boolean {
         val s = session ?: return false
         if (targetKey == null || targetKey != s.targetKey) return false
-        return runningState != RunningState.DEAD
+        return runningState == RunningState.ALIVE
     }
 
     /** True when [pkg] is the tracked session's package (All Apps / pinned apps). */
     fun isRunningPackage(pkg: String?): Boolean {
         val s = session ?: return false
         if (pkg == null || pkg != s.packageName) return false
-        return runningState != RunningState.DEAD
+        return runningState == RunningState.ALIVE
     }
 
     /** Seal start timestamp for this tile, or 0 when it is not sealing. */
@@ -141,11 +159,21 @@ class ResumeUiState {
             (pkg != null && pkg == sealPackage)
         ) sealStartMs else 0L
 
+    /**
+     * Dive focus in camera-layer-local px. [diveBounds] is
+     * captured in root px and converted at dive start, so the
+     * stored bounds (and this focus) are already local to the
+     * scaled layer and its sibling overlay.
+     */
     fun diveFocus(): Offset {
         val b = diveBounds
         return if (b != null) b.center
         else Offset(rootSize.width / 2f, rootSize.height / 2f)
     }
+
+    /** Convert root-px tile bounds to camera-layer-local px. */
+    fun localBounds(rootBounds: Rect?): Rect? =
+        rootBounds?.translate(-rootOffset.x, -rootOffset.y)
 }
 
 val LocalResumeUi = staticCompositionLocalOf<ResumeUiState?> { null }
@@ -192,6 +220,21 @@ private fun polylinePath(
     if (close) close()
 }
 
+/** Corner-anchored uniform mapping for wide banner surfaces. */
+private fun polylinePathAnchored(
+    points: List<Pair<Float, Float>>,
+    w: Float,
+    h: Float,
+): Path = Path().apply {
+    points.forEachIndexed { i, (x, y) ->
+        val (px, py) = ResumeMath.crackPoint(x, y, w, h)
+        if (i == 0) moveTo(px, py) else lineTo(px, py)
+    }
+}
+
+/** Indicator density: full mockup on tiles, lighter on the wide banner. */
+enum class IndicatorVariant { FULL, BANNER }
+
 private fun DrawScope.strokePath(path: Path, color: Color, width: Float, alpha: Float = 1f) {
     if (alpha <= 0f || width <= 0f) return
     drawPath(
@@ -237,6 +280,7 @@ private fun DrawScope.strokeSegment(
 fun RunningIndicator(
     modifier: Modifier = Modifier,
     sealStartMs: Long = 0L,
+    variant: IndicatorVariant = IndicatorVariant.FULL,
 ) {
     val context = LocalContext.current
     val reduced = rememberResumeMotionReduced()
@@ -306,7 +350,14 @@ fun RunningIndicator(
         if (w <= 0f || h <= 0f) return@Canvas
         val sx = w / 100f
         val sy = h / 100f
-        val u = sx // stroke unit (mockup viewBox 100 wide)
+        // Banner: uniform corner-anchored geometry and a
+        // height-based stroke unit, so the wide surface keeps
+        // the mockup's proportions at a lighter weight. Tiles
+        // (FULL) keep the mockup mapping exactly.
+        val banner = variant == IndicatorVariant.BANNER
+        val u = if (banner) minOf(w, h) / 100f else sx
+        fun crackPath(points: List<Pair<Float, Float>>): Path =
+            if (banner) polylinePathAnchored(points, w, h) else polylinePath(points, sx, sy)
         val seal = sealProgress.coerceIn(0f, 1f)
         val breatheAlpha = if (animated) breathe else 1f
 
@@ -399,12 +450,21 @@ fun RunningIndicator(
             }
 
             // Hairlines, then branches (mockup layer order + alphas).
-            val hairPaths = ResumeMath.CRACK_HAIR.map { polylinePath(it, sx, sy) }
-            hairPaths.forEach { p ->
-                strokePath(p, RiftResumeColors.Energy, 1f * u, 0.3f * seal * breatheAlpha)
-                strokePath(p, RiftResumeColors.Edge, 0.4f * u, 0.72f * seal * breatheAlpha)
+            // Banner density: no hairlines, one branch per corner —
+            // the wide surface reads calmer and the title zone
+            // stays clear (Chris, Dec 14: banner cracks covered
+            // the game name; tiles stay full-density).
+            if (!banner) {
+                val hairPaths = ResumeMath.CRACK_HAIR.map { crackPath(it) }
+                hairPaths.forEach { p ->
+                    strokePath(p, RiftResumeColors.Energy, 1f * u, 0.3f * seal * breatheAlpha)
+                    strokePath(p, RiftResumeColors.Edge, 0.4f * u, 0.72f * seal * breatheAlpha)
+                }
             }
-            val branchPaths = ResumeMath.CRACK_BRANCH.map { polylinePath(it, sx, sy) }
+            val branches = if (banner) {
+                ResumeMath.CRACK_BRANCH.filterIndexed { i, _ -> i % 2 == 0 }
+            } else ResumeMath.CRACK_BRANCH
+            val branchPaths = branches.map { crackPath(it) }
             branchPaths.forEach { p ->
                 strokePath(p, RiftResumeColors.Energy, 1.7f * u, 0.38f * seal * breatheAlpha)
                 strokePath(p, RiftResumeColors.Void, 0.9f * u, 0.5f * seal * breatheAlpha)
@@ -415,9 +475,9 @@ fun RunningIndicator(
             // Main cracks: during the seal they draw in from the
             // corners and their dive extensions retract.
             val mainPaths = ResumeMath.CRACK_MAIN.mapIndexed { i, main ->
-                polylinePath(ResumeMath.growCrack(main, ResumeMath.CRACK_EXT[i], 1f - seal), sx, sy)
+                crackPath(ResumeMath.growCrack(main, ResumeMath.CRACK_EXT[i], 1f - seal))
             }
-            val rootPaths = ResumeMath.CRACK_MAIN.map { polylinePath(ResumeMath.crackRoot(it), sx, sy) }
+            val rootPaths = ResumeMath.CRACK_MAIN.map { crackPath(ResumeMath.crackRoot(it)) }
             fun strokeMain(path: Path, color: Color, width: Float, alpha: Float) {
                 if (seal >= 1f) strokePath(path, color, width, alpha)
                 else strokeSegment(path, 0f, seal, color, width, alpha)
@@ -441,6 +501,21 @@ fun RunningIndicator(
                     }
                 }
             }
+        }
+
+        // Banner only: settle the cracks behind the title zone
+        // (bottom-left, where the game name sits) so the name
+        // stays legible over the energy.
+        if (banner) {
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.52f to Color.Transparent,
+                        0.78f to Color(0xFF121116).copy(alpha = 0.42f),
+                        1f to Color(0xFF121116).copy(alpha = 0.68f),
+                    ),
+                ),
+            )
         }
 
         // Inset frame line (mockup inset border + inner glow, approximated).
@@ -600,8 +675,17 @@ private fun DrawScope.drawDive(state: ResumeUiState) {
     val bounds = state.diveBounds
     if (flareAlpha > 0f && bounds != null) {
         fun cam(p: Pair<Float, Float>): Offset {
-            val px = bounds.left + p.first / 100f * bounds.width
-            val py = bounds.top + p.second / 100f * bounds.height
+            // Match the surface's own mapping: wide banners
+            // draw corner-anchored, tiles draw the mockup's
+            // direct mapping — the flare must land on the
+            // cracks the tile is already wearing.
+            val (mx, my) = if (ResumeMath.useCornerAnchored(bounds.width, bounds.height)) {
+                ResumeMath.crackPoint(p.first, p.second, bounds.width, bounds.height)
+            } else {
+                (p.first / 100f * bounds.width) to (p.second / 100f * bounds.height)
+            }
+            val px = bounds.left + mx
+            val py = bounds.top + my
             return Offset(cx + (px - focus.x) * scale, cy + (py - focus.y) * scale)
         }
         fun linesPath(lines: List<List<Pair<Float, Float>>>): Path = Path().apply {

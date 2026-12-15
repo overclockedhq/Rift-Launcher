@@ -164,6 +164,31 @@ object ResumeMath {
     fun heartScale(phase: Float): Float = track(
         phase, knots(0f to .72f, .42f to .72f, .6f to 1f, .8f to 1.12f, 1f to 1.12f),
     )
+
+    // ---- Crack geometry mapping (wide surfaces) ----
+
+    /**
+     * Wide banner surfaces (Jump Back In) stretch the 100x100
+     * crack geometry horizontally when it is scaled by width
+     * and height independently. Past this aspect the geometry
+     * is mapped corner-anchored instead (see [crackPoint]);
+     * ordinary tiles keep the mockup's exact mapping.
+     */
+    fun useCornerAnchored(w: Float, h: Float): Boolean = h > 0f && w > h * 2.2f
+
+    /**
+     * Map a 100x100 crack-geometry point onto a w x h surface
+     * with a uniform scale (short side / 100) anchored to the
+     * nearest corner, so corner cracks keep their mockup
+     * proportions on wide surfaces instead of stretching. On a
+     * square surface this is the plain uniform mapping.
+     */
+    fun crackPoint(x: Float, y: Float, w: Float, h: Float): Pair<Float, Float> {
+        val u = minOf(w, h) / 100f
+        val px = if (x <= 50f) x * u else w - (100f - x) * u
+        val py = if (y <= 50f) y * u else h - (100f - y) * u
+        return px to py
+    }
 }
 
 /** Whether the tracked session's task is still alive. */
@@ -213,9 +238,35 @@ object ResumeLogic {
         hasUsageAccess: Boolean,
     ): RunningState {
         if (!hasUsageAccess) return RunningState.UNKNOWN
-        val relevant = events.filter {
-            it.packageName == pkg && it.timeMs >= launchedMs - 5_000 &&
-                (gameClass == null || it.className == gameClass)
+        val pkgEvents = events.filter {
+            it.packageName == pkg && it.timeMs >= launchedMs - 5_000
+        }
+        val lastResumedPkg = pkgEvents.filter { it.type == PlaySessions.RESUMED }
+            .maxOfOrNull { it.timeMs } ?: return RunningState.UNKNOWN
+        val lastDestroyEvent = pkgEvents.filter { it.type == PlaySessions.DESTROYED }
+            .maxByOrNull { it.timeMs }
+        val lastStoppedPkg = pkgEvents.filter { it.type == PlaySessions.STOPPED }
+            .maxOfOrNull { it.timeMs } ?: 0L
+        // Package-level death: a destroy is the package's final
+        // lifecycle signal (after its last resume and last
+        // stop). This catches native games whose recorded
+        // game class differs from the activity that actually
+        // died (splash → engine handoffs, recents-clear kills)
+        // — class-only matching left their cracks stale after
+        // force-stop. A splash destroyed before the engine
+        // resumed stays ALIVE (the later resume outranks it),
+        // and an emulator frontend finishing after the game
+        // started stays ALIVE (the game activity stops later,
+        // outranking the frontend's destroy); the class-level
+        // check below still catches the game activity itself
+        // dying while the frontend lives on.
+        if (lastDestroyEvent != null && lastDestroyEvent.timeMs > lastResumedPkg &&
+            lastDestroyEvent.timeMs >= lastStoppedPkg
+        ) {
+            return RunningState.DEAD
+        }
+        val relevant = pkgEvents.filter {
+            gameClass == null || it.className == gameClass
         }
         val lastResumed = relevant.filter { it.type == PlaySessions.RESUMED }.maxOfOrNull { it.timeMs }
             ?: return RunningState.UNKNOWN
@@ -227,8 +278,12 @@ object ResumeLogic {
     /**
      * After a resume intent fires: did the game activity come
      * forward, or did the emulator frontend cold-start instead?
-     * Single-activity packages (game class == frontend class)
-     * cannot be told apart by class, so any resume counts.
+     * The LATEST resumed class after the attempt decides: a task
+     * bring-forward can transiently resume the frontend before
+     * the game activity lands on top, and the reverse order
+     * (game, then frontend) is the frontend winning. Single-
+     * activity packages (game class == frontend class) cannot be
+     * told apart by class, so any resume counts.
      */
     fun coldVerdict(
         events: List<PlaySessions.Event>,
@@ -242,19 +297,31 @@ object ResumeLogic {
         }
         if (after.isEmpty()) return ColdVerdict.INCONCLUSIVE
         if (gameClass == null || gameClass == frontendClass) return ColdVerdict.RESUMED_GAME
-        return when {
-            after.any { it.className == gameClass } -> ColdVerdict.RESUMED_GAME
-            after.any { it.className == frontendClass } -> ColdVerdict.COLD_FRONTEND
+        val latest = after.maxByOrNull { it.timeMs } ?: return ColdVerdict.INCONCLUSIVE
+        return when (latest.className) {
+            gameClass -> ColdVerdict.RESUMED_GAME
+            frontendClass -> ColdVerdict.COLD_FRONTEND
             else -> ColdVerdict.INCONCLUSIVE
         }
     }
 
-    /** Per-emulator opt-out key: package + the game class that cold-started. */
-    fun optOutKey(pkg: String, gameClass: String?): String = "$pkg|${gameClass ?: ""}"
+    /**
+     * Per-emulator opt-out key: package + the game class that
+     * cold-started. Versioned (v2): opt-outs learned under the
+     * old launcher-activity resume intent are not evidence
+     * against the game-activity intent, so they no longer match.
+     */
+    fun optOutKey(pkg: String, gameClass: String?): String = "v2|$pkg|${gameClass ?: ""}"
 
     /**
-     * Should tapping [tappedKey] (or any tile of [tappedPackage])
-     * resume the tracked session instead of cold-launching?
+     * Should tapping [tappedKey] resume the tracked session
+     * instead of cold-launching? Game identity ONLY: the tapped
+     * key must be the session's own target. Matching by package
+     * alone hijacked cold launches — tapping a different game
+     * on the same emulator took the resume path and landed on
+     * the emulator frontend instead of launching that game
+     * (Chris's Odin test, Dec 14, 2026). [tappedPackage] is kept
+     * for call-site compatibility and no longer matches.
      */
     fun shouldResume(
         session: PlaySession?,
@@ -265,12 +332,51 @@ object ResumeLogic {
     ): Boolean {
         if (session == null) return false
         val pkg = session.packageName ?: return false
-        val targetMatches = tappedKey != null && tappedKey == session.targetKey
-        val packageMatches = tappedPackage != null && tappedPackage == pkg
-        if (!targetMatches && !packageMatches) return false
-        if (state == RunningState.DEAD) return false
+        if (tappedKey == null || tappedKey != session.targetKey) return false
+        // A wrong resume (landing on the emulator frontend) is
+        // worse than a cold launch: only attempt resume with
+        // positive liveness evidence and a recorded game
+        // class to target. UNKNOWN liveness (no usage access,
+        // no events) or an unrecorded game class cold-launches
+        // the tapped game normally.
+        if (state != RunningState.ALIVE) return false
+        if (session.gameActivityClass == null) return false
         if (optOutKey(pkg, session.gameActivityClass) in optOuts) return false
         return true
+    }
+
+    /** One step of the resume-intent plan, in firing order. */
+    enum class ResumeTarget { GAME_ACTIVITY, FRONTEND_TASK }
+
+    /**
+     * Which activities to try bringing forward, in order. The
+     * game activity first (explicit component, so the running
+     * game surfaces — a launcher-activity intent surfaces the
+     * emulator frontend instead); the frontend task as the
+     * neutral bring-forward fallback (no MAIN/LAUNCHER action,
+     * so the frontend is not told to reset to its library).
+     * Single-activity packages only get the frontend step: it
+     * is the game activity.
+     */
+    fun resumePlan(gameClass: String?, frontendClass: String?): List<ResumeTarget> =
+        if (gameClass != null && gameClass != frontendClass) {
+            listOf(ResumeTarget.GAME_ACTIVITY, ResumeTarget.FRONTEND_TASK)
+        } else {
+            listOf(ResumeTarget.FRONTEND_TASK)
+        }
+
+    /**
+     * Should the suspend seal arm on this regain? Yes exactly
+     * when Rift was left from inside the tracked session
+     * ([leftKey] recorded on pause) and that session is still
+     * the tracked one. Independent of any resume attempt's
+     * outcome in between; a dead-task verdict at regain folds
+     * the session only after the seal has played (the game
+     * was alive when the user left it).
+     */
+    fun shouldArmSeal(leftKey: String?, session: PlaySession?): Boolean {
+        if (session == null || session.packageName == null) return false
+        return leftKey != null && leftKey == session.targetKey
     }
 
     /** Total suspended (backgrounded-in-Rift) time inside a session. */

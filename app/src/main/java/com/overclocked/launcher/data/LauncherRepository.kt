@@ -3557,20 +3557,65 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
-     * Rift Resume: the bare resume intent — the package's
-     * launcher activity with NEW_TASK | REORDER_TO_FRONT, no
-     * extras and no CLEAR_*, so the existing task comes forward
-     * exactly as it was left. Null when the package has no
-     * launcher activity.
+     * Rift Resume: the resume intents to try, in plan order
+     * ([ResumeLogic.resumePlan]). Neither carries ACTION_MAIN /
+     * CATEGORY_LAUNCHER: a launcher intent surfaces the
+     * emulator frontend (and tells it to show its library)
+     * instead of the running game — Chris's Odin test landed
+     * on Xendroid's game page that way (Dec 14, 2026). The
+     * game-activity step targets the recorded game class
+     * explicitly; the frontend step brings the task forward
+     * neutrally. Both use NEW_TASK | REORDER_TO_FRONT, no
+     * extras, no CLEAR_*. The game-activity step is included
+     * only when that activity exists and is exported (a
+     * non-exported activity cannot be started from Rift).
      */
-    fun resumeIntent(packageName: String): Intent? {
-        val component = context.packageManager
-            .getLaunchIntentForPackage(packageName)?.component ?: return null
-        return Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            setComponent(component)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+    fun resumeIntents(
+        packageName: String,
+        gameClass: String?,
+        frontendClass: String?,
+    ): List<Intent> {
+        val pm = context.packageManager
+        val launcherComponent = pm.getLaunchIntentForPackage(packageName)?.component
+        val frontend = frontendClass ?: launcherComponent?.className
+        val out = ArrayList<Intent>()
+        for (target in ResumeLogic.resumePlan(gameClass, frontend)) {
+            when (target) {
+                ResumeLogic.ResumeTarget.GAME_ACTIVITY -> {
+                    val cls = gameClass ?: continue
+                    val exported = runCatching {
+                        pm.getActivityInfo(
+                            android.content.ComponentName(packageName, cls), 0,
+                        ).exported
+                    }.getOrDefault(false)
+                    if (exported) {
+                        out += Intent().apply {
+                            setComponent(android.content.ComponentName(packageName, cls))
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                            )
+                        }
+                    } else {
+                        android.util.Log.i(
+                            "RiftResume",
+                            "resume plan: game activity $cls not exported; skipping",
+                        )
+                    }
+                }
+                ResumeLogic.ResumeTarget.FRONTEND_TASK -> {
+                    val cls = frontend ?: continue
+                    out += Intent().apply {
+                        setComponent(android.content.ComponentName(packageName, cls))
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
+                        )
+                    }
+                }
+            }
         }
+        return out
     }
 
     suspend fun endPlaySession() {
