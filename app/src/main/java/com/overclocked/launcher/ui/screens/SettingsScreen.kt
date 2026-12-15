@@ -88,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -729,6 +730,11 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .background(OverclockedColors.Background)
+            .background(
+                Brush.horizontalGradient(
+                    listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.10f), Color.Transparent)
+                )
+            )
     ) {
         SettingsSearchBar(
             query = searchQuery,
@@ -1196,11 +1202,19 @@ private val SettingsStrongLine = Color.White.copy(alpha = 0.13f)
 @Composable
 private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, onClear: () -> Unit) {
     val accent = LocalAccentColor.current
+    var focused by remember { mutableStateOf(false) }
+    val expanded = focused || query.isNotEmpty()
+    // Idle: a compact pill that leaves the top-right status pill clear.
+    // Focused/typing: grows toward it, still stopping short of it.
+    val widthFraction = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (expanded) 0.70f else 0.38f,
+        animationSpec = androidx.compose.animation.core.tween(260),
+        label = "settingsSearchWidth"
+    ).value
     Box(
         Modifier
             .fillMaxWidth()
             .padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 10.dp)
-            .border(1.dp, SettingsHairline)
     ) {
         OutlinedTextField(
             value = query,
@@ -1230,8 +1244,8 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
                 unfocusedBorderColor = SettingsStrongLine,
                 cursorColor = accent
             ),
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth(widthFraction).onFocusChanged { focused = it.isFocused }
         )
     }
 }
@@ -1250,7 +1264,10 @@ private fun SettingsRail(
         Modifier
             .width(220.dp)
             .fillMaxHeight()
-            .border(1.dp, SettingsHairline)
+            .padding(start = 10.dp, top = 2.dp, bottom = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(OverclockedColors.Card.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, SettingsHairline, RoundedCornerShape(18.dp))
             .padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 12.dp)
     ) {
         Column(
@@ -1700,7 +1717,10 @@ private fun SettingsPreviewPane(
         Modifier
             .width(252.dp)
             .fillMaxHeight()
-            .border(1.dp, SettingsHairline)
+            .padding(end = 10.dp, top = 2.dp, bottom = 10.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(OverclockedColors.Card.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, SettingsHairline, RoundedCornerShape(18.dp))
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
