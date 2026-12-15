@@ -5,7 +5,9 @@ import com.overclocked.launcher.data.PlaySessions.PAUSED
 import com.overclocked.launcher.data.PlaySessions.RESUMED
 import com.overclocked.launcher.data.PlaySessions.SCREEN_OFF
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** v0.3.4: playtime session math. */
@@ -175,7 +177,7 @@ class PlaySessionsTest {
             9L to DayLedger(minutes = 5, gameIds = setOf("PS2:1")),
             10L to DayLedger(seeded = true),
         )
-        assertEquals(listOf(8L, 10L), DayLedgerMath.qualifyingDays(ledger))
+        assertEquals(setOf(8L, 10L), DayLedgerMath.qualifyingDays(ledger))
     }
 
     @Test fun ledgerWithSessionAccumulatesAndCaps() {
