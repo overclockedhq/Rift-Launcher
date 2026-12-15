@@ -166,4 +166,92 @@ class PlaySessionsTest {
         val events = listOf(Event(RESUMED, 9 * min, emu), Event(PAUSED, 40 * min, emu))
         assertEquals(30 * min, PlaySessions.foregroundMs(events, emu, 10 * min, 50 * min))
     }
+
+    // ---- 0.6.0 milestones: day ledger + session events ----
+
+    @Test fun ledgerQualifyingDaysNeedTenMinutesUnlessSeeded() {
+        val ledger = mapOf(
+            8L to DayLedger(minutes = 30, gameIds = setOf("PS2:1")),
+            9L to DayLedger(minutes = 5, gameIds = setOf("PS2:1")),
+            10L to DayLedger(seeded = true),
+        )
+        assertEquals(listOf(8L, 10L), DayLedgerMath.qualifyingDays(ledger))
+    }
+
+    @Test fun ledgerWithSessionAccumulatesAndCaps() {
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val noon = java.time.LocalDate.of(2026, 12, 14).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        var ledger = DayLedgerMath.withSession(emptyMap(), "PS2:1", noon, 20, zone)
+        ledger = DayLedgerMath.withSession(ledger, "PSP:2", noon + 3_600_000, 15, zone)
+        val day = java.time.LocalDate.of(2026, 12, 14).toEpochDay()
+        assertEquals(35, ledger.getValue(day).minutes)
+        assertEquals(setOf("PS2:1", "PSP:2"), ledger.getValue(day).gameIds)
+        assertEquals(2, DayLedgerMath.bestGamesInOneDay(ledger))
+    }
+
+    @Test fun weekendMinutesSumSaturdayAndSunday() {
+        val sat = java.time.LocalDate.of(2024, 1, 6).toEpochDay()
+        val ledger = mapOf(
+            sat to DayLedger(minutes = 200),
+            sat + 1 to DayLedger(minutes = 100),
+            sat + 7 to DayLedger(minutes = 50),
+        )
+        assertEquals(300, DayLedgerMath.bestWeekendMinutes(ledger))
+    }
+
+    @Test fun windowMinutesSplitNightOwlAndEarlyBird() {
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        fun at(day: Int, hour: Int, minute: Int): Long =
+            java.time.LocalDate.of(2026, 12, day).atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
+        // 23:30 → 00:30: all 60 minutes are Night Owl.
+        val (owl1, bird1) = MilestoneEvents.windowMinutes(at(14, 23, 30), at(15, 0, 30), zone)
+        assertEquals(60, owl1); assertEquals(0, bird1)
+        // 04:30 → 05:30: 04:00–05:00 earns neither; 30 min Early Bird.
+        val (owl2, bird2) = MilestoneEvents.windowMinutes(at(14, 4, 30), at(14, 5, 30), zone)
+        assertEquals(0, owl2); assertEquals(30, bird2)
+        // 03:30 → 06:30: 30 owl (03:30–04:00) + 90 bird (05:00–06:30).
+        val (owl3, bird3) = MilestoneEvents.windowMinutes(at(14, 3, 30), at(14, 6, 30), zone)
+        assertEquals(30, owl3); assertEquals(90, bird3)
+    }
+
+    @Test fun sessionEventsDetectComebackLongReturnOneMoreWorldBacklog() {
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val dayMs = 86_400_000L
+        val now = java.time.LocalDate.of(2026, 12, 14).atTime(12, 0).atZone(zone).toInstant().toEpochMilli()
+        val prev = PlaytimeEntry(
+            totalMinutes = 100, sessions = 5,
+            lastPlayedEpochMs = now - 31 * dayMs,
+        )
+        val facts = MilestoneEvents.SessionFacts(
+            gameId = "PS2:1",
+            startedMs = now - 20 * 60_000,
+            endedMs = now,
+            minutes = 20,
+            prevEntry = prev,
+            globalPrevLastPlayedMs = now - 15 * dayMs,
+            systemMinutesToday = 35,
+            systemFirstDayToday = true,
+            gameFirstSeenMs = now - 100 * dayMs,
+            trackingStartMs = now - 100 * dayMs,
+        )
+        val events = MilestoneEvents.detect(facts, zone)
+        assertTrue("comeback-kid" in events)
+        assertTrue("one-more-world" in events)
+        // Long Return needs 60 minutes; 20 is not enough.
+        assertFalse("long-return" in events)
+        // Backlog Breaker needs a never-launched game; prev has sessions.
+        assertFalse("backlog-breaker" in events)
+        val backlogFacts = facts.copy(
+            prevEntry = null, minutes = 30, globalPrevLastPlayedMs = now - dayMs,
+            systemMinutesToday = 30, systemFirstDayToday = false,
+        )
+        assertTrue("backlog-breaker" in MilestoneEvents.detect(backlogFacts, zone))
+    }
+
+    @Test fun seasonOfMapsMonthsToSeasons() {
+        assertEquals(0, MilestoneDays.seasonOf(java.time.LocalDate.of(2026, 1, 15).toEpochDay()))
+        assertEquals(1, MilestoneDays.seasonOf(java.time.LocalDate.of(2026, 4, 15).toEpochDay()))
+        assertEquals(2, MilestoneDays.seasonOf(java.time.LocalDate.of(2026, 7, 15).toEpochDay()))
+        assertEquals(3, MilestoneDays.seasonOf(java.time.LocalDate.of(2026, 10, 15).toEpochDay()))
+    }
 }

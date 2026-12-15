@@ -76,6 +76,26 @@ object RecentCaptures {
         return found.sortedByDescending { it.dateAddedSec }.take(limit)
     }
 
+    /**
+     * 0.6.0 (Shutterbug milestone): total captures across the
+     * capture folders, or null when neither media permission is
+     * granted — unknown is not zero. Blocking — call off the
+     * main thread.
+     */
+    fun countAll(context: Context): Int? {
+        val images = Permissions.hasMediaImagesAccess(context)
+        val videos = Permissions.hasMediaVideoAccess(context)
+        if (!images && !videos) return null
+        var count = 0
+        if (images) {
+            count += countCollection(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, 0L)
+        }
+        if (videos) {
+            count += countCollection(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, 0L)
+        }
+        return count
+    }
+
     /** How many captures landed in the last 7 days. Blocking — call off the main thread. */
     fun countThisWeek(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
         val sinceSec = (nowMs - 7 * 86_400_000L) / 1000L

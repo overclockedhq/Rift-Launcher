@@ -3,24 +3,24 @@ package com.overclocked.launcher.data
 import android.content.Context
 
 /**
- * Milestone-earned detection for the signature toast (0.5.6).
- * Milestones are computed live from tracked play data
- * ([Milestones.evaluate]) and carry no "earned at" timestamp, so
- * "newly earned" means: unlocked in the current evaluation and not
- * in the persisted seen set. The first check after this update
- * seeds the seen set silently — a long history of already-earned
- * milestones must not toast-storm on first launch. After that,
- * each milestone toasts exactly once, when the tracked data first
- * crosses its threshold (a session ending, a game marked beaten).
+ * Milestone-earned detection for the signature toast.
  *
- * 0.5.7: callers must only check once the playtime and library
- * flows have delivered their first real values. Checking against
- * the flows' initial empty values seeds an empty seen set, and
- * the real data arriving a moment later then reads as a pile of
- * "new" milestones — the bunch Chris saw on first 0.5.6 load.
- * [enqueueMilestoneToasts] also collapses any multi-milestone
- * crossing into one summary toast, so a bunch can never parade
- * even if several thresholds cross in the same evaluation.
+ * 0.5.6/0.5.7 model: milestones were computed live and this
+ * tracker only remembered which ones had toasted — so a streak
+ * badge visually un-earned when the streak broke. 0.6.0 adds an
+ * earned store (`milestone_earned`: id → earned-at ms): once
+ * earned, always earned ([Milestones.evaluate] ORs the earned
+ * set into every state). The first 0.6.0 check seeds the earned
+ * store from the old seen set + live evaluation, so every badge
+ * earned under 0.5.6/0.5.7 carries over, and retroactive
+ * new-catalogue unlocks toast as one batch (the >3-collapse
+ * rule in [enqueueMilestoneToasts]) instead of a parade.
+ *
+ * Callers must only check once the playtime and library flows
+ * have delivered their first real values — checking against
+ * initial empty values would seed an empty store and the real
+ * data arriving a moment later would read as a pile of "new"
+ * milestones (the bunch Chris saw on first 0.5.6 load).
  */
 object MilestoneTracker {
 
@@ -29,31 +29,74 @@ object MilestoneTracker {
     private const val KEY_SEEN = "seen_unlocked_ids"
     private const val KEY_FIRST_LAUNCH_SEEDED = "first_launch_seeded"
     private const val KEY_FIRST_LAUNCH_TOASTED = "first_launch_toasted_game_ids"
+    // 0.6.0 earned store.
+    private const val KEY_EARNED_SEEDED = "earned_seeded_v2"
+    private const val KEY_EARNED = "earned_id_at_ms"
+
+    /** Earned milestone id → earned-at epoch ms (empty before seeding). */
+    fun earnedAtMs(context: Context): Map<String, Long> {
+        val prefs = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return (prefs.getStringSet(KEY_EARNED, emptySet()) ?: emptySet())
+            .mapNotNull { entry ->
+                val sep = entry.lastIndexOf(':')
+                if (sep <= 0) null
+                else entry.substring(0, sep) to (entry.substring(sep + 1).toLongOrNull() ?: 0L)
+            }.toMap()
+    }
+
+    /** Earned milestone ids (feed into [Milestones.MilestoneInputs.earnedIds]). */
+    fun earnedIds(context: Context): Set<String> = earnedAtMs(context).keys
 
     /**
-     * Returns the milestones unlocked in [states] that have never
-     * been seen before (and records them as seen). Empty on the
-     * seeding pass and whenever nothing new crossed a threshold.
+     * Records the unlocked milestones in [states] into the earned
+     * store and returns the ones newly earned (to toast). On the
+     * seeding pass the store is built from the old seen set plus
+     * live evaluation; milestones that were already seen do not
+     * re-toast, retroactive new-catalogue unlocks do (as one
+     * batch via [enqueueMilestoneToasts]).
      */
-    fun check(context: Context, states: List<Milestones.State>): List<Milestones.State> {
+    fun record(
+        context: Context,
+        states: List<Milestones.State>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Milestones.State> {
         val prefs = context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val unlocked = states.filter { it.unlocked }
         val unlockedIds = unlocked.map { it.def.id }.toSet()
-        if (!prefs.getBoolean(KEY_SEEDED, false)) {
+        val earned = earnedAtMs(context).toMutableMap()
+        if (!prefs.getBoolean(KEY_EARNED_SEEDED, false)) {
+            val seen = prefs.getStringSet(KEY_SEEN, emptySet()) ?: emptySet()
+            for (id in seen + unlockedIds) {
+                if (id !in earned) earned[id] = nowMs
+            }
             prefs.edit()
+                .putBoolean(KEY_EARNED_SEEDED, true)
                 .putBoolean(KEY_SEEDED, true)
-                .putStringSet(KEY_SEEN, unlockedIds)
+                .putStringSet(KEY_SEEN, seen + unlockedIds)
+                .putStringSet(KEY_EARNED, earned.map { (id, at) -> "$id:$at" }.toSet())
                 .apply()
-            return emptyList()
+            return unlocked.filter { it.def.id !in seen }
         }
-        val seen = prefs.getStringSet(KEY_SEEN, emptySet()) ?: emptySet()
-        val newly = unlocked.filter { it.def.id !in seen }
+        val newly = unlocked.filter { it.def.id !in earned }
         if (newly.isNotEmpty()) {
-            prefs.edit().putStringSet(KEY_SEEN, seen + unlockedIds).apply()
+            for (state in newly) earned[state.def.id] = nowMs
+            val seen = prefs.getStringSet(KEY_SEEN, emptySet()) ?: emptySet()
+            prefs.edit()
+                .putStringSet(KEY_SEEN, seen + unlockedIds)
+                .putStringSet(KEY_EARNED, earned.map { (id, at) -> "$id:$at" }.toSet())
+                .apply()
         }
         return newly
     }
+
+    /**
+     * Pre-0.6.0 entry point, kept for existing callers: records
+     * into the earned store and returns newly earned milestones.
+     */
+    fun check(context: Context, states: List<Milestones.State>): List<Milestones.State> =
+        record(context, states)
 
     /**
      * 0.5.7 per-game first launch: true exactly once per game, the

@@ -440,8 +440,38 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         val beaten = launcherRepo.beatenGameIds.first()
         val today = now / 86_400_000L
         val projected = Milestones.projectSession(playtime, gameId, elapsedMinutes, today)
-        val states = Milestones.evaluate(projected, games, beaten, today)
-        val newly = MilestoneTracker.check(applicationContext, states)
+        // 0.6.0: the tick evaluates the full inputs (earned-aware)
+        // with the projected playtime + ledger day, so mid-session
+        // crossings toast exactly as the session-end fold will see
+        // them. Captures count is left null here (unknown without a
+        // MediaStore query on the tick); Shutterbug evaluates in
+        // the launcher.
+        val projectedLedger = com.overclocked.launcher.data.DayLedgerMath.withSession(
+            launcherRepo.dayLedger.first(), gameId, now, elapsedMinutes,
+        )
+        val states = Milestones.evaluate(
+            Milestones.MilestoneInputs(
+                playtime = projected,
+                games = games,
+                beatenIds = beaten,
+                favoriteIds = launcherRepo.favoriteGameIds.first(),
+                playlistCount = launcherRepo.playlists.first().size,
+                metadata = launcherRepo.gameMetadata.first(),
+                raAwardedCount = com.overclocked.launcher.data.RiftPoints.awardedCount.value,
+                raLinked = com.overclocked.launcher.data.RetroAchievements.username.value != null,
+                capturesCount = null,
+                customArtGameIds = launcherRepo.customArtGameIds.first(),
+                dayLedger = projectedLedger,
+                eventFlags = launcherRepo.milestoneEventFlags.first(),
+                comebackGameIds = launcherRepo.comebackGameIds.first(),
+                seasonsPlayed = launcherRepo.milestoneSeasons.first(),
+                windowMinutes = launcherRepo.milestoneWindowMinutes.first(),
+                gameFirstSeenMs = launcherRepo.gameFirstSeen.first(),
+                trackingStartMs = launcherRepo.milestoneTrackingStartMs.first(),
+                earnedIds = MilestoneTracker.earnedIds(applicationContext),
+            )
+        )
+        val newly = MilestoneTracker.record(applicationContext, states)
         if (newly.isNotEmpty()) {
             Log.i(TAG, "milestone tick: ${newly.map { it.def.id }} crossed mid-session")
             enqueueMilestoneToasts(newly)

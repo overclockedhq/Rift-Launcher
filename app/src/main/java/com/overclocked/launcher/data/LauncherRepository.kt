@@ -172,6 +172,20 @@ class LauncherRepository(private val context: Context) {
     private val playlistsKey = stringPreferencesKey("playlists_json")
     /** v0.4.5 (wave 1): game id → epoch ms the game was first seen in a scan (Recently Added). */
     private val gameFirstSeenKey = stringPreferencesKey("game_first_seen_json")
+    /** 0.6.0 milestones: local-day play ledger (epoch-day → DayLedger). */
+    private val dayLedgerKey = stringPreferencesKey("milestone_day_ledger_json")
+    /** 0.6.0 milestones: persisted session-event milestone ids. */
+    private val milestoneEventsKey = stringPreferencesKey("milestone_event_flags_json")
+    /** 0.6.0 milestones: game ids that earned Comeback Kid. */
+    private val comebackGamesKey = stringPreferencesKey("milestone_comeback_games_json")
+    /** 0.6.0 milestones: season indexes played in (0 winter … 3 autumn). */
+    private val milestoneSeasonsKey = stringPreferencesKey("milestone_seasons_json")
+    /** 0.6.0 milestones: cumulative Night Owl / Early Bird window minutes. */
+    private val milestoneWindowMinutesKey = stringPreferencesKey("milestone_window_minutes_json")
+    /** 0.6.0 milestones: game ids with user-picked custom art (Cover Artist). */
+    private val customArtGamesKey = stringPreferencesKey("custom_art_games_json")
+    /** 0.6.0 milestones: when milestone tracking started (Backlog Breaker clock floor). */
+    private val milestoneTrackingStartKey = longPreferencesKey("milestone_tracking_start_ms")
     private val statsStripVisibleKey = booleanPreferencesKey("stats_strip_visible")
     private val fullScreenKey = booleanPreferencesKey("full_screen")
     private val hiddenStatsKey = stringPreferencesKey("hidden_stats_json")
@@ -3236,6 +3250,86 @@ class LauncherRepository(private val context: Context) {
         } ?: emptyMap()
     }
 
+    /** 0.6.0 milestones: the local-day play ledger behind streaks and day milestones. */
+    val dayLedger: Flow<Map<Long, DayLedger>> = context.launcherDataStore.data.map { prefs ->
+        prefs[dayLedgerKey]?.let {
+            runCatching { json.decodeFromString<Map<Long, DayLedger>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** 0.6.0 milestones: session-event milestone ids earned so far. */
+    val milestoneEventFlags: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[milestoneEventsKey]?.let {
+            runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull()
+        } ?: emptySet()
+    }
+
+    /** 0.6.0 milestones: game ids that earned Comeback Kid. */
+    val comebackGameIds: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[comebackGamesKey]?.let {
+            runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull()
+        } ?: emptySet()
+    }
+
+    /** 0.6.0 milestones: seasons played in (Season Pass). */
+    val milestoneSeasons: Flow<Set<Int>> = context.launcherDataStore.data.map { prefs ->
+        prefs[milestoneSeasonsKey]?.let {
+            runCatching { json.decodeFromString<Set<Int>>(it) }.getOrNull()
+        } ?: emptySet()
+    }
+
+    /** 0.6.0 milestones: cumulative Night Owl / Early Bird window minutes by milestone id. */
+    val milestoneWindowMinutes: Flow<Map<String, Int>> = context.launcherDataStore.data.map { prefs ->
+        prefs[milestoneWindowMinutesKey]?.let {
+            runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull()
+        } ?: emptyMap()
+    }
+
+    /** 0.6.0 milestones: games with user-picked custom art (Cover Artist). */
+    val customArtGameIds: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[customArtGamesKey]?.let {
+            runCatching { json.decodeFromString<Set<String>>(it) }.getOrNull()
+        } ?: emptySet()
+    }
+
+    /** 0.6.0 milestones: when milestone tracking started on this device. */
+    val milestoneTrackingStartMs: Flow<Long> = context.launcherDataStore.data.map { prefs ->
+        prefs[milestoneTrackingStartKey] ?: 0L
+    }
+
+    /**
+     * 0.6.0 milestones: one-time tracking seed — stamps the
+     * tracking-start time, seeds the day ledger from the legacy
+     * played days (seeded days qualify for streaks so a live
+     * streak never breaks because of the update), and seeds
+     * season flags from the provable played-days window.
+     * Idempotent; safe to call on every launch.
+     */
+    suspend fun ensureMilestoneTracking() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[milestoneTrackingStartKey] != null) return
+        val now = System.currentTimeMillis()
+        val legacyDays = playtime.first().entries
+            .filter { it.key.startsWith("game:") }
+            .flatMap { it.value.playedDays }.toSet()
+        val seededLedger = DayLedgerMath.seedFromLegacyDays(legacyDays)
+        val seededSeasons = legacyDays.map { MilestoneDays.seasonOf(it) }.toSet()
+        context.launcherDataStore.edit {
+            it[milestoneTrackingStartKey] = now
+            if (it[dayLedgerKey] == null) it[dayLedgerKey] = json.encodeToString(seededLedger)
+            if (it[milestoneSeasonsKey] == null) it[milestoneSeasonsKey] = json.encodeToString(seededSeasons)
+        }
+    }
+
+    /** 0.6.0 milestones: record a user-picked artwork choice (Cover Artist). */
+    suspend fun recordManualArt(gameId: String) {
+        val current = customArtGameIds.first()
+        if (gameId in current) return
+        context.launcherDataStore.edit {
+            it[customArtGamesKey] = json.encodeToString(current + gameId)
+        }
+    }
+
     /** Favorite game ids (v0.2.3, bug 48). Persisted only; no view reads it yet. */
     val favoriteGameIds: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
         prefs[favoriteGamesKey]?.let {
@@ -3364,8 +3458,102 @@ class LauncherRepository(private val context: Context) {
         }
         val playedMs = measured ?: PlaySessions.wallClockMs(session, now)
         val current = playtime.first().toMutableMap()
-        current[session.targetKey] = PlaySessions.apply(current[session.targetKey], playedMs, now)
+        val prevEntry = current[session.targetKey]
+        val folded = PlaySessions.apply(prevEntry, playedMs, now)
+        current[session.targetKey] = folded
         context.launcherDataStore.edit { it[playtimeKey] = json.encodeToString(current) }
+        // 0.6.0 milestones: fold the session into the day ledger,
+        // season flags, window-minute counters, and session-event
+        // flags. Events read pre-session state (prevEntry and the
+        // pre-fold map), so they are computed before the fold is
+        // treated as history.
+        if (session.targetKey.startsWith("game:")) {
+            recordMilestoneSession(session, prevEntry, current, folded, now)
+        }
+    }
+
+    /**
+     * 0.6.0 milestones: session-end tracking — day ledger,
+     * seasons, Night Owl / Early Bird window minutes, and
+     * session-event flags (Comeback Kid, Long Return, One More
+     * World, Backlog Breaker). [foldedMap] is the playtime map
+     * after this session folded in; [prevEntry] is the game's
+     * entry before the fold.
+     */
+    private suspend fun recordMilestoneSession(
+        session: PlaySession,
+        prevEntry: PlaytimeEntry?,
+        foldedMap: Map<String, PlaytimeEntry>,
+        folded: PlaytimeEntry,
+        now: Long,
+    ) {
+        val gameId = session.targetKey.removePrefix("game:")
+        val minutes = (folded.totalMinutes - (prevEntry?.totalMinutes ?: 0)).coerceAtLeast(0)
+        val zone = java.time.ZoneId.systemDefault()
+        val sessionDay = MilestoneDays.localDay(now, zone)
+        // System facts for One More World: minutes on this system
+        // today (ledger game ids → systems) and whether today is
+        // the system's first day of play.
+        val games = scannedGames.first()
+        val systemById = games.associate { it.id to it.system }
+        val gameSystem = systemById[gameId]
+        val ledgerBefore = dayLedger.first()
+        val systemMinutesToday = if (gameSystem == null) 0 else {
+            val todayGames = (ledgerBefore[sessionDay]?.gameIds ?: emptySet()) + gameId
+            // Today's minutes per game are not stored per game; the
+            // session's own minutes are exact, other games today
+            // contribute their day bucket when it is today's.
+            todayGames.sumOf { id ->
+                if (id == gameId) minutes
+                else foldedMap["game:$id"]?.takeIf { it.dayEpochDay == now / 86_400_000L }?.dayMinutes ?: 0
+            }
+        }
+        val systemFirstDayToday = gameSystem != null && ledgerBefore.none { (day, entry) ->
+            day < sessionDay && entry.gameIds.any { systemById[it] == gameSystem }
+        } && foldedMap.entries.none { (key, entry) ->
+            key.startsWith("game:") && key != session.targetKey &&
+                systemById[key.removePrefix("game:")] == gameSystem &&
+                entry.sessions > 0 && entry.lastPlayedEpochMs < session.startedEpochMs &&
+                MilestoneDays.localDay(entry.lastPlayedEpochMs, zone) < sessionDay
+        }
+        val globalPrevLastPlayed = foldedMap.entries
+            .filter { (key, entry) -> key.startsWith("game:") && entry.sessions > 0 }
+            .maxOfOrNull { it.value.lastPlayedEpochMs } ?: 0L
+        val trackingStart = milestoneTrackingStartMs.first()
+        val facts = MilestoneEvents.SessionFacts(
+            gameId = gameId,
+            startedMs = session.startedEpochMs,
+            endedMs = now,
+            minutes = minutes,
+            prevEntry = prevEntry,
+            globalPrevLastPlayedMs = if (globalPrevLastPlayed == now) {
+                foldedMap.entries
+                    .filter { (key, entry) ->
+                        key.startsWith("game:") && key != session.targetKey && entry.sessions > 0
+                    }
+                    .maxOfOrNull { it.value.lastPlayedEpochMs } ?: 0L
+            } else globalPrevLastPlayed,
+            systemMinutesToday = systemMinutesToday,
+            systemFirstDayToday = systemFirstDayToday,
+            gameFirstSeenMs = gameFirstSeen.first()[gameId] ?: 0L,
+            trackingStartMs = trackingStart,
+        )
+        val events = MilestoneEvents.detect(facts, zone)
+        val (nightOwl, earlyBird) = MilestoneEvents.windowMinutes(session.startedEpochMs, now, zone)
+        val newLedger = DayLedgerMath.withSession(ledgerBefore, gameId, now, minutes, zone)
+        val seasons = milestoneSeasons.first() + MilestoneDays.seasonOf(sessionDay)
+        val windowMinutes = milestoneWindowMinutes.first().toMutableMap()
+        if (nightOwl > 0) windowMinutes["night-owl"] = (windowMinutes["night-owl"] ?: 0) + nightOwl
+        if (earlyBird > 0) windowMinutes["early-bird"] = (windowMinutes["early-bird"] ?: 0) + earlyBird
+        val flags = if (events.isEmpty()) null else milestoneEventFlags.first() + events
+        val comeback = if ("comeback-kid" in events) comebackGameIds.first() + gameId else null
+        context.launcherDataStore.edit { prefs ->
+            prefs[dayLedgerKey] = json.encodeToString(newLedger)
+            prefs[milestoneSeasonsKey] = json.encodeToString(seasons)
+            prefs[milestoneWindowMinutesKey] = json.encodeToString(windowMinutes)
+            if (flags != null) prefs[milestoneEventsKey] = json.encodeToString(flags)
+            if (comeback != null) prefs[comebackGamesKey] = json.encodeToString(comeback)
+        }
     }
 
     suspend fun setHomeBackground(background: HomeBackground) {
