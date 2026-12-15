@@ -117,6 +117,8 @@ import com.overclocked.launcher.data.offeredOrNull
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.ui.components.GameRowCard
+import androidx.compose.ui.focus.onFocusChanged
+import com.overclocked.launcher.ui.components.registerResumeTile
 import com.overclocked.launcher.ui.components.PlaylistCollection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -1937,11 +1939,17 @@ private fun ConsoleGameGridTile(
     val context = LocalContext.current
     val art = rememberArtworkBitmap(context, artworkPath, maxDim = 384)
     val logo = rememberArtworkBitmap(context, logoPath, maxDim = 384)
+    // Rift Resume: cracked edge + chip on the running game.
+    val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
+    val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
+    val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+    var resumeFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Card(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(aspectRatio)
             .clip(RoundedCornerShape(12.dp))
+            .registerResumeTile(resumeKey)
             .onPreviewKeyEvent { e ->
                 if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
@@ -1950,6 +1958,7 @@ private fun ConsoleGameGridTile(
                 true
             }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onFocusChanged { resumeFocused = it.isFocused }
             .focusOutline(),
         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
@@ -2012,6 +2021,15 @@ private fun ConsoleGameGridTile(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+            }
+            if (resumeRunning && resumeUi != null) {
+                com.overclocked.launcher.ui.components.RunningIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                )
+                if (resumeFocused) {
+                    com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
                 }
             }
             if (isFavorite) {

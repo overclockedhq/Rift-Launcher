@@ -1,0 +1,283 @@
+package com.overclocked.launcher.data
+
+/**
+ * Rift Resume (0.6.0 track): the pure decision + animation math
+ * behind true Jump Back In resume, kept free of Android types so
+ * it is unit tested (RiftResumeTest).
+ *
+ * The approved design (mockup space rift-resume-portal-mockups,
+ * locked Dec 14, 2026): Rift Purple four-corner Cracked Edge
+ * indicator with a 2.8 s inward pulse, and Through the Tear —
+ * a ~700 ms dive into the center of the tile artwork, reversed
+ * as a ~650 ms seal when Rift regains the foreground. Every
+ * track and polyline below is copied from that mockup's
+ * renderDive / crack geometry; the Compose side only maps the
+ * numbers onto real pixels.
+ */
+object ResumeMath {
+
+    /** Piecewise-linear track: value of [t] through [knots] (t, value). */
+    fun track(t: Float, knots: List<Pair<Float, Float>>): Float {
+        if (knots.isEmpty()) return 0f
+        if (t <= knots.first().first) return knots.first().second
+        for (i in 1 until knots.size) {
+            if (t <= knots[i].first) {
+                val (at, av) = knots[i - 1]
+                val (bt, bv) = knots[i]
+                if (bt == at) return bv
+                return av + (bv - av) * ((t - at) / (bt - at))
+            }
+        }
+        return knots.last().second
+    }
+
+    private fun knots(vararg pairs: Pair<Float, Float>): List<Pair<Float, Float>> = pairs.toList()
+
+    // ---- Through the Tear (mockup renderDive, t: 0 home -> 1 game) ----
+
+    const val DIVE_MS = 700
+    const val SEAL_MS = 650
+    const val PULSE_MS = 2_800
+
+    /** Camera scale: a slow lean-in, then real momentum through the surface. */
+    fun diveScale(t: Float): Float = track(t, knots(0f to 1f, .15f to 1.14f, .35f to 1.65f, .55f to 2.35f, .75f to 3.4f, .9f to 4.6f, 1f to 5.4f))
+
+    /** How far the tile-center focus has moved toward the screen center. */
+    fun diveMix(t: Float): Float = track(t, knots(0f to 0f, .15f to .06f, .35f to .32f, .55f to .65f, .75f to .92f, .85f to 1f, 1f to 1f))
+
+    /** Jagged opening radius, screen units (100 = screen width). */
+    fun diveRx(t: Float): Float = track(t, knots(0f to 0f, .24f to 0f, .38f to 2.8f, .55f to 8.5f, .72f to 20f, .86f to 42f, .95f to 70f, 1f to 94f))
+    fun diveRy(t: Float): Float = track(t, knots(0f to 0f, .24f to 0f, .38f to 2.4f, .55f to 7f, .72f to 15.5f, .86f to 30f, .95f to 48f, 1f to 64f))
+
+    /** How far the corner cracks have spread inward (extension growth). */
+    fun diveSpread(t: Float): Float = track(t, knots(0f to 0f, .12f to 0f, .35f to .5f, .55f to 1f, 1f to 1f))
+
+    /** Home-surface brightness while diving. */
+    fun diveBright(t: Float): Float = track(t, knots(0f to 1f, .2f to .95f, .45f to .82f, .7f to .66f, 1f to .5f))
+
+    /** Home-surface blur (mockup CSS px at ~1020 px screen width). */
+    fun diveBlur(t: Float): Float = track(t, knots(0f to 0f, .62f to 0f, .85f to 1.2f, 1f to 2f))
+
+    fun diveRingAlpha(t: Float): Float = track(t, knots(0f to 0f, .24f to 0f, .32f to 1f, .92f to 1f, 1f to 0f))
+    fun diveFillAlpha(t: Float): Float = track(t, knots(0f to 0f, .24f to 0f, .38f to .18f, .65f to .1f, .88f to .03f, 1f to 0f))
+    fun diveFlareAlpha(t: Float): Float = track(t, knots(0f to 0f, .1f to 1f, .68f to 1f, .86f to 0f, 1f to 0f))
+    fun diveVignetteAlpha(t: Float): Float = track(t, knots(0f to 0f, .36f to .55f, .62f to .9f, .85f to .55f, .97f to 0f, 1f to 0f))
+    fun diveBloomAlpha(t: Float): Float = track(t, knots(0f to 0f, .2f to .25f, .45f to .55f, .72f to .4f, .9f to 0f, 1f to 0f))
+    fun diveBloomScale(t: Float): Float = track(t, knots(0f to .2f, .36f to .45f, .7f to 1f, 1f to 1.7f))
+
+    /** The resume intent fires once the opening sweeps past the borders. */
+    const val DIVE_FIRE_AT = 0.86f
+
+    /** Jagged ring: (angle degrees, radius factor), mockup DIVE_RING. */
+    val DIVE_RING: List<Pair<Float, Float>> = listOf(
+        -90f to 1.06f, -66f to .93f, -44f to 1.08f, -20f to .95f, 2f to 1.1f, 26f to .94f,
+        48f to 1.05f, 72f to .92f, 94f to 1.07f, 118f to .95f, 140f to 1.09f, 164f to .93f,
+        186f to 1.06f, 210f to .94f, 232f to 1.08f, 254f to .95f,
+    )
+
+    // ---- Cracked Edge geometry (tile units, 100 x 100, mockup CRACK_*) ----
+
+    /** Fractured frame outline (mockup EDGE), closed. */
+    val EDGE: List<Pair<Float, Float>> = listOf(
+        4.5f to 8f, 7f to 3.2f, 22f to 4.4f, 37f to 2.6f, 41f to 5f, 58f to 3.4f, 74f to 4.8f,
+        78f to 2.8f, 93f to 3.6f, 97f to 7f, 95.4f to 13f, 98f to 26f, 95.6f to 41f, 97.8f to 44f,
+        96f to 62f, 98f to 79f, 95.6f to 93f, 92f to 97.2f, 76f to 95.6f, 72f to 98f, 55f to 96.2f,
+        38f to 97.8f, 34f to 95.4f, 18f to 97f, 5f to 96.4f, 2.8f to 92f, 4.6f to 76f, 2.4f to 59f,
+        5f to 55f, 3.2f to 38f, 5.4f to 22f, 2.8f to 18f,
+    )
+
+    /** A main crack in from each corner, corner-first (pulse runs inward). */
+    val CRACK_MAIN: List<List<Pair<Float, Float>>> = listOf(
+        listOf(-1f to -1f, 6f to 7f, 11f to 7f, 15f to 15f, 22f to 16f, 26f to 24f, 33f to 26f, 38f to 34f),
+        listOf(101f to 0f, 94f to 6f, 88f to 5f, 83f to 13f, 76f to 14f, 72f to 22f, 65f to 25f, 61f to 32f),
+        listOf(0f to 101f, 7f to 93f, 13f to 94f, 17f to 86f, 24f to 85f, 27f to 77f, 34f to 75f, 38f to 67f),
+        listOf(101f to 101f, 93f to 94f, 87f to 96f, 81f to 88f, 74f to 86f, 70f to 78f, 63f to 76f, 60f to 69f),
+    )
+
+    /** Branches fanning along the edges. */
+    val CRACK_BRANCH: List<List<Pair<Float, Float>>> = listOf(
+        listOf(11f to 7f, 19f to 4f, 25f to 8f, 34f to 8f, 40f to 13f),
+        listOf(15f to 15f, 9f to 23f, 12f to 32f, 8f to 42f),
+        listOf(88f to 5f, 81f to 2f, 74f to 6f, 66f to 5f, 59f to 10f),
+        listOf(83f to 13f, 90f to 20f, 87f to 29f, 92f to 38f),
+        listOf(17f to 86f, 10f to 79f, 13f to 70f, 9f to 59f),
+        listOf(13f to 94f, 21f to 97f, 27f to 92f, 36f to 93f, 42f to 88f),
+        listOf(81f to 88f, 89f to 80f, 86f to 71f, 91f to 61f),
+        listOf(87f to 96f, 79f to 98f, 72f to 93f, 64f to 95f, 57f to 90f),
+    )
+
+    /** Hairlines off the branches; nothing enters the central patch. */
+    val CRACK_HAIR: List<List<Pair<Float, Float>>> = listOf(
+        listOf(33f to 26f, 39f to 20f, 45f to 21f), listOf(26f to 24f, 20f to 33f, 22f to 43f), listOf(25f to 8f, 28f to 1f),
+        listOf(65f to 25f, 60f to 18f, 54f to 19f), listOf(72f to 22f, 78f to 30f, 76f to 40f), listOf(74f to 6f, 72f to 0f),
+        listOf(34f to 75f, 40f to 81f, 46f to 80f), listOf(27f to 77f, 21f to 68f, 23f to 58f), listOf(27f to 92f, 30f to 99f),
+        listOf(63f to 76f, 58f to 82f, 52f to 81f), listOf(70f to 78f, 76f to 69f, 74f to 59f), listOf(72f to 93f, 70f to 100f),
+    )
+
+    /** Where each main crack runs to when the dive spreads it inward. */
+    val CRACK_EXT: List<List<Pair<Float, Float>>> = listOf(
+        listOf(43f to 38f, 46f to 45f), listOf(57f to 36f, 54f to 43f),
+        listOf(43f to 63f, 46f to 56f), listOf(56f to 63f, 54f to 56f),
+    )
+
+    /** Root of a main crack (first 5 points) — light leaks strongest here. */
+    fun crackRoot(main: List<Pair<Float, Float>>): List<Pair<Float, Float>> = main.take(5)
+
+    /** Grow [line] toward its extension points by fraction [f] (mockup grow). */
+    fun growCrack(
+        line: List<Pair<Float, Float>>,
+        ext: List<Pair<Float, Float>>,
+        f: Float,
+    ): List<Pair<Float, Float>> {
+        if (f <= 0f || line.isEmpty()) return line
+        val pts = listOf(line.last()) + ext
+        val out = line.toMutableList()
+        val span = f.coerceIn(0f, 1f) * (pts.size - 1)
+        for (i in 1 until pts.size) {
+            if (span >= i) {
+                out += pts[i]
+            } else if (span > i - 1) {
+                val u = span - (i - 1)
+                out += (pts[i - 1].first + (pts[i].first - pts[i - 1].first) * u) to
+                    (pts[i - 1].second + (pts[i].second - pts[i - 1].second) * u)
+                break
+            } else break
+        }
+        return out
+    }
+
+    // ---- Pulsing cracks (2.8 s loop; travel 0-62%, then rest) ----
+
+    /** Pulse segment start in pathLength-100 units: -20 (hidden) -> 100 (hidden). */
+    fun pulseSegmentStart(phase: Float): Float =
+        -20f + 120f * (phase / 0.62f).coerceIn(0f, 1f)
+
+    fun pulseAlpha(phase: Float): Float = track(
+        phase, knots(0f to 0f, .07f to 1f, .5f to 1f, .62f to 0f, 1f to 0f),
+    )
+
+    /** The faint center glow answering as the four pulses arrive. */
+    fun heartAlpha(phase: Float): Float = track(
+        phase, knots(0f to 0f, .42f to 0f, .6f to .8f, .8f to 0f, 1f to 0f),
+    )
+
+    fun heartScale(phase: Float): Float = track(
+        phase, knots(0f to .72f, .42f to .72f, .6f to 1f, .8f to 1.12f, 1f to 1.12f),
+    )
+}
+
+/** Whether the tracked session's task is still alive. */
+enum class RunningState { ALIVE, DEAD, UNKNOWN }
+
+enum class ColdVerdict { RESUMED_GAME, COLD_FRONTEND, INCONCLUSIVE }
+
+/**
+ * The resume decision logic over UsageStats class events
+ * ([PlaySessions.Event] with class names). Pure: the repository
+ * feeds real events in, tests feed fixtures.
+ */
+object ResumeLogic {
+
+    /**
+     * The activity class the game itself runs in: the last
+     * non-frontend class resumed shortly after launch, else the
+     * frontend (launcher) class for single-activity emulators.
+     */
+    fun resolveGameClass(
+        events: List<PlaySessions.Event>,
+        pkg: String,
+        frontendClass: String?,
+        launchedMs: Long,
+    ): String? {
+        val resumed = events
+            .filter { it.packageName == pkg && it.type == PlaySessions.RESUMED }
+            .filter { it.timeMs in (launchedMs - 2_000)..(launchedMs + 30_000) }
+            .sortedBy { it.timeMs }
+        return resumed.lastOrNull { it.className != null && it.className != frontendClass }?.className
+            ?: frontendClass
+            ?: resumed.lastOrNull()?.className
+    }
+
+    /**
+     * Alive = the game activity resumed and was not destroyed
+     * since. ACTIVITY_STOPPED alone means backgrounded, not dead;
+     * only DESTROYED after the last RESUMED ends the session.
+     * Without usage access (or with no events at all) the answer
+     * is UNKNOWN and the resume attempt + cold check decide.
+     */
+    fun runningState(
+        events: List<PlaySessions.Event>,
+        pkg: String,
+        gameClass: String?,
+        launchedMs: Long,
+        hasUsageAccess: Boolean,
+    ): RunningState {
+        if (!hasUsageAccess) return RunningState.UNKNOWN
+        val relevant = events.filter {
+            it.packageName == pkg && it.timeMs >= launchedMs - 5_000 &&
+                (gameClass == null || it.className == gameClass)
+        }
+        val lastResumed = relevant.filter { it.type == PlaySessions.RESUMED }.maxOfOrNull { it.timeMs }
+            ?: return RunningState.UNKNOWN
+        val lastDestroyed = relevant.filter { it.type == PlaySessions.DESTROYED }.maxOfOrNull { it.timeMs }
+        return if (lastDestroyed != null && lastDestroyed > lastResumed) RunningState.DEAD
+        else RunningState.ALIVE
+    }
+
+    /**
+     * After a resume intent fires: did the game activity come
+     * forward, or did the emulator frontend cold-start instead?
+     * Single-activity packages (game class == frontend class)
+     * cannot be told apart by class, so any resume counts.
+     */
+    fun coldVerdict(
+        events: List<PlaySessions.Event>,
+        pkg: String,
+        gameClass: String?,
+        frontendClass: String?,
+        attemptMs: Long,
+    ): ColdVerdict {
+        val after = events.filter {
+            it.packageName == pkg && it.type == PlaySessions.RESUMED && it.timeMs >= attemptMs - 500
+        }
+        if (after.isEmpty()) return ColdVerdict.INCONCLUSIVE
+        if (gameClass == null || gameClass == frontendClass) return ColdVerdict.RESUMED_GAME
+        return when {
+            after.any { it.className == gameClass } -> ColdVerdict.RESUMED_GAME
+            after.any { it.className == frontendClass } -> ColdVerdict.COLD_FRONTEND
+            else -> ColdVerdict.INCONCLUSIVE
+        }
+    }
+
+    /** Per-emulator opt-out key: package + the game class that cold-started. */
+    fun optOutKey(pkg: String, gameClass: String?): String = "$pkg|${gameClass ?: ""}"
+
+    /**
+     * Should tapping [tappedKey] (or any tile of [tappedPackage])
+     * resume the tracked session instead of cold-launching?
+     */
+    fun shouldResume(
+        session: PlaySession?,
+        tappedKey: String?,
+        tappedPackage: String?,
+        state: RunningState,
+        optOuts: Set<String>,
+    ): Boolean {
+        if (session == null) return false
+        val pkg = session.packageName ?: return false
+        val targetMatches = tappedKey != null && tappedKey == session.targetKey
+        val packageMatches = tappedPackage != null && tappedPackage == pkg
+        if (!targetMatches && !packageMatches) return false
+        if (state == RunningState.DEAD) return false
+        if (optOutKey(pkg, session.gameActivityClass) in optOuts) return false
+        return true
+    }
+
+    /** Total suspended (backgrounded-in-Rift) time inside a session. */
+    fun suspendedMs(session: PlaySession, nowMs: Long): Long {
+        val open = if (session.suspendedAtEpochMs > 0) {
+            (nowMs - session.suspendedAtEpochMs).coerceAtLeast(0)
+        } else 0L
+        return session.suspendedTotalMs + open
+    }
+}

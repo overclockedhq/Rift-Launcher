@@ -68,10 +68,16 @@ fun GameRowCard(
 ) {
     val context = LocalContext.current
     val art = rememberArtworkBitmap(context, artworkPath, maxDim = 640)
+    // Rift Resume: cracked edge on the thumbnail when this game
+    // is the running session (rows carry no chip).
+    val resumeUi = LocalResumeUi.current
+    val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
+    val resumeRunning = resumeUi?.isRunning(resumeKey) == true
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
+            .registerResumeTile(resumeKey)
             .onPreviewKeyEvent { e ->
                 if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
@@ -100,6 +106,14 @@ fun GameRowCard(
                             .fillMaxSize()
                             .clip(RoundedCornerShape(8.dp))
                     )
+                    if (resumeRunning && resumeUi != null) {
+                        RunningIndicator(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(8.dp)),
+                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                        )
+                    }
                     if (isFavorite) {
                         Box(
                             Modifier.align(Alignment.BottomEnd)
