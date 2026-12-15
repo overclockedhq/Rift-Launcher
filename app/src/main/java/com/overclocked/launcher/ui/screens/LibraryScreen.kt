@@ -280,6 +280,13 @@ fun LibraryScreen(
     beatenGameIds: Set<String> = emptySet(),
     playlists: List<com.overclocked.launcher.data.Playlist> = emptyList(),
     gameFirstSeen: Map<String, Long> = emptyMap(),
+    // 0.6.0 milestones expansion: the shared evaluation from
+    // MainActivity (header points + Milestones tab agree).
+    milestoneStates: List<com.overclocked.launcher.data.Milestones.State>? = null,
+    milestoneCapturesCount: Int? = null,
+    milestoneComebackGames: Set<String> = emptySet(),
+    milestoneTrackingStartMs: Long = 0L,
+    onRequestCapturesAccess: () -> Unit = {},
     onGameDriveModeSelected: (GameEntry, ClusterTune.DriveMode?) -> Unit = { _, _ -> },
     onGameFanModeSelected: (GameEntry, com.overclocked.launcher.data.GameFanMode?) -> Unit = { _, _ -> },
     onToggleGameBeaten: (GameEntry) -> Unit = {},
@@ -395,9 +402,10 @@ fun LibraryScreen(
     val headerContext = LocalContext.current
     LaunchedEffect(Unit) { com.overclocked.launcher.data.RiftPoints.init(headerContext) }
     val headerRaPoints by com.overclocked.launcher.data.RiftPoints.raPoints.collectAsState()
-    val headerMilestonePoints = remember(playtime, games, beatenGameIds) {
+    val headerMilestonePoints = remember(playtime, games, beatenGameIds, milestoneStates) {
         com.overclocked.launcher.data.Milestones.totalPoints(
-            com.overclocked.launcher.data.Milestones.evaluate(playtime, games, beatenGameIds)
+            milestoneStates
+                ?: com.overclocked.launcher.data.Milestones.evaluate(playtime, games, beatenGameIds)
         )
     }
     val headerTotalPoints = headerMilestonePoints + headerRaPoints
@@ -490,7 +498,13 @@ fun LibraryScreen(
                         beatenGameIds = beatenGameIds,
                         gameArtwork = gameArtwork,
                         gameHeroArtwork = gameHeroArtwork,
-                        gameLogoArtwork = gameLogoArtwork
+                        gameLogoArtwork = gameLogoArtwork,
+                        milestoneStates = milestoneStates,
+                        capturesCount = milestoneCapturesCount,
+                        comebackGameIds = milestoneComebackGames,
+                        gameFirstSeen = gameFirstSeen,
+                        trackingStartMs = milestoneTrackingStartMs,
+                        onRequestCapturesAccess = onRequestCapturesAccess
                     )
                 }
             } else if (subTab == LibrarySubTab.ACHIEVEMENTS) {

@@ -635,7 +635,32 @@ fun LauncherApp(
     LaunchedEffect(Unit) {
         repository.playtime.first()
         repository.scannedGames.first()
+        // 0.6.0 milestones: seed the day ledger / seasons /
+        // tracking-start stamp before the first evaluation.
+        repository.ensureMilestoneTracking()
         milestoneDataReady = true
+    }
+    // 0.6.0 milestones expansion inputs.
+    val milestoneDayLedger by repository.dayLedger.collectAsState(initial = emptyMap())
+    val milestoneEventFlags by repository.milestoneEventFlags.collectAsState(initial = emptySet())
+    val milestoneComebackGames by repository.comebackGameIds.collectAsState(initial = emptySet())
+    val milestoneSeasons by repository.milestoneSeasons.collectAsState(initial = emptySet())
+    val milestoneWindowMinutes by repository.milestoneWindowMinutes.collectAsState(initial = emptyMap())
+    val milestoneCustomArtGames by repository.customArtGameIds.collectAsState(initial = emptySet())
+    val milestoneTrackingStartMs by repository.milestoneTrackingStartMs.collectAsState(initial = 0L)
+    val raAwardedCount by com.overclocked.launcher.data.RiftPoints.awardedCount.collectAsState()
+    // Shutterbug: capture count is null (unknown) without media
+    // permission — never shown as zero.
+    var capturesCount by remember { mutableStateOf<Int?>(null) }
+    var capturesRefreshTick by remember { mutableStateOf(0) }
+    val capturesPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { capturesRefreshTick++ }
+    LaunchedEffect(milestoneDataReady, capturesRefreshTick) {
+        if (!milestoneDataReady) return@LaunchedEffect
+        capturesCount = withContext(Dispatchers.IO) {
+            com.overclocked.launcher.data.RecentCaptures.countAll(context)
+        }
     }
     // v0.3.3: Game-vs-App classification: per-app overrides, and the
     // home Games widget's style.
@@ -1676,12 +1701,41 @@ fun LauncherApp(
     // set against its persisted seen set (first run seeds silently)
     // so each milestone toasts exactly once when its threshold is
     // crossed — a session ending, a game marked beaten.
-    LaunchedEffect(playtime, visibleGames, beatenGameIds, milestoneDataReady) {
-        if (!milestoneDataReady) return@LaunchedEffect
-        val states = com.overclocked.launcher.data.Milestones.evaluate(
-            playtime, visibleGames, beatenGameIds,
+    // 0.6.0: one evaluation feeds the toasts, the library header
+    // points, and the Milestones tab, so all three always agree.
+    val milestoneStates = remember(
+        playtime, visibleGames, beatenGameIds, favoriteGameIds, playlists,
+        gameMetadata, raAwardedCount, raUsername, capturesCount,
+        milestoneCustomArtGames, milestoneDayLedger, milestoneEventFlags,
+        milestoneComebackGames, milestoneSeasons, milestoneWindowMinutes,
+        gameFirstSeen, milestoneTrackingStartMs,
+    ) {
+        com.overclocked.launcher.data.Milestones.evaluate(
+            com.overclocked.launcher.data.Milestones.MilestoneInputs(
+                playtime = playtime,
+                games = visibleGames,
+                beatenIds = beatenGameIds,
+                favoriteIds = favoriteGameIds,
+                playlistCount = playlists.size,
+                metadata = gameMetadata,
+                raAwardedCount = raAwardedCount,
+                raLinked = raUsername != null,
+                capturesCount = capturesCount,
+                customArtGameIds = milestoneCustomArtGames,
+                dayLedger = milestoneDayLedger,
+                eventFlags = milestoneEventFlags,
+                comebackGameIds = milestoneComebackGames,
+                seasonsPlayed = milestoneSeasons,
+                windowMinutes = milestoneWindowMinutes,
+                gameFirstSeenMs = gameFirstSeen,
+                trackingStartMs = milestoneTrackingStartMs,
+                earnedIds = MilestoneTracker.earnedIds(context),
+            )
         )
-        val newly = MilestoneTracker.check(context, states)
+    }
+    LaunchedEffect(milestoneStates, milestoneDataReady) {
+        if (!milestoneDataReady) return@LaunchedEffect
+        val newly = MilestoneTracker.record(context, milestoneStates)
         enqueueMilestoneToasts(newly)
     }
 
@@ -2028,6 +2082,8 @@ fun LauncherApp(
                     )
                 }
                 repository.setGameArtwork(game.id, uri.toString())
+                // 0.6.0 Cover Artist: a device-picked cover is manual art.
+                repository.recordManualArt(game.id)
             }
         }
     }
@@ -2594,10 +2650,36 @@ fun LauncherApp(
         val projected = com.overclocked.launcher.data.Milestones.projectSession(
             playtimeNow, gameId, elapsedMinutes = 0, today = today,
         )
-        val states = com.overclocked.launcher.data.Milestones.evaluate(
-            projected, games, beaten, today,
+        // 0.6.0: launch-time evaluation uses the full inputs with
+        // the projected playtime + a projected ledger day, so
+        // Double Feature / streaks can fire at launch too.
+        val ledgerNow = repository.dayLedger.first()
+        val projectedLedger = com.overclocked.launcher.data.DayLedgerMath.withSession(
+            ledgerNow, gameId, System.currentTimeMillis(), minutes = 0,
         )
-        val newly = MilestoneTracker.check(context, states)
+        val states = com.overclocked.launcher.data.Milestones.evaluate(
+            com.overclocked.launcher.data.Milestones.MilestoneInputs(
+                playtime = projected,
+                games = games,
+                beatenIds = beaten,
+                favoriteIds = repository.favoriteGameIds.first(),
+                playlistCount = repository.playlists.first().size,
+                metadata = repository.gameMetadata.first(),
+                raAwardedCount = com.overclocked.launcher.data.RiftPoints.awardedCount.value,
+                raLinked = com.overclocked.launcher.data.RetroAchievements.username.value != null,
+                capturesCount = capturesCount,
+                customArtGameIds = repository.customArtGameIds.first(),
+                dayLedger = projectedLedger,
+                eventFlags = repository.milestoneEventFlags.first(),
+                comebackGameIds = repository.comebackGameIds.first(),
+                seasonsPlayed = repository.milestoneSeasons.first(),
+                windowMinutes = repository.milestoneWindowMinutes.first(),
+                gameFirstSeenMs = repository.gameFirstSeen.first(),
+                trackingStartMs = repository.milestoneTrackingStartMs.first(),
+                earnedIds = MilestoneTracker.earnedIds(context),
+            )
+        )
+        val newly = MilestoneTracker.record(context, states)
         // The per-game first launch leads: it is the moment the
         // player just caused. No points — the catalogue's First
         // Launch points are a one-time global award, and showing
@@ -4092,6 +4174,18 @@ fun LauncherApp(
                         Screen.LIBRARY -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
                             LibraryScreen(
                             games = visibleGames,
+                            milestoneStates = milestoneStates,
+                            milestoneCapturesCount = capturesCount,
+                            milestoneComebackGames = milestoneComebackGames,
+                            milestoneTrackingStartMs = milestoneTrackingStartMs,
+                            onRequestCapturesAccess = {
+                                capturesPermissionLauncher.launch(
+                                    arrayOf(
+                                        android.Manifest.permission.READ_MEDIA_IMAGES,
+                                        android.Manifest.permission.READ_MEDIA_VIDEO,
+                                    )
+                                )
+                            },
                             romFolders = romFolders,
                             parentRomFolder = parentRomFolder,
                             romStorageWaiting = romStorageWaiting,
@@ -5087,6 +5181,8 @@ fun LauncherApp(
                                     repository.setAppArtwork(target.appPackage, path)
                                 } else if (target.gameId != null) {
                                     repository.setGameArtwork(target.gameId, path)
+                                    // 0.6.0 Cover Artist: a browsed pick is manual art.
+                                    repository.recordManualArt(target.gameId)
                                 }
                             }
                             artworkBrowserTarget = null
@@ -5180,6 +5276,8 @@ fun LauncherApp(
                                     Toast.makeText(context, "${slot.label} saved", Toast.LENGTH_SHORT).show()
                                 } else if (target.gameId != null) {
                                     repository.setGameArtworkSlot(target.gameId, slot, path)
+                                    // 0.6.0 Cover Artist: a browsed slot pick is manual art.
+                                    repository.recordManualArt(target.gameId)
                                 }
                             }
                         },

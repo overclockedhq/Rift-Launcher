@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -99,10 +101,11 @@ import kotlinx.coroutines.delay
  * the same Xbox / Nintendo / PlayStation glyphs the home screen
  * uses — never hardcoded labels.
  *
- * Points: milestone points are computed live from tracked play data
- * ([Milestones.totalPoints]); RetroAchievements unlocks earn Rift
- * points once per achievement ([RiftPoints]), converted onto the
- * 5 / 10 / 25 / 50 scale. This tab syncs RA sets on open (the same
+ * Points: milestone points come from the earned-aware
+ * evaluation ([Milestones.totalPoints] over the shared states);
+ * RetroAchievements unlocks earn Rift points once per
+ * achievement ([RiftPoints]) on their own conversion scale.
+ * 0.6.0: milestones pay 50–1,500 on the tiered catalogue. This tab syncs RA sets on open (the same
  * sequential resolution the Achievements tab runs, cached per
  * process) so the combined total is current; the first sync awards
  * everything already earned, exactly once.
@@ -114,9 +117,9 @@ import kotlinx.coroutines.delay
  * scrolls.
  *
  * Honesty: milestones come only from tracked playtime, sessions,
- * played days and manual beaten marks. Rift does not record WHEN a
- * milestone unlocked, so badges show progress, never an invented
- * earned date.
+ * played days, beaten flags, favorites, playlists, library size,
+ * metadata, captures, and session events. Earned badges persist
+ * (0.6.0 earned store), so a broken streak never un-earns one.
  */
 
 // Mockup tokens (rift-milestones-mockup, Layout A), 1 CSS px = 1 dp.
@@ -131,11 +134,22 @@ private val MsGoldInk = Color(0xFF231A02)
 private val MsGreen = Color(0xFF4CC38A)
 private val MsTrack = Color(0xFF2A2833)
 
-// Tier colors by points (mockup): 5 grey, 10 green, 25 pink, 50 gold.
+// 0.6.0: tier colors follow the milestone tier (points rescaled
+// to 50–1,500): Easy green, Medium pink, Hard violet, Legendary
+// gold, Tonight's Chase accent-led.
+private val MsViolet = Color(0xFF9B7EDE)
+private fun msTierColor(tier: Milestones.Tier): Color = when (tier) {
+    Milestones.Tier.LEGENDARY -> MsGold
+    Milestones.Tier.HARD -> MsViolet
+    Milestones.Tier.MEDIUM -> MsPink
+    Milestones.Tier.EASY -> MsGreen
+    Milestones.Tier.CHASE -> MsPink
+}
 private fun msTierColor(points: Int): Color = when {
-    points >= 50 -> MsGold
-    points >= 25 -> MsPink
-    points >= 10 -> MsGreen
+    points >= 1000 -> MsGold
+    points >= 400 -> MsViolet
+    points >= 150 -> MsPink
+    points >= 50 -> MsGreen
     else -> Color(0xFF9AA3B8)
 }
 
@@ -180,6 +194,14 @@ fun MilestonesTab(
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameLogoArtwork: Map<String, String> = emptyMap(),
+    // 0.6.0: the shared evaluation from MainActivity (earned-aware);
+    // null falls back to the legacy live-only evaluation.
+    milestoneStates: List<Milestones.State>? = null,
+    capturesCount: Int? = null,
+    comebackGameIds: Set<String> = emptySet(),
+    gameFirstSeen: Map<String, Long> = emptyMap(),
+    trackingStartMs: Long = 0L,
+    onRequestCapturesAccess: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -239,9 +261,10 @@ fun MilestonesTab(
         detailId = null
     }
 
-    val states = remember(playtime, games, beatenGameIds) {
+    val legacyStates = remember(playtime, games, beatenGameIds) {
         Milestones.evaluate(playtime, games, beatenGameIds)
     }
+    val states = milestoneStates ?: legacyStates
     val milestonePoints = Milestones.totalPoints(states)
     val totalRiftPoints = milestonePoints + raRiftPoints
     val unlockedTypes = states.count { it.unlocked }
@@ -256,10 +279,25 @@ fun MilestonesTab(
     val bestStreak = remember(allDays) { msBestStreak(allDays) }
     val nextClosest = Milestones.nextMilestone(states)
 
-    val summaries = remember(games, playtime) {
+    val summaries = remember(games, playtime, comebackGameIds, gameFirstSeen, trackingStartMs, states) {
+        val backlogEarned = states.firstOrNull { it.def.id == "backlog-breaker" }?.unlocked == true
         games.map { game ->
             val entry = playtime["game:${game.id}"]
-            val gameStates = Milestones.forGame(entry, game.title)
+            val firstSeen = gameFirstSeen[game.id] ?: 0L
+            val backlogAgeDays = if (firstSeen > 0L && (entry?.sessions ?: 0) == 0) {
+                ((System.currentTimeMillis() - maxOf(firstSeen, trackingStartMs)) / 86_400_000L)
+                    .toInt().coerceAtLeast(0)
+            } else 0
+            val gameStates = Milestones.forGame(
+                entry, game.title,
+                Milestones.GameMilestoneExtras(
+                    comebackEarned = game.id in comebackGameIds,
+                    backlogEarned = backlogEarned && (entry?.sessions ?: 0) > 0 &&
+                        firstSeen > 0L &&
+                        ((entry?.lastPlayedEpochMs ?: 0L) - maxOf(firstSeen, trackingStartMs)) >= 90L * 86_400_000L,
+                    backlogAgeDays = backlogAgeDays,
+                ),
+            )
             MsGameSummary(
                 game = game,
                 states = gameStates,
@@ -401,16 +439,40 @@ fun MilestonesTab(
             }
         }
 
-        // Habits + Library badge grids.
-        MsCategorySection(
-            title = "Habits",
-            subtitle = "Streaks across every game you play",
-            states = states.filter { it.def.category == Milestones.Category.HABIT },
+        // 0.6.0: Tonight's Chase rail, then tier sections
+        // (Easy → Legendary), closest-first inside each tier.
+        MsChaseRail(
+            states = states.filter { it.def.tier == Milestones.Tier.CHASE },
+            capturesCount = capturesCount,
+            onRequestCapturesAccess = onRequestCapturesAccess,
         )
-        MsCategorySection(
-            title = "Library",
-            subtitle = "Your whole collection, not one game",
-            states = states.filter { it.def.category == Milestones.Category.LIBRARY },
+        MsTierSection(
+            tier = Milestones.Tier.EASY,
+            subtitle = "Quick wins to get you rolling",
+            states = states.filter { it.def.tier == Milestones.Tier.EASY },
+            capturesCount = capturesCount,
+            onRequestCapturesAccess = onRequestCapturesAccess,
+        )
+        MsTierSection(
+            tier = Milestones.Tier.MEDIUM,
+            subtitle = "Real habits, real progress",
+            states = states.filter { it.def.tier == Milestones.Tier.MEDIUM },
+            capturesCount = capturesCount,
+            onRequestCapturesAccess = onRequestCapturesAccess,
+        )
+        MsTierSection(
+            tier = Milestones.Tier.HARD,
+            subtitle = "For the committed",
+            states = states.filter { it.def.tier == Milestones.Tier.HARD },
+            capturesCount = capturesCount,
+            onRequestCapturesAccess = onRequestCapturesAccess,
+        )
+        MsTierSection(
+            tier = Milestones.Tier.LEGENDARY,
+            subtitle = "The long game",
+            states = states.filter { it.def.tier == Milestones.Tier.LEGENDARY },
+            capturesCount = capturesCount,
+            onRequestCapturesAccess = onRequestCapturesAccess,
         )
 
         // Honest-by-design note (mockup strip, points line updated
@@ -424,10 +486,10 @@ fun MilestonesTab(
         ) {
             Text(
                 "Honest by design: Milestones use only what Rift tracks — playtime, sessions, days played, " +
-                    "beaten flags. Rift can't see inside a game, so there are no boss-kill or collectible " +
-                    "milestones here. Rift points (5 / 10 / 25 / 50) come from milestones and from " +
-                    "RetroAchievements unlocks converted onto the same scale — the breakdown above shows " +
-                    "each source, and every achievement pays out exactly once.",
+                    "beaten flags, favorites, playlists, and your library. Rift can't see inside a game, so " +
+                    "there are no boss-kill or collectible milestones here. Earned badges stay earned. " +
+                    "Milestones pay 50–1,500 Rift points; RetroAchievements unlocks convert onto their own " +
+                    "scale — the breakdown above shows each source, and every achievement pays out exactly once.",
                 style = sans(14f, 500, MsMuted, lineHeight = 1.55f),
             )
         }
@@ -521,7 +583,9 @@ private fun MsOverallCard(
                         "Every milestone unlocked. Legend status."
                     } else {
                         val gamePart = nextClosest.bestGameTitle?.let { " in $it" } ?: ""
-                        "${nextClosest.def.title}$gamePart — ${nextClosest.progressText} (+${nextClosest.def.points} pts)"
+                        val remainingPart = nextClosest.remainingText.takeIf { it.isNotEmpty() }
+                            ?.let { " · $it" } ?: ""
+                        "${nextClosest.def.title}$gamePart — ${nextClosest.progressText}$remainingPart (+${nextClosest.def.points} pts)"
                     },
                     style = sans(14f, 600, MsInk, lineHeight = 1.45f),
                 )
@@ -893,13 +957,13 @@ private fun MsGameDetail(
         Spacer(Modifier.height(7.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${summary.states.count { it.unlocked }} of 9 milestones · ${summary.percent}%",
+                "${summary.states.count { it.unlocked }} of ${summary.states.size} milestones · ${summary.percent}%",
                 style = sans(13f, 600, MsMuted),
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
             Text(
-                "${summary.earnedPoints} / 180 pts",
+                "${summary.earnedPoints} / ${summary.states.sumOf { it.def.points }} pts",
                 style = sans(13f, 800, if (summary.percent == 100) MsGold else accent),
                 maxLines = 1,
             )
@@ -909,9 +973,9 @@ private fun MsGameDetail(
         // Filter chips with counts.
         val earnedCount = summary.states.count { it.unlocked }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MsChip(label = "All 9", selected = filter == MsFilter.ALL, onClick = { filter = MsFilter.ALL })
+            MsChip(label = "All ${summary.states.size}", selected = filter == MsFilter.ALL, onClick = { filter = MsFilter.ALL })
             MsChip(label = "Earned $earnedCount", selected = filter == MsFilter.EARNED, onClick = { filter = MsFilter.EARNED })
-            MsChip(label = "Locked ${9 - earnedCount}", selected = filter == MsFilter.LOCKED, onClick = { filter = MsFilter.LOCKED })
+            MsChip(label = "Locked ${summary.states.size - earnedCount}", selected = filter == MsFilter.LOCKED, onClick = { filter = MsFilter.LOCKED })
         }
         Spacer(Modifier.height(16.dp))
 
@@ -980,7 +1044,7 @@ private fun MsBadgeTile(
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
-    val tier = msTierColor(state.def.points)
+    val tier = msTierColor(state.def.tier)
     Column(
         modifier
             .alpha(if (state.unlocked) 1f else 0.62f)
@@ -1023,7 +1087,7 @@ private fun MsBadgeTile(
 /** Mockup inspector: selected milestone, progress, status, points. */
 @Composable
 private fun MsInspector(state: Milestones.State, gameTitle: String, modifier: Modifier = Modifier) {
-    val tier = msTierColor(state.def.points)
+    val tier = msTierColor(state.def.tier)
     Column(
         modifier
             .background(Color.Black.copy(alpha = 0.32f), RoundedCornerShape(14.dp))
@@ -1071,13 +1135,50 @@ private fun MsKvRow(label: String, value: String) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(MsLine))
 }
 
-/** Habits / Library section: header + category badge grid. */
+/** 0.6.0: Tonight's Chase — a horizontal rail of chase cards. */
 @Composable
-private fun MsCategorySection(title: String, subtitle: String, states: List<Milestones.State>) {
+private fun MsChaseRail(
+    states: List<Milestones.State>,
+    capturesCount: Int?,
+    onRequestCapturesAccess: () -> Unit,
+) {
+    if (states.isEmpty()) return
+    val accent = LocalAccentColor.current
+    Spacer(Modifier.height(26.dp))
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text("Tonight's Chase", style = riftTitle(19f, 800, MsInk), maxLines = 1, modifier = Modifier.weight(1f))
+        Text("Five goals for tonight", style = sans(13.5f, 500, MsMuted), maxLines = 1)
+    }
+    Spacer(Modifier.height(12.dp))
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).height(IntrinsicSize.Max),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        states.sortedWith(msClosestFirst).forEach { state ->
+            MsTierTile(
+                state = state,
+                chase = true,
+                capturesCount = capturesCount,
+                onRequestCapturesAccess = onRequestCapturesAccess,
+                modifier = Modifier.width(240.dp),
+            )
+        }
+    }
+}
+
+/** 0.6.0: one tier section — header + closest-first badge grid. */
+@Composable
+private fun MsTierSection(
+    tier: Milestones.Tier,
+    subtitle: String,
+    states: List<Milestones.State>,
+    capturesCount: Int?,
+    onRequestCapturesAccess: () -> Unit,
+) {
     if (states.isEmpty()) return
     Spacer(Modifier.height(26.dp))
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(title, style = riftTitle(19f, 800, MsInk), maxLines = 1, modifier = Modifier.weight(1f))
+        Text(tier.label, style = riftTitle(19f, 800, if (tier == Milestones.Tier.LEGENDARY) MsGold else MsInk), maxLines = 1, modifier = Modifier.weight(1f))
         Text(subtitle, style = sans(13.5f, 500, MsMuted), maxLines = 1)
     }
     Spacer(Modifier.height(12.dp))
@@ -1088,13 +1189,19 @@ private fun MsCategorySection(title: String, subtitle: String, states: List<Mile
             else -> 2
         }
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            states.chunked(columns).forEach { rowTiles ->
+            states.sortedWith(msClosestFirst).chunked(columns).forEach { rowTiles ->
                 Row(
                     Modifier.fillMaxWidth().height(IntrinsicSize.Max),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     rowTiles.forEach { state ->
-                        MsCategoryTile(state = state, modifier = Modifier.weight(1f).fillMaxHeight())
+                        MsTierTile(
+                            state = state,
+                            chase = false,
+                            capturesCount = capturesCount,
+                            onRequestCapturesAccess = onRequestCapturesAccess,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
                     }
                     repeat(columns - rowTiles.size) {
                         Spacer(Modifier.weight(1f))
@@ -1105,18 +1212,67 @@ private fun MsCategorySection(title: String, subtitle: String, states: List<Mile
     }
 }
 
+/** Closest-first within a tier: locked by progress desc, earned last. */
+private val msClosestFirst: Comparator<Milestones.State> =
+    compareBy<Milestones.State> { it.unlocked }
+        .thenByDescending { it.progressFraction }
+        .thenBy { it.def.threshold }
+
+/**
+ * 0.6.0 milestone card: tier icon, category label, title,
+ * progress with remaining, points. Legendary cards carry the
+ * gold frame; chase cards carry the accent chase treatment.
+ * The Shutterbug card requests captures access on tap while
+ * the count is unknown.
+ */
 @Composable
-private fun MsCategoryTile(state: Milestones.State, modifier: Modifier = Modifier) {
-    val tier = msTierColor(state.def.points)
+private fun MsTierTile(
+    state: Milestones.State,
+    chase: Boolean,
+    capturesCount: Int?,
+    onRequestCapturesAccess: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val tier = msTierColor(state.def.tier)
+    val legendary = state.def.tier == Milestones.Tier.LEGENDARY
+    val needsCaptures = state.def.id == "shutterbug" && capturesCount == null && !state.unlocked
     Column(
         modifier
             .alpha(if (state.unlocked) 1f else 0.62f)
-            .background(tileCardColor(), RoundedCornerShape(14.dp))
-            .border(TileBorder, RoundedCornerShape(14.dp))
+            .background(
+                if (legendary) MsGold.copy(alpha = 0.07f) else tileCardColor(),
+                RoundedCornerShape(14.dp)
+            )
+            .border(
+                when {
+                    legendary -> 1.5.dp
+                    chase -> 1.5.dp
+                    else -> 1.dp
+                },
+                when {
+                    legendary -> SolidColor(MsGold.copy(alpha = 0.75f))
+                    chase -> SolidColor(accent.copy(alpha = 0.65f))
+                    else -> TileBorder.brush
+                },
+                RoundedCornerShape(14.dp)
+            )
+            .then(
+                if (needsCaptures) Modifier.ccClick(14.dp, onClick = onRequestCapturesAccess)
+                else Modifier
+            )
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        MsTierIcon(state = state, sizeDp = 38)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MsTierIcon(state = state, sizeDp = 38)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                state.def.category.label.uppercase(Locale.US),
+                style = mono(9.5f, 700, MsFaint, spacingEm = 0.12f),
+                maxLines = 1,
+            )
+        }
         Text(
             state.def.title,
             style = riftTitle(14.5f, 800, MsInk, lineHeight = 1.3f),
@@ -1125,9 +1281,13 @@ private fun MsCategoryTile(state: Milestones.State, modifier: Modifier = Modifie
             modifier = Modifier.height(38.dp),
         )
         Text(
-            state.progressText,
-            style = sans(12f, 500, MsMuted),
-            maxLines = 1,
+            when {
+                state.unlocked -> "Earned"
+                state.remainingText.isNotEmpty() -> "${state.progressText} · ${state.remainingText}"
+                else -> state.progressText
+            },
+            style = sans(12f, 500, if (state.unlocked) MsGreen else MsMuted),
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
@@ -1227,7 +1387,7 @@ private fun MsHint(key: String?, label: String) {
  */
 @Composable
 private fun MsTierIcon(state: Milestones.State, sizeDp: Int) {
-    val tier = msTierColor(state.def.points)
+    val tier = msTierColor(state.def.tier)
     Box(
         Modifier.size(sizeDp.dp)
             .background(tier.copy(alpha = 0.20f), CircleShape)
