@@ -1,0 +1,682 @@
+package com.overclocked.launcher.ui.components
+
+import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.overclocked.launcher.data.PlaySession
+import com.overclocked.launcher.data.ResumeMath
+import com.overclocked.launcher.data.RunningState
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Rift Resume UI (0.6.0 track): the Cracked Edge running
+ * indicator, the Resume chip, and the Through the Tear dive
+ * overlay — copied from the approved mockup
+ * (rift-resume-portal-mockups, locked Dec 14, 2026): Rift
+ * Purple, four corner cracks reaching toward the middle with
+ * the artwork center most intact, energy pulsing inward on a
+ * 2.8 s loop, and a ~700 ms dive through the middle of the
+ * artwork (seal ~650 ms on return). All geometry/timing math
+ * lives in [ResumeMath]; this file only maps it to pixels.
+ */
+
+/** Rift Purple, mockup colorway tokens. */
+object RiftResumeColors {
+    val Core = Color(0xFFFFFFFF)
+    val Hot = Color(0xFFE9D5FF)
+    val Energy = Color(0xFFA855F7)
+    val Edge = Color(0xFFC084FC)
+    val Deep = Color(0xFF6D28D9)
+    val Void = Color(0xFF150826)
+    val VoidFill = Color(0xFF0B0614)
+}
+
+/**
+ * Shared resume UI state, owned by MainActivity and provided
+ * to tiles through [LocalResumeUi]. Tiles read [session] /
+ * [runningState] to decide whether to wear the indicator, and
+ * report their root bounds so the dive knows where the tapped
+ * artwork sits.
+ */
+class ResumeUiState {
+    var session by mutableStateOf<PlaySession?>(null)
+    var runningState by mutableStateOf(RunningState.UNKNOWN)
+
+    /** targetKey ("game:<id>" / "app:<pkg>") -> tile bounds in root px. */
+    val tileBounds = androidx.compose.runtime.mutableStateMapOf<String, Rect>()
+
+    var rootSize by mutableStateOf(IntSize.Zero)
+
+    // Seal (suspend): plays on the tile of the game just left.
+    // Driven by a start timestamp set synchronously in the
+    // ON_RESUME observer, so the first composed frame already
+    // shows seal t=0 (no static-home flash before the seal).
+    var sealTargetKey by mutableStateOf<String?>(null)
+    var sealPackage by mutableStateOf<String?>(null)
+    var sealStartMs by mutableStateOf(0L)
+
+    // Dive (resume): Through the Tear, t 0 -> 1.
+    var diveActive by mutableStateOf(false)
+    var diveTargetKey by mutableStateOf<String?>(null)
+    var diveBounds by mutableStateOf<Rect?>(null)
+    var diveFired by mutableStateOf(false)
+    val diveProgress = Animatable(0f)
+
+    /** True when [targetKey] is the tracked still-running session. */
+    fun isRunning(targetKey: String?): Boolean {
+        val s = session ?: return false
+        if (targetKey == null || targetKey != s.targetKey) return false
+        return runningState != RunningState.DEAD
+    }
+
+    /** True when [pkg] is the tracked session's package (All Apps / pinned apps). */
+    fun isRunningPackage(pkg: String?): Boolean {
+        val s = session ?: return false
+        if (pkg == null || pkg != s.packageName) return false
+        return runningState != RunningState.DEAD
+    }
+
+    /** Seal start timestamp for this tile, or 0 when it is not sealing. */
+    fun sealStartFor(targetKey: String?, pkg: String?): Long =
+        if ((targetKey != null && targetKey == sealTargetKey) ||
+            (pkg != null && pkg == sealPackage)
+        ) sealStartMs else 0L
+
+    fun diveFocus(): Offset {
+        val b = diveBounds
+        return if (b != null) b.center
+        else Offset(rootSize.width / 2f, rootSize.height / 2f)
+    }
+}
+
+val LocalResumeUi = staticCompositionLocalOf<ResumeUiState?> { null }
+
+/** Report this tile's root bounds for the dive origin. */
+@Composable
+fun Modifier.registerResumeTile(targetKey: String): Modifier {
+    val state = LocalResumeUi.current ?: return this
+    return this.onGloballyPositioned { coords ->
+        state.tileBounds[targetKey] = coords.boundsInRoot()
+    }
+}
+
+/** True when motion should be reduced (Rift setting or system animator scale 0). */
+@Composable
+fun rememberResumeMotionReduced(): Boolean {
+    val context = LocalContext.current
+    val reduceEffects = LocalReduceEffects.current
+    val systemReduced = remember(context) {
+        runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+    return reduceEffects || systemReduced
+}
+
+// ---------------------------------------------------------------------
+// Cracked Edge indicator
+// ---------------------------------------------------------------------
+
+private fun polylinePath(
+    points: List<Pair<Float, Float>>,
+    sx: Float,
+    sy: Float,
+    close: Boolean = false,
+): Path = Path().apply {
+    points.forEachIndexed { i, (x, y) ->
+        if (i == 0) moveTo(x * sx, y * sy) else lineTo(x * sx, y * sy)
+    }
+    if (close) close()
+}
+
+private fun DrawScope.strokePath(path: Path, color: Color, width: Float, alpha: Float = 1f) {
+    if (alpha <= 0f || width <= 0f) return
+    drawPath(
+        path = path,
+        color = color,
+        alpha = alpha.coerceIn(0f, 1f),
+        style = Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
+
+/** Draw the [startFrac]..[endFrac] length segment of [path]. */
+private fun DrawScope.strokeSegment(
+    path: Path,
+    startFrac: Float,
+    endFrac: Float,
+    color: Color,
+    width: Float,
+    alpha: Float,
+) {
+    val measure = PathMeasure()
+    measure.setPath(path, false)
+    val len = measure.length
+    if (len <= 0f) return
+    val start = (startFrac * len).coerceIn(0f, len)
+    val end = (endFrac * len).coerceIn(0f, len)
+    if (end <= start) return
+    val segment = Path()
+    if (measure.getSegment(start, end, segment, true)) {
+        strokePath(segment, color, width, alpha)
+    }
+}
+
+/**
+ * The four-corner Cracked Edge: fractured frame, main cracks in
+ * from each corner with branches and hairlines, light leaking
+ * strongest at the corners, artwork center most intact, and a
+ * soft pulse of light running each crack inward on a 2.8 s
+ * loop (all four converging, a rest, a faint center glow).
+ * [sealProgress] < 1 plays the suspend seal: cracks draw in
+ * from the corners as the surface re-forms.
+ */
+@Composable
+fun RunningIndicator(
+    modifier: Modifier = Modifier,
+    sealStartMs: Long = 0L,
+) {
+    val context = LocalContext.current
+    val reduced = rememberResumeMotionReduced()
+    var visible by remember { mutableStateOf(true) }
+
+    // Seal progress from the start timestamp, frame-driven for
+    // its 650 ms; the first frame after regaining foreground
+    // already reads ~0.
+    var sealNowMs by remember(sealStartMs) { mutableStateOf(sealStartMs) }
+    androidx.compose.runtime.LaunchedEffect(sealStartMs) {
+        if (sealStartMs > 0L) {
+            while (sealNowMs - sealStartMs < ResumeMath.SEAL_MS) {
+                androidx.compose.runtime.withFrameMillis { sealNowMs = it }
+            }
+        }
+    }
+    val sealProgress = when {
+        sealStartMs <= 0L || reduced -> 1f
+        else -> ((sealNowMs - sealStartMs).toFloat() / ResumeMath.SEAL_MS).coerceIn(0f, 1f)
+    }
+
+    val transition = rememberInfiniteTransition(label = "rift-resume-indicator")
+    val pulsePhase by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(ResumeMath.PULSE_MS, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "crack-pulse",
+    )
+    val glintPhase by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(9_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "crack-glint",
+    )
+    val breathe by transition.animateFloat(
+        initialValue = 0.9f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4_500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glow-breathe",
+    )
+    val hazePhase by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(5_500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "haze-drift",
+    )
+    val animated = !reduced && visible
+
+    Canvas(
+        modifier = modifier.onGloballyPositioned { coords ->
+            val metrics = context.resources.displayMetrics
+            val b = coords.boundsInWindow()
+            visible = b.right > 0f && b.bottom > 0f &&
+                b.left < metrics.widthPixels && b.top < metrics.heightPixels
+        },
+    ) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+        val sx = w / 100f
+        val sy = h / 100f
+        val u = sx // stroke unit (mockup viewBox 100 wide)
+        val seal = sealProgress.coerceIn(0f, 1f)
+        val breatheAlpha = if (animated) breathe else 1f
+
+        // Corner light: radial leaks strongest at the four corners.
+        val cornerRadius = maxOf(w, h) * 0.46f
+        val cornerAlpha = 0.42f * (0.4f + 0.6f * seal)
+        listOf(Offset(0f, 0f), Offset(w, 0f), Offset(0f, h), Offset(w, h)).forEach { corner ->
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to RiftResumeColors.Energy.copy(alpha = cornerAlpha),
+                        0.72f to Color.Transparent,
+                    ),
+                    center = corner,
+                    radius = cornerRadius,
+                ),
+                radius = cornerRadius,
+                center = corner,
+                blendMode = BlendMode.Screen,
+            )
+        }
+
+        // Haze: deep wash from the bottom + a drifting diagonal band.
+        drawRect(
+            brush = Brush.verticalGradient(
+                colorStops = arrayOf(
+                    0f to Color.Transparent,
+                    0.58f to Color.Transparent,
+                    1f to RiftResumeColors.Deep.copy(alpha = 0.15f),
+                ),
+            ),
+        )
+        val bandShift = if (animated) hazePhase else 0.5f
+        drawRect(
+            brush = Brush.linearGradient(
+                colorStops = arrayOf(
+                    0f to Color.Transparent,
+                    0.42f to RiftResumeColors.Energy.copy(alpha = 0.13f),
+                    0.55f to RiftResumeColors.Hot.copy(alpha = 0.07f),
+                    0.78f to Color.Transparent,
+                ),
+                start = Offset(w * (0.72f - 0.4f * bandShift), 0f),
+                end = Offset(w * (0.32f + 0.4f * bandShift), h),
+            ),
+        )
+
+        // Rift heart: faint center glow as the pulses arrive (seal flashes it too).
+        val heartAlpha = maxOf(
+            if (animated) ResumeMath.heartAlpha(pulsePhase) else 0f,
+            (1f - seal) * 0.5f,
+        )
+        if (heartAlpha > 0f) {
+            val heartScale = if (animated) ResumeMath.heartScale(pulsePhase) else 1f
+            val radius = w * 0.26f * heartScale
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to RiftResumeColors.Hot.copy(alpha = 0.34f),
+                        0.38f to RiftResumeColors.Energy.copy(alpha = 0.20f),
+                        0.70f to Color.Transparent,
+                    ),
+                    center = center,
+                    radius = radius,
+                ),
+                radius = radius,
+                center = center,
+                alpha = heartAlpha,
+                blendMode = BlendMode.Screen,
+            )
+        }
+
+        withTransform({
+            val s = 1f + 0.03f * (1f - seal)
+            scale(s, s, pivot = center)
+        }) {
+            // Fractured frame (mockup EDGE layers).
+            val edge = polylinePath(ResumeMath.EDGE, sx, sy, close = true)
+            strokePath(edge, RiftResumeColors.Energy, 2.4f * u, 0.42f * breatheAlpha)
+            strokePath(edge, RiftResumeColors.Edge, 1f * u, breatheAlpha)
+            strokePath(edge, RiftResumeColors.Core, 0.42f * u, 0.9f * breatheAlpha)
+            if (animated) {
+                // Glint: 9-unit dashes on a 40-unit cycle (pathLength 280), 9 s travel.
+                val cycle = 40f / 280f
+                val segLen = 9f / 280f
+                var start = (glintPhase * cycle) % cycle
+                while (start < 1f) {
+                    strokeSegment(edge, start, start + segLen, RiftResumeColors.Hot, 0.85f * u, breatheAlpha)
+                    start += cycle
+                }
+            }
+
+            // Hairlines, then branches (mockup layer order + alphas).
+            val hairPaths = ResumeMath.CRACK_HAIR.map { polylinePath(it, sx, sy) }
+            hairPaths.forEach { p ->
+                strokePath(p, RiftResumeColors.Energy, 1f * u, 0.3f * seal * breatheAlpha)
+                strokePath(p, RiftResumeColors.Edge, 0.4f * u, 0.72f * seal * breatheAlpha)
+            }
+            val branchPaths = ResumeMath.CRACK_BRANCH.map { polylinePath(it, sx, sy) }
+            branchPaths.forEach { p ->
+                strokePath(p, RiftResumeColors.Energy, 1.7f * u, 0.38f * seal * breatheAlpha)
+                strokePath(p, RiftResumeColors.Void, 0.9f * u, 0.5f * seal * breatheAlpha)
+                strokePath(p, RiftResumeColors.Edge, 0.55f * u, 0.9f * seal * breatheAlpha)
+                strokePath(p, RiftResumeColors.Core, 0.24f * u, 0.75f * seal * breatheAlpha)
+            }
+
+            // Main cracks: during the seal they draw in from the
+            // corners and their dive extensions retract.
+            val mainPaths = ResumeMath.CRACK_MAIN.mapIndexed { i, main ->
+                polylinePath(ResumeMath.growCrack(main, ResumeMath.CRACK_EXT[i], 1f - seal), sx, sy)
+            }
+            val rootPaths = ResumeMath.CRACK_MAIN.map { polylinePath(ResumeMath.crackRoot(it), sx, sy) }
+            fun strokeMain(path: Path, color: Color, width: Float, alpha: Float) {
+                if (seal >= 1f) strokePath(path, color, width, alpha)
+                else strokeSegment(path, 0f, seal, color, width, alpha)
+            }
+            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 3.6f * u, 0.38f * breatheAlpha) }
+            rootPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 5.6f * u, 0.35f * breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Void, 2f * u, 0.72f * breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 1.2f * u, breatheAlpha) }
+            rootPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 1.55f * u, breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Core, 0.55f * u, breatheAlpha) }
+            rootPaths.forEach { p -> strokeMain(p, RiftResumeColors.Core, 0.72f * u, breatheAlpha) }
+
+            // Pulse: one soft packet of light per main crack, corner -> center.
+            if (animated && seal >= 1f) {
+                val alpha = ResumeMath.pulseAlpha(pulsePhase)
+                if (alpha > 0f) {
+                    val start = ResumeMath.pulseSegmentStart(pulsePhase) / 100f
+                    mainPaths.forEach { p ->
+                        strokeSegment(p, start, start + 0.20f, RiftResumeColors.Energy, 3.4f * u, 0.85f * alpha)
+                        strokeSegment(p, start, start + 0.20f, RiftResumeColors.Core, 1.15f * u, alpha)
+                    }
+                }
+            }
+        }
+
+        // Inset frame line (mockup inset border + inner glow, approximated).
+        drawRect(
+            color = RiftResumeColors.Energy.copy(alpha = 0.8f),
+            style = Stroke(width = 1.5f),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------
+// Resume chip
+// ---------------------------------------------------------------------
+
+private val ResumeChipShape = object : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val path = Path().apply {
+            moveTo(size.width * 0.09f, 0f)
+            lineTo(size.width, 0f)
+            lineTo(size.width * 0.91f, size.height)
+            lineTo(0f, size.height)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * The focused running tile's chip: slanted Deep->Energy pill,
+ * white A disc, italic "Resume" — bottom-centered at 5.5% of
+ * the tile height (mockup .resume-chip).
+ */
+@Composable
+fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
+    BoxWithConstraints(modifier) {
+        val bottomPad = maxHeight * 0.055f
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomPad)
+                .shadow(4.dp, ResumeChipShape)
+                .clip(ResumeChipShape)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(RiftResumeColors.Deep, RiftResumeColors.Energy),
+                    ),
+                )
+                .padding(
+                    horizontal = if (compact) 8.dp else 14.dp,
+                    vertical = if (compact) 3.dp else 5.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (compact) 13.dp else 17.dp)
+                    .background(Color.White, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "A",
+                    color = RiftResumeColors.Deep,
+                    fontSize = if (compact) 8.sp else 11.sp,
+                    fontWeight = FontWeight.Black,
+                )
+            }
+            Spacer(Modifier.width(if (compact) 4.dp else 6.dp))
+            Text(
+                "Resume",
+                color = Color.White,
+                fontSize = if (compact) 9.sp else 13.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontStyle = FontStyle.Italic,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Through the Tear dive overlay
+// ---------------------------------------------------------------------
+
+/**
+ * Full-screen dive overlay. The home surface itself is scaled
+ * by MainActivity's root graphicsLayer (camera push into the
+ * tile center); this overlay draws the dim, the jagged opening
+ * (void + energy fill), the flaring corner cracks outside the
+ * opening, the ring, vignette, and bloom — mockup renderDive.
+ * Android cannot reveal the other app's window through the
+ * ring, so the opening shows the rift void until the resume
+ * intent fires at t=0.86 and the game window takes over.
+ */
+@Composable
+fun ResumeDiveOverlay(state: ResumeUiState) {
+    if (!state.diveActive) return
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                }
+            }
+            .onPreviewKeyEvent { true },
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawDive(state)
+        }
+    }
+}
+
+private fun DrawScope.drawDive(state: ResumeUiState) {
+    val t = state.diveProgress.value.coerceIn(0f, 1f)
+    if (t <= 0f) return
+    val w = size.width
+    val h = size.height
+    val unit = w / 100f
+    val focus = state.diveFocus()
+    val scale = ResumeMath.diveScale(t)
+    val mix = ResumeMath.diveMix(t)
+    val cx = focus.x + (w / 2f - focus.x) * mix
+    val cy = focus.y + (h / 2f - focus.y) * mix
+    val center = Offset(cx, cy)
+
+    // Dim the home surface (mockup brightness track).
+    drawRect(Color.Black, alpha = 1f - ResumeMath.diveBright(t))
+
+    // Jagged opening in the middle of the artwork.
+    val rx = ResumeMath.diveRx(t) * unit
+    val ry = ResumeMath.diveRy(t) * unit
+    val ring = Path().apply {
+        ResumeMath.DIVE_RING.forEachIndexed { i, (deg, factor) ->
+            val rad = Math.toRadians(deg.toDouble())
+            val x = cx + (cos(rad) * rx * factor).toFloat()
+            val y = cy + (sin(rad) * ry * factor).toFloat()
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        close()
+    }
+    val ringAlpha = ResumeMath.diveRingAlpha(t)
+    if (ringAlpha > 0f) {
+        drawPath(ring, RiftResumeColors.VoidFill, alpha = ringAlpha)
+        drawPath(
+            ring, RiftResumeColors.Energy,
+            alpha = ResumeMath.diveFillAlpha(t), blendMode = BlendMode.Screen,
+        )
+    }
+
+    // Corner cracks flare and spread inward, masked out of the opening.
+    val flareAlpha = ResumeMath.diveFlareAlpha(t)
+    val bounds = state.diveBounds
+    if (flareAlpha > 0f && bounds != null) {
+        fun cam(p: Pair<Float, Float>): Offset {
+            val px = bounds.left + p.first / 100f * bounds.width
+            val py = bounds.top + p.second / 100f * bounds.height
+            return Offset(cx + (px - focus.x) * scale, cy + (py - focus.y) * scale)
+        }
+        fun linesPath(lines: List<List<Pair<Float, Float>>>): Path = Path().apply {
+            lines.forEach { line ->
+                line.forEachIndexed { i, p ->
+                    val o = cam(p)
+                    if (i == 0) moveTo(o.x, o.y) else lineTo(o.x, o.y)
+                }
+            }
+        }
+        val spread = ResumeMath.diveSpread(t)
+        val mains = ResumeMath.CRACK_MAIN.mapIndexed { i, main ->
+            ResumeMath.growCrack(main, ResumeMath.CRACK_EXT[i], spread)
+        }
+        val branchPath = linesPath(ResumeMath.CRACK_BRANCH + ResumeMath.CRACK_HAIR)
+        val mainPath = linesPath(mains)
+        clipPath(ring, androidx.compose.ui.graphics.ClipOp.Difference) {
+            strokePath(branchPath, RiftResumeColors.Energy, 0.28f * unit * scale, 0.5f * flareAlpha)
+            strokePath(branchPath, RiftResumeColors.Hot, 0.1f * unit * scale, 0.9f * flareAlpha)
+            strokePath(mainPath, RiftResumeColors.Energy, 0.55f * unit * scale, 0.6f * flareAlpha)
+            strokePath(mainPath, RiftResumeColors.Energy, 0.22f * unit * scale, flareAlpha)
+            strokePath(mainPath, RiftResumeColors.Core, 0.1f * unit * scale, flareAlpha)
+        }
+    }
+
+    // Ring edge (mockup dive-ring strokes).
+    if (ringAlpha > 0f) {
+        strokePath(ring, RiftResumeColors.Energy, 1.5f * unit, 0.45f * ringAlpha)
+        strokePath(ring, RiftResumeColors.Energy, 0.5f * unit, ringAlpha)
+        strokePath(ring, RiftResumeColors.Core, 0.2f * unit, ringAlpha)
+    }
+
+    // Vignette closing in around the dive center.
+    val vignetteAlpha = ResumeMath.diveVignetteAlpha(t)
+    if (vignetteAlpha > 0f) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0f to Color.Transparent,
+                    0.36f to Color.Transparent,
+                    1f to Color(0xFF030209).copy(alpha = 0.78f),
+                ),
+                center = center,
+                radius = w * 0.62f,
+            ),
+            alpha = vignetteAlpha,
+        )
+    }
+
+    // Bloom at the center as it gives way.
+    val bloomAlpha = ResumeMath.diveBloomAlpha(t)
+    if (bloomAlpha > 0f) {
+        val radius = w * 0.26f * ResumeMath.diveBloomScale(t)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0f to RiftResumeColors.Hot.copy(alpha = 0.85f),
+                    0.34f to RiftResumeColors.Energy.copy(alpha = 0.20f),
+                    0.68f to Color.Transparent,
+                ),
+                center = center,
+                radius = radius,
+            ),
+            radius = radius,
+            center = center,
+            alpha = bloomAlpha,
+            blendMode = BlendMode.Screen,
+        )
+    }
+}
+
+/** Blur render effect for the dive's late home-surface blur (API 31+). */
+fun diveBlurEffect(radiusPx: Float): androidx.compose.ui.graphics.RenderEffect? {
+    if (Build.VERSION.SDK_INT < 31 || radiusPx <= 0.05f) return null
+    return android.graphics.RenderEffect.createBlurEffect(
+        radiusPx, radiusPx, android.graphics.Shader.TileMode.CLAMP,
+    ).asComposeRenderEffect()
+}

@@ -28,8 +28,17 @@ object PlaySessions {
     const val PAUSED = 2
     const val SCREEN_OFF = 16
     const val SCREEN_ON = 15
+    /** ACTIVITY_STOPPED / ACTIVITY_DESTROYED (API 29+): Rift Resume's liveness signals. */
+    const val STOPPED = 23
+    const val DESTROYED = 24
 
-    data class Event(val type: Int, val timeMs: Long, val packageName: String?)
+    data class Event(
+        val type: Int,
+        val timeMs: Long,
+        val packageName: String?,
+        /** Activity class name (UsageEvents.Event.getClassName), when read. */
+        val className: String? = null,
+    )
 
     /**
      * Foreground milliseconds of [pkg] between [startMs] and [endMs], from a
@@ -86,9 +95,16 @@ object PlaySessions {
         )
     }
 
-    /** Wall-clock length of a session, capped, never negative. */
+    /**
+     * Wall-clock length of a session, capped, never negative.
+     * Rift Resume: time spent suspended in Rift (game running in
+     * the background between resumes) is excluded, so the
+     * no-Usage-access fallback measures game time, not
+     * game-plus-browsing time.
+     */
     fun wallClockMs(session: PlaySession, nowMs: Long): Long =
-        (nowMs - session.startedEpochMs).coerceIn(0, MAX_SESSION_MS)
+        (nowMs - session.startedEpochMs - ResumeLogic.suspendedMs(session, nowMs))
+            .coerceIn(0, MAX_SESSION_MS)
 
     /**
      * v0.4.5 (wave 1): consecutive days played, ending today — or

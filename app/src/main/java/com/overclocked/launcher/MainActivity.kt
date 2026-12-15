@@ -80,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -88,7 +89,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -153,6 +156,10 @@ import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.MilestoneTracker
+import com.overclocked.launcher.data.ColdVerdict
+import com.overclocked.launcher.data.ResumeLogic
+import com.overclocked.launcher.data.ResumeMath
+import com.overclocked.launcher.data.RunningState
 import com.overclocked.launcher.data.RiftForeground
 import com.overclocked.launcher.data.RiftToastBus
 import com.overclocked.launcher.data.enqueueMilestoneToasts
@@ -177,6 +184,11 @@ import com.overclocked.launcher.ui.components.RiftToastHost
 import com.overclocked.launcher.ui.components.RiftEditFocus
 import com.overclocked.launcher.ui.components.DriveModeUi
 import com.overclocked.launcher.ui.components.GamesDetailSheet
+import com.overclocked.launcher.ui.components.LocalResumeUi
+import com.overclocked.launcher.ui.components.ResumeDiveOverlay
+import com.overclocked.launcher.ui.components.ResumeUiState
+import com.overclocked.launcher.ui.components.diveBlurEffect
+import com.overclocked.launcher.ui.components.rememberResumeMotionReduced
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
 import com.overclocked.launcher.ui.components.StorageDetailSheet
 import com.overclocked.launcher.ui.screens.AppDrawerTab
@@ -548,6 +560,32 @@ fun LauncherApp(
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Rift Resume (0.6.0 track): shared resume UI state — the
+    // tracked session, its liveness, tile bounds for the dive
+    // origin, and the seal/dive animation drivers. Tiles read
+    // it through LocalResumeUi.
+    val resumeUi = remember { ResumeUiState() }
+    val resumeMotionReduced = rememberResumeMotionReduced()
+    val resumeOptOuts by repository.resumeOptOuts.collectAsState(initial = emptySet())
+    LaunchedEffect(repository) {
+        repository.activeSession.collect { session ->
+            resumeUi.session = session
+            if (session == null) resumeUi.runningState = RunningState.UNKNOWN
+        }
+    }
+
+    /** Abort a dive that has not fired yet (Home / Back mid-dive). */
+    fun cancelDive() {
+        if (!resumeUi.diveActive || resumeUi.diveFired) return
+        resumeUi.diveActive = false
+        resumeUi.diveTargetKey = null
+        resumeUi.diveBounds = null
+        scope.launch {
+            resumeUi.diveProgress.snapTo(0f)
+            repository.markSessionSuspended()
+        }
+    }
 
     // Persisted settings.
     // v0.1.12: home styles are retired — the stored style is read
@@ -1104,7 +1142,12 @@ fun LauncherApp(
     // Physical Home key: every HOME intent re-delivery goes home.
     val resetCount by homeResetRequests.collectAsState()
     LaunchedEffect(resetCount) {
-        if (resetCount > 0) goHome()
+        if (resetCount > 0) {
+            // Rift Resume: Home mid-dive cancels the dive (state
+            // stays consistent; an already-fired intent stands).
+            cancelDive()
+            goHome()
+        }
     }
 
     // Update deep link (v0.4.2): the update notification opens the
@@ -1583,6 +1626,33 @@ fun LauncherApp(
             }
             if (event == Lifecycle.Event.ON_RESUME) {
                 RiftForeground.set(true)
+                // Rift Resume: Rift is back in front. Clear any
+                // dive state from the resume that took us away,
+                // and pre-arm the suspend seal NOW (synchronously,
+                // before the first frame composes) when we were
+                // in the tracked game — the seal plays on its
+                // tile as the surface re-forms. This fires the
+                // same for the hardware Home button and the
+                // swipe-up gesture: Android reserves both, so
+                // regaining foreground from a still-running
+                // session is the trigger for both paths. The
+                // liveness check in the coroutine below cancels
+                // the seal if the session actually died.
+                if (resumeUi.diveActive) {
+                    resumeUi.diveActive = false
+                    resumeUi.diveFired = false
+                    resumeUi.diveTargetKey = null
+                    resumeUi.diveBounds = null
+                    scope.launch { resumeUi.diveProgress.snapTo(0f) }
+                }
+                val returningSession = resumeUi.session
+                if (returningSession != null && returningSession.suspendedAtEpochMs == 0L &&
+                    returningSession.packageName != null
+                ) {
+                    resumeUi.sealTargetKey = returningSession.targetKey
+                    resumeUi.sealPackage = returningSession.packageName
+                    resumeUi.sealStartMs = android.os.SystemClock.uptimeMillis()
+                }
                 // Re-sync the overlay service: the "Display over
                 // other apps" grant may have just been given on
                 // the system page we sent the user to.
@@ -1655,8 +1725,41 @@ fun LauncherApp(
                     // close/reopen/close into at most one pull.
                     // New unlocks pay Rift points once and fire the
                     // signature toast (badge + points).
-                    val endedTarget = repository.activePlaySessionTarget()
-                    repository.endPlaySession()
+                    // Rift Resume: a session whose task is still
+                    // alive stays open (marked suspended) so Jump
+                    // Back In can resume it as one continuous
+                    // session; only a dead task folds here. The
+                    // RA pull below still runs either way — the
+                    // emulator may have unlocked achievements
+                    // before the user came back.
+                    val liveSession = repository.activePlaySession()
+                    val endedTarget = liveSession?.targetKey
+                    if (liveSession != null && liveSession.packageName != null) {
+                        val resolved = repository.resolveAndPersistSessionClasses(liveSession)
+                        val state = repository.runningStateFor(resolved)
+                        resumeUi.runningState = state
+                        if (state == RunningState.DEAD) {
+                            android.util.Log.i("RiftResume", "regain: session task dead, folding")
+                            resumeUi.sealTargetKey = null
+                            resumeUi.sealPackage = null
+                            resumeUi.sealStartMs = 0L
+                            repository.endPlaySession()
+                        } else {
+                            android.util.Log.i(
+                                "RiftResume",
+                                "regain: session still running ($state), suspended; seal armed",
+                            )
+                            repository.markSessionSuspended()
+                            scope.launch {
+                                kotlinx.coroutines.delay(ResumeMath.SEAL_MS + 150L)
+                                resumeUi.sealTargetKey = null
+                                resumeUi.sealPackage = null
+                                resumeUi.sealStartMs = 0L
+                            }
+                        }
+                    } else {
+                        repository.endPlaySession()
+                    }
                     // RiftRaRefresh: the exit path logs every branch
                     // so a missing toast names its step (no session,
                     // non-game target, game not found, pull result)
@@ -2714,21 +2817,17 @@ fun LauncherApp(
         scope.launch {
             repository.startPlaySession(key, packageName)
             evaluateLaunchMilestones(key)
+            // Rift Resume: record which activity class the game
+            // runs in, once it has had a moment to come up. The
+            // regain handler resolves again, so a slow emulator
+            // start still lands.
+            if (packageName != null) {
+                kotlinx.coroutines.delay(2_500)
+                repository.activePlaySession()?.let { session ->
+                    if (session.targetKey == key) repository.resolveAndPersistSessionClasses(session)
+                }
+            }
         }
-    }
-
-    fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
-        if (!repository.launchApp(packageName)) {
-            Toast.makeText(context, "Could not launch $packageName", Toast.LENGTH_SHORT).show()
-            return
-        }
-        // Playtime: the session starts when the app opens; it ends when
-        // the launcher comes back to the foreground. v0.3.3: plain apps
-        // are not tracked, only games (ROM entries, game-classified apps).
-        val isPlainApp = trackAs?.startsWith("app:") == true &&
-            installedApps.firstOrNull { it.packageName == trackAs.removePrefix("app:") }
-                ?.isGame(appGameOverrides) != true
-        if (!isPlainApp) trackAs?.let { key -> startTrackedSession(key, packageName) }
     }
 
     /** v0.3.4: start any intent and track it as [trackAs] against [packageName]. */
@@ -2787,23 +2886,23 @@ fun LauncherApp(
         false
     }.getOrDefault(false)
 
-    fun launchRomDirect(pkg: String, emulatorName: String, game: GameEntry): Boolean =
-        launchFromTemplate(pkg, emulatorName, game)
-
-    /** v0.3.4: installed package for a Steam / PC front-end name. */
-    fun frontEndPackage(name: String): String? {
-        val known = when (name) {
-            "GameNative" -> listOf(com.overclocked.launcher.data.PcFrontEnds.GAMENATIVE)
-            "GameHub" -> com.overclocked.launcher.data.PcFrontEnds.GAMEHUB
-            "DroidDeck" -> DROIDDECK_PACKAGES
-            "Winlator" -> listOf(com.overclocked.launcher.data.PcFrontEnds.WINLATOR)
-            else -> emptyList()
+    /** Launch an emulator by display name: match an installed app by label/package. */
+    /** v0.3.4: installed package for an emulator name: known package ids first, then label / package match. */
+    fun emulatorPackage(emulatorName: String): String? {
+        val known = when (emulatorName) {
+            "ARMSX2" -> listOf("com.armsx2", "come.nanodata.armsx2", "come.nanodata.armsx2.debug")
+            "X360 Mobile" -> listOf("emu.x360mobile.com", "emu.x360.mobile")
+            else -> EmulatorLaunch.knownPackages(emulatorName)
         }
+        // v0.4.0: "Xendroid+" also matches "XenDroid Plus" / "XenDroid".
+        val names = listOf(emulatorName, emulatorName.replace("+", " Plus"), emulatorName.removeSuffix("+").trim()).distinct()
         return known.firstOrNull { p -> installedApps.any { it.packageName == p } }
-            ?: installedApps.firstOrNull {
-                it.label.contains(name, ignoreCase = true) ||
-                    it.packageName.contains(name.lowercase().replace(" ", ""), ignoreCase = true)
-            }?.packageName
+            ?: names.firstNotNullOfOrNull { n ->
+                installedApps.firstOrNull {
+                    it.label.contains(n, ignoreCase = true) ||
+                        it.packageName.contains(n.lowercase().replace(" ", ""), ignoreCase = true)
+                }?.packageName
+            }
     }
 
     /**
@@ -2823,6 +2922,71 @@ fun LauncherApp(
         val link = Intent(Intent.ACTION_VIEW, Uri.parse("droiddeck://game/" + Uri.encode(id))).setPackage(ddPkg)
         link.resolveActivity(pm) != null && launchTracked(link, ddPkg, key)
     }.getOrDefault(false)
+
+    fun launchRomDirect(pkg: String, emulatorName: String, game: GameEntry): Boolean =
+        launchFromTemplate(pkg, emulatorName, game)
+
+    /** v0.3.4: installed package for a Steam / PC front-end name. */
+    fun frontEndPackage(name: String): String? {
+        val known = when (name) {
+            "GameNative" -> listOf(com.overclocked.launcher.data.PcFrontEnds.GAMENATIVE)
+            "GameHub" -> com.overclocked.launcher.data.PcFrontEnds.GAMEHUB
+            "DroidDeck" -> DROIDDECK_PACKAGES
+            "Winlator" -> listOf(com.overclocked.launcher.data.PcFrontEnds.WINLATOR)
+            else -> emptyList()
+        }
+        return known.firstOrNull { p -> installedApps.any { it.packageName == p } }
+            ?: installedApps.firstOrNull {
+                it.label.contains(name, ignoreCase = true) ||
+                    it.packageName.contains(name.lowercase().replace(" ", ""), ignoreCase = true)
+            }?.packageName
+    }
+
+    /** The pre-Resume launchPackage body: a plain cold launch. */
+    fun launchPackageCold(packageName: String, trackAs: String? = "app:$packageName") {
+        if (!repository.launchApp(packageName)) {
+            Toast.makeText(context, "Could not launch $packageName", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Playtime: the session starts when the app opens; it ends when
+        // the launcher comes back to the foreground. v0.3.3: plain apps
+        // are not tracked, only games (ROM entries, game-classified apps).
+        val isPlainApp = trackAs?.startsWith("app:") == true &&
+            installedApps.firstOrNull { it.packageName == trackAs.removePrefix("app:") }
+                ?.isGame(appGameOverrides) != true
+        if (!isPlainApp) trackAs?.let { key -> startTrackedSession(key, packageName) }
+    }
+
+    fun launchEmulator(emulatorName: String, trackAs: String? = null) {
+        val match = emulatorPackage(emulatorName)?.let { p -> installedApps.firstOrNull { it.packageName == p } }
+        if (match != null) {
+            // Cold on purpose: internal routing already passed
+            // the resume check (launchGame / tryResumeGame).
+            launchPackageCold(match.packageName, trackAs ?: "app:${match.packageName}")
+        } else {
+            Toast.makeText(
+                context,
+                "$emulatorName is not installed. Open it from the drawer once installed.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    /**
+     * The emulator a game launches with (v0.1.4, one-tap launch): the
+     * per-game remembered override, else the console's default, else
+     * the console's built-in default. A console never has "no default"
+     * — the built-in is always there, so tapping a game never asks.
+     */
+    fun emulatorForGame(game: GameEntry): String {
+        if (game.launchSpec?.startsWith("droiddeck:") == true) return "DroidDeck"
+        // v0.3.4: a saved choice no longer offered (GameNative left Xbox 360) falls back.
+        val offered = listOf(game.system.defaultEmulator) + game.system.alternates
+        return emulatorChoices[game.id]?.takeIf { it in offered }
+            ?: consoleDefaultEmulators[game.system.name]?.takeIf { it in offered }
+            ?: game.system.defaultEmulator
+    }
+
 
     /**
      * v0.3.4: launch a Steam / PC folder game: its pinned front-end shortcut,
@@ -2851,7 +3015,7 @@ fun LauncherApp(
                 return
             }
             if (id.isNotEmpty() && launchDroidDeckGame(ddPkg, id, source, key)) return
-            launchPackage(ddPkg, trackAs = key)
+            launchPackageCold(ddPkg, trackAs = key)
             return
         }
         val pkg = frontEndPackage(frontEnd)
@@ -2874,63 +3038,11 @@ fun LauncherApp(
                 launchTracked(direct, pkg, key)
             ) return
         }
-        launchPackage(pkg, trackAs = key)
+        launchPackageCold(pkg, trackAs = key)
     }
 
-    /** Launch an emulator by display name: match an installed app by label/package. */
-    /** v0.3.4: installed package for an emulator name: known package ids first, then label / package match. */
-    fun emulatorPackage(emulatorName: String): String? {
-        val known = when (emulatorName) {
-            "ARMSX2" -> listOf("com.armsx2", "come.nanodata.armsx2", "come.nanodata.armsx2.debug")
-            "X360 Mobile" -> listOf("emu.x360mobile.com", "emu.x360.mobile")
-            else -> EmulatorLaunch.knownPackages(emulatorName)
-        }
-        // v0.4.0: "Xendroid+" also matches "XenDroid Plus" / "XenDroid".
-        val names = listOf(emulatorName, emulatorName.replace("+", " Plus"), emulatorName.removeSuffix("+").trim()).distinct()
-        return known.firstOrNull { p -> installedApps.any { it.packageName == p } }
-            ?: names.firstNotNullOfOrNull { n ->
-                installedApps.firstOrNull {
-                    it.label.contains(n, ignoreCase = true) ||
-                        it.packageName.contains(n.lowercase().replace(" ", ""), ignoreCase = true)
-                }?.packageName
-            }
-    }
-
-    fun launchEmulator(emulatorName: String, trackAs: String? = null) {
-        val match = emulatorPackage(emulatorName)?.let { p -> installedApps.firstOrNull { it.packageName == p } }
-        if (match != null) {
-            launchPackage(match.packageName, trackAs ?: "app:${match.packageName}")
-        } else {
-            Toast.makeText(
-                context,
-                "$emulatorName is not installed. Open it from the drawer once installed.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    /**
-     * The emulator a game launches with (v0.1.4, one-tap launch): the
-     * per-game remembered override, else the console's default, else
-     * the console's built-in default. A console never has "no default"
-     * — the built-in is always there, so tapping a game never asks.
-     */
-    fun emulatorForGame(game: GameEntry): String {
-        if (game.launchSpec?.startsWith("droiddeck:") == true) return "DroidDeck"
-        // v0.3.4: a saved choice no longer offered (GameNative left Xbox 360) falls back.
-        val offered = listOf(game.system.defaultEmulator) + game.system.alternates
-        return emulatorChoices[game.id]?.takeIf { it in offered }
-            ?: consoleDefaultEmulators[game.system.name]?.takeIf { it in offered }
-            ?: game.system.defaultEmulator
-    }
-
-    /**
-     * Launch a game immediately (v0.1.4, one-tap launch): apply its
-     * drive mode first (best effort) — per-game mode, else the
-     * console's mode, else the global mode stays — then its resolved
-     * emulator. No picker sheet, no extra Launch tap.
-     */
-    fun launchGame(game: GameEntry) {
+    /** Presence + per-game performance profile, shared by cold launch and resume. */
+    fun applyLaunchProfile(game: GameEntry) {
         // v0.4.5/B54: Rich Presence — publish the game the moment it
         // launches (the UsageStats watcher reconciles it afterwards,
         // and onResume clears it on return).
@@ -2968,16 +3080,256 @@ fun LauncherApp(
                 }
             }
         }
+    }
+
+    /** The cold-launch routing: PC front-end, Android app, ROM, or emulator. */
+    fun launchGameCold(game: GameEntry) {
         // v0.3.4: Steam / PC folder games launch through their front-end.
         if (game.system == GameSystem.PC) { launchPcGame(game); return }
         // v0.3.4: Android game apps surfaced by Jump back in.
-        if (game.id.startsWith("app:")) { launchPackage(game.id.removePrefix("app:")); return }
+        if (game.id.startsWith("app:")) { launchPackageCold(game.id.removePrefix("app:")); return }
         // Playtime is tracked against the GAME, not the emulator.
         val emulator = emulatorForGame(game)
         val pkg = emulatorPackage(emulator)
         if (pkg != null && launchRomDirect(pkg, emulator, game)) return
         launchEmulator(emulator, trackAs = "game:${game.id}")
     }
+
+    /**
+     * The full cold launch after a failed resume. The old
+     * session ends and a fresh one starts (startPlaySession
+     * replaces it), exactly like a normal launch. Fired from
+     * the background when verification caught a cold start —
+     * Rift's overlay service normally keeps it exempt from
+     * background-activity-launch limits; if the start is
+     * blocked, the session is folded so the next tap launches
+     * cleanly instead of resuming into the frontend.
+     */
+    fun coldFallback(pkg: String, game: GameEntry?, targetKey: String) {
+        android.util.Log.i("RiftResume", "cold fallback target=$targetKey pkg=$pkg")
+        val firedAt = System.currentTimeMillis()
+        // The dive path already applied the profile + presence,
+        // so the fallback goes straight to cold routing.
+        if (game != null) launchGameCold(game)
+        else launchPackageCold(pkg, trackAs = targetKey)
+        // A background-fired fallback can be dropped by
+        // background-activity-launch limits. If the game
+        // activity never came up, fold the session so the next
+        // tap cold-launches from the foreground instead of
+        // resuming into the emulator frontend.
+        scope.launch {
+            kotlinx.coroutines.delay(3_000)
+            if (!repository.hasUsageAccess()) return@launch
+            val session = repository.activePlaySession() ?: return@launch
+            if (session.targetKey != targetKey) return@launch
+            val events = repository.usageClassEvents(firedAt - 500, System.currentTimeMillis())
+            val verdict = ResumeLogic.coldVerdict(
+                events, pkg, session.gameActivityClass, session.frontendClass, firedAt,
+            )
+            if (verdict == ColdVerdict.INCONCLUSIVE) {
+                android.util.Log.w("RiftResume", "cold fallback did not take; folding session")
+                repository.endPlaySession()
+            }
+        }
+    }
+
+    /**
+     * Post-resume cold-start check: if the emulator frontend
+     * resumed instead of the game activity, the task was alive
+     * but the emulator cold-started — learn an opt-out for that
+     * package+class and fire the full cold launch. Without
+     * Usage access the check is inconclusive by construction
+     * (the pre-flight DESTROYED check still catches dead tasks
+     * when access exists).
+     */
+    suspend fun verifyResume(pkg: String, game: GameEntry?, targetKey: String, attemptMs: Long) {
+        val session = repository.activePlaySession() ?: return
+        if (!repository.hasUsageAccess()) {
+            android.util.Log.i("RiftResume", "verify skipped: no usage access")
+            return
+        }
+        val preState = resumeUi.runningState
+        repeat(10) {
+            kotlinx.coroutines.delay(400)
+            val events = repository.usageClassEvents(attemptMs - 500, System.currentTimeMillis())
+            when (
+                ResumeLogic.coldVerdict(
+                    events, pkg, session.gameActivityClass, session.frontendClass, attemptMs,
+                )
+            ) {
+                ColdVerdict.RESUMED_GAME -> {
+                    android.util.Log.i("RiftResume", "verify: game activity resumed pkg=$pkg")
+                    return
+                }
+                ColdVerdict.COLD_FRONTEND -> {
+                    android.util.Log.w(
+                        "RiftResume",
+                        "verify: frontend cold-started pkg=$pkg preState=$preState",
+                    )
+                    if (preState == RunningState.ALIVE) {
+                        repository.addResumeOptOut(
+                            ResumeLogic.optOutKey(pkg, session.gameActivityClass),
+                        )
+                    }
+                    coldFallback(pkg, game, targetKey)
+                    return
+                }
+                ColdVerdict.INCONCLUSIVE -> Unit
+            }
+        }
+        android.util.Log.i("RiftResume", "verify: inconclusive pkg=$pkg (left as resumed)")
+    }
+
+    fun cancelDiveAfterFire() {
+        resumeUi.diveActive = false
+        resumeUi.diveFired = false
+        resumeUi.diveTargetKey = null
+        resumeUi.diveBounds = null
+        scope.launch { resumeUi.diveProgress.snapTo(0f) }
+    }
+
+    /**
+     * Fire the bare resume intent (launcher activity +
+     * NEW_TASK | REORDER_TO_FRONT, no extras, no CLEAR_*), then
+     * watch UsageStats for a cold start.
+     */
+    fun fireResumeIntent(pkg: String, game: GameEntry?, targetKey: String, attemptMs: Long) {
+        resumeUi.diveFired = true
+        val intent = repository.resumeIntent(pkg)
+        val ok = intent != null && runCatching {
+            context.startActivity(intent)
+            (context as? android.app.Activity)?.overridePendingTransition(0, 0)
+            true
+        }.getOrDefault(false)
+        android.util.Log.i("RiftResume", "resume intent pkg=$pkg fired=$ok")
+        if (!ok) {
+            cancelDiveAfterFire()
+            coldFallback(pkg, game, targetKey)
+            return
+        }
+        scope.launch { verifyResume(pkg, game, targetKey, attemptMs) }
+    }
+
+    /**
+     * Through the Tear: profile + presence go on now (same as a
+     * cold launch), the dive plays into the tapped artwork, and
+     * the bare resume intent fires as the opening sweeps past
+     * the borders. Reduced motion skips the animation and fires
+     * immediately. The session is marked resumed, never
+     * restarted, so playtime stays one continuous session.
+     */
+    fun startResumeDive(targetKey: String, pkg: String, game: GameEntry?) {
+        if (resumeUi.diveActive) return
+        val session = resumeUi.session ?: return
+        android.util.Log.i(
+            "RiftResume",
+            "dive start target=$targetKey pkg=$pkg gameClass=${session.gameActivityClass} " +
+                "frontend=${session.frontendClass} state=${resumeUi.runningState}",
+        )
+        if (game != null) applyLaunchProfile(game)
+        resumeUi.diveTargetKey = targetKey
+        resumeUi.diveBounds = resumeUi.tileBounds[targetKey]
+            ?: resumeUi.tileBounds[session.targetKey]
+            ?: resumeUi.tileBounds["app:$pkg"]
+        resumeUi.diveFired = false
+        resumeUi.diveActive = true
+        val attemptMs = System.currentTimeMillis()
+        scope.launch {
+            repository.markSessionResumed(attemptMs)
+            if (resumeMotionReduced) {
+                fireResumeIntent(pkg, game, targetKey, attemptMs)
+                return@launch
+            }
+            resumeUi.diveProgress.snapTo(0f)
+            val fireJob = launch {
+                snapshotFlow { resumeUi.diveProgress.value }
+                    .first { it >= ResumeMath.DIVE_FIRE_AT }
+                if (resumeUi.diveActive && !resumeUi.diveFired) {
+                    fireResumeIntent(pkg, game, targetKey, attemptMs)
+                }
+            }
+            resumeUi.diveProgress.animateTo(
+                1f,
+                tween(ResumeMath.DIVE_MS, easing = androidx.compose.animation.core.LinearEasing),
+            )
+            fireJob.cancel()
+            // The overlay stays up until Rift backgrounds (the
+            // regain handler resets it). If Rift is somehow still
+            // in front, the resume did not take: fall back cold.
+            kotlinx.coroutines.delay(700)
+            if (resumeUi.diveActive && RiftForeground.isForeground.value) {
+                android.util.Log.w("RiftResume", "dive done but Rift still foreground; cold fallback")
+                cancelDive()
+                coldFallback(pkg, game, targetKey)
+            }
+        }
+    }
+
+    /** True when [game] should resume the tracked session. Starts the dive. */
+    fun tryResumeGame(game: GameEntry): Boolean {
+        val session = resumeUi.session ?: return false
+        val pkg = session.packageName ?: return false
+        if (resumeUi.diveActive) return false
+        val tappedKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
+        val tappedPkg = when {
+            game.id.startsWith("app:") -> game.id.removePrefix("app:")
+            game.system == GameSystem.PC -> null
+            else -> emulatorPackage(emulatorForGame(game))
+        }
+        val state = repository.runningStateFor(session)
+        resumeUi.runningState = state
+        if (!ResumeLogic.shouldResume(session, tappedKey, tappedPkg, state, resumeOptOuts)) {
+            return false
+        }
+        startResumeDive(tappedKey, pkg, game)
+        return true
+    }
+
+    fun launchPackage(packageName: String, trackAs: String? = "app:$packageName") {
+        if (resumeUi.diveActive) return
+        // Rift Resume: tapping the still-running session's own
+        // package (All Apps, pinned app, app-game) resumes the
+        // task instead of relaunching it cold.
+        val session = resumeUi.session
+        if (session != null && session.packageName == packageName && !resumeUi.diveActive) {
+            val state = repository.runningStateFor(session)
+            resumeUi.runningState = state
+            if (ResumeLogic.shouldResume(session, session.targetKey, packageName, state, resumeOptOuts)) {
+                val game = scannedGames.firstOrNull { "game:${it.id}" == session.targetKey }
+                startResumeDive(session.targetKey, packageName, game)
+                return
+            }
+        }
+        launchPackageCold(packageName, trackAs)
+    }
+
+    /**
+     * Launch a game immediately (v0.1.4, one-tap launch): apply its
+     * drive mode first (best effort) — per-game mode, else the
+     * console's mode, else the global mode stays — then its resolved
+     * emulator. No picker sheet, no extra Launch tap.
+     */
+    fun launchGame(game: GameEntry) {
+        // Rift Resume: taps during a dive are ignored (the dive
+        // owns the next ~700 ms; Back/Home cancel it instead).
+        if (resumeUi.diveActive) return
+        // Rift Resume: a still-running session for this game (or
+        // its emulator package) resumes through the tear instead
+        // of cold-launching.
+        if (tryResumeGame(game)) return
+        applyLaunchProfile(game)
+        launchGameCold(game)
+    }
+
+
+    // -----------------------------------------------------------------
+    // Rift Resume (0.6.0 track): true resume through the tear.
+    // Jump Back In (and any tap on the running game) brings the
+    // existing task forward with a bare resume intent instead of
+    // relaunching cold; a UsageStats cold-start check falls back
+    // to the full launch when the frontend came up instead.
+    // -----------------------------------------------------------------
+
 
     // Lock-screen game handoff (v0.1.13): the user tapped a game on
     // the lock screen and has now unlocked. Resolve it against the
@@ -3758,7 +4110,8 @@ fun LauncherApp(
         com.overclocked.launcher.ui.components.LocalGamesWidgetStyle provides gamesWidgetStyle,
         com.overclocked.launcher.ui.components.LocalFavoriteGameIds provides favoriteGameIds,
         com.overclocked.launcher.ui.components.LocalFavoriteAppPackages provides favoriteAppPackages,
-        com.overclocked.launcher.ui.components.LocalStatusPillAnchor provides statusPillAnchor
+        com.overclocked.launcher.ui.components.LocalStatusPillAnchor provides statusPillAnchor,
+        LocalResumeUi provides resumeUi
     ) {
         MaterialTheme(colorScheme = overclockedColorScheme(accent), typography = OverclockedTypography) {
             // Back in on-home edit mode exits edit mode (v0.1.3, item 6).
@@ -3772,6 +4125,10 @@ fun LauncherApp(
                 }
             }
             BackHandler(enabled = !homeEditing && screen == Screen.HOME) { /* stay */ }
+            // Rift Resume: Back during the dive cancels it (before
+            // the intent fires); after firing, Back is swallowed
+            // until the game takes over.
+            BackHandler(enabled = resumeUi.diveActive) { cancelDive() }
             // Back closes the quick-settings panel first (v0.1.5, item 22).
             BackHandler(enabled = quickSettingsOpen) { quickSettingsOpen = false }
 
@@ -3783,6 +4140,33 @@ fun LauncherApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Rift Resume: Through the Tear camera — the
+                    // whole home surface pushes into the tapped
+                    // artwork's center (draw-phase transform, so
+                    // the dive never recomposes the tree). The
+                    // overlay draws the opening on top.
+                    .graphicsLayer {
+                        val t = resumeUi.diveProgress.value
+                        if (t > 0f) {
+                            val rootW = resumeUi.rootSize.width.toFloat()
+                            val rootH = resumeUi.rootSize.height.toFloat()
+                            if (rootW > 0f && rootH > 0f) {
+                                val focus = resumeUi.diveFocus()
+                                val mix = ResumeMath.diveMix(t)
+                                transformOrigin =
+                                    TransformOrigin(focus.x / rootW, focus.y / rootH)
+                                val s = ResumeMath.diveScale(t)
+                                scaleX = s
+                                scaleY = s
+                                translationX = (rootW / 2f - focus.x) * mix
+                                translationY = (rootH / 2f - focus.y) * mix
+                                renderEffect = diveBlurEffect(
+                                    ResumeMath.diveBlur(t) * (rootW / 1020f),
+                                )
+                            }
+                        }
+                    }
+                    .onGloballyPositioned { resumeUi.rootSize = it.size }
                     // Dock auto-hide (v0.1.5, item 1): any touch anywhere
                     // resets the idle timer. Events are only observed,
                     // never consumed, so children still receive them.
@@ -5146,6 +5530,12 @@ fun LauncherApp(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 92.dp),
                 )
+
+                // Rift Resume: the Through the Tear overlay
+                // (dim, jagged opening, flaring cracks, bloom).
+                // Draws only while a dive is active and swallows
+                // touches for its ~700 ms.
+                ResumeDiveOverlay(resumeUi)
 
                 // SteamGridDB artwork browser (v0.1.8, item 7): a full
                 // overlay — browse the images for a game or console

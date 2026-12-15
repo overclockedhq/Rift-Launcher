@@ -160,6 +160,7 @@ class LauncherRepository(private val context: Context) {
     private val favoriteAppsKey = stringPreferencesKey("favorite_apps_json")
     private val playtimeKey = stringPreferencesKey("playtime_json")
     private val activeSessionKey = stringPreferencesKey("active_play_session_json")
+    private val resumeOptOutsKey = stringPreferencesKey("resume_opt_outs_json")
     private val homeBackgroundKey = stringPreferencesKey("home_background_json")
     /** B70: the lock-screen background override (null = lock follows home). */
     private val lockBackgroundKey = stringPreferencesKey("lock_background_override_json")
@@ -573,6 +574,29 @@ class LauncherRepository(private val context: Context) {
         prefs[playtimeKey]?.let {
             runCatching { json.decodeFromString<Map<String, PlaytimeEntry>>(it) }.getOrNull()
         } ?: emptyMap()
+    }
+
+    /** Rift Resume: the in-progress play session as a flow (null = none). */
+    val activeSession: Flow<PlaySession?> = context.launcherDataStore.data.map { prefs ->
+        prefs[activeSessionKey]?.let {
+            runCatching { json.decodeFromString<PlaySession>(it) }.getOrNull()
+        }
+    }
+
+    /**
+     * Rift Resume: per-emulator resume opt-outs ("pkg|gameClass"),
+     * learned from cold-start detections where the task was alive
+     * but the frontend came forward instead of the game.
+     */
+    val resumeOptOuts: Flow<Set<String>> = context.launcherDataStore.data.map { prefs ->
+        prefs[resumeOptOutsKey]?.let {
+            runCatching { json.decodeFromString<List<String>>(it) }.getOrNull()
+        }?.toSet() ?: emptySet()
+    }
+
+    suspend fun addResumeOptOut(key: String) {
+        val current = resumeOptOuts.first() + key
+        context.launcherDataStore.edit { it[resumeOptOutsKey] = json.encodeToString(current.toList()) }
     }
 
     /** v0.3.3: per-app Game-vs-App override (package to isGame). Absent means auto-detect. */
@@ -3441,6 +3465,112 @@ class LauncherRepository(private val context: Context) {
     suspend fun activePlaySession(): PlaySession? {
         val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return null
         return runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull()
+    }
+
+    /** Rift Resume: rewrite the in-progress session in place (no-op when none). */
+    suspend fun updateActiveSession(transform: (PlaySession) -> PlaySession) {
+        val session = activePlaySession() ?: return
+        context.launcherDataStore.edit {
+            it[activeSessionKey] = json.encodeToString(transform(session))
+        }
+    }
+
+    /** Rift Resume: the user is back in Rift with the game still running. */
+    suspend fun markSessionSuspended(nowMs: Long = System.currentTimeMillis()) {
+        updateActiveSession { s ->
+            if (s.suspendedAtEpochMs > 0) s else s.copy(suspendedAtEpochMs = nowMs)
+        }
+    }
+
+    /** Rift Resume: a resume attempt is sending the user back into the game. */
+    suspend fun markSessionResumed(nowMs: Long = System.currentTimeMillis()) {
+        updateActiveSession { s ->
+            val suspendedSpan = if (s.suspendedAtEpochMs > 0) {
+                (nowMs - s.suspendedAtEpochMs).coerceAtLeast(0)
+            } else 0L
+            s.copy(
+                suspendedAtEpochMs = 0,
+                suspendedTotalMs = s.suspendedTotalMs + suspendedSpan,
+                resumeCount = s.resumeCount + 1,
+                lastResumedEpochMs = nowMs,
+            )
+        }
+    }
+
+    /**
+     * Rift Resume: usage events WITH activity class names
+     * (RESUMED / PAUSED / STOPPED / DESTROYED), for game-class
+     * resolution, liveness, and cold-start checks. Empty without
+     * Usage access. The playtime path keeps [usageEvents] so its
+     * measured-time behavior is unchanged.
+     */
+    fun usageClassEvents(startMs: Long, endMs: Long): List<PlaySessions.Event> = runCatching {
+        if (!hasUsageAccess()) return emptyList()
+        val usm = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+        val events = usm.queryEvents(startMs, endMs)
+        val out = ArrayList<PlaySessions.Event>()
+        val e = android.app.usage.UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            if (e.eventType == PlaySessions.RESUMED || e.eventType == PlaySessions.PAUSED ||
+                e.eventType == PlaySessions.STOPPED || e.eventType == PlaySessions.DESTROYED
+            ) {
+                out += PlaySessions.Event(e.eventType, e.timeStamp, e.packageName, e.className)
+            }
+        }
+        out
+    }.getOrDefault(emptyList())
+
+    /** Rift Resume: the package's launcher (frontend) activity class, if any. */
+    fun frontendClass(packageName: String): String? =
+        context.packageManager.getLaunchIntentForPackage(packageName)?.component?.className
+
+    /**
+     * Rift Resume: resolve + persist the session's game/frontend
+     * activity classes from UsageStats. Safe to call repeatedly;
+     * returns the (possibly updated) session.
+     */
+    suspend fun resolveAndPersistSessionClasses(session: PlaySession): PlaySession {
+        val pkg = session.packageName ?: return session
+        val frontend = session.frontendClass ?: frontendClass(pkg)
+        val gameClass = session.gameActivityClass ?: run {
+            val events = usageClassEvents(session.startedEpochMs - 5_000, System.currentTimeMillis())
+            ResumeLogic.resolveGameClass(events, pkg, frontend, session.startedEpochMs)
+        }
+        if (frontend == session.frontendClass && gameClass == session.gameActivityClass) return session
+        val updated = session.copy(frontendClass = frontend, gameActivityClass = gameClass)
+        context.launcherDataStore.edit {
+            it[activeSessionKey] = json.encodeToString(updated)
+        }
+        return updated
+    }
+
+    /** Rift Resume: is the session's task still alive? (Recent window; see ResumeLogic.) */
+    fun runningStateFor(session: PlaySession): RunningState {
+        val pkg = session.packageName ?: return RunningState.UNKNOWN
+        val now = System.currentTimeMillis()
+        val from = maxOf(session.startedEpochMs - 5_000, now - 3L * 60 * 60 * 1000)
+        return ResumeLogic.runningState(
+            usageClassEvents(from, now), pkg, session.gameActivityClass,
+            session.startedEpochMs, hasUsageAccess(),
+        )
+    }
+
+    /**
+     * Rift Resume: the bare resume intent — the package's
+     * launcher activity with NEW_TASK | REORDER_TO_FRONT, no
+     * extras and no CLEAR_*, so the existing task comes forward
+     * exactly as it was left. Null when the package has no
+     * launcher activity.
+     */
+    fun resumeIntent(packageName: String): Intent? {
+        val component = context.packageManager
+            .getLaunchIntentForPackage(packageName)?.component ?: return null
+        return Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            setComponent(component)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        }
     }
 
     suspend fun endPlaySession() {

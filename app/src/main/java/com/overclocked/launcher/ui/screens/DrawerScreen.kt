@@ -56,6 +56,7 @@ import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.isGame
+import com.overclocked.launcher.ui.components.registerResumeTile
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.MenuOption
 import com.overclocked.launcher.ui.components.OptionsMenuSheet
@@ -453,16 +454,37 @@ private fun GridAppTile(
 ) {
     // Layout A (0.5.5): squircle icon on a tile back that follows
     // the tile-transparency setting, apps front and center.
+    // Rift Resume: cracked edge over the icon when this app is
+    // the running session; chip while focused.
+    val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
+    val resumeRunning = resumeUi?.isRunningPackage(app.packageName) == true
+    var resumeFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(com.overclocked.launcher.ui.theme.tileCardColor())
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onFocusChanged { resumeFocused = it.isFocused }
             .focusOutline()
             .padding(horizontal = 8.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        com.overclocked.launcher.ui.components.AppIconTile(app.label, app.icon, 72.dp, packageName = app.packageName)
+        Box(
+            modifier = Modifier.registerResumeTile("app:${app.packageName}"),
+        ) {
+            com.overclocked.launcher.ui.components.AppIconTile(app.label, app.icon, 72.dp, packageName = app.packageName)
+            if (resumeRunning && resumeUi != null) {
+                com.overclocked.launcher.ui.components.RunningIndicator(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(18.dp)),
+                    sealStartMs = resumeUi.sealStartFor(null, app.packageName),
+                )
+                if (resumeFocused) {
+                    com.overclocked.launcher.ui.components.ResumeChip(Modifier.size(72.dp), compact = true)
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = app.label,

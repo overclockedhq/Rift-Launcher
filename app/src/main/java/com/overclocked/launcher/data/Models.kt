@@ -758,7 +758,30 @@ data class PlaySession(
     val targetKey: String,
     val startedEpochMs: Long,
     /** v0.3.4: the package that was launched (emulator / front-end / game app). */
-    val packageName: String? = null
+    val packageName: String? = null,
+    /**
+     * Rift Resume: the activity class the game itself runs in,
+     * resolved from UsageStats after launch (null until resolved).
+     * Compared against [frontendClass] to tell a true resume from
+     * an emulator cold start.
+     */
+    val gameActivityClass: String? = null,
+    /** Rift Resume: the package's launcher (frontend) activity class. */
+    val frontendClass: String? = null,
+    /**
+     * Rift Resume: when the user returned to Rift with the game
+     * still running in the background (0 = in the game now). The
+     * session stays open across suspends so a resumed game keeps
+     * counting as one session; it folds only when the task dies
+     * or another launch replaces it.
+     */
+    val suspendedAtEpochMs: Long = 0,
+    /** Rift Resume: accumulated suspended time, excluded from playtime. */
+    val suspendedTotalMs: Long = 0,
+    /** Rift Resume: how many times this session has been resumed. */
+    val resumeCount: Int = 0,
+    /** Rift Resume: last resume-attempt time (cold-start checks anchor here). */
+    val lastResumedEpochMs: Long = 0
 )
 
 /**

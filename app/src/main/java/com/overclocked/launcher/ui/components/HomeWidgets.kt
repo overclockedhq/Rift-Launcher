@@ -47,6 +47,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -475,11 +476,18 @@ fun HomeWidgetsSection(
                                 val lookArt = rememberLookArt(context, look, gameArtwork[game.id], lookCfg.hero[game.id], lookCfg.logo[game.id], maxDim = tileMaxDim)
                                 val art = lookArt.art
                                 val logoArt = lookArt.logo
+                                // Rift Resume: cracked edge + chip when
+                                // this game is the running session.
+                                val resumeUi = LocalResumeUi.current
+                                val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
+                                val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                                var resumeFocused by remember { mutableStateOf(false) }
                                 Card(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(size.heightDp.dp)
                                         .clip(RoundedCornerShape(12.dp))
+                                        .registerResumeTile(resumeKey)
                                         // v0.4.0 (31): X is the widget style button; on a game it opens the look menu.
                                         .onPreviewKeyEvent { e ->
                                             if (e.key != androidx.compose.ui.input.key.Key.ButtonX || editing) return@onPreviewKeyEvent false
@@ -492,6 +500,7 @@ fun HomeWidgetsSection(
                                         )
                                         // v0.2.3, bug 48: report focus for the Y menu.
                                         .onFocusChanged {
+                                            resumeFocused = it.isFocused
                                             if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
                                         }
                                         .focusOutline(),
@@ -525,6 +534,13 @@ fun HomeWidgetsSection(
                                                 color = OverclockedColors.TextPrimary,
                                                 modifier = Modifier.align(Alignment.Center).padding(16.dp)
                                             )
+                                        }
+                                        if (resumeRunning && resumeUi != null) {
+                                            RunningIndicator(
+                                                modifier = Modifier.fillMaxSize(),
+                                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                            )
+                                            if (resumeFocused) ResumeChip(Modifier.fillMaxSize())
                                         }
                                     }
                                 }
@@ -577,17 +593,24 @@ fun HomeWidgetsSection(
                                 // icon as fallback.
                                 rememberArtworkBitmap(context, gameHeroArtwork[it.id] ?: gameArtwork[it.id], maxDim = 640)
                             }
+                            // Rift Resume: running state for the hero game.
+                            val resumeUi = LocalResumeUi.current
+                            val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
+                            val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                            var resumeFocused by remember { mutableStateOf(false) }
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(size.heightDp.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
                                     .combinedClickable(
                                         onClick = { if (!editing && game != null) onLaunchGame(game) },
                                         onLongClick = { onPickUp(widget) }
                                     )
                                     // v0.2.3, bug 48: report focus for the Y menu.
                                     .onFocusChanged {
+                                        resumeFocused = it.isFocused
                                         if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id))
                                     }
                                     .focusOutline(),
@@ -666,6 +689,13 @@ fun HomeWidgetsSection(
                                             labelColor = LocalAccentColor.current
                                         )
                                     }
+                                    if (resumeRunning && resumeUi != null) {
+                                        RunningIndicator(
+                                            modifier = Modifier.fillMaxSize(),
+                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                        )
+                                        if (resumeFocused) ResumeChip(Modifier.fillMaxSize())
+                                    }
                                 }
                             }
                         }
@@ -722,11 +752,16 @@ fun HomeWidgetsSection(
                                         ) {
                                             items(favGames.size, key = { "fav-game-${favGames[it].id}" }) { idx ->
                                                 val g = favGames[idx]
+                                                // Rift Resume: cracked edge on the running favorite.
+                                                val resumeUi = LocalResumeUi.current
+                                                val resumeKey = if (g.id.startsWith("app:")) g.id else "game:${g.id}"
+                                                val resumeRunning = resumeUi?.isRunning(resumeKey) == true
                                                 Card(
                                                     modifier = Modifier
                                                         .width(84.dp)
                                                         .height(64.dp)
                                                         .clip(RoundedCornerShape(8.dp))
+                                                        .registerResumeTile(resumeKey)
                                                         .combinedClickable(
                                                             onClick = { if (!editing) onLaunchGame(g) },
                                                             onLongClick = { onPickUp(widget) }
@@ -734,24 +769,35 @@ fun HomeWidgetsSection(
                                                     shape = RoundedCornerShape(8.dp),
                                                     colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
                                                 ) {
-                                                    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
-                                                        Text(
-                                                            g.title,
-                                                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                                            color = OverclockedColors.TextPrimary,
-                                                            maxLines = 2,
-                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                                        )
+                                                    Box(Modifier.fillMaxSize()) {
+                                                        Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                g.title,
+                                                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                                                color = OverclockedColors.TextPrimary,
+                                                                maxLines = 2,
+                                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        if (resumeRunning && resumeUi != null) {
+                                                            RunningIndicator(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
                                             items(favApps.size, key = { "fav-app-${favApps[it].packageName}" }) { idx ->
                                                 val a = favApps[idx]
+                                                val resumeUi = LocalResumeUi.current
+                                                val resumeRunning = resumeUi?.isRunningPackage(a.packageName) == true
                                                 Card(
                                                     modifier = Modifier
                                                         .width(84.dp)
                                                         .height(64.dp)
                                                         .clip(RoundedCornerShape(8.dp))
+                                                        .registerResumeTile("app:${a.packageName}")
                                                         .combinedClickable(
                                                             onClick = { if (!editing) onLaunchApp(a.packageName) },
                                                             onLongClick = { onPickUp(widget) }
@@ -759,14 +805,22 @@ fun HomeWidgetsSection(
                                                     shape = RoundedCornerShape(8.dp),
                                                     colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
                                                 ) {
-                                                    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
-                                                        Text(
-                                                            a.label,
-                                                            style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                                            color = OverclockedColors.TextPrimary,
-                                                            maxLines = 2,
-                                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                                        )
+                                                    Box(Modifier.fillMaxSize()) {
+                                                        Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                a.label,
+                                                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                                                color = OverclockedColors.TextPrimary,
+                                                                maxLines = 2,
+                                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        if (resumeRunning && resumeUi != null) {
+                                                            RunningIndicator(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                sealStartMs = resumeUi.sealStartFor(null, a.packageName),
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -859,17 +913,26 @@ fun HomeWidgetsSection(
                             (playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L) > 0L
                         } ?: games.firstOrNull()
                         frame { size ->
+                            // Rift Resume: this card is the primary
+                            // resume surface — cracked edge + chip
+                            // when its game is still running.
+                            val resumeUi = LocalResumeUi.current
+                            val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
+                            val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                            var resumeFocused by remember { mutableStateOf(false) }
                             Card(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(size.heightDp.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
                                     .combinedClickable(
                                         onClick = { if (!editing && game != null) onLaunchGame(game) },
                                         onLongClick = { onPickUp(widget) }
                                     )
                                     // v0.2.3, bug 48: report focus for the Y menu.
                                     .onFocusChanged {
+                                        resumeFocused = it.isFocused
                                         if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id))
                                     }
                                     .focusOutline(),
@@ -927,6 +990,13 @@ fun HomeWidgetsSection(
                                                 color = OverclockedColors.TextMuted
                                             )
                                         }
+                                    }
+                                    if (resumeRunning && resumeUi != null) {
+                                        RunningIndicator(
+                                            modifier = Modifier.fillMaxSize(),
+                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                        )
+                                        if (resumeFocused) ResumeChip(Modifier.fillMaxSize())
                                     }
                                 }
                             }
@@ -1779,11 +1849,16 @@ fun PinnedAppTile(
     val lookArt = rememberLookArt(context, look, LocalAppArtwork.current[pkg], lookCfg.appHero[pkg], lookCfg.appLogo[pkg], maxDim = tileMaxDim)
     val art = lookArt.art
     val logoArt = lookArt.logo
+    // Rift Resume: cracked edge when this app is the running session.
+    val resumeUi = LocalResumeUi.current
+    val resumeRunning = resumeUi?.isRunningPackage(pkg) == true
+    var resumeFocused by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .height(heightDp.dp)
             .clip(RoundedCornerShape(12.dp))
+            .registerResumeTile("app:$pkg")
             .testTag("pinned-app-$pkg")
             // Build 36: X is the style button on a pinned app too: it opens the look menu.
             .onPreviewKeyEvent { e ->
@@ -1797,11 +1872,13 @@ fun PinnedAppTile(
             )
             // v0.2.3, bug 48: report focus for the Y menu.
             .onFocusChanged {
+                resumeFocused = it.isFocused
                 if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, appPackage = pkg))
             }
             .focusOutline(),
         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         if (lookArt.hold) {
             Box(modifier = Modifier.fillMaxSize())
         } else if (art != null || logoArt != null) {
@@ -1823,10 +1900,28 @@ fun PinnedAppTile(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AppIconTile(widget.label, icon, (heightDp * 0.42f).coerceIn(28f, 64f).dp)
+                Box {
+                    AppIconTile(widget.label, icon, (heightDp * 0.42f).coerceIn(28f, 64f).dp)
+                    if (resumeRunning && resumeUi != null) {
+                        RunningIndicator(
+                            modifier = Modifier
+                                .size((heightDp * 0.42f).coerceIn(28f, 64f).dp)
+                                .clip(RoundedCornerShape((heightDp * 0.42f).coerceIn(28f, 64f).dp * 0.25f)),
+                            sealStartMs = resumeUi.sealStartFor(null, pkg),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Text(widget.label, style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
+        }
+        if (resumeRunning && resumeUi != null && (art != null || logoArt != null)) {
+            RunningIndicator(
+                modifier = Modifier.fillMaxSize(),
+                sealStartMs = resumeUi.sealStartFor(null, pkg),
+            )
+        }
+        if (resumeRunning && resumeFocused) ResumeChip(Modifier.fillMaxSize(), compact = true)
         }
     }
 }
