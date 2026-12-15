@@ -135,6 +135,11 @@ fun StatusPillContent(use24Hour: Boolean, batteryDisplay: BatteryDisplayMode, mo
     val accent = LocalAccentColor.current
     val notifications by com.overclocked.launcher.services.LauncherNotificationListener.notifications.collectAsState()
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        // Rift Radio (0.6.0 track): when the radio is on, the pill
+        // extends leftward with the equalizer + scrolling track
+        // line. The segment animates its own width; off = the pill
+        // is exactly as before.
+        RadioPillSegment()
         if (notifications.isNotEmpty()) {
             Box(
                 Modifier
