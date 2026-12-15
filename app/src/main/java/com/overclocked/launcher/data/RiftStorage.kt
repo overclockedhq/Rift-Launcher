@@ -54,6 +54,8 @@ object RiftStorage {
         RETROACHIEVEMENTS("RetroAchievements"),
         STEAM("Steam"),
         UPDATES("Updates"),
+        /** Rift Radio tracks (downloaded on first use; visible so users can delete them). */
+        RADIO("Radio"),
     }
 
     /** The granted SAF tree (the B73 data folder), or null for private storage. Set by MainActivity. */
@@ -173,6 +175,7 @@ object RiftStorage {
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
         "mp4" -> "video/mp4"
+        "ogg" -> "audio/ogg"
         "json" -> "application/json"
         else -> "application/octet-stream"
     }
