@@ -516,11 +516,205 @@ object ResumeLogic {
         return leftKey != null && leftKey == session.targetKey
     }
 
+    /**
+     * Leave-time evidence for the seal, captured when Rift is
+     * left from inside the tracked game (launch, resume dive,
+     * or ON_PAUSE while the session is unsuspended). The seal
+     * arms from this snapshot on regain — never from the
+     * post-return liveness verdict, so a verdict change after
+     * return cannot suppress a seal the leave already earned
+     * (fix #3: Chris's Dec 15 test came home to cracks but no
+     * seal, then the session folded).
+     */
+    data class LeaveSnapshot(
+        val targetKey: String,
+        val packageName: String?,
+        val taskId: Int,
+        val leftAtUptimeMs: Long,
+        /** True when the session was already suspended in Rift at capture (not in the game). */
+        val wasSuspended: Boolean,
+    )
+
+    fun shouldArmSeal(snapshot: LeaveSnapshot?, session: PlaySession?): Boolean {
+        if (session == null || session.packageName == null) return false
+        if (snapshot == null || snapshot.wasSuspended) return false
+        return snapshot.targetKey == session.targetKey
+    }
+
+    // ---- fix #3: fold decisions need positive, confirmed proof ----
+
+    /** One Tier 1 snapshot read's answer about the session task. */
+    enum class Tier1Read { PRESENT, ABSENT, INVALID }
+
+    /**
+     * The fold decision for one liveness resolution. [fold] is
+     * true only on positive proof of death confirmed by a
+     * second read after a grace interval; anything weaker
+     * keeps the session (and its painted cracks) and reports
+     * [RunningState.UNKNOWN] or ALIVE. [reason] names the
+     * deciding signals for the diagnostics readout.
+     */
+    data class LivenessDecision(
+        val state: RunningState,
+        val fold: Boolean,
+        val reason: String,
+    )
+
+    /**
+     * Decide liveness from up to two Tier 1 snapshot reads and
+     * up to two Tier 2 (UsageStats) reads.
+     *
+     * Rules (fix #3, from Chris's Dec 15 Odin verdict — the
+     * Xendroid task was alive in Recents while #113 folded
+     * the session seconds after Home):
+     * - A Tier 1 PRESENT on either read is ALIVE, full stop.
+     * - Tier 1 ABSENT folds only when a second valid snapshot
+     *   also reads ABSENT *and* Tier 2 does not read ALIVE on
+     *   either read. ABSENT + Tier 2 ALIVE is a conflict
+     *   (snapshot identity mismatch vs. live activity events):
+     *   UNKNOWN, never fold.
+     * - An INVALID Tier 1 read (helper error, empty snapshot,
+     *   timeout) is no evidence at all; Tier 2 decides, and
+     *   Tier 2 DEAD folds only when confirmed by a second
+     *   DEAD read.
+     * - A single unconfirmed ABSENT/DEAD is UNKNOWN: the
+     *   caller keeps the session painted and re-checks.
+     */
+    fun decideFold(
+        tier1First: Tier1Read,
+        tier1Second: Tier1Read?,
+        tier2First: RunningState,
+        tier2Second: RunningState?,
+    ): LivenessDecision {
+        if (tier1First == Tier1Read.PRESENT || tier1Second == Tier1Read.PRESENT) {
+            return LivenessDecision(RunningState.ALIVE, fold = false, reason = "tier1 task present")
+        }
+        val tier2Alive = tier2First == RunningState.ALIVE || tier2Second == RunningState.ALIVE
+        if (tier2Alive) {
+            return LivenessDecision(
+                RunningState.ALIVE, fold = false,
+                reason = "tier2 alive (tier1=$tier1First/$tier1Second)",
+            )
+        }
+        val tier1AbsentConfirmed =
+            tier1First == Tier1Read.ABSENT && tier1Second == Tier1Read.ABSENT
+        if (tier1AbsentConfirmed) {
+            return LivenessDecision(
+                RunningState.DEAD, fold = true,
+                reason = "tier1 task absent on two valid snapshots, tier2 not alive",
+            )
+        }
+        val tier1Usable = tier1First != Tier1Read.INVALID || tier1Second == Tier1Read.ABSENT
+        if (!tier1Usable) {
+            // Tier 1 gave no usable evidence: Tier 2 decides,
+            // and only a confirmed DEAD folds.
+            return if (tier2First == RunningState.DEAD && tier2Second == RunningState.DEAD) {
+                LivenessDecision(
+                    RunningState.DEAD, fold = true,
+                    reason = "tier2 dead confirmed on second read (tier1 invalid)",
+                )
+            } else {
+                LivenessDecision(
+                    RunningState.UNKNOWN, fold = false,
+                    reason = "tier1 invalid, tier2=$tier2First/$tier2Second unconfirmed",
+                )
+            }
+        }
+        return LivenessDecision(
+            RunningState.UNKNOWN, fold = false,
+            reason = "death unconfirmed tier1=$tier1First/$tier1Second tier2=$tier2First/$tier2Second",
+        )
+    }
+
+    /**
+     * The verdict the UI paints after a resolution: UNKNOWN
+     * never overwrites the last-known verdict, so cracks for
+     * a session that was ALIVE when Rift left stay painted
+     * until death is positively confirmed.
+     */
+    fun paintedState(lastKnown: RunningState, decision: LivenessDecision): RunningState =
+        if (decision.state == RunningState.UNKNOWN) lastKnown else decision.state
+
+    /**
+     * Should a tap on [tappedKey] attempt resume? Fix #3: the
+     * gate is identity plus any positive evidence — a Tier 1
+     * task match, the last-known ALIVE verdict, or a Tier 2
+     * ALIVE. #113 gated the tap on a fresh Tier 2 read alone,
+     * so a lagged/misread UsageStats verdict cold-launched
+     * (restarted) a game whose task Recents could still
+     * restore, even with Tier 1 on. A recorded game class is
+     * required only for the Tier 2 intent path's
+     * verification; a Tier 1 task match attempts resume
+     * without one (setFocusedTask needs no class).
+     */
+    fun shouldAttemptResume(
+        session: PlaySession?,
+        tappedKey: String?,
+        tier1TaskPresent: Boolean,
+        lastKnown: RunningState,
+        tier2: RunningState,
+    ): Boolean {
+        if (session == null || session.packageName == null) return false
+        if (tappedKey == null || tappedKey != session.targetKey) return false
+        if (tier1TaskPresent) return true
+        if (session.gameActivityClass == null) return false
+        return lastKnown == RunningState.ALIVE || tier2 == RunningState.ALIVE
+    }
+
     /** Total suspended (backgrounded-in-Rift) time inside a session. */
     fun suspendedMs(session: PlaySession, nowMs: Long): Long {
         val open = if (session.suspendedAtEpochMs > 0) {
             (nowMs - session.suspendedAtEpochMs).coerceAtLeast(0)
         } else 0L
         return session.suspendedTotalMs + open
+    }
+}
+
+/** One task from a Tier 1 snapshot, as pure data for matching. */
+data class TaskSnapshot(
+    val taskId: Int,
+    val basePackage: String?,
+    val baseClass: String?,
+    val topClass: String?,
+    val focused: Boolean,
+    val numActivities: Int,
+)
+
+/**
+ * Which snapshot task hosts the session. Pure so the identity
+ * rules are unit tested (fix #3: #113's matcher required the
+ * task's top to equal the recorded game/frontend class, so a
+ * task whose top activity was neither — an emulator game
+ * activity class the session never recorded — read as
+ * "task gone" and folded a live session).
+ *
+ * Order: the bound taskId (task ids are unique; a bound id
+ * present in the snapshot IS the session's task even if its
+ * parsed base package looks off), then the package's only
+ * task, then a unique top-class candidate. Ambiguity never
+ * guesses.
+ */
+object TaskMatching {
+
+    fun match(tasks: List<TaskSnapshot>, session: PlaySession): TaskSnapshot? {
+        val pkg = session.packageName ?: return null
+        if (session.taskId >= 0) {
+            tasks.firstOrNull { it.taskId == session.taskId }?.let { return it }
+        }
+        val pkgTasks = tasks.filter { it.basePackage == pkg }
+        if (pkgTasks.size == 1) return pkgTasks.single()
+        val candidates = pkgTasks.filter {
+            it.topClass == session.gameActivityClass || it.topClass == session.frontendClass
+        }
+        return candidates.singleOrNull()
+    }
+
+    /** Diagnostics one-liner: every task of [pkg] in the snapshot. */
+    fun describePackageTasks(tasks: List<TaskSnapshot>, pkg: String?): String {
+        val pkgTasks = tasks.filter { it.basePackage == pkg }
+        if (pkgTasks.isEmpty()) return "pkgTasks=none total=${tasks.size}"
+        return pkgTasks.joinToString(prefix = "pkgTasks=[", postfix = "]") {
+            "id=${it.taskId} base=${it.baseClass} top=${it.topClass} focused=${it.focused} acts=${it.numActivities}"
+        }
     }
 }

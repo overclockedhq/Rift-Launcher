@@ -64,6 +64,23 @@ object EnhancedAccess {
 
     enum class FocusResult { FOCUSED, MISMATCH, TASK_GONE, UNAVAILABLE }
 
+    /** Post-focus verification detail (fix #3). */
+    enum class FocusVerify { GAME_ON_TOP, FRONTEND_ON_TOP, TASK_FORWARD_OTHER_TOP, NOT_FOCUSED, UNAVAILABLE }
+
+    /**
+     * One snapshot read classified for the fold decision:
+     * INVALID means the helper gave no usable evidence (error,
+     * timeout, or an empty task list — a live device always
+     * has tasks, so empty is a helper failure, never proof
+     * the session's task died).
+     */
+    data class SnapshotRead(
+        val read: ResumeLogic.Tier1Read,
+        val task: TaskInfo?,
+        val tasks: List<TaskInfo>,
+        val detail: String,
+    )
+
     data class TaskInfo(
         val taskId: Int,
         val basePackage: String?,
@@ -319,6 +336,21 @@ object EnhancedAccess {
             }
             val lines = sendCommandLocked("SNAPSHOT") ?: run {
                 _state.value = HelperState.UNRESPONSIVE
+                ResumeDiagnostics.record("tier1-snapshot", "result=unavailable reason=no-reply")
+                return@withLock null
+            }
+            // Fix #3: a helper-side snapshot failure must read
+            // as no evidence (null), never as an empty task
+            // list. #113's helper swallowed reflection errors
+            // into an empty END-terminated reply, which the
+            // regain handler treated as ground-truth "task
+            // absent" and folded live sessions.
+            val errorLine = lines.firstOrNull { it.startsWith("ERR") }
+            if (errorLine != null || lines.lastOrNull() != "END") {
+                ResumeDiagnostics.record(
+                    "tier1-snapshot",
+                    "result=invalid error=${errorLine ?: "missing END"} lines=${lines.size}",
+                )
                 return@withLock null
             }
             lines.mapNotNull { parseTaskLine(it) }
@@ -348,52 +380,148 @@ object EnhancedAccess {
      * game (or frontend) class. Null = no candidate (the task
      * is gone, or identity is ambiguous — never guess).
      */
+    fun TaskInfo.toSnapshot(): TaskSnapshot = TaskSnapshot(
+        taskId = taskId,
+        basePackage = basePackage,
+        baseClass = baseClass,
+        topClass = topClass,
+        focused = focused,
+        numActivities = numActivities,
+    )
+
+    /**
+     * The task hosting [session] (see [TaskMatching] for the
+     * identity rules). Null = no candidate — ambiguous or
+     * absent; the caller decides what absence means, and a
+     * single absence never folds (fix #3).
+     */
     fun matchTask(tasks: List<TaskInfo>, session: PlaySession): TaskInfo? {
-        val pkg = session.packageName ?: return null
-        val pkgTasks = tasks.filter { it.basePackage == pkg }
-        if (session.taskId >= 0) {
-            pkgTasks.firstOrNull { it.taskId == session.taskId }?.let { return it }
+        val matched = TaskMatching.match(tasks.map { it.toSnapshot() }, session) ?: return null
+        return tasks.firstOrNull { it.taskId == matched.taskId }
+    }
+
+    /**
+     * Read the session's task from one snapshot, classified
+     * for [ResumeLogic.decideFold]. Records the read's inputs
+     * (snapshot size, the package's tasks, match outcome) so
+     * a wrong ABSENT names its evidence on-device.
+     */
+    suspend fun readSessionTask(session: PlaySession): SnapshotRead {
+        val tasks = snapshotBounded()
+        if (tasks == null) {
+            ResumeDiagnostics.record(
+                "tier1-read",
+                "result=INVALID reason=snapshot-null state=${_state.value} " +
+                    ResumeDiagnostics.sessionSummary(session),
+            )
+            return SnapshotRead(ResumeLogic.Tier1Read.INVALID, null, emptyList(), "snapshot null")
         }
-        val candidates = pkgTasks.filter {
-            it.topClass == session.gameActivityClass || it.topClass == session.frontendClass
+        if (tasks.isEmpty()) {
+            ResumeDiagnostics.record(
+                "tier1-read",
+                "result=INVALID reason=empty-snapshot state=${_state.value} " +
+                    ResumeDiagnostics.sessionSummary(session),
+            )
+            return SnapshotRead(ResumeLogic.Tier1Read.INVALID, null, tasks, "empty snapshot")
         }
-        return candidates.singleOrNull()
+        val snapshots = tasks.map { it.toSnapshot() }
+        val task = matchTask(tasks, session)
+        val detail = "tasks=${tasks.size} " +
+            TaskMatching.describePackageTasks(snapshots, session.packageName) +
+            " matched=${task?.taskId}"
+        ResumeDiagnostics.record(
+            "tier1-read",
+            "result=${if (task != null) "PRESENT" else "ABSENT"} $detail " +
+                ResumeDiagnostics.sessionSummary(session),
+        )
+        return SnapshotRead(
+            read = if (task != null) ResumeLogic.Tier1Read.PRESENT else ResumeLogic.Tier1Read.ABSENT,
+            task = task,
+            tasks = tasks,
+            detail = detail,
+        )
     }
 
     /**
      * Bring the session's task forward (setFocusedTask, the
      * Recents operation). The helper verifies the task's top
      * activity before focusing and the focused task after;
-     * a mismatch focuses nothing.
+     * a mismatch focuses nothing. Every attempt records its
+     * path and result (fix #3: #113's focus could fail
+     * silently into a cold launch).
      */
     suspend fun focusSessionTask(session: PlaySession): FocusResult {
-        val tasks = snapshot() ?: return FocusResult.UNAVAILABLE
-        val task = matchTask(tasks, session) ?: return FocusResult.TASK_GONE
+        val read = readSessionTask(session)
+        val task = read.task ?: return when (read.read) {
+            ResumeLogic.Tier1Read.ABSENT -> {
+                ResumeDiagnostics.record(
+                    "tier1-focus",
+                    "result=TASK_GONE taskId=${session.taskId} ${read.detail}",
+                )
+                FocusResult.TASK_GONE
+            }
+            else -> {
+                ResumeDiagnostics.record(
+                    "tier1-focus",
+                    "result=UNAVAILABLE read=${read.read} ${read.detail}",
+                )
+                FocusResult.UNAVAILABLE
+            }
+        }
         val expectedTop = task.topClass ?: "-"
         val reply = withContext(Dispatchers.IO) {
             mutex.withLock {
                 sendCommandLocked("FOCUS ${task.taskId} $expectedTop")?.firstOrNull()
             }
-        } ?: return FocusResult.UNAVAILABLE
+        }
+        ResumeDiagnostics.record(
+            "tier1-focus",
+            "taskId=${task.taskId} expectedTop=$expectedTop reply=$reply state=${_state.value}",
+        )
+        if (reply == null) return FocusResult.UNAVAILABLE
         return when {
             reply.startsWith("OK") -> FocusResult.FOCUSED
             reply.startsWith("NOTFOUND") -> FocusResult.TASK_GONE
-            reply.startsWith("MISMATCH") -> {
-                Log.w(TAG, "tier1: focus mismatch task=${task.taskId} reply=$reply")
-                FocusResult.MISMATCH
-            }
+            reply.startsWith("MISMATCH") -> FocusResult.MISMATCH
             else -> FocusResult.UNAVAILABLE
         }
     }
 
-    /** After a focus: is the session's task the focused one with the game on top? */
-    suspend fun verifyFocused(session: PlaySession): Boolean {
-        val tasks = snapshot() ?: return false
-        val focused = tasks.firstOrNull { it.focused } ?: return false
-        val task = matchTask(tasks, session) ?: return false
-        return focused.taskId == task.taskId &&
-            (focused.topClass == session.gameActivityClass || focused.topClass == session.frontendClass)
+    /**
+     * After a focus: what actually came forward? The session
+     * task focused with the game (or a single-activity
+     * frontend) on top is a true resume; the task focused
+     * with an unrecorded top class is still the Recents
+     * outcome (the task is forward; the top is whatever the
+     * user left). The frontend on top of a two-activity
+     * emulator means the game activity is not on top — the
+     * caller runs the Tier 2 game-activity step.
+     */
+    suspend fun verifyFocusedDetailed(session: PlaySession): FocusVerify {
+        val tasks = snapshotBounded() ?: return FocusVerify.UNAVAILABLE
+        val focused = tasks.firstOrNull { it.focused }
+        val task = matchTask(tasks, session)
+        val verdict = when {
+            focused == null || task == null || focused.taskId != task.taskId ->
+                FocusVerify.NOT_FOCUSED
+            focused.topClass == session.gameActivityClass ||
+                session.gameActivityClass == null ||
+                session.gameActivityClass == session.frontendClass ->
+                FocusVerify.GAME_ON_TOP
+            focused.topClass == session.frontendClass -> FocusVerify.FRONTEND_ON_TOP
+            else -> FocusVerify.TASK_FORWARD_OTHER_TOP
+        }
+        ResumeDiagnostics.record(
+            "tier1-verify",
+            "verdict=$verdict focusedTask=${focused?.taskId} focusedTop=${focused?.topClass} " +
+                "matchedTask=${task?.taskId} " + ResumeDiagnostics.sessionSummary(session),
+        )
+        return verdict
     }
+
+    /** After a focus: is the session's task the focused one with the game on top? */
+    suspend fun verifyFocused(session: PlaySession): Boolean =
+        verifyFocusedDetailed(session) == FocusVerify.GAME_ON_TOP
 
     // ---- watch stream ----
 
@@ -437,6 +565,14 @@ object EnhancedAccess {
     }
 
     /** Bounded snapshot for callers that must not hang the UI. */
-    suspend fun snapshotBounded(timeoutMs: Long = 1_500): List<TaskInfo>? =
-        withTimeoutOrNull(timeoutMs) { snapshot() }
+    suspend fun snapshotBounded(timeoutMs: Long = 1_500): List<TaskInfo>? {
+        val result = withTimeoutOrNull(timeoutMs) { snapshot() }
+        if (result == null) {
+            ResumeDiagnostics.record(
+                "tier1-snapshot",
+                "result=null state=${_state.value} route=$route timeoutMs=$timeoutMs",
+            )
+        }
+        return result
+    }
 }

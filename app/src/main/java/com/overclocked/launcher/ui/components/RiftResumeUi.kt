@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.overclocked.launcher.data.PlaySession
+import com.overclocked.launcher.data.ResumeLogic
 import com.overclocked.launcher.data.ResumeMath
 import com.overclocked.launcher.data.RunningState
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
@@ -124,6 +125,24 @@ class ResumeUiState {
      */
     var leftSessionKey by mutableStateOf<String?>(null)
 
+    /**
+     * Fix #3 leave-time snapshot (target, task, wasSuspended)
+     * captured at launch, at dive start, and on ON_PAUSE
+     * while unsuspended. The seal arms from this snapshot
+     * alone; [leftSessionKey] is kept in sync for the older
+     * call sites.
+     */
+    var leaveSnapshot by mutableStateOf<ResumeLogic.LeaveSnapshot?>(null)
+
+    /**
+     * Target key of the last session positively verified
+     * ALIVE. Cracks stay painted for it while a later
+     * resolution reads UNKNOWN — death must be positively
+     * confirmed before the indicator (which Chris verified
+     * perfect in #113) disappears.
+     */
+    var lastAliveTargetKey by mutableStateOf<String?>(null)
+
     /** Camera layer origin in root px (for dive-local math). */
     var rootOffset by mutableStateOf(Offset.Zero)
 
@@ -165,7 +184,26 @@ class ResumeUiState {
      * the chip promises a resume; the seal does not.
      */
     fun indicatorVisible(targetKey: String?, pkg: String?): Boolean =
-        isRunning(targetKey) || isRunningPackage(pkg) || sealStartFor(targetKey, pkg) > 0L
+        isRunning(targetKey) || isRunningPackage(pkg) || sealStartFor(targetKey, pkg) > 0L ||
+            cracksPainted(targetKey, pkg)
+
+    /**
+     * Cracks stay painted while the session's death is
+     * unconfirmed: the session is suspended in Rift, was
+     * positively ALIVE at the last verdict, and no confirmed
+     * DEAD has landed since (fix #3 — #113's cracks vanished
+     * seconds after Home while the task was still alive in
+     * Recents).
+     */
+    fun cracksPainted(targetKey: String?, pkg: String?): Boolean {
+        val s = session ?: return false
+        if (runningState == RunningState.DEAD) return false
+        if (s.suspendedAtEpochMs <= 0L) return false
+        val identityMatches = (targetKey != null && targetKey == s.targetKey) ||
+            (pkg != null && pkg == s.packageName)
+        if (!identityMatches) return false
+        return runningState == RunningState.ALIVE || lastAliveTargetKey == s.targetKey
+    }
 
     /** Seal start timestamp for this tile, or 0 when it is not sealing. */
     fun sealStartFor(targetKey: String?, pkg: String?): Long =

@@ -3577,10 +3577,11 @@ class LauncherRepository(private val context: Context) {
         // Diagnostic: a wrong verdict on-device must name its
         // inputs (the #112 liveness bug failed silently — no
         // cracks, fresh opens, no seal). One line per check;
-        // filter logcat by tag RiftResume.
-        android.util.Log.i(
-            "RiftResume",
-            "liveness verdict=$verdict " + ResumeLogic.livenessSummary(
+        // filter logcat by tag RiftResumeDiag, or read the
+        // Settings → System → Device access readout.
+        ResumeDiagnostics.record(
+            "tier2-liveness",
+            "verdict=$verdict " + ResumeLogic.livenessSummary(
                 events, pkg, session.gameActivityClass, session.startedEpochMs, session.frontendClass,
             ),
         )
@@ -3651,7 +3652,46 @@ class LauncherRepository(private val context: Context) {
                 }
             }
         }
+        ResumeDiagnostics.record(
+            "tier2-plan",
+            "pkg=$packageName gameClass=$gameClass frontend=$frontend optedOut=$bringForwardOptedOut " +
+                "steps=${out.map { it.component?.className }}",
+        )
         return out
+    }
+
+    /**
+     * Rift Resume fix #3: Recents-style task bring-forward
+     * without privilege. ActivityManager.moveTaskToFront
+     * (REORDER_TASKS, declared in the manifest since #113)
+     * moves an existing task forward without delivering an
+     * intent to its launcher activity — unlike the
+     * FRONTEND_TASK launcher intent, which can surface (or
+     * recreate) the emulator frontend instead of the game on
+     * top of the task. Needs a bound taskId (Tier 1 binds
+     * one while the game is foreground; Tier 2 alone cannot
+     * discover other apps' task ids). Returns false when the
+     * platform refuses; the caller verifies after firing and
+     * falls through to the intent plan. Every attempt is
+     * recorded: a silent refusal here was one of #113's
+     * invisible failure paths.
+     */
+    fun moveTaskToFront(taskId: Int): Boolean {
+        if (taskId < 0) {
+            ResumeDiagnostics.record("move-task", "result=skipped reason=no-task-id")
+            return false
+        }
+        val am = context.getSystemService(android.app.ActivityManager::class.java)
+        val result = runCatching {
+            am.moveTaskToFront(taskId, 0)
+            true
+        }
+        ResumeDiagnostics.record(
+            "move-task",
+            "taskId=$taskId result=${result.getOrDefault(false)} " +
+                "error=${result.exceptionOrNull()?.let { it.javaClass.simpleName + ": " + it.message }}",
+        )
+        return result.getOrDefault(false)
     }
 
     /** Rift Resume Tier 1: bind the session's task identity from a helper snapshot. */
