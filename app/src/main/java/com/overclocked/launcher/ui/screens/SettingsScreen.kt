@@ -152,6 +152,7 @@ import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.EnhancedAccess
+import com.overclocked.launcher.data.ResumeDiagnostics
 import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.SteamGridDb
@@ -292,14 +293,6 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("games_widget", SettingsPage.APPEARANCE, "Library look", name = "Games widget", description = "How the home Games widget shows your library", keywords = "covers box art hero collage"),
     SettingEntry("clock_format", SettingsPage.APPEARANCE, "Status bar", name = "Clock format", description = "12-hour or 24-hour clock"),
     SettingEntry("battery_display", SettingsPage.APPEARANCE, "Status bar", name = "Battery display", description = "How the battery shows in the status bar", keywords = "percent icon"),
-    SettingEntry("radio_enabled", SettingsPage.APPEARANCE, "Rift Radio", name = "Rift Radio", description = "Home-screen music by Rios, in the status pill", keywords = "radio music songs play"),
-    SettingEntry("radio_open", SettingsPage.APPEARANCE, "Rift Radio", name = "Open radio", description = "Player and station list", keywords = "radio player tracks"),
-    SettingEntry("radio_mix", SettingsPage.APPEARANCE, "Rift Radio", name = "Radio mix", description = "Radio bed is softer and low-passed for cruising", keywords = "radio bed full mix"),
-    SettingEntry("radio_volume", SettingsPage.APPEARANCE, "Rift Radio", name = "Radio volume", description = "How loud the radio sits under everything else", keywords = "radio volume loud"),
-    SettingEntry("radio_shuffle", SettingsPage.APPEARANCE, "Rift Radio", name = "Shuffle", description = "Calmest tracks first, shuffled within each tier", keywords = "radio shuffle order"),
-    SettingEntry("radio_pack", SettingsPage.APPEARANCE, "Rift Radio", name = "Downloaded pack", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage"),
-    SettingEntry("radio_tracks", SettingsPage.APPEARANCE, "Rift Radio", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
-    SettingEntry("radio_delete_all", SettingsPage.APPEARANCE, "Rift Radio", name = "Delete all radio downloads", description = "Removes every downloaded track; the radio can re-download", keywords = "radio delete storage free"),
     SettingEntry("rom_folders", SettingsPage.LIBRARY, "Folders", name = "ROM folders", description = "Link your ROM folder once, detect consoles", keywords = "folder linked systems"),
     SettingEntry("droiddeck_folder", SettingsPage.LIBRARY, "Folders", name = "DroidDeck games folder", description = "Import DroidDeck's .steam files into Steam / PC", keywords = "steam folder"),
     SettingEntry("platforms", SettingsPage.LIBRARY, "Platforms & launching", name = "Platforms", description = "Manage linked platforms", keywords = "manage consoles"),
@@ -344,6 +337,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Second-screen support — the slot is reserved so 0.6.0 lands clean", keywords = "coming soon 0.6.0"),
     SettingEntry("enhanced_access", SettingsPage.SYSTEM, "Device access", name = "Enhanced device access", description = "True task-level resume for games, using this device's built-in service bridge", keywords = "resume root pserver task jump back in"),
+    SettingEntry("resume_diagnostics", SettingsPage.SYSTEM, "Device access", name = "Resume diagnostics", description = "Last Jump Back In events: liveness reads, fold decisions, bring-forward results", keywords = "resume diagnostics debug log liveness"),
     SettingEntry("permissions_setup", SettingsPage.SYSTEM, "Data & setup", name = "Permissions & setup", description = "Re-run the setup wizard", keywords = "open wizard"),
     SettingEntry("data_folder", SettingsPage.SYSTEM, "Data & setup", name = "Launcher data folder", description = "Where scraped images and files live", keywords = "internal storage folder"),
     SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift 0.5.7", description = "Version & info · update checks live in Downloads & updates", keywords = "about version")
@@ -1722,6 +1716,77 @@ private fun EnhancedAccessTrailing(repository: LauncherRepository?, context: and
     }
 }
 
+/**
+ * Rift Resume fix #3 diagnostics readout: the last Resume
+ * events (session, leave snapshot, liveness reads + fold
+ * decisions, bring-forward path + result, seal armed/played)
+ * plus helper state and the tracked session, so an on-device
+ * failure can be read off the screen instead of guessed at.
+ * Same lines go to logcat under RiftResumeDiag.
+ */
+@Composable
+private fun ResumeDiagnosticsTrailing(repository: LauncherRepository?) {
+    val events by ResumeDiagnostics.events.collectAsState()
+    val helperState by EnhancedAccess.state.collectAsState()
+    val session by (repository?.activeSession
+        ?: kotlinx.coroutines.flow.flowOf(null)).collectAsState(initial = null)
+    var show by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SettingsPill("${events.size} events", outlineOnly = true)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "View",
+            style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted),
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable { show = true }
+                .focusOutline()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+
+    if (show) {
+        AlertDialog(
+            onDismissRequest = { show = false },
+            title = { Text("Resume diagnostics") },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "Helper: $helperState (${EnhancedAccess.currentRoute() ?: "no route"})\n" +
+                            ResumeDiagnostics.sessionSummary(session),
+                        style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (events.isEmpty()) {
+                        Text(
+                            "No Resume events yet this run. Launch a game, come Home, " +
+                                "then tap Jump Back In and check here.",
+                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted),
+                        )
+                    } else {
+                        events.takeLast(20).forEach { event ->
+                            Text(
+                                event.render(),
+                                style = com.overclocked.launcher.controlcenter.mono(9.5f, 500, OverclockedColors.TextMuted),
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { show = false }) { Text("Close") }
+            },
+        )
+    }
+}
+
 @Composable
 private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boolean = false) {
     val color = if (warn) OverclockedColors.Warn else OverclockedColors.Ok
@@ -1818,138 +1883,6 @@ private fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
             modifier = Modifier.size(18.dp)
         )
     }
-}
-
-// ---- Rift Radio (0.6.0 track) ----
-
-/** Fold + two-tap-confirm state for the radio rows (kept out of the entry-content parameter list). */
-private object RadioSettingsUiState {
-    var tracksExpanded by mutableStateOf(false)
-    var deleteArmedTrackId by mutableStateOf<String?>(null)
-    var deleteAllArmed by mutableStateOf(false)
-}
-
-@Composable
-private fun RadioEnabledTrailing(context: android.content.Context) {
-    val enabled by com.overclocked.launcher.data.RiftRadio.enabledFlow(context).collectAsState(initial = false)
-    val scope = rememberCoroutineScope()
-    SettingsToggle(enabled) { on -> scope.launch { com.overclocked.launcher.data.RiftRadio.setEnabled(context, on) } }
-}
-
-@Composable
-private fun RadioMixTrailing(context: android.content.Context) {
-    val mix by com.overclocked.launcher.data.RiftRadio.mixFlow(context)
-        .collectAsState(initial = com.overclocked.launcher.data.RadioMix.BED)
-    val scope = rememberCoroutineScope()
-    SettingsSegmented(
-        listOf("Radio bed", "Full"),
-        if (mix == com.overclocked.launcher.data.RadioMix.BED) "Radio bed" else "Full"
-    ) { label ->
-        scope.launch {
-            com.overclocked.launcher.data.RiftRadio.setMix(
-                context,
-                if (label == "Full") com.overclocked.launcher.data.RadioMix.FULL
-                else com.overclocked.launcher.data.RadioMix.BED
-            )
-        }
-    }
-}
-
-@Composable
-private fun RadioVolumeTrailing(context: android.content.Context) {
-    val volume by com.overclocked.launcher.data.RiftRadio.volumeFlow(context)
-        .collectAsState(initial = com.overclocked.launcher.data.RiftRadio.DEFAULT_VOLUME)
-    val scope = rememberCoroutineScope()
-    SettingsSlider(volume, 0f, 1f, 0.05f) { v ->
-        scope.launch { com.overclocked.launcher.data.RiftRadio.setVolume(context, v) }
-    }
-}
-
-@Composable
-private fun RadioShuffleTrailing(context: android.content.Context) {
-    val shuffle by com.overclocked.launcher.data.RiftRadio.shuffleFlow(context).collectAsState(initial = true)
-    val scope = rememberCoroutineScope()
-    SettingsToggle(shuffle) { on -> scope.launch { com.overclocked.launcher.data.RiftRadio.setShuffle(context, on) } }
-}
-
-/** Short pack summary for the Tracks fold header ("9 of 13 downloaded"). */
-@Composable
-private fun RadioPackSummary(): String {
-    val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
-    val total = com.overclocked.launcher.data.RiftRadio.manifestTracks().size
-    val downloaded = (state as? com.overclocked.launcher.data.RiftRadio.State.Ready)?.downloadedIds?.size ?: 0
-    return if (total == 0) "Not downloaded" else "$downloaded of $total downloaded"
-}
-
-@Composable
-private fun RadioPackTrailing(context: android.content.Context) {
-    val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
-    val total = com.overclocked.launcher.data.RiftRadio.manifestTracks().size
-    val ready = state as? com.overclocked.launcher.data.RiftRadio.State.Ready
-    when (state) {
-        is com.overclocked.launcher.data.RiftRadio.State.Downloading -> {
-            val downloading = state as com.overclocked.launcher.data.RiftRadio.State.Downloading
-            SettingsPill("Downloading… ${downloading.percent}%")
-        }
-        is com.overclocked.launcher.data.RiftRadio.State.Failed -> {
-            SettingsValueTrailing("Retry")
-        }
-        else -> {
-            val downloaded = ready?.downloadedIds?.size ?: 0
-            SettingsValueTrailing(
-                when {
-                    total > 0 && downloaded >= total -> "Downloaded · $total tracks"
-                    downloaded > 0 -> "$downloaded of $total · tap to finish"
-                    else -> "Tap to download"
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun RadioTracksList(context: android.content.Context) {
-    val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
-    val ready = state as? com.overclocked.launcher.data.RiftRadio.State.Ready
-    val tracks = com.overclocked.launcher.data.RiftRadio.manifestTracks()
-    if (tracks.isEmpty()) {
-        Text(
-            "No tracks yet — download the pack above.",
-            style = com.overclocked.launcher.controlcenter.sans(12.5f, 600, OverclockedColors.TextMuted)
-        )
-        return
-    }
-    tracks.forEach { track ->
-        com.overclocked.launcher.ui.components.RadioTrackSettingsRow(
-            track = track,
-            downloaded = ready?.downloadedIds?.contains(track.id) == true,
-            isCurrent = ready?.current?.id == track.id,
-            isPlaying = ready?.playing == true && ready.current?.id == track.id,
-            deleteArmed = RadioSettingsUiState.deleteArmedTrackId == track.id,
-            onPlay = { com.overclocked.launcher.data.RiftRadio.playTrackById(track.id) },
-            onDeleteTap = {
-                if (RadioSettingsUiState.deleteArmedTrackId == track.id) {
-                    com.overclocked.launcher.data.RiftRadio.deleteTrack(track.id)
-                    RadioSettingsUiState.deleteArmedTrackId = null
-                } else {
-                    RadioSettingsUiState.deleteArmedTrackId = track.id
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun RadioDeleteAllTrailing(context: android.content.Context) {
-    val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
-    val downloaded = (state as? com.overclocked.launcher.data.RiftRadio.State.Ready)?.downloadedIds?.size ?: 0
-    SettingsValueTrailing(
-        when {
-            downloaded == 0 -> "Nothing downloaded"
-            RadioSettingsUiState.deleteAllArmed -> "Tap again to confirm"
-            else -> "Delete"
-        }
-    )
 }
 
 @Composable
@@ -2712,6 +2645,7 @@ private fun SettingsEntryContent(
         "controller_hints" -> row { SettingsToggle(showControllerHints, onShowControllerHintsChanged) }
         "dual_screen" -> row(enabled = false) { SettingsPill("0.6.0", warn = true, outlineOnly = true) }
         "enhanced_access" -> row { EnhancedAccessTrailing(repository, context) }
+        "resume_diagnostics" -> row { ResumeDiagnosticsTrailing(repository) }
         "permissions_setup" -> row(onOpenSetup) { SettingsValueTrailing("Open") }
         "data_folder" -> row({ dataFolderPicker.launch(null) }) { SettingsValueTrailing(LauncherDataFolder.displayName(dataFolderUri) ?: "Internal storage") }
         "about_rift" -> {
@@ -2722,30 +2656,6 @@ private fun SettingsEntryContent(
                 }
             }
         }
-        "radio_enabled" -> row { RadioEnabledTrailing(context) }
-        "radio_open" -> row({ com.overclocked.launcher.data.RiftRadio.openSheet() }) { SettingsValueTrailing("Open") }
-        "radio_mix" -> row { RadioMixTrailing(context) }
-        "radio_volume" -> row { RadioVolumeTrailing(context) }
-        "radio_shuffle" -> row { RadioShuffleTrailing(context) }
-        "radio_pack" -> row({ com.overclocked.launcher.data.RiftRadio.downloadMissing() }) { RadioPackTrailing(context) }
-        "radio_tracks" -> {
-            row({ if (inSearch) onJump(entry) else RadioSettingsUiState.tracksExpanded = !RadioSettingsUiState.tracksExpanded }) {
-                SettingsFoldTrailing(RadioSettingsUiState.tracksExpanded, RadioPackSummary())
-            }
-            if (!inSearch && RadioSettingsUiState.tracksExpanded) {
-                Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)).padding(start = 34.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)) {
-                    RadioTracksList(context)
-                }
-            }
-        }
-        "radio_delete_all" -> row({
-            if (RadioSettingsUiState.deleteAllArmed) {
-                com.overclocked.launcher.data.RiftRadio.deleteAllDownloads()
-                RadioSettingsUiState.deleteAllArmed = false
-            } else {
-                RadioSettingsUiState.deleteAllArmed = true
-            }
-        }) { RadioDeleteAllTrailing(context) }
         else -> row { SettingsValueTrailing("") }
     }
 }
