@@ -94,8 +94,19 @@ public final class RiftTaskHelper {
                         writeLine(out, "PONG");
                         break;
                     case "SNAPSHOT":
-                        for (Task t : snapshot()) writeLine(out, t.toLine());
-                        writeLine(out, "END");
+                        try {
+                            for (Task t : snapshot()) writeLine(out, t.toLine());
+                            writeLine(out, "END");
+                        } catch (Exception e) {
+                            // Fix #3: a failed snapshot is an
+                            // error, never an empty task list.
+                            // The client treats ERR as "no
+                            // evidence"; an empty END-terminated
+                            // reply read as "task absent" and
+                            // folded live sessions.
+                            System.err.println("snapshot error: " + e);
+                            writeLine(out, "ERR snapshot " + e.getClass().getSimpleName());
+                        }
                         break;
                     case "FOCUS":
                         writeLine(out, focus(parts));
@@ -221,29 +232,26 @@ public final class RiftTaskHelper {
         return -1;
     }
 
-    private static List<Task> snapshot() {
+    private static List<Task> snapshot() throws Exception {
         List<Task> out = new ArrayList<>();
-        try {
-            Object tm = taskManager();
-            int focusedId = focusedTaskId(tm);
-            Object tasksObj = call(tm, "getTasks", new Class<?>[]{int.class}, 100);
-            if (tasksObj instanceof List) {
-                for (Object info : (List<?>) tasksObj) {
-                    Task t = new Task();
-                    t.id = intField(info, "taskId", "id");
-                    t.displayId = intField(info, "displayId");
-                    t.numActivities = intField(info, "numActivities");
-                    t.basePkg = componentField(info, "baseActivity", true);
-                    t.baseClass = componentField(info, "baseActivity", false);
-                    t.topClass = componentField(info, "topActivity", false);
-                    t.focused = t.id == focusedId;
-                    out.add(t);
-                }
-            }
-            if (focusedId < 0 && !out.isEmpty()) out.get(0).focused = true;
-        } catch (Exception e) {
-            System.err.println("snapshot error: " + e);
+        Object tm = taskManager();
+        int focusedId = focusedTaskId(tm);
+        Object tasksObj = call(tm, "getTasks", new Class<?>[]{int.class}, 100);
+        if (!(tasksObj instanceof List)) {
+            throw new IllegalStateException("getTasks returned " + tasksObj);
         }
+        for (Object info : (List<?>) tasksObj) {
+            Task t = new Task();
+            t.id = intField(info, "taskId", "id");
+            t.displayId = intField(info, "displayId");
+            t.numActivities = intField(info, "numActivities");
+            t.basePkg = componentField(info, "baseActivity", true);
+            t.baseClass = componentField(info, "baseActivity", false);
+            t.topClass = componentField(info, "topActivity", false);
+            t.focused = t.id == focusedId;
+            out.add(t);
+        }
+        if (focusedId < 0 && !out.isEmpty()) out.get(0).focused = true;
         return out;
     }
 
@@ -273,10 +281,20 @@ public final class RiftTaskHelper {
                 }
             }
             if (!focused) return "ERR focus";
-            Thread.sleep(150);
+            // setFocusedTask is asynchronous: poll the
+            // snapshot for up to ~600 ms before judging.
+            // #113 checked once after 150 ms, which could
+            // read the pre-focus state and report MISMATCH
+            // for a focus that was still landing.
+            for (int i = 0; i < 6; i++) {
+                Thread.sleep(100);
+                for (Task t : snapshot()) {
+                    if (t.focused && t.id == taskId) return "OK";
+                }
+            }
             for (Task t : snapshot()) {
                 if (t.focused) {
-                    return t.id == taskId ? "OK" : "MISMATCH " + (t.topClass == null ? "-" : t.topClass);
+                    return "MISMATCH " + (t.topClass == null ? "-" : t.topClass);
                 }
             }
             return "MISMATCH -";
@@ -295,7 +313,16 @@ public final class RiftTaskHelper {
         while (true) {
             try {
                 Thread.sleep(500);
-                List<Task> tasks = snapshot();
+                List<Task> tasks;
+                try {
+                    tasks = snapshot();
+                } catch (Exception e) {
+                    // Fix #3: a failed snapshot must not diff
+                    // as "every task removed". Skip this beat
+                    // and keep the last known task set.
+                    System.err.println("watch snapshot error: " + e);
+                    continue;
+                }
                 Set<Integer> ids = new HashSet<>();
                 int focused = -1;
                 for (Task t : tasks) {
