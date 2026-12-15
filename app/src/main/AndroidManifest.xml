@@ -3,6 +3,8 @@
 
     <!-- Launcher needs to list installed apps -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Rift Resume: task bring-forward (moveTaskToFront family). Normal permission. -->
+    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <!-- Battery level is read via BatteryManager / ACTION_BATTERY_CHANGED, no permission needed -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- SteamGridDB artwork (v0.1.7): the launcher calls

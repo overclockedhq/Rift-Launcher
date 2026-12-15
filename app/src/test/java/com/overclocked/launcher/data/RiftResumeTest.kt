@@ -67,7 +67,7 @@ class RiftResumeTest {
         )
         assertEquals(
             RunningState.ALIVE,
-            ResumeLogic.runningState(events, retroPkg, retroGame, 0, hasUsageAccess = true),
+            ResumeLogic.runningState(events, retroPkg, retroGame, 0, hasUsageAccess = true, nowMs = 1_000 * min, frontendClass = retroFront),
         )
     }
 
@@ -78,7 +78,7 @@ class RiftResumeTest {
         )
         assertEquals(
             RunningState.DEAD,
-            ResumeLogic.runningState(events, retroPkg, retroGame, 0, hasUsageAccess = true),
+            ResumeLogic.runningState(events, retroPkg, retroGame, 0, hasUsageAccess = true, nowMs = 1_000 * min, frontendClass = retroFront),
         )
     }
 
@@ -92,15 +92,17 @@ class RiftResumeTest {
         )
         assertEquals(
             RunningState.DEAD,
-            ResumeLogic.runningState(events, retroPkg, retroGame, 0, hasUsageAccess = true),
+            ResumeLogic.runningState(events, retroPkg, retroGame, 0, hasUsageAccess = true, nowMs = 1_000 * min, frontendClass = retroFront),
         )
     }
 
     @Test fun nativeDeathDetectedWhenRecordedClassDiffers() {
-        // COD Mobile shape: recorded game class is an early
-        // activity; the engine activity is what died on
-        // recents-clear. Package-level death must catch it —
-        // class-only matching left the cracks stale.
+        // COD Mobile shape: the recorded game class is the
+        // splash (pre-fix recordings); the engine activity is
+        // what died on recents-clear. The successor-death rule
+        // must catch it — class-only matching left the cracks
+        // stale, and #112's package-final-signal rule overcorrected
+        // into folding live sessions.
         val splash = "com.activision.callofduty.shooter.SplashActivity"
         val engine = "com.activision.callofduty.shooter.UnityPlayerActivity"
         val pkg = "com.activision.callofduty.shooter"
@@ -113,7 +115,7 @@ class RiftResumeTest {
         assertEquals(
             RunningState.DEAD,
             ResumeLogic.runningState(
-                events, pkg, splash, 0, hasUsageAccess = true
+                events, pkg, splash, 0, hasUsageAccess = true, nowMs = 1_000 * min
             ),
         )
     }
@@ -130,7 +132,8 @@ class RiftResumeTest {
         assertEquals(
             RunningState.ALIVE,
             ResumeLogic.runningState(
-                events, retroPkg, retroGame, 0, hasUsageAccess = true
+                events, retroPkg, retroGame, 0, hasUsageAccess = true, nowMs = 1_000 * min,
+                frontendClass = retroFront,
             ),
         )
     }
@@ -147,22 +150,141 @@ class RiftResumeTest {
         assertEquals(
             RunningState.ALIVE,
             ResumeLogic.runningState(
-                events, "com.example", engine, 0, hasUsageAccess = true
+                events, "com.example", engine, 0, hasUsageAccess = true, nowMs = 1_000 * min
             ),
         )
+    }
+
+    @Test fun laggedRegainSequenceStaysAlive() {
+        // The #112 failure (Chris, Dec 15): Rift's ON_RESUME
+        // fires before the game activity's STOPPED lands in
+        // UsageStats. The visible sequence ends with the
+        // frontend's handoff DESTROYED and no game STOPPED
+        // yet — the old package-final-signal rule read DEAD
+        // and folded the live session (no cracks, fresh
+        // opens, no seal). Conservative liveness reads ALIVE.
+        val events = listOf(
+            Event(RESUMED, 1 * min, retroPkg, retroFront),
+            Event(RESUMED, 2 * min, retroPkg, retroGame),
+            Event(STOPPED, 2 * min + 100, retroPkg, retroFront),
+            Event(DESTROYED, 2 * min + 200, retroPkg, retroFront),
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true,
+                nowMs = 20 * min, frontendClass = retroFront,
+            ),
+        )
+    }
+
+    @Test fun launchPlayHomeSequenceIsAlive() {
+        // Proof test 1's event shape: launch, play, Home.
+        val events = listOf(
+            Event(RESUMED, 1 * min, retroPkg, retroFront),
+            Event(RESUMED, 2 * min, retroPkg, retroGame),
+            Event(PAUSED, 20 * min, retroPkg, retroGame),
+            Event(STOPPED, 20 * min, retroPkg, retroGame),
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true,
+                nowMs = 20 * min + 500, frontendClass = retroFront,
+            ),
+        )
+    }
+
+    @Test fun recentsClearSequenceIsDead() {
+        // Corroborated death: stop, then destroy.
+        val events = listOf(
+            Event(RESUMED, 1 * min, retroPkg, retroGame),
+            Event(PAUSED, 20 * min, retroPkg, retroGame),
+            Event(STOPPED, 20 * min, retroPkg, retroGame),
+            Event(DESTROYED, 20 * min + 300, retroPkg, retroGame),
+        )
+        assertEquals(
+            RunningState.DEAD,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true,
+                nowMs = 20 * min + 400, frontendClass = retroFront,
+            ),
+        )
+    }
+
+    @Test fun freshUncorroboratedDestroyIsUnknownNotDead() {
+        // A DESTROYED with no same-class stop before it, read
+        // inside the lag grace: defer (UNKNOWN keeps the
+        // session; the caller re-checks) instead of folding.
+        val events = listOf(
+            Event(RESUMED, 1 * min, retroPkg, retroGame),
+            Event(DESTROYED, 20 * min, retroPkg, retroGame),
+        )
+        assertEquals(
+            RunningState.UNKNOWN,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true,
+                nowMs = 20 * min + 500, frontendClass = retroFront,
+            ),
+        )
+        // The same destroy, settled past the grace, is death.
+        assertEquals(
+            RunningState.DEAD,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true,
+                nowMs = 20 * min + ResumeLogic.LAG_GRACE_MS + 1, frontendClass = retroFront,
+            ),
+        )
+    }
+
+    @Test fun handoffSuccessorKeepsSessionAlive() {
+        // Recorded game class destroyed after a successor
+        // activity resumed and stayed: the session handed
+        // off, it did not end.
+        val successor = "com.retroarch.browser.retroactivity.RetroActivitySecond"
+        val events = listOf(
+            Event(RESUMED, 1 * min, retroPkg, retroGame),
+            Event(RESUMED, 2 * min, retroPkg, successor),
+            Event(STOPPED, 2 * min + 100, retroPkg, retroGame),
+            Event(DESTROYED, 2 * min + 200, retroPkg, retroGame),
+            Event(STOPPED, 20 * min, retroPkg, successor),
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.runningState(
+                events, retroPkg, retroGame, 0, hasUsageAccess = true,
+                nowMs = 20 * min, frontendClass = retroFront,
+            ),
+        )
+    }
+
+    @Test fun resolveGameClassSkipsDestroyedSplash() {
+        // Native splash -> engine handoff where the launcher
+        // activity IS the engine: the splash must not be
+        // recorded as the game class.
+        val splash = "com.activision.callofduty.shooter.SplashActivity"
+        val engine = "com.activision.callofduty.shooter.UnityPlayerActivity"
+        val pkg = "com.activision.callofduty.shooter"
+        val events = listOf(
+            Event(RESUMED, 1_000, pkg, splash),
+            Event(RESUMED, 2_000, pkg, engine),
+            Event(STOPPED, 2_100, pkg, splash),
+            Event(DESTROYED, 2_200, pkg, splash),
+        )
+        assertEquals(engine, ResumeLogic.resolveGameClass(events, pkg, engine, 0))
     }
 
     @Test fun noUsageAccessIsUnknown() {
         assertEquals(
             RunningState.UNKNOWN,
-            ResumeLogic.runningState(emptyList(), retroPkg, retroGame, 0, hasUsageAccess = false),
+            ResumeLogic.runningState(emptyList(), retroPkg, retroGame, 0, hasUsageAccess = false, nowMs = 1_000 * min),
         )
     }
 
     @Test fun noEventsIsUnknown() {
         assertEquals(
             RunningState.UNKNOWN,
-            ResumeLogic.runningState(emptyList(), retroPkg, retroGame, 0, hasUsageAccess = true),
+            ResumeLogic.runningState(emptyList(), retroPkg, retroGame, 0, hasUsageAccess = true, nowMs = 1_000 * min),
         )
     }
 
@@ -233,9 +355,10 @@ class RiftResumeTest {
     }
 
     @Test fun legacyOptOutDoesNotBlockNewStrategy() {
-        // Opt-outs learned under the old launcher intent are
-        // not evidence against the game-activity intent.
-        val legacy = setOf("$retroPkg|$retroGame")
+        // Opt-outs learned under older strategies (unversioned
+        // and v2 keys) are not evidence against the v3
+        // bring-forward plan.
+        val legacy = setOf("$retroPkg|$retroGame", "v2|$retroPkg|$retroGame")
         assertTrue(
             ResumeLogic.shouldResume(session(), "game:zelda", retroPkg, RunningState.ALIVE, legacy),
         )
@@ -243,13 +366,29 @@ class RiftResumeTest {
 
     // ---- resume intent plan ----
 
-    @Test fun planTargetsGameActivityFirst() {
+    @Test fun planBringsTaskForwardFirst() {
+        // Tier 2 default: launcher-intent bring-forward (the
+        // Recents behavior), verified, then the game-activity
+        // step only if the frontend surfaced.
+        assertEquals(
+            listOf(
+                ResumeLogic.ResumeTarget.FRONTEND_TASK,
+                ResumeLogic.ResumeTarget.GAME_ACTIVITY,
+            ),
+            ResumeLogic.resumePlan(retroGame, retroFront),
+        )
+    }
+
+    @Test fun planOptedOutEmulatorGoesGameActivityFirst() {
+        // An emulator whose bring-forward verified as a
+        // frontend cold start skips straight to the
+        // game-activity step.
         assertEquals(
             listOf(
                 ResumeLogic.ResumeTarget.GAME_ACTIVITY,
                 ResumeLogic.ResumeTarget.FRONTEND_TASK,
             ),
-            ResumeLogic.resumePlan(retroGame, retroFront),
+            ResumeLogic.resumePlan(retroGame, retroFront, bringForwardOptedOut = true),
         )
     }
 
@@ -337,9 +476,11 @@ class RiftResumeTest {
         )
     }
 
-    @Test fun optedOutEmulatorNeverResumes() {
+    @Test fun optedOutEmulatorStillResumes() {
+        // The v3 opt-out reorders the plan (game-activity step
+        // first); it no longer blocks resume entirely.
         val optOuts = setOf(ResumeLogic.optOutKey(retroPkg, retroGame))
-        assertFalse(
+        assertTrue(
             ResumeLogic.shouldResume(session(), "game:zelda", retroPkg, RunningState.ALIVE, optOuts),
         )
     }

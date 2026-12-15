@@ -457,7 +457,7 @@ private fun GridAppTile(
     // Rift Resume: cracked edge over the icon when this app is
     // the running session; chip while focused.
     val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
-    val resumeRunning = resumeUi?.isRunningPackage(app.packageName) == true
+    val resumeIndicator = resumeUi?.indicatorVisible(null, app.packageName) == true
     var resumeFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Column(
         modifier = modifier
@@ -473,7 +473,7 @@ private fun GridAppTile(
             modifier = Modifier.registerResumeTile("app:${app.packageName}"),
         ) {
             com.overclocked.launcher.ui.components.AppIconTile(app.label, app.icon, 72.dp, packageName = app.packageName)
-            if (resumeRunning && resumeUi != null) {
+            if (resumeIndicator && resumeUi != null) {
                 com.overclocked.launcher.ui.components.RunningIndicator(
                     modifier = Modifier
                         .size(72.dp)

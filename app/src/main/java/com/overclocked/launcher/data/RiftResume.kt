@@ -218,17 +218,61 @@ object ResumeLogic {
             .filter { it.packageName == pkg && it.type == PlaySessions.RESUMED }
             .filter { it.timeMs in (launchedMs - 2_000)..(launchedMs + 30_000) }
             .sortedBy { it.timeMs }
-        return resumed.lastOrNull { it.className != null && it.className != frontendClass }?.className
+        // Classes destroyed after resuming (splash activities,
+        // finishing frontends) are handoff sources, never the
+        // game class. Without this, native games whose launcher
+        // activity is the engine activity record the splash as
+        // the game class, and liveness judges the wrong
+        // activity's death.
+        fun destroyedAfterResume(cls: String?): Boolean {
+            val r = events.filter {
+                it.packageName == pkg && it.className == cls && it.type == PlaySessions.RESUMED
+            }.maxOfOrNull { it.timeMs } ?: return false
+            val d = events.filter {
+                it.packageName == pkg && it.className == cls && it.type == PlaySessions.DESTROYED
+            }.maxOfOrNull { it.timeMs } ?: return false
+            return d > r
+        }
+        val survivors = resumed.filter { it.className != null && !destroyedAfterResume(it.className) }
+        return survivors.lastOrNull { it.className != frontendClass }?.className
+            ?: survivors.lastOrNull()?.className
             ?: frontendClass
             ?: resumed.lastOrNull()?.className
     }
 
     /**
-     * Alive = the game activity resumed and was not destroyed
-     * since. ACTIVITY_STOPPED alone means backgrounded, not dead;
-     * only DESTROYED after the last RESUMED ends the session.
-     * Without usage access (or with no events at all) the answer
-     * is UNKNOWN and the resume attempt + cold check decide.
+     * How long an uncorroborated DESTROYED (no same-class
+     * PAUSED/STOPPED before it) stays "not yet death" after it
+     * was emitted. UsageStats writes lag real lifecycle by a
+     * beat, and Rift's ON_RESUME fires before the game
+     * activity's STOPPED is delivered, so a regain-time read
+     * can see a handoff destroy (splash/frontend finishing at
+     * game start) without the game's own later STOPPED. The
+     * #112 package-final-signal rule read that lagged sequence
+     * as DEAD and folded live sessions on every Home return
+     * (Chris's Dec 15 re-test: cracks gone, fresh opens, no
+     * seal). Death now needs positive, settled evidence.
+     */
+    const val LAG_GRACE_MS = 1_500L
+
+    /**
+     * Conservative liveness over UsageStats class events.
+     *
+     * The session is judged by its *effective* game class: the
+     * recorded game class, or a non-frontend successor that
+     * resumed at/after it (splash → engine handoffs record the
+     * splash; the engine is what lives and dies). DEAD requires
+     * the effective class to be destroyed after its last
+     * RESUMED with corroboration — a same-class PAUSED/STOPPED
+     * before the destroy (the normal stop→destroy sequence), or
+     * a destroy older than [LAG_GRACE_MS] so the event sequence
+     * has settled. A fresh uncorroborated destroy is UNKNOWN:
+     * the caller keeps the session and re-checks after a beat
+     * instead of folding on a possibly-lagged read. A frontend
+     * or splash destroy never kills the session while the game
+     * class (or its successor) is undestroyed, and a frontend
+     * resume after the game class died does not resurrect it
+     * (exit-to-frontend stays DEAD).
      */
     fun runningState(
         events: List<PlaySessions.Event>,
@@ -236,43 +280,116 @@ object ResumeLogic {
         gameClass: String?,
         launchedMs: Long,
         hasUsageAccess: Boolean,
+        nowMs: Long,
+        frontendClass: String? = null,
     ): RunningState {
         if (!hasUsageAccess) return RunningState.UNKNOWN
         val pkgEvents = events.filter {
             it.packageName == pkg && it.timeMs >= launchedMs - 5_000
         }
-        val lastResumedPkg = pkgEvents.filter { it.type == PlaySessions.RESUMED }
-            .maxOfOrNull { it.timeMs } ?: return RunningState.UNKNOWN
-        val lastDestroyEvent = pkgEvents.filter { it.type == PlaySessions.DESTROYED }
-            .maxByOrNull { it.timeMs }
-        val lastStoppedPkg = pkgEvents.filter { it.type == PlaySessions.STOPPED }
-            .maxOfOrNull { it.timeMs } ?: 0L
-        // Package-level death: a destroy is the package's final
-        // lifecycle signal (after its last resume and last
-        // stop). This catches native games whose recorded
-        // game class differs from the activity that actually
-        // died (splash → engine handoffs, recents-clear kills)
-        // — class-only matching left their cracks stale after
-        // force-stop. A splash destroyed before the engine
-        // resumed stays ALIVE (the later resume outranks it),
-        // and an emulator frontend finishing after the game
-        // started stays ALIVE (the game activity stops later,
-        // outranking the frontend's destroy); the class-level
-        // check below still catches the game activity itself
-        // dying while the frontend lives on.
-        if (lastDestroyEvent != null && lastDestroyEvent.timeMs > lastResumedPkg &&
-            lastDestroyEvent.timeMs >= lastStoppedPkg
-        ) {
-            return RunningState.DEAD
+        val resumed = pkgEvents.filter { it.type == PlaySessions.RESUMED }
+        if (resumed.isEmpty()) return RunningState.UNKNOWN
+
+        fun lastTime(type: Int, cls: String?): Long? =
+            pkgEvents.filter { it.type == type && it.className == cls }.maxOfOrNull { it.timeMs }
+
+        fun lastResumedOf(cls: String?): Long? = lastTime(PlaySessions.RESUMED, cls)
+        fun lastDestroyedOf(cls: String?): Long? = lastTime(PlaySessions.DESTROYED, cls)
+
+        /** Destroyed after its last resume, with no resume since. */
+        fun destroyedAfterResume(cls: String?): Long? {
+            val r = lastResumedOf(cls) ?: return null
+            val d = lastDestroyedOf(cls) ?: return null
+            return if (d > r) d else null
         }
-        val relevant = pkgEvents.filter {
-            gameClass == null || it.className == gameClass
+
+        /** Stop/pause of the same class between its resume and destroy. */
+        fun corroborated(cls: String?, resumedAt: Long, destroyedAt: Long): Boolean =
+            pkgEvents.any {
+                it.className == cls &&
+                    (it.type == PlaySessions.STOPPED || it.type == PlaySessions.PAUSED) &&
+                    it.timeMs in resumedAt..destroyedAt
+            }
+
+        val fgEvent = resumed.maxByOrNull { it.timeMs } ?: return RunningState.UNKNOWN
+        val fgClass = fgEvent.className
+        val gameResumedAt = lastResumedOf(gameClass)
+
+        fun verdictFor(cls: String?, resumedAt: Long, destroyedAt: Long): RunningState =
+            if (corroborated(cls, resumedAt, destroyedAt) ||
+                nowMs - destroyedAt > LAG_GRACE_MS
+            ) {
+                RunningState.DEAD
+            } else {
+                RunningState.UNKNOWN
+            }
+
+        if (gameClass != null && gameResumedAt != null) {
+            val gameDestroy = destroyedAfterResume(gameClass)
+            if (gameDestroy == null) {
+                // The recorded game activity still exists. One
+                // exception: a handoff successor (a non-frontend
+                // class that resumed after the recorded class)
+                // is the activity that actually died while the
+                // recorded class lingered undestroyed in the
+                // event stream — judge death on the successor.
+                val fgDestroy = destroyedAfterResume(fgClass)
+                if (fgClass != null && fgClass != gameClass && fgClass != frontendClass &&
+                    fgDestroy != null && fgEvent.timeMs >= gameResumedAt
+                ) {
+                    return verdictFor(fgClass, fgEvent.timeMs, fgDestroy)
+                }
+                return RunningState.ALIVE
+            }
+            // The recorded game activity died. A non-frontend
+            // successor that resumed before the destroy and is
+            // still undestroyed means the session handed off,
+            // not ended. A frontend resume after the destroy
+            // is exit-to-frontend: the session is over.
+            val successorAlive = pkgEvents
+                .filter { it.type == PlaySessions.RESUMED }
+                .mapNotNull { it.className }
+                .distinct()
+                .any { cls ->
+                    cls != gameClass && cls != frontendClass &&
+                        (lastResumedOf(cls) ?: 0L) >= gameResumedAt &&
+                        (lastResumedOf(cls) ?: Long.MAX_VALUE) < gameDestroy &&
+                        destroyedAfterResume(cls) == null
+                }
+            if (successorAlive) return RunningState.ALIVE
+            return verdictFor(gameClass, gameResumedAt, gameDestroy)
         }
-        val lastResumed = relevant.filter { it.type == PlaySessions.RESUMED }.maxOfOrNull { it.timeMs }
-            ?: return RunningState.UNKNOWN
-        val lastDestroyed = relevant.filter { it.type == PlaySessions.DESTROYED }.maxOfOrNull { it.timeMs }
-        return if (lastDestroyed != null && lastDestroyed > lastResumed) RunningState.DEAD
-        else RunningState.ALIVE
+
+        // No recorded game class (or it never resumed in the
+        // window): judge the foreground class itself.
+        val fgDestroy = destroyedAfterResume(fgClass) ?: return RunningState.ALIVE
+        return verdictFor(fgClass, fgEvent.timeMs, fgDestroy)
+    }
+
+    /**
+     * One-line liveness evidence for the RiftResume log: the
+     * values the verdict was computed from, so a wrong verdict
+     * on-device names its inputs instead of failing silently.
+     */
+    fun livenessSummary(
+        events: List<PlaySessions.Event>,
+        pkg: String,
+        gameClass: String?,
+        launchedMs: Long,
+        frontendClass: String?,
+    ): String {
+        val pkgEvents = events.filter {
+            it.packageName == pkg && it.timeMs >= launchedMs - 5_000
+        }
+        fun lastOf(type: Int): PlaySessions.Event? =
+            pkgEvents.filter { it.type == type }.maxByOrNull { it.timeMs }
+        val r = lastOf(PlaySessions.RESUMED)
+        val d = lastOf(PlaySessions.DESTROYED)
+        val s = lastOf(PlaySessions.STOPPED)
+        return "pkg=$pkg gameClass=$gameClass frontend=$frontendClass " +
+            "lastResumed=${r?.className}@${r?.timeMs} " +
+            "lastDestroy=${d?.className}@${d?.timeMs} " +
+            "lastStopped=${s?.className}@${s?.timeMs} events=${pkgEvents.size}"
     }
 
     /**
@@ -306,12 +423,14 @@ object ResumeLogic {
     }
 
     /**
-     * Per-emulator opt-out key: package + the game class that
-     * cold-started. Versioned (v2): opt-outs learned under the
-     * old launcher-activity resume intent are not evidence
-     * against the game-activity intent, so they no longer match.
+     * Per-emulator bring-forward opt-out key: package + game
+     * class whose launcher-intent bring-forward verified as a
+     * frontend cold start. Versioned (v3): the opt-out now
+     * reorders the resume plan (game-activity step first)
+     * instead of blocking resume, so v2 keys learned under
+     * the old block-resume semantics no longer match.
      */
-    fun optOutKey(pkg: String, gameClass: String?): String = "v2|$pkg|${gameClass ?: ""}"
+    fun optOutKey(pkg: String, gameClass: String?): String = "v3|$pkg|${gameClass ?: ""}"
 
     /**
      * Should tapping [tappedKey] resume the tracked session
@@ -322,6 +441,9 @@ object ResumeLogic {
      * the emulator frontend instead of launching that game
      * (Chris's Odin test, Dec 14, 2026). [tappedPackage] is kept
      * for call-site compatibility and no longer matches.
+     * [optOuts] no longer blocks resume: it reorders
+     * [resumePlan] for emulators whose launcher bring-forward
+     * cold-starts.
      */
     fun shouldResume(
         session: PlaySession?,
@@ -331,36 +453,51 @@ object ResumeLogic {
         optOuts: Set<String>,
     ): Boolean {
         if (session == null) return false
-        val pkg = session.packageName ?: return false
+        session.packageName ?: return false
         if (tappedKey == null || tappedKey != session.targetKey) return false
         // A wrong resume (landing on the emulator frontend) is
         // worse than a cold launch: only attempt resume with
         // positive liveness evidence and a recorded game
-        // class to target. UNKNOWN liveness (no usage access,
-        // no events) or an unrecorded game class cold-launches
-        // the tapped game normally.
+        // class to verify against. UNKNOWN liveness (no usage
+        // access, no events, uncorroborated fresh destroy) or
+        // an unrecorded game class cold-launches normally.
         if (state != RunningState.ALIVE) return false
         if (session.gameActivityClass == null) return false
-        if (optOutKey(pkg, session.gameActivityClass) in optOuts) return false
         return true
     }
 
-    /** One step of the resume-intent plan, in firing order. */
+    /** One step of the Tier-2 resume plan, in firing order. */
     enum class ResumeTarget { GAME_ACTIVITY, FRONTEND_TASK }
 
     /**
-     * Which activities to try bringing forward, in order. The
-     * game activity first (explicit component, so the running
-     * game surfaces — a launcher-activity intent surfaces the
-     * emulator frontend instead); the frontend task as the
-     * neutral bring-forward fallback (no MAIN/LAUNCHER action,
-     * so the frontend is not told to reset to its library).
-     * Single-activity packages only get the frontend step: it
-     * is the game activity.
+     * Tier-2 (unprivileged) resume order. FRONTEND_TASK is the
+     * task bring-forward: the package's launcher intent with
+     * FLAG_ACTIVITY_NEW_TASK only — Android brings the
+     * existing task forward with its stack as-is, surfacing
+     * the game activity on top, the way Recents does.
+     * REORDER_TO_FRONT / CLEAR_TOP on that intent were #110's
+     * bug: they pull the named frontend activity to the top
+     * of its task. GAME_ACTIVITY is the explicit game-class
+     * intent (NEW_TASK | REORDER_TO_FRONT) that pulls the
+     * running game instance back to the top when the
+     * bring-forward surfaced the frontend instead. Default
+     * order is bring-forward first, verified after firing;
+     * an emulator whose bring-forward verified as a cold
+     * start ([optOutKey] learned) goes game-activity first.
+     * Single-activity packages only get the bring-forward:
+     * the launcher activity is the game activity.
      */
-    fun resumePlan(gameClass: String?, frontendClass: String?): List<ResumeTarget> =
+    fun resumePlan(
+        gameClass: String?,
+        frontendClass: String?,
+        bringForwardOptedOut: Boolean = false,
+    ): List<ResumeTarget> =
         if (gameClass != null && gameClass != frontendClass) {
-            listOf(ResumeTarget.GAME_ACTIVITY, ResumeTarget.FRONTEND_TASK)
+            if (bringForwardOptedOut) {
+                listOf(ResumeTarget.GAME_ACTIVITY, ResumeTarget.FRONTEND_TASK)
+            } else {
+                listOf(ResumeTarget.FRONTEND_TASK, ResumeTarget.GAME_ACTIVITY)
+            }
         } else {
             listOf(ResumeTarget.FRONTEND_TASK)
         }

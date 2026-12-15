@@ -480,7 +480,7 @@ fun HomeWidgetsSection(
                                 // this game is the running session.
                                 val resumeUi = LocalResumeUi.current
                                 val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
-                                val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                                val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
                                 var resumeFocused by remember { mutableStateOf(false) }
                                 Card(
                                     modifier = Modifier
@@ -535,7 +535,7 @@ fun HomeWidgetsSection(
                                                 modifier = Modifier.align(Alignment.Center).padding(16.dp)
                                             )
                                         }
-                                        if (resumeRunning && resumeUi != null) {
+                                        if (resumeIndicator && resumeUi != null) {
                                             RunningIndicator(
                                                 modifier = Modifier.fillMaxSize(),
                                                 sealStartMs = resumeUi.sealStartFor(resumeKey, null),
@@ -596,7 +596,7 @@ fun HomeWidgetsSection(
                             // Rift Resume: running state for the hero game.
                             val resumeUi = LocalResumeUi.current
                             val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
-                            val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                            val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
                             var resumeFocused by remember { mutableStateOf(false) }
                             Card(
                                 modifier = Modifier
@@ -689,7 +689,7 @@ fun HomeWidgetsSection(
                                             labelColor = LocalAccentColor.current
                                         )
                                     }
-                                    if (resumeRunning && resumeUi != null) {
+                                    if (resumeIndicator && resumeUi != null) {
                                         RunningIndicator(
                                             modifier = Modifier.fillMaxSize(),
                                             sealStartMs = resumeUi.sealStartFor(resumeKey, null),
@@ -755,7 +755,7 @@ fun HomeWidgetsSection(
                                                 // Rift Resume: cracked edge on the running favorite.
                                                 val resumeUi = LocalResumeUi.current
                                                 val resumeKey = if (g.id.startsWith("app:")) g.id else "game:${g.id}"
-                                                val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                                                val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
                                                 Card(
                                                     modifier = Modifier
                                                         .width(84.dp)
@@ -779,7 +779,7 @@ fun HomeWidgetsSection(
                                                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                             )
                                                         }
-                                                        if (resumeRunning && resumeUi != null) {
+                                                        if (resumeIndicator && resumeUi != null) {
                                                             RunningIndicator(
                                                                 modifier = Modifier.fillMaxSize(),
                                                                 sealStartMs = resumeUi.sealStartFor(resumeKey, null),
@@ -791,7 +791,7 @@ fun HomeWidgetsSection(
                                             items(favApps.size, key = { "fav-app-${favApps[it].packageName}" }) { idx ->
                                                 val a = favApps[idx]
                                                 val resumeUi = LocalResumeUi.current
-                                                val resumeRunning = resumeUi?.isRunningPackage(a.packageName) == true
+                                                val resumeIndicator = resumeUi?.indicatorVisible(null, a.packageName) == true
                                                 Card(
                                                     modifier = Modifier
                                                         .width(84.dp)
@@ -815,7 +815,7 @@ fun HomeWidgetsSection(
                                                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                                             )
                                                         }
-                                                        if (resumeRunning && resumeUi != null) {
+                                                        if (resumeIndicator && resumeUi != null) {
                                                             RunningIndicator(
                                                                 modifier = Modifier.fillMaxSize(),
                                                                 sealStartMs = resumeUi.sealStartFor(null, a.packageName),
@@ -919,6 +919,7 @@ fun HomeWidgetsSection(
                             val resumeUi = LocalResumeUi.current
                             val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
                             val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+                            val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
                             var resumeFocused by remember { mutableStateOf(false) }
                             Card(
                                 modifier = Modifier
@@ -966,7 +967,7 @@ fun HomeWidgetsSection(
                                     // lighter BANNER crack variant, drawn
                                     // UNDER the title text so the game
                                     // name stays legible.
-                                    if (resumeRunning && resumeUi != null) {
+                                    if (resumeIndicator && resumeUi != null) {
                                         RunningIndicator(
                                             modifier = Modifier.fillMaxSize(),
                                             sealStartMs = resumeUi.sealStartFor(resumeKey, null),
@@ -1859,6 +1860,7 @@ fun PinnedAppTile(
     // Rift Resume: cracked edge when this app is the running session.
     val resumeUi = LocalResumeUi.current
     val resumeRunning = resumeUi?.isRunningPackage(pkg) == true
+    val resumeIndicator = resumeUi?.indicatorVisible(null, pkg) == true
     var resumeFocused by remember { mutableStateOf(false) }
     Card(
         modifier = Modifier
@@ -1909,7 +1911,7 @@ fun PinnedAppTile(
             ) {
                 Box {
                     AppIconTile(widget.label, icon, (heightDp * 0.42f).coerceIn(28f, 64f).dp)
-                    if (resumeRunning && resumeUi != null) {
+                    if (resumeIndicator && resumeUi != null) {
                         RunningIndicator(
                             modifier = Modifier
                                 .size((heightDp * 0.42f).coerceIn(28f, 64f).dp)
@@ -1922,7 +1924,7 @@ fun PinnedAppTile(
                 Text(widget.label, style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
-        if (resumeRunning && resumeUi != null && (art != null || logoArt != null)) {
+        if (resumeIndicator && resumeUi != null && (art != null || logoArt != null)) {
             RunningIndicator(
                 modifier = Modifier.fillMaxSize(),
                 sealStartMs = resumeUi.sealStartFor(null, pkg),

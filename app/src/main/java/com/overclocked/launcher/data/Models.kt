@@ -781,7 +781,15 @@ data class PlaySession(
     /** Rift Resume: how many times this session has been resumed. */
     val resumeCount: Int = 0,
     /** Rift Resume: last resume-attempt time (cold-start checks anchor here). */
-    val lastResumedEpochMs: Long = 0
+    val lastResumedEpochMs: Long = 0,
+    /**
+     * Rift Resume Tier 1 (enhanced access): the Android task
+     * hosting this session, bound from the root helper's task
+     * snapshot (-1 until bound). Tier 2 never reads this.
+     */
+    val taskId: Int = -1,
+    /** Rift Resume Tier 1: top activity class of [taskId] at bind time. */
+    val taskTopClass: String? = null
 )
 
 /**

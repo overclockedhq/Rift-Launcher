@@ -153,6 +153,20 @@ class ResumeUiState {
         return runningState == RunningState.ALIVE
     }
 
+    /**
+     * Whether the cracked-edge indicator (which also carries
+     * the seal animation) should compose for this tile: the
+     * session reads ALIVE, or its seal is playing. The seal
+     * arms from left-session evidence before liveness
+     * resolves, so gating the indicator on ALIVE alone hid
+     * the seal whenever the regain re-check had not landed
+     * ALIVE yet (Chris's Dec 15 re-test: no cracks, no seal).
+     * The Resume chip stays ALIVE-gated via [isRunning] —
+     * the chip promises a resume; the seal does not.
+     */
+    fun indicatorVisible(targetKey: String?, pkg: String?): Boolean =
+        isRunning(targetKey) || isRunningPackage(pkg) || sealStartFor(targetKey, pkg) > 0L
+
     /** Seal start timestamp for this tile, or 0 when it is not sealing. */
     fun sealStartFor(targetKey: String?, pkg: String?): Long =
         if ((targetKey != null && targetKey == sealTargetKey) ||

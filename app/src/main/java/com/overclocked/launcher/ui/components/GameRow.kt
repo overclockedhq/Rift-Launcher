@@ -72,7 +72,7 @@ fun GameRowCard(
     // is the running session (rows carry no chip).
     val resumeUi = LocalResumeUi.current
     val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
-    val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+    val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -106,7 +106,7 @@ fun GameRowCard(
                             .fillMaxSize()
                             .clip(RoundedCornerShape(8.dp))
                     )
-                    if (resumeRunning && resumeUi != null) {
+                    if (resumeIndicator && resumeUi != null) {
                         RunningIndicator(
                             modifier = Modifier
                                 .fillMaxSize()
