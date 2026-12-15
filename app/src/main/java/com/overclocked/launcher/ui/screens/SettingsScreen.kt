@@ -743,6 +743,7 @@ fun SettingsScreen(
         )
         Row(Modifier.fillMaxSize()) {
             SettingsRail(
+                bottomClearance = bottomClearance,
                 page = page,
                 searching = searching,
                 downloadsBadge = downloadsBadge,
@@ -1093,6 +1094,7 @@ fun SettingsScreen(
             }
             if (!searching && (page == SettingsPage.APPEARANCE || page == SettingsPage.OVERLAYS)) {
                 SettingsPreviewPane(
+                    bottomClearance = bottomClearance,
                     page = page,
                     selectedEntry = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId && it.page == page }
                         ?: settingEntry(if (page == SettingsPage.APPEARANCE) "accent_color" else "toasts_over_apps"),
@@ -1252,6 +1254,7 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
 
 @Composable
 private fun SettingsRail(
+    bottomClearance: Dp,
     page: SettingsPage,
     searching: Boolean,
     downloadsBadge: Int,
@@ -1264,7 +1267,7 @@ private fun SettingsRail(
         Modifier
             .width(220.dp)
             .fillMaxHeight()
-            .padding(start = 10.dp, top = 2.dp, bottom = 10.dp)
+            .padding(start = 10.dp, top = 2.dp, bottom = 10.dp + bottomClearance)
             .clip(RoundedCornerShape(18.dp))
             .background(OverclockedColors.Card.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .border(1.dp, SettingsHairline, RoundedCornerShape(18.dp))
@@ -1707,6 +1710,7 @@ private fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
 
 @Composable
 private fun SettingsPreviewPane(
+    bottomClearance: Dp,
     page: SettingsPage,
     selectedEntry: SettingEntry,
     accent: Color,
@@ -1717,7 +1721,7 @@ private fun SettingsPreviewPane(
         Modifier
             .width(252.dp)
             .fillMaxHeight()
-            .padding(end = 10.dp, top = 2.dp, bottom = 10.dp)
+            .padding(end = 10.dp, top = 2.dp, bottom = 10.dp + bottomClearance)
             .clip(RoundedCornerShape(18.dp))
             .background(OverclockedColors.Card.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .border(1.dp, SettingsHairline, RoundedCornerShape(18.dp))
