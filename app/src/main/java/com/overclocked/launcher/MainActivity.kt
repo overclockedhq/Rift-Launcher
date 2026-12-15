@@ -745,7 +745,7 @@ fun LauncherApp(
     // Custom lock screen (v0.1.13): toggle + the widgets the user
     // chose for it. Off by default; the service only runs while on.
     val lockScreenEnabled by repository.lockScreenEnabled.collectAsState(initial = false)
-    val toastOverlayEnabled by repository.toastOverlayEnabled.collectAsState(initial = false)
+    val toastOverlayEnabled by repository.toastOverlayEnabled.collectAsState(initial = true)
     val lockScreenWidgets by repository.lockScreenWidgets.collectAsState(initial = emptyList())
     // Grant states for the lock-screen Settings rows, re-read on
     // every resume (same pattern as the setup wizard) so returning
@@ -790,12 +790,13 @@ fun LauncherApp(
             }
         }
     }
-    // 0.5.7: the overlay-toasts toggle. Same grant and same
-    // grant page as the lock screen and the Control Center
-    // overlay — one "Display over other apps" permission covers
-    // all three, so turning this on usually just works. Without
-    // the grant the toggle stays off and toasts keep today's
-    // in-Rift-only behavior.
+    // 0.5.7: the overlay-toasts toggle (On by default — Chris,
+    // Dec 14). Same grant and same grant page as the lock screen
+    // and the Control Center overlay — one "Display over other
+    // apps" permission covers all three, so for most users it
+    // just works. Without the grant nothing prompts on its own:
+    // toasts keep today's in-Rift-only behavior until the user
+    // grants it (tapping On here, or the Settings pill row).
     val onToastOverlayChanged: (Boolean) -> Unit = { enabled ->
         scope.launch {
             if (!enabled) {
