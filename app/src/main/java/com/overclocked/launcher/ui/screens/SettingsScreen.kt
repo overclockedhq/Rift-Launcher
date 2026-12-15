@@ -151,6 +151,7 @@ import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.LauncherRepository
+import com.overclocked.launcher.data.EnhancedAccess
 import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.SteamGridDb
@@ -334,6 +335,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Second-screen support — the slot is reserved so 0.6.0 lands clean", keywords = "coming soon 0.6.0"),
+    SettingEntry("enhanced_access", SettingsPage.SYSTEM, "Device access", name = "Enhanced device access", description = "True task-level resume for games, using this device's built-in service bridge", keywords = "resume root pserver task jump back in"),
     SettingEntry("permissions_setup", SettingsPage.SYSTEM, "Data & setup", name = "Permissions & setup", description = "Re-run the setup wizard", keywords = "open wizard"),
     SettingEntry("data_folder", SettingsPage.SYSTEM, "Data & setup", name = "Launcher data folder", description = "Where scraped images and files live", keywords = "internal storage folder"),
     SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift 0.5.7", description = "Version & info · update checks live in Downloads & updates", keywords = "about version")
@@ -1610,6 +1612,108 @@ private fun SettingsDropdown(value: String, options: List<String>, onSelect: (St
     }
 }
 
+/**
+ * Rift Resume Tier 1 consent row. Turning the toggle on probes
+ * for the device's root bridge (AYN/Retroid PServerBinder,
+ * AYANEO xsu); only a found bridge reaches the consent dialog,
+ * and only consent flips the stored pref that starts the
+ * helper (MainActivity owns the helper lifecycle). Turning it
+ * off stops the helper and Rift falls back to standard
+ * (Tier 2) resume. Default OFF.
+ */
+@Composable
+private fun EnhancedAccessTrailing(repository: LauncherRepository?, context: android.content.Context) {
+    val scope = rememberCoroutineScope()
+    val enabled by (repository?.enhancedAccessEnabled
+        ?: kotlinx.coroutines.flow.flowOf(false)).collectAsState(initial = false)
+    val helperState by EnhancedAccess.state.collectAsState()
+    var probing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showConsent by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var showUnsupported by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var probedRoute by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<EnhancedAccess.Route?>(null)
+    }
+
+    val status = when {
+        !enabled -> "Off" to false
+        helperState == EnhancedAccess.HelperState.RUNNING ->
+            "Active (${if (EnhancedAccess.currentRoute() == EnhancedAccess.Route.XSU) "xsu" else "PServer"})" to false
+        helperState == EnhancedAccess.HelperState.UNRESPONSIVE ->
+            "Helper not responding (standard resume)" to true
+        helperState == EnhancedAccess.HelperState.UNAVAILABLE -> "Unavailable" to true
+        else -> "Starting…" to false
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SettingsPill(status.first, warn = status.second, outlineOnly = !enabled)
+        Spacer(Modifier.width(10.dp))
+        SettingsToggle(enabled) { turningOn ->
+            if (repository == null || probing) return@SettingsToggle
+            if (!turningOn) {
+                scope.launch { repository.setEnhancedAccessEnabled(false) }
+            } else {
+                probing = true
+                scope.launch {
+                    EnhancedAccess.init(context)
+                    val route = EnhancedAccess.probe()
+                    probing = false
+                    if (route == null) {
+                        showUnsupported = true
+                    } else {
+                        probedRoute = route
+                        showConsent = true
+                    }
+                }
+            }
+        }
+    }
+
+    if (showConsent) {
+        AlertDialog(
+            onDismissRequest = { showConsent = false },
+            title = { Text("Turn on enhanced device access?") },
+            text = {
+                Text(
+                    "Rift will use this device's built-in service bridge " +
+                        "(${if (probedRoute == EnhancedAccess.Route.XSU) "xsu" else "PServer"}) to run a small " +
+                        "Rift helper with system-level access. The helper only reads the list of " +
+                        "running tasks and brings your game's task back to the front — the same " +
+                        "thing the Recents screen does — so Jump Back In lands you exactly where " +
+                        "you left off, every time.\n\n" +
+                        "It never reads game files, saves, or other apps' data, and it stops when " +
+                        "you turn this off. If the bridge is unavailable, Rift quietly uses " +
+                        "standard resume instead.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showConsent = false
+                    scope.launch { repository?.setEnhancedAccessEnabled(true) }
+                }) { Text("Turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConsent = false }) { Text("Not now") }
+            },
+        )
+    }
+    if (showUnsupported) {
+        AlertDialog(
+            onDismissRequest = { showUnsupported = false },
+            title = { Text("Not supported on this device") },
+            text = {
+                Text(
+                    "Rift couldn't find a service bridge it can use on this device, so " +
+                        "enhanced resume can't turn on here. Standard resume still works — " +
+                        "Jump Back In brings your game forward the regular way.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showUnsupported = false }) { Text("OK") }
+            },
+        )
+    }
+}
+
 @Composable
 private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boolean = false) {
     val color = if (warn) OverclockedColors.Warn else OverclockedColors.Ok
@@ -2467,6 +2571,7 @@ private fun SettingsEntryContent(
         "controller" -> row { SettingsSegmented(listOf("Xbox", "Nintendo", "PlayStation"), when (controllerType) { ControllerType.XBOX_360 -> "Xbox"; ControllerType.NINTENDO -> "Nintendo"; ControllerType.PLAYSTATION -> "PlayStation" }) { label -> onControllerTypeSelected(when (label) { "Nintendo" -> ControllerType.NINTENDO; "PlayStation" -> ControllerType.PLAYSTATION; else -> ControllerType.XBOX_360 }) } }
         "controller_hints" -> row { SettingsToggle(showControllerHints, onShowControllerHintsChanged) }
         "dual_screen" -> row(enabled = false) { SettingsPill("0.6.0", warn = true, outlineOnly = true) }
+        "enhanced_access" -> row { EnhancedAccessTrailing(repository, context) }
         "permissions_setup" -> row(onOpenSetup) { SettingsValueTrailing("Open") }
         "data_folder" -> row({ dataFolderPicker.launch(null) }) { SettingsValueTrailing(LauncherDataFolder.displayName(dataFolderUri) ?: "Internal storage") }
         "about_rift" -> {

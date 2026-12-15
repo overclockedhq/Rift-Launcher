@@ -1942,7 +1942,7 @@ private fun ConsoleGameGridTile(
     // Rift Resume: cracked edge + chip on the running game.
     val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
     val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
-    val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+    val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
     var resumeFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     Card(
         modifier = modifier
@@ -2023,7 +2023,7 @@ private fun ConsoleGameGridTile(
                     }
                 }
             }
-            if (resumeRunning && resumeUi != null) {
+            if (resumeIndicator && resumeUi != null) {
                 com.overclocked.launcher.ui.components.RunningIndicator(
                     modifier = Modifier.fillMaxSize(),
                     sealStartMs = resumeUi.sealStartFor(resumeKey, null),

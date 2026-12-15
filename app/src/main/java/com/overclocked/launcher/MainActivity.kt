@@ -119,6 +119,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aure.clustertune.api.contract.ClusterTuneApi
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.data.EmulatorLaunch
+import com.overclocked.launcher.data.EnhancedAccess
 import com.overclocked.launcher.data.AppCategory
 import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.isGame
@@ -573,6 +574,69 @@ fun LauncherApp(
         repository.activeSession.collect { session ->
             resumeUi.session = session
             if (session == null) resumeUi.runningState = RunningState.UNKNOWN
+        }
+    }
+
+    // Rift Resume Tier 1 (enhanced device access, consent-gated,
+    // default OFF): the root helper's task snapshot is the
+    // liveness ground truth and its setFocusedTask is the
+    // Recents-equivalent resume. Tier 2 (UsageStats + launcher
+    // intent) runs whenever Tier 1 is off or unhealthy.
+    EnhancedAccess.init(context)
+    val enhancedEnabled by repository.enhancedAccessEnabled.collectAsState(initial = false)
+    LaunchedEffect(enhancedEnabled) {
+        if (enhancedEnabled) EnhancedAccess.start() else EnhancedAccess.stop()
+    }
+    LaunchedEffect(Unit) {
+        EnhancedAccess.events.collect { event ->
+            when (event) {
+                is EnhancedAccess.HelperEvent.TaskRemoved -> {
+                    val s = resumeUi.session
+                    if (s != null && s.taskId == event.taskId) {
+                        android.util.Log.i(
+                            "RiftResume",
+                            "tier1: session task ${event.taskId} removed, folding",
+                        )
+                        resumeUi.runningState = RunningState.DEAD
+                        repository.endPlaySession()
+                    }
+                }
+                is EnhancedAccess.HelperEvent.TopChanged -> {
+                    val s = resumeUi.session
+                    if (s != null && s.taskId == event.taskId) {
+                        repository.updateSessionTaskIdentity(event.taskId, event.topClass)
+                    }
+                }
+                is EnhancedAccess.HelperEvent.FocusChanged -> Unit
+            }
+        }
+    }
+
+    // A session that appears without a regain (process-death
+    // restore, first composition) still needs a liveness
+    // verdict: without it the cracks stay hidden forever. A
+    // fresh launch (started seconds ago, never suspended) is
+    // owned by the regain handler, not this effect.
+    LaunchedEffect(resumeUi.session?.targetKey) {
+        val s = resumeUi.session ?: return@LaunchedEffect
+        if (resumeUi.runningState == RunningState.ALIVE) return@LaunchedEffect
+        val restored = s.suspendedAtEpochMs != 0L ||
+            System.currentTimeMillis() - s.startedEpochMs > 60_000
+        if (!restored) return@LaunchedEffect
+        val resolved = repository.resolveAndPersistSessionClasses(s)
+        when (repository.runningStateFor(resolved)) {
+            RunningState.ALIVE -> {
+                resumeUi.runningState = RunningState.ALIVE
+                repository.markSessionSuspended()
+            }
+            RunningState.DEAD -> {
+                kotlinx.coroutines.delay(900)
+                if (repository.runningStateFor(resolved) == RunningState.DEAD) {
+                    resumeUi.runningState = RunningState.DEAD
+                    repository.endPlaySession()
+                }
+            }
+            RunningState.UNKNOWN -> Unit
         }
     }
 
@@ -1636,6 +1700,11 @@ fun LauncherApp(
                     resumeUi.leftSessionKey = leaving.targetKey
                 }
             }
+            if (event == Lifecycle.Event.ON_STOP) {
+                // Rift Resume Tier 1: the root helper only runs
+                // while Rift is in use; it restarts on regain.
+                scope.launch { EnhancedAccess.stop() }
+            }
             if (event == Lifecycle.Event.ON_RESUME) {
                 RiftForeground.set(true)
                 // Rift Resume: Rift is back in front. Clear any
@@ -1661,12 +1730,18 @@ fun LauncherApp(
                 val leftKey = resumeUi.leftSessionKey
                 resumeUi.leftSessionKey = null
                 // Liveness is re-verified on every regain (the
-                // coroutine below): until it lands, cracks must
-                // not paint from a stale ALIVE verdict — a task
-                // killed from recents while Rift was away reads
-                // UNKNOWN for one beat, then folds if dead.
-                if (returningSession != null) {
-                    resumeUi.runningState = RunningState.UNKNOWN
+                // coroutine below), but the last-known verdict
+                // stays painted until death is positively
+                // confirmed. Resetting to UNKNOWN here (the
+                // #112 behavior) hid the cracks and the seal
+                // whenever the re-check lagged or misread the
+                // suspend sequence — Chris's Dec 15 re-test
+                // came home to no indicator at all. A task
+                // killed from recents while Rift was away
+                // keeps its cracks for the one beat the
+                // confirmation re-check takes, then folds.
+                scope.launch {
+                    if (repository.enhancedAccessEnabled.first()) EnhancedAccess.start()
                 }
                 if (returningSession != null &&
                     ResumeLogic.shouldArmSeal(leftKey, returningSession)
@@ -1767,8 +1842,54 @@ fun LauncherApp(
                     val endedTarget = liveSession?.targetKey
                     if (liveSession != null && liveSession.packageName != null) {
                         val resolved = repository.resolveAndPersistSessionClasses(liveSession)
-                        val state = repository.runningStateFor(resolved)
-                        resumeUi.runningState = state
+                        // Conservative liveness: Tier 1's task
+                        // snapshot is ground truth (task absent =
+                        // positively dead). Tier 2's UsageStats
+                        // verdict must confirm DEAD on a second
+                        // read ~900 ms later before anything
+                        // folds — the first read can race the
+                        // suspend events still landing (the #112
+                        // failure). UNKNOWN keeps the session and
+                        // the last-known rendering, then re-checks
+                        // once after the lag grace.
+                        var snapshotDead = false
+                        var state: RunningState
+                        val tier1 = repository.enhancedAccessEnabled.first() &&
+                            EnhancedAccess.ensureHealthy()
+                        val snapshot = if (tier1) EnhancedAccess.snapshotBounded() else null
+                        if (snapshot != null) {
+                            val task = EnhancedAccess.matchTask(snapshot, resolved)
+                            if (task != null) {
+                                repository.updateSessionTaskIdentity(task.taskId, task.topClass)
+                                state = RunningState.ALIVE
+                            } else {
+                                state = RunningState.DEAD
+                                snapshotDead = true
+                            }
+                            android.util.Log.i(
+                                "RiftResume",
+                                "tier1 regain snapshot tasks=${snapshot.size} verdict=$state",
+                            )
+                        } else {
+                            state = repository.runningStateFor(resolved)
+                        }
+                        if (state == RunningState.DEAD && !snapshotDead) {
+                            kotlinx.coroutines.delay(900)
+                            val confirm = repository.runningStateFor(resolved)
+                            if (confirm != RunningState.DEAD) state = confirm
+                        }
+                        if (state == RunningState.UNKNOWN) {
+                            kotlinx.coroutines.delay(ResumeLogic.LAG_GRACE_MS)
+                            val retry = repository.runningStateFor(resolved)
+                            if (retry != RunningState.UNKNOWN) state = retry
+                        }
+                        // UNKNOWN never overwrites the last-known
+                        // verdict: cracks for a session that was
+                        // ALIVE when Rift left stay painted until
+                        // death is positively confirmed.
+                        if (state != RunningState.UNKNOWN) {
+                            resumeUi.runningState = state
+                        }
                         if (state == RunningState.DEAD) {
                             android.util.Log.i("RiftResume", "regain: session task dead, folding")
                             // The game was alive when the user left
@@ -2867,17 +2988,37 @@ fun LauncherApp(
      * never toasted at launch time.
      */
     fun startTrackedSession(key: String, packageName: String?) {
+        // Rift Resume: seal evidence is recorded at launch,
+        // synchronously. The session persists asynchronously
+        // after startActivity, so ON_PAUSE can fire before the
+        // session flow emits — reading leftSessionKey only
+        // there could miss the seal on a fast Home press.
+        if (packageName != null) resumeUi.leftSessionKey = key
         scope.launch {
             repository.startPlaySession(key, packageName)
             evaluateLaunchMilestones(key)
             // Rift Resume: record which activity class the game
             // runs in, once it has had a moment to come up. The
             // regain handler resolves again, so a slow emulator
-            // start still lands.
+            // start still lands. Tier 1 also binds the task
+            // identity here, while the game is foreground.
             if (packageName != null) {
                 kotlinx.coroutines.delay(2_500)
                 repository.activePlaySession()?.let { session ->
-                    if (session.targetKey == key) repository.resolveAndPersistSessionClasses(session)
+                    if (session.targetKey == key) {
+                        val resolved = repository.resolveAndPersistSessionClasses(session)
+                        if (repository.enhancedAccessEnabled.first() &&
+                            EnhancedAccess.ensureHealthy()
+                        ) {
+                            EnhancedAccess.snapshotBounded()?.let { tasks ->
+                                EnhancedAccess.matchTask(tasks, resolved)?.let { task ->
+                                    repository.updateSessionTaskIdentity(
+                                        task.taskId, task.topClass,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3187,50 +3328,26 @@ fun LauncherApp(
     }
 
     /**
-     * Post-resume cold-start check: if the emulator frontend
-     * resumed instead of the game activity, the task was alive
-     * but the emulator cold-started — learn an opt-out for that
-     * package+class and fire the full cold launch. Without
-     * Usage access the check is inconclusive by construction
-     * (the pre-flight DESTROYED check still catches dead tasks
-     * when access exists).
+     * Verify one fired resume step: did the game activity come
+     * forward, did the frontend cold-start, or is it still
+     * unclear? Polls UsageStats for ~2.8 s. Without Usage
+     * access the verdict is inconclusive by construction.
      */
-    suspend fun verifyResume(pkg: String, game: GameEntry?, targetKey: String, attemptMs: Long) {
-        val session = repository.activePlaySession() ?: return
+    suspend fun verifyResumeStep(pkg: String, attemptMs: Long): ColdVerdict {
+        val session = repository.activePlaySession() ?: return ColdVerdict.INCONCLUSIVE
         if (!repository.hasUsageAccess()) {
             android.util.Log.i("RiftResume", "verify skipped: no usage access")
-            return
+            return ColdVerdict.INCONCLUSIVE
         }
-        val preState = resumeUi.runningState
-        repeat(10) {
-            kotlinx.coroutines.delay(400)
+        repeat(8) {
+            kotlinx.coroutines.delay(350)
             val events = repository.usageClassEvents(attemptMs - 500, System.currentTimeMillis())
-            when (
-                ResumeLogic.coldVerdict(
-                    events, pkg, session.gameActivityClass, session.frontendClass, attemptMs,
-                )
-            ) {
-                ColdVerdict.RESUMED_GAME -> {
-                    android.util.Log.i("RiftResume", "verify: game activity resumed pkg=$pkg")
-                    return
-                }
-                ColdVerdict.COLD_FRONTEND -> {
-                    android.util.Log.w(
-                        "RiftResume",
-                        "verify: frontend cold-started pkg=$pkg preState=$preState",
-                    )
-                    if (preState == RunningState.ALIVE) {
-                        repository.addResumeOptOut(
-                            ResumeLogic.optOutKey(pkg, session.gameActivityClass),
-                        )
-                    }
-                    coldFallback(pkg, game, targetKey)
-                    return
-                }
-                ColdVerdict.INCONCLUSIVE -> Unit
-            }
+            val verdict = ResumeLogic.coldVerdict(
+                events, pkg, session.gameActivityClass, session.frontendClass, attemptMs,
+            )
+            if (verdict != ColdVerdict.INCONCLUSIVE) return verdict
         }
-        android.util.Log.i("RiftResume", "verify: inconclusive pkg=$pkg (left as resumed)")
+        return ColdVerdict.INCONCLUSIVE
     }
 
     fun cancelDiveAfterFire() {
@@ -3242,36 +3359,107 @@ fun LauncherApp(
     }
 
     /**
-     * Fire the resume intent plan (game activity first, then
-     * the neutral frontend bring-forward — never a MAIN /
-     * LAUNCHER intent, which surfaces the emulator frontend),
-     * then watch UsageStats for a cold start.
+     * Fire the resume. Tier 1 (consent on, helper healthy):
+     * bring the session's task forward with setFocusedTask —
+     * the Recents operation Chris confirmed lands emulators
+     * back in gameplay — verified against the task snapshot.
+     * Tier 2: the intent plan, one step at a time, each
+     * verified before the next fires: the launcher-intent
+     * bring-forward (NEW_TASK only) first, then the explicit
+     * game-activity step if the bring-forward surfaced the
+     * frontend. A bring-forward that verifies as a frontend
+     * cold start learns the opt-out (game step first next
+     * time) and the game step fires immediately. Only a
+     * final COLD_FRONTEND falls back to a cold launch; an
+     * inconclusive final step does nothing further.
      */
     fun fireResumeIntent(pkg: String, game: GameEntry?, targetKey: String, attemptMs: Long) {
         resumeUi.diveFired = true
         val session = resumeUi.session
-        val candidates = repository.resumeIntents(
-            pkg, session?.gameActivityClass, session?.frontendClass,
-        )
-        var ok = false
-        for ((index, intent) in candidates.withIndex()) {
-            ok = runCatching {
-                context.startActivity(intent)
-                (context as? android.app.Activity)?.overridePendingTransition(0, 0)
-                true
-            }.getOrDefault(false)
-            android.util.Log.i(
-                "RiftResume",
-                "resume intent pkg=$pkg step=$index target=${intent.component?.className} fired=$ok",
+        scope.launch {
+            if (session != null && repository.enhancedAccessEnabled.first() &&
+                EnhancedAccess.ensureHealthy()
+            ) {
+                when (val result = EnhancedAccess.focusSessionTask(session)) {
+                    EnhancedAccess.FocusResult.FOCUSED -> {
+                        val verified = EnhancedAccess.verifyFocused(session)
+                        android.util.Log.i(
+                            "RiftResume",
+                            "tier1 focus pkg=$pkg verified=$verified",
+                        )
+                        return@launch
+                    }
+                    EnhancedAccess.FocusResult.TASK_GONE -> {
+                        android.util.Log.w("RiftResume", "tier1: session task gone pkg=$pkg")
+                        repository.endPlaySession()
+                        coldFallback(pkg, game, targetKey)
+                        return@launch
+                    }
+                    EnhancedAccess.FocusResult.MISMATCH,
+                    EnhancedAccess.FocusResult.UNAVAILABLE -> {
+                        android.util.Log.w(
+                            "RiftResume",
+                            "tier1 focus $result pkg=$pkg; falling through to tier2",
+                        )
+                    }
+                }
+            }
+            val preState = resumeUi.runningState
+            val optedOut = session != null &&
+                ResumeLogic.optOutKey(pkg, session.gameActivityClass) in resumeOptOuts
+            val candidates = repository.resumeIntents(
+                pkg, session?.gameActivityClass, session?.frontendClass, optedOut,
             )
-            if (ok) break
+            var firedAny = false
+            for ((index, intent) in candidates.withIndex()) {
+                val ok = runCatching {
+                    context.startActivity(intent)
+                    (context as? android.app.Activity)?.overridePendingTransition(0, 0)
+                    true
+                }.getOrDefault(false)
+                android.util.Log.i(
+                    "RiftResume",
+                    "resume intent pkg=$pkg step=$index target=${intent.component?.className} fired=$ok",
+                )
+                if (!ok) continue
+                firedAny = true
+                when (verifyResumeStep(pkg, attemptMs)) {
+                    ColdVerdict.RESUMED_GAME -> {
+                        android.util.Log.i(
+                            "RiftResume",
+                            "verify: game activity resumed pkg=$pkg step=$index",
+                        )
+                        return@launch
+                    }
+                    ColdVerdict.COLD_FRONTEND -> {
+                        android.util.Log.w(
+                            "RiftResume",
+                            "verify: frontend cold-started pkg=$pkg step=$index preState=$preState",
+                        )
+                        if (preState == RunningState.ALIVE) {
+                            repository.addResumeOptOut(
+                                ResumeLogic.optOutKey(pkg, session?.gameActivityClass),
+                            )
+                        }
+                        if (index < candidates.lastIndex) continue
+                        coldFallback(pkg, game, targetKey)
+                        return@launch
+                    }
+                    ColdVerdict.INCONCLUSIVE -> {
+                        if (index < candidates.lastIndex) continue
+                        android.util.Log.i(
+                            "RiftResume",
+                            "verify: inconclusive pkg=$pkg (left as resumed)",
+                        )
+                        return@launch
+                    }
+                }
+            }
+            if (!firedAny) {
+                cancelDiveAfterFire()
+                coldFallback(pkg, game, targetKey)
+            }
         }
-        if (!ok) {
-            cancelDiveAfterFire()
-            coldFallback(pkg, game, targetKey)
-            return
-        }
-        scope.launch { verifyResume(pkg, game, targetKey, attemptMs) }
     }
 
     /**
@@ -3301,6 +3489,10 @@ fun LauncherApp(
         )
         resumeUi.diveFired = false
         resumeUi.diveActive = true
+        // Leaving Rift into the tracked game: the seal on the
+        // next return arms from this even if the session flow
+        // has not re-emitted by ON_PAUSE.
+        resumeUi.leftSessionKey = targetKey
         val attemptMs = System.currentTimeMillis()
         scope.launch {
             repository.markSessionResumed(attemptMs)

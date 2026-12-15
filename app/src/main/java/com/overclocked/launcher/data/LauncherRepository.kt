@@ -161,6 +161,7 @@ class LauncherRepository(private val context: Context) {
     private val playtimeKey = stringPreferencesKey("playtime_json")
     private val activeSessionKey = stringPreferencesKey("active_play_session_json")
     private val resumeOptOutsKey = stringPreferencesKey("resume_opt_outs_json")
+    private val enhancedAccessKey = booleanPreferencesKey("enhanced_access_enabled")
     private val homeBackgroundKey = stringPreferencesKey("home_background_json")
     /** B70: the lock-screen background override (null = lock follows home). */
     private val lockBackgroundKey = stringPreferencesKey("lock_background_override_json")
@@ -597,6 +598,20 @@ class LauncherRepository(private val context: Context) {
     suspend fun addResumeOptOut(key: String) {
         val current = resumeOptOuts.first() + key
         context.launcherDataStore.edit { it[resumeOptOutsKey] = json.encodeToString(current.toList()) }
+    }
+
+    /**
+     * Rift Resume Tier 1: enhanced device access consent
+     * (Settings → System → Device access). Default OFF; only
+     * set after the consent dialog. Gates the root-helper
+     * task-level resume; Tier 2 runs regardless.
+     */
+    val enhancedAccessEnabled: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[enhancedAccessKey] ?: false
+    }
+
+    suspend fun setEnhancedAccessEnabled(enabled: Boolean) {
+        context.launcherDataStore.edit { it[enhancedAccessKey] = enabled }
     }
 
     /** v0.3.3: per-app Game-vs-App override (package to isGame). Absent means auto-detect. */
@@ -3533,10 +3548,13 @@ class LauncherRepository(private val context: Context) {
     suspend fun resolveAndPersistSessionClasses(session: PlaySession): PlaySession {
         val pkg = session.packageName ?: return session
         val frontend = session.frontendClass ?: frontendClass(pkg)
-        val gameClass = session.gameActivityClass ?: run {
-            val events = usageClassEvents(session.startedEpochMs - 5_000, System.currentTimeMillis())
-            ResumeLogic.resolveGameClass(events, pkg, frontend, session.startedEpochMs)
-        }
+        // Always re-resolve: the launch-time read can record a
+        // splash activity before its handoff destroy lands in
+        // UsageStats. Re-resolving at regain heals the recorded
+        // class before liveness judges it.
+        val events = usageClassEvents(session.startedEpochMs - 5_000, System.currentTimeMillis())
+        val gameClass = ResumeLogic.resolveGameClass(events, pkg, frontend, session.startedEpochMs)
+            ?: session.gameActivityClass
         if (frontend == session.frontendClass && gameClass == session.gameActivityClass) return session
         val updated = session.copy(frontendClass = frontend, gameActivityClass = gameClass)
         context.launcherDataStore.edit {
@@ -3550,36 +3568,54 @@ class LauncherRepository(private val context: Context) {
         val pkg = session.packageName ?: return RunningState.UNKNOWN
         val now = System.currentTimeMillis()
         val from = maxOf(session.startedEpochMs - 5_000, now - 3L * 60 * 60 * 1000)
-        return ResumeLogic.runningState(
-            usageClassEvents(from, now), pkg, session.gameActivityClass,
+        val events = usageClassEvents(from, now)
+        val verdict = ResumeLogic.runningState(
+            events, pkg, session.gameActivityClass,
             session.startedEpochMs, hasUsageAccess(),
+            nowMs = now, frontendClass = session.frontendClass,
         )
+        // Diagnostic: a wrong verdict on-device must name its
+        // inputs (the #112 liveness bug failed silently — no
+        // cracks, fresh opens, no seal). One line per check;
+        // filter logcat by tag RiftResume.
+        android.util.Log.i(
+            "RiftResume",
+            "liveness verdict=$verdict " + ResumeLogic.livenessSummary(
+                events, pkg, session.gameActivityClass, session.startedEpochMs, session.frontendClass,
+            ),
+        )
+        return verdict
     }
 
     /**
-     * Rift Resume: the resume intents to try, in plan order
-     * ([ResumeLogic.resumePlan]). Neither carries ACTION_MAIN /
-     * CATEGORY_LAUNCHER: a launcher intent surfaces the
-     * emulator frontend (and tells it to show its library)
-     * instead of the running game — Chris's Odin test landed
-     * on Xendroid's game page that way (Dec 14, 2026). The
-     * game-activity step targets the recorded game class
-     * explicitly; the frontend step brings the task forward
-     * neutrally. Both use NEW_TASK | REORDER_TO_FRONT, no
-     * extras, no CLEAR_*. The game-activity step is included
-     * only when that activity exists and is exported (a
-     * non-exported activity cannot be started from Rift).
+     * Rift Resume Tier 2: the resume intents to try, in plan
+     * order ([ResumeLogic.resumePlan]), each verified after
+     * firing. FRONTEND_TASK is the task bring-forward: the
+     * package's launcher intent with FLAG_ACTIVITY_NEW_TASK
+     * ONLY — Android brings the existing task forward with its
+     * stack as-is, surfacing the game activity on top (the
+     * Recents behavior Chris confirmed works for emulators on
+     * his Odin, Dec 15). REORDER_TO_FRONT / CLEAR_TOP on that
+     * intent were #110's bug: they pull the named frontend
+     * activity to the top of its task. GAME_ACTIVITY is the
+     * explicit game-class step (NEW_TASK | REORDER_TO_FRONT,
+     * exported only) that pulls the running game instance
+     * back to the top when the bring-forward verified as a
+     * frontend cold start; an emulator that keeps cold-starting
+     * on bring-forward ([bringForwardOptedOut]) gets the
+     * game-activity step first.
      */
     fun resumeIntents(
         packageName: String,
         gameClass: String?,
         frontendClass: String?,
+        bringForwardOptedOut: Boolean = false,
     ): List<Intent> {
         val pm = context.packageManager
-        val launcherComponent = pm.getLaunchIntentForPackage(packageName)?.component
-        val frontend = frontendClass ?: launcherComponent?.className
+        val launcherIntent = pm.getLaunchIntentForPackage(packageName)
+        val frontend = frontendClass ?: launcherIntent?.component?.className
         val out = ArrayList<Intent>()
-        for (target in ResumeLogic.resumePlan(gameClass, frontend)) {
+        for (target in ResumeLogic.resumePlan(gameClass, frontend, bringForwardOptedOut)) {
             when (target) {
                 ResumeLogic.ResumeTarget.GAME_ACTIVITY -> {
                     val cls = gameClass ?: continue
@@ -3604,18 +3640,30 @@ class LauncherRepository(private val context: Context) {
                     }
                 }
                 ResumeLogic.ResumeTarget.FRONTEND_TASK -> {
-                    val cls = frontend ?: continue
-                    out += Intent().apply {
-                        setComponent(android.content.ComponentName(packageName, cls))
-                        addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or
-                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT,
-                        )
+                    val base = launcherIntent ?: continue
+                    out += Intent(base).apply {
+                        // Bring the existing task forward as-is.
+                        // Never REORDER_TO_FRONT / CLEAR_TOP here:
+                        // those surface the frontend activity
+                        // instead of the running game on top.
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK
                     }
                 }
             }
         }
         return out
+    }
+
+    /** Rift Resume Tier 1: bind the session's task identity from a helper snapshot. */
+    suspend fun updateSessionTaskIdentity(taskId: Int, topClass: String?) {
+        val sessionJson = context.launcherDataStore.data.first()[activeSessionKey] ?: return
+        val session = runCatching { json.decodeFromString<PlaySession>(sessionJson) }.getOrNull() ?: return
+        if (session.taskId == taskId && session.taskTopClass == topClass) return
+        context.launcherDataStore.edit {
+            it[activeSessionKey] = json.encodeToString(
+                session.copy(taskId = taskId, taskTopClass = topClass),
+            )
+        }
     }
 
     suspend fun endPlaySession() {
