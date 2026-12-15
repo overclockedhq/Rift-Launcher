@@ -1996,6 +1996,7 @@ private fun SettingsEntryContent(
     val selected = selectedEntryId == entry.id
     val flash = flashEntryId == entry.id
     val child = entry.parentFoldId != null
+    @Composable
     fun row(onClick: (() -> Unit)? = null, enabled: Boolean = true, trailing: @Composable RowScope.() -> Unit) {
         SettingsRowShell(
             entry = entry,
@@ -2379,7 +2380,7 @@ private fun SettingsEntryContent(
                     entryId = entry.id,
                     repository = repository,
                     autoDownload = updateAutoDownload,
-                    onAutoDownloadConsumed = onAutoDownloadConsumed,
+                    onAutoDownloadConsumed = onUpdateAutoDownloadConsumed,
                     onUpdateAvailable = onUpdateAvailable,
                     selected = selected,
                     flash = flash,
@@ -2571,6 +2572,7 @@ private fun DownloadsEntryContent(
         else -> "This device · ${detectedGpu?.label?.replace(" (TM)", "")}"
     }
 
+    @Composable
     fun row(onClick: (() -> Unit)? = null, trailing: @Composable RowScope.() -> Unit) {
         SettingsRowShell(entry, selected, flash, entry.parentFoldId != null, true, onSelectEntry, onRowPositioned, if (inSearch && onClick != null) ({ onJump(entry) }) else onClick, trailing = trailing)
     }
@@ -4195,7 +4197,6 @@ private fun formatDriverSize(bytes: Long): String = when {
  * box instead of the generic vector icon; [installed] adds a green
  * checkmark when the emulator is already on the device.
  */
-@Composable
 @Composable
 private fun DownloadRow(
     title: String,
