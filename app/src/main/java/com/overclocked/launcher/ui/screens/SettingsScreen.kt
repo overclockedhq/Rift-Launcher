@@ -330,6 +330,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("radio_shuffle", SettingsPage.RADIO, "Playback", name = "Shuffle", description = "Mix up the order every session", keywords = "radio shuffle order"),
     SettingEntry("radio_tracks", SettingsPage.RADIO, "Tracks", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
     SettingEntry("radio_pack", SettingsPage.RADIO, "Storage", name = "Radio Pack v1", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage delete repair"),
+    SettingEntry("radio_diagnostics", SettingsPage.RADIO, "Diagnostics", name = "Radio diagnostics", description = "Last lock/unlock events: pause reason, unlock triggers, focus result, player state", keywords = "radio diagnostics debug log unlock lock resume"),
     SettingEntry("rom_folders", SettingsPage.LIBRARY, "Folders", name = "ROM folders", description = "Link your ROM folder once, detect consoles", keywords = "folder linked systems"),
     SettingEntry("droiddeck_folder", SettingsPage.LIBRARY, "Folders", name = "DroidDeck games folder", description = "Import DroidDeck's .steam files into Steam / PC", keywords = "steam folder"),
     SettingEntry("platforms", SettingsPage.LIBRARY, "Platforms & launching", name = "Platforms", description = "Manage linked platforms", keywords = "manage consoles"),
@@ -1843,6 +1844,75 @@ private fun ResumeDiagnosticsTrailing(repository: LauncherRepository?) {
     }
 }
 
+/**
+ * Rift Radio unlock-resume diagnostics readout (round 3):
+ * the live radio snapshot plus the last lock/unlock events
+ * (lock snapshot with pause reason + wasPlayingBeforeLock,
+ * unlock triggers, focus results, player state before/after
+ * each start attempt, final outcome), so a lock→unlock
+ * failure can be read off one screenshot instead of guessed
+ * at. Same lines go to logcat under RiftRadioDiag.
+ */
+@Composable
+private fun RadioDiagnosticsTrailing() {
+    val events by com.overclocked.launcher.data.RadioDiagnostics.events.collectAsState()
+    val snapshot by com.overclocked.launcher.data.RadioDiagnostics.snapshot.collectAsState()
+    var show by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SettingsPill("${events.size} events", outlineOnly = true)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "View",
+            style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted),
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .clickable { show = true }
+                .focusOutline()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    }
+
+    if (show) {
+        AlertDialog(
+            onDismissRequest = { show = false },
+            title = { Text("Radio diagnostics") },
+            text = {
+                Column(
+                    Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        snapshot,
+                        style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    if (events.isEmpty()) {
+                        Text(
+                            "No radio events yet this run. Play a track, lock the " +
+                                "screen, unlock, then check here.",
+                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted),
+                        )
+                    } else {
+                        events.takeLast(24).forEach { event ->
+                            Text(
+                                event.render(),
+                                style = com.overclocked.launcher.controlcenter.mono(9.5f, 500, OverclockedColors.TextMuted),
+                                modifier = Modifier.padding(vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { show = false }) { Text("Close") }
+            },
+        )
+    }
+}
+
 @Composable
 private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boolean = false) {
     val color = if (warn) OverclockedColors.Warn else OverclockedColors.Ok
@@ -3184,6 +3254,7 @@ private fun SettingsEntryContent(
             }
         }
         "radio_enabled" -> row { RadioEnabledTrailing(context) }
+        "radio_diagnostics" -> row { RadioDiagnosticsTrailing() }
         "radio_mix" -> {
             val mixForSub by com.overclocked.launcher.data.RiftRadio.mixFlow(context)
                 .collectAsState(initial = com.overclocked.launcher.data.RadioMix.BED)
