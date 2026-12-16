@@ -55,6 +55,7 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.SteamChat
+import com.overclocked.launcher.ui.theme.LocalSolidTiles
 import com.overclocked.launcher.ui.theme.LocalTileAlpha
 import com.overclocked.launcher.ui.theme.clickable
 
@@ -359,7 +360,7 @@ fun SocialPanel(
                 // it. At 100% this is exactly the old solid panel;
                 // at 0% the home screen shows through (dimmed by the
                 // scrim), the same way home tiles go see-through.
-                .background(Cc.Bg.copy(alpha = LocalTileAlpha.current), shape)
+                .background(Cc.Bg.copy(alpha = if (LocalSolidTiles.current) 1f else LocalTileAlpha.current), shape)
                 .border(1.dp, accent.copy(alpha = 0.38f), shape)
                 // B65: tap absorber only — NOT the theme clickable.
                 // That wrapper is focusable and draws the focus ring
