@@ -32,8 +32,8 @@ object OdinControl {
         LED(Regex("^[01](,[01]){1,3}$")),
         /** Joystick light brightness: "0.50" (fraction) or "50" (percent), depending on firmware. */
         BRIGHT(Regex("^(0(\\.[0-9]{1,3})?|1(\\.[0]{1,3})?|[0-9]{1,3})$")),
-        /** Joystick light color: signed 32-bit ARGB decimal. */
-        COLOR(Regex("^-?[0-9]{1,10}$")),
+        /** Joystick light color: device format "#ffRRGGBB,#ffRRGGBB" (or a single "#ffRRGGBB"). */
+        COLOR(Regex("^#ff[0-9a-f]{6}(,#ff[0-9a-f]{6}){0,3}$")),
     }
 
     enum class Key(val setting: String, val kind: Kind) {
@@ -97,10 +97,7 @@ object OdinControl {
                 val a = now.toFloatOrNull(); val b = value.toFloatOrNull()
                 a != null && b != null && kotlin.math.abs(a - b) < 0.011f
             }
-            Kind.COLOR -> {
-                val a = now.toLongOrNull(); val b = value.toLongOrNull()
-                a != null && b != null && (a and 0xFFFFFFL) == (b and 0xFFFFFFL)
-            }
+            Kind.COLOR -> now.replace(" ", "").lowercase() == value.lowercase()
         }
     }
 
@@ -114,7 +111,9 @@ object OdinControl {
                 .getOrDefault(false)
             if (wrote && matches(context, key, value)) return Result(true, Path.SETTINGS)
         }
-        if (pserverExec("settings put system ${key.setting} $value")) {
+        // The color starts with '#', which a shell treats as a comment, so it is single-quoted.
+        val shellValue = if (key.kind == Kind.COLOR) "'$value'" else value
+        if (pserverExec("settings put system ${key.setting} $shellValue")) {
             Thread.sleep(60)
             if (matches(context, key, value)) return Result(true, Path.PSERVER)
         }
@@ -135,6 +134,7 @@ object OdinControl {
      */
     private val allowed = listOf(
         Regex("^settings put system [a-zA-Z_]+ -?[0-9.,]+$"),
+        Regex("^settings put system joystick_led_light_picker_color '#ff[0-9a-f]{6}(,#ff[0-9a-f]{6}){0,3}'$"),
         Regex("^am broadcast -a settings\\.notify\\.update\\.fan\\.ui\\.action$"),
         Regex("^cat /proc/stat$"),
         Regex("^cat /proc/meminfo$"),

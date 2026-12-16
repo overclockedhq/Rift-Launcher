@@ -974,6 +974,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.StickLightView(ui: Cc
             ) { Text(label, style = sans(13f, 800, if (sel) Color.White else Cc.Ink)) }
         }
     }
+    if (st?.colorSupported == true) {
     Spacer(Modifier.height(12.dp))
     Text("COLOR OPTIONS", style = mono(10.5f, 700, accent, 0.12f))
     Spacer(Modifier.height(6.dp))
@@ -990,11 +991,19 @@ private fun androidx.compose.foundation.layout.ColumnScope.StickLightView(ui: Cc
             }
         }
     }
+    }
+    if (st?.brightnessSupported == true) {
+        Spacer(Modifier.height(12.dp))
+        SliderRow(CcIcons.Led, "Brightness", st.brightness, accent) { a.stickBrightness(it) }
+    }
     Spacer(Modifier.height(12.dp))
-    SliderRow(CcIcons.Led, "Brightness", st?.brightness ?: 0.5f, accent) { a.stickBrightness(it) }
-    Spacer(Modifier.height(12.dp))
-    Box(Modifier.height(40.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.closeStickDetail() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-        Text("Back", style = sans(13f, 800, Cc.Ink))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.height(40.dp).background(accent, Pill).ccClick { (a as? ControlCenterController)?.openAynLightSettings() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text("Open AYN settings", style = sans(13f, 800, Color.White))
+        }
+        Box(Modifier.height(40.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.closeStickDetail() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text("Back", style = sans(13f, 800, Cc.Ink))
+        }
     }
 }
 
@@ -1747,6 +1756,7 @@ private fun CcStatusPill(accent: Color) {
         com.overclocked.launcher.ui.components.StatusBarContent(
             use24Hour = false,
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+            batteryAccent = accent,
         )
     }
 }
