@@ -326,6 +326,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("radio_enabled", SettingsPage.RADIO, "Playback", name = "Rift Radio", description = "Home-screen music by Rios, while you cruise the library", keywords = "radio music songs play"),
     SettingEntry("radio_mix", SettingsPage.RADIO, "Playback", name = "Mix", description = "Quieter instrumental bed under the home screen", keywords = "radio bed full mix"),
     SettingEntry("radio_volume", SettingsPage.RADIO, "Playback", name = "Volume", description = "Radio only — games keep their own volume", keywords = "radio volume loud"),
+    SettingEntry("radio_lofi", SettingsPage.RADIO, "Playback", name = "Lo-fi", description = "Trims lows and highs for a radio sound — more is more muffled", keywords = "lofi lo-fi radio muffled lowpass filter"),
     SettingEntry("radio_shuffle", SettingsPage.RADIO, "Playback", name = "Shuffle", description = "Mix up the order every session", keywords = "radio shuffle order"),
     SettingEntry("radio_tracks", SettingsPage.RADIO, "Tracks", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
     SettingEntry("radio_pack", SettingsPage.RADIO, "Storage", name = "Radio Pack v1", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage delete repair"),
@@ -2184,6 +2185,16 @@ private fun RadioVolumeTrailing(context: android.content.Context) {
 }
 
 @Composable
+private fun RadioLoFiTrailing(context: android.content.Context) {
+    val loFi by com.overclocked.launcher.data.RiftRadio.loFiFlow(context)
+        .collectAsState(initial = com.overclocked.launcher.data.RiftRadio.DEFAULT_LOFI)
+    val scope = rememberCoroutineScope()
+    SettingsSlider(loFi, 0f, 1f, 0.05f, width = 170.dp, readoutColor = Color(0xFF3FAE74)) { v ->
+        scope.launch { com.overclocked.launcher.data.RiftRadio.setLoFi(context, v) }
+    }
+}
+
+@Composable
 private fun RadioShuffleTrailing(context: android.content.Context) {
     val shuffle by com.overclocked.launcher.data.RiftRadio.shuffleFlow(context).collectAsState(initial = true)
     val scope = rememberCoroutineScope()
@@ -3186,6 +3197,7 @@ private fun SettingsEntryContent(
             ) { RadioDimmed(radioEnabledForRows) { RadioMixTrailing(context) } }
         }
         "radio_volume" -> row(enabled = radioEnabledForRows) { RadioDimmed(radioEnabledForRows) { RadioVolumeTrailing(context) } }
+        "radio_lofi" -> row(enabled = radioEnabledForRows) { RadioDimmed(radioEnabledForRows) { RadioLoFiTrailing(context) } }
         "radio_shuffle" -> row(enabled = radioEnabledForRows) { RadioDimmed(radioEnabledForRows) { RadioShuffleTrailing(context) } }
         "radio_pack" -> {
             if (inSearch) {
