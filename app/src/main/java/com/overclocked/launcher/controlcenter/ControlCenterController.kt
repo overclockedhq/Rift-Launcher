@@ -306,8 +306,11 @@ class ControlCenterController(
             TileId.AIRPLANE -> TileUi(id, id.label, Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
             TileId.BYPASS -> TileUi(id, id.label, OdinControl.readInt(ctx, Key.CHARGE_SEPARATION) == 1, failed = failed)
             TileId.XBOX -> {
+                // Layout tile: temp_abxy_layout_mode 0 = Xbox, 1 = Odin, 2 = Off (controller disconnected).
+                // The old on/off toggle maps straight onto Xbox (0) / Odin (1); nothing is stored by Rift.
                 val v = OdinControl.readInt(ctx, Key.ABXY_LAYOUT)
-                TileUi(id, if (v == 2) "Pad off" else "Xbox layout", v == 0, failed = failed)
+                val choice = when (v) { 1 -> "Odin"; 2 -> "Off"; null -> "–"; else -> "Xbox" }
+                TileUi(id, "Layout", v != 2 && v != null, failed = failed, stateText = choice)
             }
             TileId.TRIGGERS -> {
                 val v = OdinControl.readInt(ctx, Key.TRIGGER_MODE)
@@ -444,8 +447,12 @@ class ControlCenterController(
                     }
                 }
                 TileId.BYPASS -> odin(Key.CHARGE_SEPARATION to if (on) "0" else "1", tile = id)
-                TileId.XBOX -> if (on) odin(Key.ABXY_LAYOUT to "1", Key.FLIP_BUTTON_LAYOUT to "0", Key.NO_CREATE_GAMEPAD to "0", tile = id)
-                else odin(Key.ABXY_LAYOUT to "0", Key.FLIP_BUTTON_LAYOUT to "1", Key.NO_CREATE_GAMEPAD to "0", tile = id)
+                // Tap cycles Xbox > Odin > Off > Xbox, writing the same AYN keys as AYN's own control.
+                TileId.XBOX -> when (OdinControl.readInt(ctx, Key.ABXY_LAYOUT) ?: 0) {
+                    0 -> odin(Key.ABXY_LAYOUT to "1", Key.FLIP_BUTTON_LAYOUT to "0", Key.NO_CREATE_GAMEPAD to "0", tile = id)
+                    1 -> odin(Key.ABXY_LAYOUT to "2", Key.NO_CREATE_GAMEPAD to "1", Key.FLIP_BUTTON_LAYOUT to "0", tile = id)
+                    else -> odin(Key.ABXY_LAYOUT to "0", Key.FLIP_BUTTON_LAYOUT to "1", Key.NO_CREATE_GAMEPAD to "0", tile = id)
+                }
                 TileId.TRIGGERS -> {
                     val cur = OdinControl.readInt(ctx, Key.TRIGGER_MODE) ?: 2
                     odin(Key.TRIGGER_MODE to ((cur + 1) % 3).toString(), tile = id)
@@ -637,35 +644,49 @@ class ControlCenterController(
 
     private fun cursorKey(): String? = ui.editHighlight?.takeIf { it in editItems() } ?: editItems().firstOrNull()
 
+    /** Edit cursor grid: row and column of every visible element, with the free layout's real spans. */
+    private fun gridPositions(vis: List<String>): Pair<IntArray, IntArray> {
+        fun span(k: String) = when {
+            k.startsWith("TILE_") || k in METER_KEYS || k == CcSection.RAM.name -> 1
+            else -> 4
+        }
+        val row = IntArray(vis.size); val col = IntArray(vis.size)
+        var r = 0; var c = 0
+        vis.forEachIndexed { i, k ->
+            val sp = span(k)
+            if (c + sp > 4) { r++; c = 0 }
+            row[i] = r; col[i] = c; c += sp
+            if (c >= 4) { r++; c = 0 }
+        }
+        return row to col
+    }
+
     private fun moveCursor(keyCode: Int) {
         val items = editItems()
         if (items.isEmpty()) return
-        val nS = sectionCount()
-        var idx = items.indexOf(cursorKey()).coerceAtLeast(0)
+        val idx = items.indexOf(cursorKey()).coerceAtLeast(0)
         val back = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
         val horizontal = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
-        if (idx < nS) {
-            idx = (idx + if (back) -1 else 1).coerceIn(0, items.lastIndex)
-        } else {
-            val k = idx - nS
-            val tiles = items.size - nS
-            val nk = when {
-                horizontal -> k + if (back) -1 else 1
-                back -> k - 5
-                else -> k + 5
-            }
-            idx = when {
-                nk in 0 until tiles -> nS + nk
-                !horizontal && back && nS > 0 -> nS - 1 // up from the first tile row goes to the last block
-                else -> idx
-            }
+        if (horizontal) {
+            ui = ui.copy(editHighlight = items[(idx + if (back) -1 else 1).coerceIn(0, items.lastIndex)])
+            return
         }
-        ui = ui.copy(editHighlight = items[idx])
+        // D-pad down dead zone fix: walk rows of the real grid. The old code split the list into a
+        // "blocks" part and a "tiles" part with a step of 5, so down stopped on the last tile row
+        // (e.g. Screen record). Down/up go to the next/previous row, nearest column; if that row
+        // has nothing in this column (uneven rows), the closest item in it is used.
+        val (row, col) = gridPositions(items)
+        val targetRow = row[idx] + if (back) -1 else 1
+        val candidates = items.indices.filter { row[it] == targetRow }
+        if (candidates.isEmpty()) return
+        val best = candidates.minByOrNull { kotlin.math.abs(col[it] - col[idx]) } ?: return
+        ui = ui.copy(editHighlight = items[best])
     }
 
     private fun movePicked(keyCode: Int) {
         val back = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
-        ui.pickedMeter?.let { moveMeter(it, if (back) -1 else 1); return }
+        // Meter drag fix: picked CPU/GPU/FPS squares move through the one free layout (layoutOrder).
+        // The old moveMeter only reordered meterOrder, which no longer drives where the squares sit.
         // Dec 16: any picked element moves through the one free layout.
         val vertical = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
         moveLayout(if (vertical) (if (back) -1 else 1) * layoutRowStep(pickedKey(), back) else if (back) -1 else 1)
@@ -733,8 +754,7 @@ class ControlCenterController(
     private fun layoutRowStep(key: String?, back: Boolean): Int {
         val vis = freeLayoutItems(ui)
         fun span(k: String) = when {
-            k.startsWith("TILE_") -> 1
-            k == CcSection.BRIGHTNESS.name -> 4
+            k.startsWith("TILE_") || k in METER_KEYS || k == CcSection.RAM.name -> 1
             else -> 4
         }
         // row index and column of each item

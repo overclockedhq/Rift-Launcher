@@ -38,6 +38,8 @@ data class TileUi(
     val ringColor: Color? = null,
     /** A write was attempted but the read-back did not match. */
     val failed: Boolean = false,
+    /** Layout tile: the current choice (Xbox, Odin, Off) shown under the label instead of On/Off. */
+    val stateText: String? = null,
 )
 
 /** Where the ClusterTune section stands (build 34). */
@@ -196,7 +198,7 @@ object CcMockData {
         TileUi(TileId.DND, "Do not disturb", false),
         TileUi(TileId.BYPASS, "Bypass charge", true),
         TileUi(TileId.AIRPLANE, "Airplane", false),
-        TileUi(TileId.XBOX, "Xbox layout", true),
+        TileUi(TileId.XBOX, "Layout", true, stateText = "Xbox"),
         TileUi(TileId.TRIGGERS, "Triggers · Both", true),
         TileUi(TileId.STICK, "Stick lights", true, glowRing = true),
         TileUi(TileId.HZ120, "120 Hz", true),

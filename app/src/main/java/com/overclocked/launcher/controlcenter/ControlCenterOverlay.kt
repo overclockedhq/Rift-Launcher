@@ -389,6 +389,17 @@ object ControlCenterOverlay {
                         )
                         return true
                     }
+                    // D-pad down dead zone: open view up/down moves by grid geometry first.
+                    if (ui.view == CcView.OPEN && !ui.wifiDetail &&
+                        (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP) &&
+                        CcScrollFollow.focused != null
+                    ) {
+                        if (down && CcScrollFollow.moveVertical(event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                            CcScrollFollow.follow(false)
+                            return true
+                        }
+                        if (!down) return true
+                    }
                     deliver(event)
                     return true // the game must not also move
                 }

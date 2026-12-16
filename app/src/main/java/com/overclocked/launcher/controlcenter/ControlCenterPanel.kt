@@ -67,6 +67,8 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -405,11 +407,11 @@ private fun StatsSection(ui: CcUi, a: CcActions, edit: Boolean) {
                 Box(modifier = borderModifier) {
                     Row(Modifier.fillMaxWidth()) {
                         when (meter) {
-                            CcMeter.CPU_TEMP -> SquareMeter("CPU", s.cpuTemp?.let { "$it°C" } ?: "–", s.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
-                            CcMeter.GPU_TEMP -> SquareMeter("GPU", s.gpuTemp?.let { "$it°C" } ?: "–", s.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
-                            CcMeter.CPU_LOAD -> SquareMeter("CPU", s.cpuTemp?.let { "$it°C" } ?: "–", s.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
-                            CcMeter.GPU_LOAD -> SquareMeter("GPU", s.gpuTemp?.let { "$it°C" } ?: "–", s.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
-                            CcMeter.FPS -> SquareMeter("FPS", s.fps?.toString() ?: "–", when (s.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.weight(1f))
+                            CcMeter.CPU_TEMP -> SquareMeter("CPU", s.cpuTemp?.let { "$it°C" } ?: "–", s.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f), fill = tempRing(s.cpuTemp).first, ringColor = tempRing(s.cpuTemp).second)
+                            CcMeter.GPU_TEMP -> SquareMeter("GPU", s.gpuTemp?.let { "$it°C" } ?: "–", s.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f), fill = tempRing(s.gpuTemp).first, ringColor = tempRing(s.gpuTemp).second)
+                            CcMeter.CPU_LOAD -> SquareMeter("CPU", s.cpuTemp?.let { "$it°C" } ?: "–", s.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f), fill = tempRing(s.cpuTemp).first, ringColor = tempRing(s.cpuTemp).second)
+                            CcMeter.GPU_LOAD -> SquareMeter("GPU", s.gpuTemp?.let { "$it°C" } ?: "–", s.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f), fill = tempRing(s.gpuTemp).first, ringColor = tempRing(s.gpuTemp).second)
+                            CcMeter.FPS -> SquareMeter("FPS", s.fps?.toString() ?: "–", when (s.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.weight(1f), fill = fpsRing(s.fps).first, ringColor = fpsRing(s.fps).second)
                         }
                     }
                     if (edit) {
@@ -1091,6 +1093,7 @@ private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Mo
             Text(
                 when {
                     t.failed -> "Failed"
+                    t.stateText != null -> t.stateText
                     t.id == TileId.WIFI && t.on && !ssid.isNullOrBlank() -> "On · $ssid"
                     t.on -> "On"
                     else -> "Off"
@@ -1257,6 +1260,9 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
         val curPos = remember { mutableStateMapOf<String, Offset>() }
         val startPos = remember { mutableStateMapOf<String, Offset>() }
         var dragStartBounds by remember { mutableStateOf<Rect?>(null) }
+        // Latest ui for the long-lived drag gesture lambdas (never a stale layout or edit flag).
+        val uiLatest by androidx.compose.runtime.rememberUpdatedState(ui)
+        val editLatest by androidx.compose.runtime.rememberUpdatedState(edit)
         // Odin fix: explicit rows instead of FlowRow with fixed column widths, which wrapped to
         // 3 columns when rounding pushed the 4th tile over. Quick tiles share their row equally.
         val rows = mutableListOf<MutableList<String>>()
@@ -1270,6 +1276,9 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
           rows.forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
             row.forEach { key ->
+              // Intermittent drag fix: key each item by its layout key so a reorder moves the
+              // composable (and its running drag gesture) with it instead of re-binding the slot.
+              androidx.compose.runtime.key(key) {
                 val span = freeSpan(key)
                 val dragging = edit && dragKey == key
                 val widthMod = if (span == 1) Modifier.weight(1f) else Modifier.weight(span.toFloat())
@@ -1281,14 +1290,16 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
                         }
                         .onFocusChanged { if (it.hasFocus) CcScrollFollow.focused = key }
                         .bringIntoViewRequester(CcScrollFollow.requesters.getOrPut(key) { androidx.compose.foundation.relocation.BringIntoViewRequester() })
+                        .focusRequester(CcScrollFollow.focusRequesters.getOrPut(key) { androidx.compose.ui.focus.FocusRequester() })
+                        .then(Modifier)
                         .zIndex(if (dragging) 1f else 0f)
                         .then(if (dragging) Modifier.offset { val cur = curPos[key] ?: Offset.Zero; val st = startPos[key] ?: cur; IntOffset((st.x + dragOffset.x - cur.x).roundToInt(), (st.y + dragOffset.y - cur.y).roundToInt()) }.scale(1.04f) else Modifier)
-                        .pointerInput(key, edit, ui.view) {
+                        .pointerInput(key, edit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
-                                    if (!edit) {
+                                    if (!editLatest) {
                                         // Round 3: long-press a tile enters edit mode, like the home screen.
-                                        if (ui.view == CcView.OPEN) a.enterEdit()
+                                        if (uiLatest.view == CcView.OPEN) a.enterEdit()
                                     } else {
                                         dragKey = key; dragOffset = Offset.Zero
                                         startPos[key] = curPos[key] ?: Offset.Zero
@@ -1303,7 +1314,7 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
                                         val start = dragStartBounds ?: bounds[key]
                                         if (start != null) {
                                             val finger = start.topLeft + Offset(start.width / 2, start.height / 2) + dragOffset
-                                            val target = bounds.entries.firstOrNull { (k, r) -> k != key && k in freeLayoutItems(ui) && r.contains(finger) }?.key
+                                            val target = bounds.entries.firstOrNull { (k, r) -> k != key && k in freeLayoutItems(uiLatest) && r.contains(finger) }?.key
                                             if (target != null) {
                                                 a.moveLayoutTo(key, target)
                                                 // keep the dragged tile under the finger after the reflow
@@ -1320,6 +1331,7 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
                 ) {
                     FreeItem(key, ui, a, edit)
                 }
+              }
             }
             }
           }
@@ -1335,9 +1347,13 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
         val st = ui.stats
         Box(Modifier.fillMaxWidth()) {
             when (key) {
-                "METER_CPU" -> SquareMeter("CPU", st.cpuTemp?.let { "$it°C" } ?: "–", st.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth())
-                "METER_GPU" -> SquareMeter("GPU", st.gpuTemp?.let { "$it°C" } ?: "–", st.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth())
-                else -> SquareMeter("FPS", st.fps?.toString() ?: "–", when (st.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.fillMaxWidth())
+                "METER_CPU" -> SquareMeter("CPU", st.cpuTemp?.let { "$it°C" } ?: "–", st.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth(), fill = tempRing(st.cpuTemp).first, ringColor = tempRing(st.cpuTemp).second)
+                "METER_GPU" -> SquareMeter("GPU", st.gpuTemp?.let { "$it°C" } ?: "–", st.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth(), fill = tempRing(st.gpuTemp).first, ringColor = tempRing(st.gpuTemp).second)
+                else -> SquareMeter("FPS", st.fps?.toString() ?: "–", when (st.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.fillMaxWidth(), fill = fpsRing(st.fps).first, ringColor = fpsRing(st.fps).second)
+            }
+            if (!edit) {
+                // D-pad can land on a meter square, so down never dead-ends on a row of meters.
+                Box(Modifier.matchParentSize().focusable())
             }
             if (edit) {
                 if (ui.editHighlight == key || ui.pickedMeter?.let { meterKeyOf(it) == key } == true) Box(Modifier.matchParentSize().dashedOutline(if (ui.pickedMeter != null) accent else Color.White, 18.dp, 2.dp, solid = true))
@@ -1385,9 +1401,7 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        HeaderStatus(ui, accent)
-                        Spacer(Modifier.width(10.dp))
-                        Clock(ui.clock, accent)
+                        CcStatusPill(accent)
                     }
                     if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
                         OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
@@ -1396,11 +1410,15 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             }
             CcSection.PRESETS -> Presets(ui, a)
             CcSection.STATS -> StatsSection(ui, a, edit)
-            CcSection.RAM -> SquareMeter(
+            CcSection.RAM -> Box(Modifier.fillMaxWidth()) {
+              SquareMeter(
                 "RAM",
                 "%.1f GB".format(s.ramUsedGb),
                 "of %.0f GB".format(s.ramTotalGb), null, accent, Modifier.fillMaxWidth(),
-            )
+                fill = ramRing(s).first, ringColor = ramRing(s).second,
+              )
+              if (!edit) Box(Modifier.matchParentSize().focusable())
+            }
             CcSection.BATTERY -> BatteryReadouts(s, accent)
             CcSection.PERF -> PerfSection(ui, a, false)
             CcSection.FAN -> FanSection(ui, a, false)
@@ -1427,6 +1445,31 @@ object CcScrollFollow {
     var editHighlight: String? = null
     val items = mutableMapOf<String, androidx.compose.ui.layout.LayoutCoordinates>()
     val requesters = mutableMapOf<String, androidx.compose.foundation.relocation.BringIntoViewRequester>()
+    val focusRequesters = mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>()
+
+    /**
+     * Open view D-pad up/down by geometry: go to the nearest row above/below, preferring an item
+     * that overlaps the current one horizontally, else the closest one in that row. Fixes down
+     * dead-ending (e.g. on Screen record) when Compose focus search finds nothing straight below.
+     * Returns true when focus moved.
+     */
+    fun moveVertical(down: Boolean): Boolean {
+        val cur = focused ?: return false
+        val c = items[cur]?.takeIf { it.isAttached }?.boundsInRoot() ?: return false
+        val all = items.entries.mapNotNull { (k, v) -> if (v.isAttached) k to v.boundsInRoot() else null }
+        val cand = all.filter { (k, r) -> k != cur && if (down) r.top >= c.bottom - 2f else r.bottom <= c.top + 2f }
+        if (cand.isEmpty()) return false
+        val edge = if (down) cand.minOf { it.second.top } else cand.maxOf { it.second.bottom }
+        val rowTol = 24f
+        val row = cand.filter { if (down) it.second.top <= edge + rowTol else it.second.bottom >= edge - rowTol }
+        val overlap = row.filter { it.second.left < c.right - 1f && it.second.right > c.left + 1f }
+        val pool = overlap.ifEmpty { row }
+        val cx = (c.left + c.right) / 2f
+        val best = pool.minByOrNull { kotlin.math.abs((it.second.left + it.second.right) / 2f - cx) } ?: return false
+        val moved = runCatching { focusRequesters[best.first]?.requestFocus(); true }.getOrDefault(false)
+        if (moved) focused = best.first
+        return moved
+    }
     private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate + kotlinx.coroutines.SupervisorJob())
 
     fun follow(edit: Boolean) {
@@ -1436,21 +1479,78 @@ object CcScrollFollow {
     }
 }
 
-/** Odin fix / mockup: square meter tile. [big] is the primary number, [small] the secondary readout. */
+/**
+ * Locked meter size: the size of one square when FPS, CPU, RAM and GPU sit side by side in the top
+ * row at the panel's normal (Medium, 690) width: (690 - 26 - 24 - 3 * 6) / 4 = 155.5.
+ */
+private val MeterSquareSize = 155.5.dp
+
+private fun tempRing(t: Int?): Pair<Float, Color> =
+    ((t ?: 0) / 100f).coerceIn(0f, 1f) to (if (t != null && t >= 70) Cc.Bad else Cc.Ok)
+
+private fun ramRing(s: CcStats): Pair<Float, Color> {
+    val frac = if (s.ramTotalGb > 0f) (s.ramUsedGb / s.ramTotalGb).coerceIn(0f, 1f) else 0f
+    val c = when { s.ramUsedGb >= 10f -> Cc.Bad; s.ramUsedGb >= 6f -> Cc.Warn; else -> Cc.Ok }
+    return frac to c
+}
+
+private fun fpsRing(fps: Int?): Pair<Float, Color> {
+    val frac = ((fps ?: 0) / 60f).coerceIn(0f, 1f)
+    val c = when { fps == null -> Cc.Muted; fps >= 50 -> Cc.Ok; fps >= 30 -> Cc.Warn; else -> Cc.Bad }
+    return frac to c
+}
+
+/** Rounded-rect outline path starting at the top center, going clockwise. */
+private fun outlinePath(w: Float, h: Float, r: Float, inset: Float): Path {
+    val l = inset; val t = inset; val rr = w - inset; val b = h - inset
+    val rad = r.coerceAtMost(minOf(rr - l, b - t) / 2f)
+    return Path().apply {
+        moveTo(w / 2f, t)
+        lineTo(rr - rad, t)
+        arcTo(Rect(rr - 2 * rad, t, rr, t + 2 * rad), -90f, 90f, false)
+        lineTo(rr, b - rad)
+        arcTo(Rect(rr - 2 * rad, b - 2 * rad, rr, b), 0f, 90f, false)
+        lineTo(l + rad, b)
+        arcTo(Rect(l, b - 2 * rad, l + 2 * rad, b), 90f, 90f, false)
+        lineTo(l, t + rad)
+        arcTo(Rect(l, t, l + 2 * rad, t + 2 * rad), 180f, 90f, false)
+        lineTo(w / 2f, t)
+    }
+}
+
+/**
+ * Square meter tile. Fixed [MeterSquareSize], left-aligned in its slot, with a filling outline bar
+ * traced around the rounded-rect edge (mockup: conic ring masked to the border). The track stays
+ * visible under the fill; fill changes animate smoothly.
+ */
 @Composable
-private fun SquareMeter(label: String, big: String, small: String, smallTag: String?, accent: Color, modifier: Modifier = Modifier) {
-    Column(
-        modifier.aspectRatio(1f)
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label.uppercase(), style = mono(10.5f, 700, accent, 0.12f), maxLines = 1)
-        Text(big, style = riftTitle(26f, 800, Cc.Ink, 1f), maxLines = 1)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(small, style = mono(11f, 700, Cc.Muted), maxLines = 1)
-            if (smallTag != null) Text(smallTag, style = sans(10f, 600, Cc.Faint), maxLines = 1)
+private fun SquareMeter(label: String, big: String, small: String, smallTag: String?, accent: Color, modifier: Modifier = Modifier, fill: Float = 0f, ringColor: Color = Cc.Ok) {
+    val anim by androidx.compose.animation.core.animateFloatAsState(fill.coerceIn(0f, 1f), tween(450), label = "meterFill")
+    Box(modifier, contentAlignment = Alignment.TopStart) {
+        Column(
+            Modifier.size(MeterSquareSize)
+                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .drawBehind {
+                    val sw = 3.dp.toPx()
+                    val path = outlinePath(size.width, size.height, 18.dp.toPx(), sw / 2f)
+                    drawPath(path, Color.White.copy(alpha = 0.08f), style = Stroke(sw, cap = StrokeCap.Round))
+                    if (anim > 0f) {
+                        val pm = androidx.compose.ui.graphics.PathMeasure()
+                        pm.setPath(path, false)
+                        val seg = Path()
+                        pm.getSegment(0f, pm.length * anim, seg, true)
+                        drawPath(seg, ringColor, style = Stroke(sw, cap = StrokeCap.Round))
+                    }
+                }
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(label.uppercase(), style = mono(10.5f, 700, accent, 0.12f), maxLines = 1)
+            Text(big, style = riftTitle(26f, 800, Cc.Ink, 1f), maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(small, style = mono(11f, 700, Cc.Muted), maxLines = 1)
+                if (smallTag != null) Text(smallTag, style = sans(10f, 600, Cc.Faint), maxLines = 1)
+            }
         }
     }
 }
@@ -1542,5 +1642,27 @@ private fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTap
         ) {
             Text("OVL", style = mono(12f, 700, if (on) accent else Cc.Muted, 0.06f), maxLines = 1)
         }
+    }
+}
+
+/**
+ * Control center header status pill in the home-screen status pill style (same glass fill, accent
+ * border and glow, same status icons and clock). One cohesive pill: battery, Wi-Fi, Bluetooth,
+ * Do Not Disturb and the time, read live from the system. No Rift Radio segment (the Radio tile covers it).
+ */
+@Composable
+private fun CcStatusPill(accent: Color) {
+    val shape = Pill
+    Box(Modifier.padding(top = 4.dp)) {
+        Box(
+            Modifier.matchParentSize()
+                .glow(accent.copy(alpha = 0.32f), 10.dp, shape)
+                .background(com.overclocked.launcher.ui.components.GlassFill, shape)
+                .border(1.dp, accent.copy(alpha = 0.55f), shape)
+        )
+        com.overclocked.launcher.ui.components.StatusBarContent(
+            use24Hour = false,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+        )
     }
 }

@@ -18,7 +18,7 @@ enum class TileId(val label: String, val aynOnly: Boolean = false) {
     DND("Do not disturb"),
     BYPASS("Bypass charge", aynOnly = true),
     AIRPLANE("Airplane"),
-    XBOX("Xbox layout", aynOnly = true),
+    XBOX("Layout", aynOnly = true),
     TRIGGERS("Triggers", aynOnly = true),
     STICK("Stick lights", aynOnly = true),
     HZ120("120 Hz"),
@@ -212,9 +212,10 @@ data class CcConfig(
      */
     private fun expandMeters(input: List<String>): List<String> {
         val list = input.filter { it != CcSection.VOLUME.name }
-        if (list.none { it == CcSection.STATS.name } && list.any { it in METER_KEYS }) {
+        if (list.any { it in METER_KEYS }) {
+            // already migrated (even if a stale STATS entry is present): keep the user's arrangement
             // already migrated: keep the user's arrangement, drop squares they removed
-            return list.distinct().filter { it !in METER_KEYS || (!hidden(CcSection.STATS) && !meterHiddenKey(it)) }
+            return list.distinct().filter { it != CcSection.STATS.name }.filter { it !in METER_KEYS || (!hidden(CcSection.STATS) && !meterHiddenKey(it)) }
         }
         val statsShown = !hidden(CcSection.STATS)
         val ramVisible = !hidden(CcSection.RAM) && CcSection.RAM.name in list
@@ -271,7 +272,10 @@ data class CcConfig(
         val base = if (saved.isNotEmpty()) saved else orderedSections.flatMap { s ->
             if (s == CcSection.TOGGLES) listOf(s.name) + tiles else listOf(s.name)
         }
-        val missingSections = CcSection.entries.map { it.name }.filter { it !in base }
+        // RAM teleport fix: STATS is replaced by the METER_ squares once migrated, so it is never
+        // "missing". Appending it made expandMeters regroup the squares and pull RAM to the end.
+        val migrated = base.any { it in METER_KEYS }
+        val missingSections = CcSection.entries.map { it.name }.filter { it !in base && !(migrated && it == CcSection.STATS.name) }
         val missingTiles = tiles.filter { it !in base }
         // Four-square meters: expand the old Live stats block (and the RAM card) into single squares
         // CPU, RAM, GPU, FPS. Old separate temp/load meters collapse into one CPU and one GPU square.
