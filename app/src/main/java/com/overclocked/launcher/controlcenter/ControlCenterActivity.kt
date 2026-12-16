@@ -185,7 +185,7 @@ class ControlCenterActivity : ComponentActivity() {
     /** True when this A event belongs to a hold on the Wi-Fi / Bluetooth tile (list opened once). */
     private fun holdAOpensList(event: KeyEvent): Boolean {
         val tile = CcOpenFocus.tile
-        if (tile != TileId.WIFI && tile != TileId.BLUETOOTH) { if (event.action == KeyEvent.ACTION_UP) holdAFired = false; return holdAFired }
+        if (tile != TileId.WIFI && tile != TileId.BLUETOOTH && tile != TileId.STICK) { if (event.action == KeyEvent.ACTION_UP) holdAFired = false; return holdAFired }
         if (event.action == KeyEvent.ACTION_DOWN && (event.isLongPress || event.eventTime - event.downTime >= 500L) && !holdAFired) {
             holdAFired = true
             controller.openTileList(tile)
@@ -208,7 +208,7 @@ class ControlCenterActivity : ComponentActivity() {
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                 if (down && event.repeatCount == 0) when (ui.view) {
-                    CcView.OPEN -> if (ui.wifiDetail) controller.closeWifiDetail() else finish()
+                    CcView.OPEN -> if (ui.stickDetail) controller.closeStickDetail() else if (ui.wifiDetail) controller.closeWifiDetail() else finish()
                     CcView.EDIT -> controller.cancelEdit()
                     CcView.CURVE -> controller.backFromCurve()
                 }
@@ -241,7 +241,7 @@ class ControlCenterActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 // D-pad down dead zone: open view up/down moves by grid geometry first.
-                if (ui.view == CcView.OPEN && !ui.wifiDetail && CcScrollFollow.focused != null &&
+                if (ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail && CcScrollFollow.focused != null &&
                     (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)
                 ) {
                     if (!down) return true

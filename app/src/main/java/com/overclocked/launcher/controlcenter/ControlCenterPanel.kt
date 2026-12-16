@@ -2,6 +2,9 @@ package com.overclocked.launcher.controlcenter
 
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.composed
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.semantics.contentDescription
@@ -164,7 +167,7 @@ private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier)
                 )
             ) {
                 when (ui.view) {
-                    CcView.OPEN -> if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
+                    CcView.OPEN -> if (ui.stickDetail) StickLightView(ui, actions) else if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
                     CcView.EDIT -> EditView(ui, actions)
                     CcView.CURVE -> CurveView(ui, actions)
                 }
@@ -914,6 +917,87 @@ private fun RadioVisualizer(accent: Color, playing: Boolean) {
     }
 }
 
+
+/** Touch long press that opens a tile's panel; a normal tap still clicks, D-pad A still clicks (focusable). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun Modifier.ccLongClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
+    if (LocalCcEditLock.current) return@composed this
+    val focusHook = LocalCcFocusHook.current
+    this.ccFocus(18.dp)
+        .then(if (focusHook != null) Modifier.onFocusChanged { focusHook(it.isFocused) } else Modifier)
+        .combinedClickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onLongClick = onLongClick,
+            onClick = onClick,
+        )
+}
+
+/** Joystick light panel: on/off, Both / Left / Right, 7 color presets, brightness. Mirrors AYN's Joystick light panel. */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.StickLightView(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    val st = ui.stick
+    val on = st?.on == true
+    val target = st?.target ?: JoystickLight.Target.BOTH
+    val failed = ui.tiles.firstOrNull { it.id == TileId.STICK }?.failed == true
+    Header("Joystick light", "Press ${controllerKeyName("B", com.overclocked.launcher.ui.components.LocalControllerType.current)} to go back.", ui.clock, accent)
+    Row(
+        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .border(1.dp, if (on) accent.copy(alpha = 0.55f) else Cc.Line, RoundedCornerShape(16.dp))
+            .ccClick(16.dp) { a.stickPower(!on) }.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val c = st?.color?.let { Color(0xFF000000.toInt() or it) } ?: accent
+        Box(Modifier.size(36.dp).background(if (on) c else Cc.OrbOff, CircleShape), contentAlignment = Alignment.Center) {
+            CcIcon(CcIcons.Led, if (on) Color.White else Cc.Muted, 18.dp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Joystick light", style = riftTitle(18f, 800, Cc.Ink))
+            Text(if (failed) "Failed" else if (on) "On" else "Off", style = mono(11f, 700, if (failed) Cc.Bad else if (on) accent else Cc.Muted, 0.08f))
+        }
+        Box(Modifier.width(52.dp).height(28.dp).background(if (on) accent else Cc.OrbOff, Pill).padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
+            Box(Modifier.size(22.dp).background(Color.White, CircleShape))
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("CONTROL TARGETS", style = mono(10.5f, 700, accent, 0.12f))
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(JoystickLight.Target.BOTH to "Both", JoystickLight.Target.LEFT to "Left", JoystickLight.Target.RIGHT to "Right").forEach { (t, label) ->
+            val sel = target == t && on
+            Box(
+                Modifier.weight(1f).height(40.dp).background(if (sel) accent else Cc.Card2, Pill)
+                    .border(1.dp, if (sel) accent else Cc.Line, Pill).ccClick { a.stickTarget(t) },
+                contentAlignment = Alignment.Center,
+            ) { Text(label, style = sans(13f, 800, if (sel) Color.White else Cc.Ink)) }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text("COLOR OPTIONS", style = mono(10.5f, 700, accent, 0.12f))
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        JoystickLight.presets.forEach { p ->
+            val sel = st?.color == p.rgb
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.ccClick(12.dp) { a.stickColor(p.rgb) }.padding(4.dp)) {
+                Box(
+                    Modifier.size(34.dp).background(Color(0xFF000000.toInt() or p.rgb), CircleShape)
+                        .border(if (sel) 3.dp else 1.dp, if (sel) accent else Color.White.copy(alpha = 0.25f), CircleShape)
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(p.label, style = mono(9f, 600, if (sel) accent else Cc.Muted), maxLines = 1)
+            }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    SliderRow(CcIcons.Led, "Brightness", st?.brightness ?: 0.5f, accent) { a.stickBrightness(it) }
+    Spacer(Modifier.height(12.dp))
+    Box(Modifier.height(40.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.closeStickDetail() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Text("Back", style = sans(13f, 800, Cc.Ink))
+    }
+}
+
 /** Wi-Fi detail inside the control center (mockup cc-wifi state). */
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.WifiDetailView(ui: CcUi, a: CcActions) {
@@ -1045,7 +1129,7 @@ private fun Toggles(ui: CcUi, a: CcActions, edit: Boolean) {
                         ) {
                             val trackFocus: (Boolean) -> Unit = { f -> if (f) CcOpenFocus.tile = t.id else if (CcOpenFocus.tile == t.id) CcOpenFocus.tile = null }
                             androidx.compose.runtime.CompositionLocalProvider(LocalCcFocusHook provides (if (edit) null else trackFocus)) {
-                            Tog(t, accent, edit, Modifier.focusRequester(reqs[index]), ssid = ui.wifiSsid, lit = edit && ui.editHighlight == t.id.name, onFocus = { f -> a.focusTile(t.id, f) }) { if (edit) a.pick(if (picked) null else t.id) else a.tile(t.id) }
+                            Tog(t, accent, edit, Modifier.focusRequester(reqs[index]), ssid = ui.wifiSsid, lit = edit && ui.editHighlight == t.id.name, onFocus = { f -> a.focusTile(t.id, f) }, onLongClick = if (t.id == TileId.STICK) ({ a.openStickDetail() }) else null) { if (edit) a.pick(if (picked) null else t.id) else a.tile(t.id) }
                             }
                             if (edit) Tools(true, { a.removeTile(t.id) }, Modifier.align(Alignment.TopCenter))
                         }
@@ -1064,14 +1148,14 @@ object CcOpenFocus { var tile: TileId? = null }
 private const val TilesPerRow = 4
 
 @Composable
-private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, ssid: String? = null, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
+private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, ssid: String? = null, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val ringC = t.ringColor ?: accent
     // Mockup pass: wide pill tile, icon on the left, name with its state underneath.
     Row(
         modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }
             .background(if (t.on) accent.copy(alpha = 0.16f) else Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .border(1.dp, if (t.failed) Cc.Bad else if (t.on) accent.copy(alpha = 0.55f) else Cc.Line, RoundedCornerShape(18.dp))
-            .ccClick(18.dp, onClick = onClick)
+            .then(if (onLongClick != null && !edit) Modifier.ccLongClick(onClick, onLongClick) else Modifier.ccClick(18.dp, onClick = onClick))
             .then(if (lit) Modifier.dashedOutline(Color.White, 18.dp, 2.dp, solid = true) else Modifier)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1377,7 +1461,7 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
         ) {
             val trackFocus: (Boolean) -> Unit = { f -> if (f) CcOpenFocus.tile = t.id else if (CcOpenFocus.tile == t.id) CcOpenFocus.tile = null }
             androidx.compose.runtime.CompositionLocalProvider(LocalCcFocusHook provides (if (edit) null else trackFocus)) {
-                Tog(t, accent, edit, ssid = ui.wifiSsid, lit = edit && ui.editHighlight == key) { if (edit) a.pickLayout(if (picked) null else key) else a.tile(t.id) }
+                Tog(t, accent, edit, ssid = ui.wifiSsid, lit = edit && ui.editHighlight == key, onLongClick = if (t.id == TileId.STICK) ({ a.openStickDetail() }) else null) { if (edit) a.pickLayout(if (picked) null else key) else a.tile(t.id) }
             }
             if (edit) Tools(true, { a.removeTile(t.id) }, Modifier.align(Alignment.TopCenter))
         }

@@ -449,19 +449,23 @@ private fun AchBadge(ach: RetroAchievements.RaAchievement, sizeDp: Int) {
 
 /** Wraps one screen: a tap gives it controller focus (touch works on both), an accent frame marks the active screen. */
 @Composable
-fun DualFocusFrame(isBottom: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun DualFocusFrame(isBottom: Boolean, modifier: Modifier = Modifier, observeTouches: Boolean = true, content: @Composable () -> Unit) {
     val accent = LocalAccentColor.current
     val focusBottom by DualScreenBus.focusBottom.collectAsState()
     val active by DualScreenBus.active.collectAsState()
     Box(
-        modifier.fillMaxSize().pointerInput(isBottom) {
+        // Touch loss fix: as a full-screen sibling drawn over the home content (main display),
+        // this pointer observer was hit first and Compose does not pass unconsumed touches to
+        // siblings behind it, so home, All apps and Settings stopped receiving touch. The main
+        // display now observes taps on an ancestor instead (MainActivity), and skips this.
+        modifier.fillMaxSize().then(if (!observeTouches) Modifier else Modifier.pointerInput(isBottom) {
             awaitPointerEventScope {
                 while (true) {
                     val e = awaitPointerEvent(PointerEventPass.Initial)
                     if (DualScreenBus.active.value && e.changes.any { it.pressed }) DualScreenBus.setFocusBottom(isBottom)
                 }
             }
-        }
+        })
     ) {
         content()
         if (active && isBottom && focusBottom) {

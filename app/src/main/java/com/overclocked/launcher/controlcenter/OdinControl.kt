@@ -30,6 +30,10 @@ object OdinControl {
         INT(Regex("^[0-9]{1,3}$")),
         RATE(Regex("^[0-9]{2,3}\\.[0-9]{1,5}$")),
         LED(Regex("^[01](,[01]){1,3}$")),
+        /** Joystick light brightness: "0.50" (fraction) or "50" (percent), depending on firmware. */
+        BRIGHT(Regex("^(0(\\.[0-9]{1,3})?|1(\\.[0]{1,3})?|[0-9]{1,3})$")),
+        /** Joystick light color: signed 32-bit ARGB decimal. */
+        COLOR(Regex("^-?[0-9]{1,10}$")),
     }
 
     enum class Key(val setting: String, val kind: Kind) {
@@ -46,6 +50,9 @@ object OdinControl {
         PEAK_REFRESH("peak_refresh_rate", Kind.RATE),
         /** v0.4.0 (31): AYN's stock side bar ("Floating Icon" in the quick panel), 1 on, 0 off. */
         FLOATING_ICON("is_show_floatingIcon", Kind.INT),
+        /** Joystick light color and brightness (read by the Stick lights tile before; written by the Joystick light panel). */
+        LED_COLOR("joystick_led_light_picker_color", Kind.COLOR),
+        LED_BRIGHTNESS("led_light_brightness_percent", Kind.BRIGHT),
     }
 
     enum class Path { SETTINGS, PSERVER, NONE }
@@ -86,6 +93,14 @@ object OdinControl {
             }
             Kind.INT -> now.toFloatOrNull()?.toInt() == value.toInt()
             Kind.LED -> now.replace(" ", "") == value
+            Kind.BRIGHT -> {
+                val a = now.toFloatOrNull(); val b = value.toFloatOrNull()
+                a != null && b != null && kotlin.math.abs(a - b) < 0.011f
+            }
+            Kind.COLOR -> {
+                val a = now.toLongOrNull(); val b = value.toLongOrNull()
+                a != null && b != null && (a and 0xFFFFFFL) == (b and 0xFFFFFFL)
+            }
         }
     }
 
@@ -119,7 +134,7 @@ object OdinControl {
      * binder is missing, refuses the app (SELinux), or rejects the call.
      */
     private val allowed = listOf(
-        Regex("^settings put system [a-zA-Z_]+ [0-9.,]+$"),
+        Regex("^settings put system [a-zA-Z_]+ -?[0-9.,]+$"),
         Regex("^am broadcast -a settings\\.notify\\.update\\.fan\\.ui\\.action$"),
         Regex("^cat /proc/stat$"),
         Regex("^cat /proc/meminfo$"),

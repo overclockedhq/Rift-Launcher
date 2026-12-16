@@ -4962,7 +4962,13 @@ fun LauncherApp(
                         awaitPointerEventScope {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                if (event.type == PointerEventType.Press) pokeDock()
+                                if (event.type == PointerEventType.Press) {
+                                    pokeDock()
+                                    // Dual screen: a tap on the main display gives it controller focus
+                                    // (moved here from DualFocusFrame, which blocked home touches).
+                                    val dualBus = com.overclocked.launcher.data.DualScreenBus
+                                    if (dualBus.active.value) dualBus.setFocusBottom(false)
+                                }
                             }
                         }
                     }
@@ -6364,7 +6370,7 @@ fun LauncherApp(
                         Unit
                     }
                 }
-                com.overclocked.launcher.ui.dual.DualFocusFrame(isBottom = false, modifier = Modifier.matchParentSize()) {
+                com.overclocked.launcher.ui.dual.DualFocusFrame(isBottom = false, modifier = Modifier.matchParentSize(), observeTouches = false) {
                     com.overclocked.launcher.ui.dual.DualMainLayer(onLaunch = dualLaunch, modifier = Modifier.matchParentSize())
                 }
 
