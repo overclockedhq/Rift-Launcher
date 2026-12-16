@@ -363,6 +363,9 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("emulators", SettingsPage.DOWNLOADS, "Get more", name = "Emulators", description = "Every emulator Rift can launch into, from its official source", keywords = "browse download apk"),
     SettingEntry("gpu_drivers", SettingsPage.DOWNLOADS, "Get more", name = "GPU drivers", description = "Turnip builds filtered to this device", keywords = "turnip driver versions"),
     SettingEntry("toasts_over_apps", SettingsPage.OVERLAYS, "Toasts", name = "Toasts over other apps", description = "Milestones, updates, and messages pop up over games and apps", keywords = "toast overlay games"),
+    SettingEntry("toast_sound", SettingsPage.OVERLAYS, "Sounds", name = "Toast sound", description = "A soft blade shink when a Rift toast pops up", keywords = "sound shink blade toast audio"),
+    SettingEntry("toast_volume", SettingsPage.OVERLAYS, "Sounds", name = "Toast volume", description = "How loud the toast shink is", keywords = "sound volume loud"),
+    SettingEntry("toast_sound_preview", SettingsPage.OVERLAYS, "Sounds", name = "Preview toast sound", description = "Hear the shink at the current volume", keywords = "sound preview play test"),
     SettingEntry("cc_in_games", SettingsPage.OVERLAYS, "Control center", name = "Control center in games", description = "Hold Select, press R3 in any game or emulator", keywords = "panel select r3"),
     SettingEntry("cc_edge_handle", SettingsPage.OVERLAYS, "Control center", name = "Control center edge handle", description = "Swipe in or tap the screen edge over any app", keywords = "panel edge swipe"),
     SettingEntry("panel_appearance", SettingsPage.OVERLAYS, "Control center", name = "Panel appearance", description = "Visibility, side, width & the AYN side bar", keywords = "control center panel"),
@@ -2320,6 +2323,23 @@ private fun RadioShuffleTrailing(context: android.content.Context) {
     SettingsToggle(shuffle) { on -> scope.launch { com.overclocked.launcher.data.RiftRadio.setShuffle(context, on) } }
 }
 
+@Composable
+private fun ToastSoundEnabledTrailing(context: android.content.Context) {
+    val enabled by com.overclocked.launcher.data.ToastSound.enabledFlow(context).collectAsState(initial = true)
+    val scope = rememberCoroutineScope()
+    SettingsToggle(enabled) { on -> scope.launch { com.overclocked.launcher.data.ToastSound.setEnabled(context, on) } }
+}
+
+@Composable
+private fun ToastSoundVolumeTrailing(context: android.content.Context) {
+    val volume by com.overclocked.launcher.data.ToastSound.volumeFlow(context)
+        .collectAsState(initial = com.overclocked.launcher.data.ToastSoundLogic.DEFAULT_VOLUME)
+    val scope = rememberCoroutineScope()
+    SettingsSlider(volume, 0f, 1f, 0.05f, width = 170.dp, readoutColor = Color(0xFF3FAE74)) { v ->
+        scope.launch { com.overclocked.launcher.data.ToastSound.setVolume(context, v) }
+    }
+}
+
 /** Short pack summary for the Tracks fold header ("9 of 13 downloaded"). */
 @Composable
 private fun RadioPackSummary(): String {
@@ -2869,6 +2889,7 @@ private fun SettingsEntryContent(
         )
     }
     val radioEnabledForRows by com.overclocked.launcher.data.RiftRadio.enabledFlow(context).collectAsState(initial = false)
+    val toastSoundEnabledForRows by com.overclocked.launcher.data.ToastSound.enabledFlow(context).collectAsState(initial = true)
     when (entry.id) {
         "profile_name" -> row({ onProfileDialogOpenChange(true) }) { SettingsValueTrailing(userName.ifBlank { "Not set" }) }
         "device_visual" -> row { SettingsDropdown(showroomDevice.label, ShowroomDevice.entries.map { it.label }) { label -> ShowroomDevice.entries.firstOrNull { it.label == label }?.let(onShowroomDeviceSelected) } }
@@ -3263,6 +3284,12 @@ private fun SettingsEntryContent(
             )
         }
         "toasts_over_apps" -> row { SettingsToggle(toastOverlayEnabled, onToastOverlayChanged) }
+        "toast_sound" -> row { ToastSoundEnabledTrailing(context) }
+        "toast_volume" -> row(enabled = toastSoundEnabledForRows) { RadioDimmed(toastSoundEnabledForRows) { ToastSoundVolumeTrailing(context) } }
+        "toast_sound_preview" -> row(
+            onClick = { com.overclocked.launcher.data.ToastSound.preview(context) },
+            enabled = toastSoundEnabledForRows
+        ) { RadioDimmed(toastSoundEnabledForRows) { SettingsValueTrailing("Play") } }
         "cc_in_games" -> { if (!inSearch) CcBetaNotice(ccActions); row { SettingsToggle(ccCfg.controllerShortcut && ccPerms.accessibility) { ccActions.controllerShortcut(it) } } }
         "cc_edge_handle" -> row { SettingsToggle(ccCfg.edgeHandle && ccPerms.overlay) { ccActions.edgeHandle(it) } }
         "panel_appearance" -> {
