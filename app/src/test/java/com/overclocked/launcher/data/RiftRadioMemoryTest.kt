@@ -109,6 +109,135 @@ class RiftRadioMemoryTest {
         assertFalse(RadioMemoryLogic.shouldAutoResume(afterLoss))
     }
 
+    // ---- Unlock resume (0.5.8 proof-test follow-up) ----
+
+    @Test
+    fun backgroundPauseResumesOnUnlock() {
+        // Playing -> lock (BACKGROUND) -> unlock (keyguard
+        // down): the trigger must resume.
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.RESUME,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.BACKGROUND, keyguardLocked = false),
+        )
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.RESUME,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.DUCK, keyguardLocked = false),
+        )
+    }
+
+    @Test
+    fun userPauseNeverResumesOnUnlockOrFocus() {
+        // Paused -> lock -> unlock / focus regain: never.
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.SKIP,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.USER, keyguardLocked = false),
+        )
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.SKIP,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.USER, keyguardLocked = true),
+        )
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.SKIP,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.NONE, keyguardLocked = false),
+        )
+    }
+
+    @Test
+    fun backgroundPauseDefersWhileKeyguardIsUp() {
+        // The behind-keyguard ON_RESUME must defer, not
+        // consume: same reason, keyguard down -> RESUME.
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.DEFER_KEYGUARD,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.BACKGROUND, keyguardLocked = true),
+        )
+        assertEquals(
+            RadioMemoryLogic.AutoResumeDecision.RESUME,
+            RadioMemoryLogic.autoResumeDecision(RadioPauseReason.BACKGROUND, keyguardLocked = false),
+        )
+    }
+
+    @Test
+    fun failedResumeAttemptKeepsTheReason() {
+        // Focus denied behind the keyguard: the BACKGROUND
+        // reason survives for the unlock retry.
+        assertEquals(
+            RadioPauseReason.BACKGROUND,
+            RadioMemoryLogic.reasonAfterResumeAttempt(RadioPauseReason.BACKGROUND, started = false),
+        )
+        assertEquals(
+            RadioPauseReason.DUCK,
+            RadioMemoryLogic.reasonAfterResumeAttempt(RadioPauseReason.DUCK, started = false),
+        )
+        assertEquals(
+            RadioPauseReason.NONE,
+            RadioMemoryLogic.reasonAfterResumeAttempt(RadioPauseReason.BACKGROUND, started = true),
+        )
+    }
+
+    @Test
+    fun permanentFocusLossDoesNotDowngradeABackgroundPause() {
+        // Lock ordering: ON_STOP tags BACKGROUND, then a
+        // permanent focus loss arrives while the fade is
+        // still running (wasPlaying still true). The pending
+        // unlock resume must survive it.
+        assertEquals(
+            RadioPauseReason.BACKGROUND,
+            RadioMemoryLogic.reasonAfterAutoPause(
+                RadioPauseReason.BACKGROUND, wasPlaying = true, RadioPauseReason.NONE,
+            ),
+        )
+        assertEquals(
+            RadioPauseReason.DUCK,
+            RadioMemoryLogic.reasonAfterAutoPause(
+                RadioPauseReason.DUCK, wasPlaying = true, RadioPauseReason.NONE,
+            ),
+        )
+    }
+
+    @Test
+    fun focusLossBeatingBackgroundingStillResumesOnReturn() {
+        // Reverse lock ordering: the focus loss pauses first
+        // (reason NONE, playing=false), then ON_STOP runs.
+        // A mid-track player makes it a background pause.
+        assertEquals(
+            RadioPauseReason.BACKGROUND,
+            RadioMemoryLogic.backgroundReason(
+                current = RadioPauseReason.NONE,
+                wasPlaying = false,
+                hasMidTrackPlayer = true,
+            ),
+        )
+        // No player / finished track: nothing to resume.
+        assertEquals(
+            RadioPauseReason.NONE,
+            RadioMemoryLogic.backgroundReason(
+                current = RadioPauseReason.NONE,
+                wasPlaying = false,
+                hasMidTrackPlayer = false,
+            ),
+        )
+    }
+
+    @Test
+    fun backgroundReasonKeepsUserAndPlayingRules() {
+        assertEquals(
+            RadioPauseReason.USER,
+            RadioMemoryLogic.backgroundReason(RadioPauseReason.USER, wasPlaying = false, hasMidTrackPlayer = true),
+        )
+        assertEquals(
+            RadioPauseReason.BACKGROUND,
+            RadioMemoryLogic.backgroundReason(RadioPauseReason.NONE, wasPlaying = true, hasMidTrackPlayer = false),
+        )
+        assertEquals(
+            RadioPauseReason.DUCK,
+            RadioMemoryLogic.backgroundReason(RadioPauseReason.DUCK, wasPlaying = false, hasMidTrackPlayer = false),
+        )
+        assertEquals(
+            RadioPauseReason.BACKGROUND,
+            RadioMemoryLogic.backgroundReason(RadioPauseReason.BACKGROUND, wasPlaying = false, hasMidTrackPlayer = false),
+        )
+    }
+
     @Test
     fun persistedUserPauseRestoresAsUserReason() {
         assertEquals(RadioPauseReason.USER, RadioMemoryLogic.restoredReason(userPaused = true))

@@ -167,15 +167,18 @@ class ResumeUiState {
     val diveProgress = Animatable(0f)
 
     /**
-     * 0.5.8 dive hold: after the dive reaches t=1 and the
-     * bring-forward has fired, the overlay holds its end
-     * frame over Android's task transition until Rift
-     * backgrounds or an 800 ms timeout releases it
-     * (MainActivity drives the hold; [drawDive] adds a
-     * dark veil while this is true). [diveFade] then fades
-     * the overlay out over ~120 ms before the dive state
-     * clears. Additive only: liveness, paint, seal-arming,
-     * fold, and bring-forward never read these.
+     * Dive hold: after the dive reaches t=1, the veil
+     * holds over Android's task transition until the game
+     * has held the foreground for a 450 ms settle, bounded
+     * by a 1200 ms cap (MainActivity drives the hold).
+     * The primary veil is now the TYPE_APPLICATION_OVERLAY
+     * window in [DiveVeilOverlay] — the slide plays under
+     * it; this in-window veil ([drawDive] while true) is
+     * the fallback when overlay permission is missing.
+     * [diveFade] then fades the in-window overlay out over
+     * ~120 ms before the dive state clears. Additive only:
+     * liveness, paint, seal-arming, fold, and
+     * bring-forward never read these.
      */
     var diveHolding by mutableStateOf(false)
     var diveHoldStartMs by mutableStateOf(0L)
@@ -764,15 +767,19 @@ private fun DrawScope.drawDive(state: ResumeUiState) {
     // Dim the home surface (mockup brightness track).
     drawRect(Color.Black, alpha = 1f - ResumeMath.diveBright(t))
 
-    // 0.5.8 dive hold: at t=1 the ring, vignette, and bloom
-    // tracks have all faded to 0, leaving only the 50% dim
-    // over the 5.4x-pushed surface. While the hold covers
-    // Android's task transition, deepen that end frame with
-    // a steady veil (~75% total darkness) so the outgoing
-    // window reads as the dive's dark end state through the
-    // slide instead of a half-lit home surface.
+    // Dive hold (in-window fallback veil): at t=1 the
+    // ring, vignette, and bloom tracks have all faded to
+    // 0, leaving only the 50% dim over the 5.4x-pushed
+    // surface. While the hold covers Android's task
+    // transition, deepen that end frame with a steady
+    // veil (~88% total darkness) so the outgoing window
+    // reads as the dive's dark end state through the
+    // slide instead of a half-lit home surface. The
+    // overlay veil (DiveVeilOverlay) is opaque and sits
+    // above the slide; this one cannot, so it leans as
+    // dark as the dive end-state allows.
     if (state.diveHolding) {
-        drawRect(Color.Black, alpha = 0.5f)
+        drawRect(Color.Black, alpha = 0.75f)
     }
 
     // Jagged opening in the middle of the artwork.

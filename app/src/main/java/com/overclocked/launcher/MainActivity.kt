@@ -81,7 +81,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -386,11 +385,10 @@ class MainActivity : ComponentActivity() {
      * overridden by the system. Re-applying on resume AND on
      * every focus regain (plus one delayed pass after focus,
      * for dismissals that complete after focus lands) covers
-     * both. There is no keyguard hook in the codebase
-     * (no KeyguardManager / ACTION_USER_PRESENT usage), and
-     * none is needed: keyguard dismissal always returns
-     * window focus to the launcher, so the focus path is the
-     * keyguard path. BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+     * both. The same focus regain is also a Rift Radio
+     * resume trigger (plus an ACTION_USER_PRESENT receiver
+     * below): a background-paused radio must resume on
+     * unlock even when no ON_RESUME fires. BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
      * stays: the Control Center edge handle relies on
      * swipe-revealed transient bars, and Rift's own status
      * pill is Compose-drawn (StatusBarContent), unaffected
@@ -409,14 +407,40 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
         applyImmersive("focus")
+        // Rift Radio: focus regain is an unlock signal even
+        // when ON_RESUME never fired (already resumed behind
+        // the keyguard). Safe for user pauses — the radio
+        // only auto-resumes duck/background pauses.
+        com.overclocked.launcher.data.RiftRadio.onWindowFocusRegained()
         // The keyguard dismissal animation can finish after
         // focus lands and restore the bars over the hide
         // above; one delayed pass, still focus-guarded,
-        // catches that ordering.
+        // catches that ordering. The radio gets the same
+        // delayed pass (its own bounded retry covers the
+        // rest).
         window.decorView.postDelayed(
-            { if (hasWindowFocus()) applyImmersive("focus") },
+            {
+                if (hasWindowFocus()) {
+                    applyImmersive("focus")
+                    com.overclocked.launcher.data.RiftRadio.onWindowFocusRegained()
+                }
+            },
             350L,
         )
+    }
+
+    /**
+     * Keyguard dismissal (fingerprint/PIN unlock): the
+     * definitive "user is present" signal. Resumes a
+     * background-paused Rift Radio from the same spot; a
+     * user pause is never touched (the radio decides).
+     */
+    private val userPresentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                com.overclocked.launcher.data.RiftRadio.onUserPresent()
+            }
+        }
     }
 
     override fun onResume() {
@@ -455,6 +479,13 @@ class MainActivity : ComponentActivity() {
         handleLockIntent(intent)
         handleDiscordIntent(intent)
         handleUpdateIntent(intent)
+        runCatching {
+            registerReceiver(
+                userPresentReceiver,
+                IntentFilter(Intent.ACTION_USER_PRESENT),
+                Context.RECEIVER_NOT_EXPORTED,
+            )
+        }
         com.overclocked.launcher.perf.RefreshRate.requestHighest(this)
         setContent {
             LauncherApp(
@@ -465,6 +496,12 @@ class MainActivity : ComponentActivity() {
                 onNotificationsOpenChanged = { notificationsPanelOpen = it },
             )
         }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(userPresentReceiver) }
+        com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
+        super.onDestroy()
     }
 }
 
@@ -917,6 +954,7 @@ fun LauncherApp(
     /** Abort a dive that has not fired yet (Home / Back mid-dive). */
     fun cancelDive() {
         if (!resumeUi.diveActive || resumeUi.diveFired) return
+        com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
         resumeUi.diveActive = false
         resumeUi.diveHolding = false
         resumeUi.diveTargetKey = null
@@ -2006,6 +2044,7 @@ fun LauncherApp(
                 // liveness check in the coroutine below cancels
                 // the seal if the session actually died.
                 if (resumeUi.diveActive) {
+                    com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
                     resumeUi.diveActive = false
                     resumeUi.diveFired = false
                     resumeUi.diveHolding = false
@@ -3614,6 +3653,7 @@ fun LauncherApp(
     }
 
     fun cancelDiveAfterFire() {
+        com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
         resumeUi.diveActive = false
         resumeUi.diveFired = false
         resumeUi.diveHolding = false
@@ -3834,62 +3874,81 @@ fun LauncherApp(
         val attemptMs = System.currentTimeMillis()
         scope.launch {
             repository.markSessionResumed(attemptMs)
-            if (resumeMotionReduced) {
-                fireResumeIntent(pkg, game, targetKey, attemptMs)
+            if (!resumeMotionReduced) {
+                resumeUi.diveProgress.snapTo(0f)
+                resumeUi.diveFade.snapTo(1f)
+                resumeUi.diveHolding = false
+                resumeUi.diveProgress.animateTo(
+                    1f,
+                    tween(ResumeMath.DIVE_MS, easing = androidx.compose.animation.core.LinearEasing),
+                )
+            }
+            // Cancelled mid-dive (Home/Back before the fire):
+            // nothing to cover, nothing to bring forward.
+            if (!resumeUi.diveActive) {
+                com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
                 return@launch
             }
-            resumeUi.diveProgress.snapTo(0f)
-            resumeUi.diveFade.snapTo(1f)
-            resumeUi.diveHolding = false
-            val fireJob = launch {
-                snapshotFlow { resumeUi.diveProgress.value }
-                    .first { it >= ResumeMath.DIVE_FIRE_AT }
-                if (resumeUi.diveActive && !resumeUi.diveFired) {
-                    fireResumeIntent(pkg, game, targetKey, attemptMs)
-                }
-            }
-            resumeUi.diveProgress.animateTo(
-                1f,
-                tween(ResumeMath.DIVE_MS, easing = androidx.compose.animation.core.LinearEasing),
-            )
-            fireJob.cancel()
-            // 0.5.8 dive hold: the bring-forward fired at
-            // DIVE_FIRE_AT and the dive has reached its end
-            // frame (t=1: surface pushed 5.4x into the tile,
-            // dimmed 50%). Android's task slide plays over
-            // the handoff from here, so hold the overlay
-            // composed — with the hold veil drawDive adds
-            // while diveHolding — until Rift backgrounds
-            // (ON_PAUSE flips RiftForeground false: the game
-            // took the foreground), bounded by an 800 ms
-            // timeout from hold start (~100 ms after the
-            // fire, so ~900 ms post-fire worst case). Then
-            // fade the overlay out over ~120 ms and clear.
-            // If Rift is somehow still in front at timeout,
-            // the resume did not take: fall back cold, as
-            // before. moveTaskToFront and the tap gate are
-            // untouched; this only extends the overlay's
-            // lifetime around them.
+            // Dive veil (Chris's overlay design): the veil is
+            // a TYPE_APPLICATION_OVERLAY window at full
+            // opacity BEFORE the bring-forward is issued, so
+            // Android's task-switch slide plays underneath it
+            // instead of after it. The in-window veil
+            // (diveHolding) stays composed beneath as the
+            // fallback when overlay permission is missing.
+            // The fire therefore moves from DIVE_FIRE_AT to
+            // dive-complete (~100 ms later) — the sequence
+            // Chris asked for: dive completes, veil up,
+            // bring-forward, hold through slide + settle,
+            // fade. moveTaskToFront and the tap gate are
+            // untouched.
             resumeUi.diveHolding = true
+            val veilOverlay = com.overclocked.launcher.ui.components.DiveVeilOverlay.show(context)
+            if (veilOverlay) {
+                com.overclocked.launcher.ui.components.DiveVeilOverlay.awaitPresented()
+            }
             resumeUi.diveHoldStartMs = android.os.SystemClock.uptimeMillis()
             ResumeDiagnostics.record(
                 "dive-hold-start",
-                "target=$targetKey pkg=$pkg fired=${resumeUi.diveFired}",
+                "target=$targetKey pkg=$pkg veil=${if (veilOverlay) "overlay" else "window"}",
             )
-            while (resumeUi.diveActive && RiftForeground.isForeground.value) {
-                val elapsed = android.os.SystemClock.uptimeMillis() - resumeUi.diveHoldStartMs
-                if (elapsed >= 800L) break
+            if (!resumeUi.diveFired) {
+                fireResumeIntent(pkg, game, targetKey, attemptMs)
+            }
+            // Hold through the slide: release once the game
+            // has held the foreground (ON_PAUSE flips
+            // RiftForeground false) for a 450 ms settle —
+            // long enough for the ~450 ms task-switch
+            // animation to finish under the veil — bounded
+            // by a 1200 ms cap from hold start. A cap hit
+            // with the game foreground still releases as
+            // "frame" (settle truncated); a cap hit with
+            // Rift still in front means the resume did not
+            // take and falls back cold, as before.
+            var foregroundAtMs = -1L
+            while (resumeUi.diveActive) {
+                val now = android.os.SystemClock.uptimeMillis()
+                val elapsed = now - resumeUi.diveHoldStartMs
+                if (!RiftForeground.isForeground.value && foregroundAtMs < 0L) {
+                    foregroundAtMs = now
+                }
+                if (foregroundAtMs >= 0L && now - foregroundAtMs >= 450L) break
+                if (elapsed >= 1200L) break
                 kotlinx.coroutines.delay(16)
             }
-            val releasedByFrame = resumeUi.diveActive && !RiftForeground.isForeground.value
+            val releasedByFrame = foregroundAtMs >= 0L
+            val releasedAtMs = android.os.SystemClock.uptimeMillis()
             ResumeDiagnostics.record(
                 "dive-hold-released",
                 "why=${if (releasedByFrame) "frame" else "timeout"} " +
-                    "elapsedMs=${android.os.SystemClock.uptimeMillis() - resumeUi.diveHoldStartMs} " +
-                    "target=$targetKey",
+                    "elapsedMs=${releasedAtMs - resumeUi.diveHoldStartMs} " +
+                    "foregroundAfterMs=${if (releasedByFrame) foregroundAtMs - resumeUi.diveHoldStartMs else -1} " +
+                    "settleMs=${if (releasedByFrame) releasedAtMs - foregroundAtMs else 0} " +
+                    "veil=${if (veilOverlay) "overlay" else "window"} target=$targetKey",
             )
-            resumeUi.diveHolding = false
-            if (resumeUi.diveActive) {
+            if (veilOverlay) {
+                com.overclocked.launcher.ui.components.DiveVeilOverlay.fadeOutAndRemove()
+            } else if (resumeUi.diveActive) {
                 // Bounded: a backgrounded activity may not
                 // tick the frame clock, so never let the
                 // fade suspend the clear below.
@@ -3897,7 +3956,8 @@ fun LauncherApp(
                     resumeUi.diveFade.animateTo(0f, tween(120))
                 }
             }
-            if (releasedByFrame) {
+            resumeUi.diveHolding = false
+            if (releasedByFrame && resumeUi.diveActive) {
                 // The game holds the foreground; clear the
                 // dive now (the regain handler's reset stays
                 // as a no-op safety net) so no stale overlay
