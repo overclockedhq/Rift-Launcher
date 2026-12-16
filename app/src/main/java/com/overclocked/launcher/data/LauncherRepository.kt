@@ -3552,7 +3552,7 @@ class LauncherRepository(private val context: Context) {
         // splash activity before its handoff destroy lands in
         // UsageStats. Re-resolving at regain heals the recorded
         // class before liveness judges it.
-        val events = usageClassEvents(session.startedEpochMs - 5_000, System.currentTimeMillis())
+        val events = usageClassEvents(session.startedEpochMs - 60_000, System.currentTimeMillis())
         val gameClass = ResumeLogic.resolveGameClass(events, pkg, frontend, session.startedEpochMs)
             ?: session.gameActivityClass
         if (frontend == session.frontendClass && gameClass == session.gameActivityClass) return session
@@ -3567,23 +3567,52 @@ class LauncherRepository(private val context: Context) {
     fun runningStateFor(session: PlaySession): RunningState {
         val pkg = session.packageName ?: return RunningState.UNKNOWN
         val now = System.currentTimeMillis()
-        val from = maxOf(session.startedEpochMs - 5_000, now - 3L * 60 * 60 * 1000)
+        // Fix #4: widen the event window to session start
+        // − 60 s (capped at 24 h so a day-long session cannot
+        // make queryEvents scan unbounded history). #116's
+        // 3 h cap plus a −5 s floor could miss the launch
+        // RESUMED entirely, and Chris's diagnostics showed
+        // events=0 for a game alive in Recents.
+        val from = maxOf(session.startedEpochMs - 60_000, now - 24L * 60 * 60 * 1000)
         val events = usageClassEvents(from, now)
-        val verdict = ResumeLogic.runningState(
+        val access = hasUsageAccess()
+        val eventsVerdict = ResumeLogic.runningState(
             events, pkg, session.gameActivityClass,
-            session.startedEpochMs, hasUsageAccess(),
+            session.startedEpochMs, access,
             nowMs = now, frontendClass = session.frontendClass,
+        )
+        // Fix #4 cross-check: the UsageStats aggregate's
+        // lastTimeUsed proves the package was foreground
+        // during the session even when the class-event
+        // stream returns nothing. Alive evidence only —
+        // ResumeLogic.tier2Verdict never lets it override
+        // an event-proven DEAD or prove death itself.
+        val lastTimeUsed = lastUsedTimes(listOf(pkg))[pkg]
+        val lastDestroy = events
+            .filter {
+                it.packageName == pkg && it.type == PlaySessions.DESTROYED &&
+                    it.className == session.gameActivityClass
+            }
+            .maxOfOrNull { it.timeMs }
+        val verdict = ResumeLogic.tier2Verdict(
+            eventsVerdict, lastTimeUsed, session.startedEpochMs, lastDestroy,
         )
         // Diagnostic: a wrong verdict on-device must name its
         // inputs (the #112 liveness bug failed silently — no
         // cracks, fresh opens, no seal). One line per check;
         // filter logcat by tag RiftResumeDiag, or read the
-        // Settings → System → Device access readout.
+        // Settings → System → Device access readout. Fix #4
+        // adds the query window, raw counts, usage-access
+        // state, and the aggregate cross-check so an
+        // events=0 line names WHY it is empty.
         ResumeDiagnostics.record(
             "tier2-liveness",
-            "verdict=$verdict " + ResumeLogic.livenessSummary(
-                events, pkg, session.gameActivityClass, session.startedEpochMs, session.frontendClass,
-            ),
+            "verdict=$verdict eventsVerdict=$eventsVerdict usageAccess=$access " +
+                "window=${from}..$now rawEvents=${events.size} " +
+                "lastTimeUsed=$lastTimeUsed lastDestroy=$lastDestroy " +
+                ResumeLogic.livenessSummary(
+                    events, pkg, session.gameActivityClass, session.startedEpochMs, session.frontendClass,
+                ),
         )
         return verdict
     }
