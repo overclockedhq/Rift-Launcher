@@ -1,8 +1,10 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.activity.compose.BackHandler
-import com.overclocked.launcher.ui.theme.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -24,36 +28,92 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.controlcenter.mono
+import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameSystem
 import com.overclocked.launcher.data.RomScanner
+import com.overclocked.launcher.data.platformBadgeText
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.PillButton
+import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.clickable
+import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
 
 /**
- * Platforms management screen (v0.1.6, Cocoon-style): every platform
- * the launcher supports (the ES-DE set plus Steam / PC), with its
- * link state and its ROM folders.
+ * Platforms management screen (v0.1.6; Dec 16, 2026 redo to the
+ * approved mockup): every linked platform as a per-console-style
+ * card — name top-left, badge top-right, then labeled Folders /
+ * Games / Artwork sections with pill actions, mirroring the
+ * per-console settings cards section for section. Unlinked
+ * platforms live behind "+ Add platform".
  *
- * - A platform can be added directly: tap an unlinked platform and
- *   pick its ROM folder — no parent folder needed.
- * - A platform's folders live anywhere the system folder picker can
- *   reach (internal storage, SD card, external SSD), not only inside
- *   the one big parent ROM folder.
- * - Multiple folders per platform: a platform draws games from every
- *   folder linked to it (e.g. some GameCube ROMs on internal storage,
- *   the rest on the SD card).
- * - Removing or changing a folder updates the Games tab on the next
- *   rescan; a platform with no games anywhere stops showing there
- *   (existing rule).
+ * - A platform can be added directly: pick it under Add platform
+ *   and choose its ROM folder — no parent folder needed.
+ * - A platform's folders live anywhere the system folder picker
+ *   can reach (internal storage, SD card, external SSD), not only
+ *   inside the one big parent ROM folder.
+ * - Multiple folders per platform: a platform draws games from
+ *   every folder linked to it.
+ * - Removing or changing a folder updates the Games tab on the
+ *   next rescan; a platform with no games anywhere stops showing
+ *   there (existing rule).
  * - Steam / PC has no ROM folder — it opens DroidDeck.
+ * - Rescan re-scans every folder (the library scan is global);
+ *   Scrape missing scrapes that platform's artwork.
  */
+
+private val PlatformBadgePalette = listOf(
+    Color(0xFFC62F27), Color(0xFF1D3FAE), Color(0xFF4B2E83), Color(0xFF23272E),
+    Color(0xFF0E6E6E), Color(0xFFA8540F), Color(0xFF2E7FC2), Color(0xFF3FAE74),
+    Color(0xFFC258A0), Color(0xFF6B5CE7)
+)
+
+private fun platformBadgeColor(system: GameSystem): Color = when (system) {
+    GameSystem.SWITCH -> Color(0xFFC62F27)
+    GameSystem.PS2 -> Color(0xFF1D3FAE)
+    GameSystem.GAMECUBE -> Color(0xFF4B2E83)
+    GameSystem.PSP -> Color(0xFF23272E)
+    GameSystem.N3DS -> Color(0xFF0E6E6E)
+    GameSystem.ARCADE -> Color(0xFFA8540F)
+    else -> PlatformBadgePalette[
+        ((system.name.hashCode() % PlatformBadgePalette.size) + PlatformBadgePalette.size) %
+            PlatformBadgePalette.size
+    ]
+}
+
+@Composable
+private fun PlatformSectionLabel(text: String) {
+    Text(text, style = sans(12f, 800, OverclockedColors.TextMuted))
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun PlatformStatPill(text: String, good: Boolean = false) {
+    Text(
+        text,
+        style = mono(10.5f, 700, if (good) OverclockedColors.Ok else OverclockedColors.TextMuted),
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+                if (good) OverclockedColors.Ok.copy(alpha = 0.12f) else Color(0xB324232B),
+                RoundedCornerShape(999.dp)
+            )
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    )
+}
+
 @Composable
 fun PlatformsScreen(
     romFolders: Map<String, List<String>>,
@@ -67,14 +127,30 @@ fun PlatformsScreen(
     onOpenDroidDeck: () -> Unit,
     onBack: () -> Unit,
     bottomClearance: Dp = 0.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Dec 16 redo: per-platform Games/Artwork sections. Defaults keep
+    // older call sites compiling; MainActivity passes the real data.
+    gameArtwork: Map<String, String> = emptyMap(),
+    consoleArtwork: Map<String, String> = emptyMap(),
+    onScrapeConsole: (GameSystem) -> Unit = {},
+    onRescan: () -> Unit = {},
+    scanning: Boolean = false
 ) {
     val accent = LocalAccentColor.current
-    var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showAddPlatform by remember { mutableStateOf(false) }
+    var rescannedSystems by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     BackHandler(enabled = true) { onBack() }
 
     val systems = GameSystem.romSystems + GameSystem.PC
+    fun isLinked(system: GameSystem): Boolean =
+        system == GameSystem.PC ||
+            romFolders[system.name].orEmpty().isNotEmpty() ||
+            system.name in parentMatchedSystems ||
+            games.any { it.system == system }
+    val linkedSystems = systems.filter { isLinked(it) }
+    val unlinkedSystems = systems.filterNot { isLinked(it) }
+    val linkedCount = linkedSystems.count { it != GameSystem.PC }
 
     LazyColumn(
         modifier = modifier
@@ -91,23 +167,112 @@ fun PlatformsScreen(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Kicker("Platforms")
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Platforms",
+                    style = OverclockedTypography.titleLarge,
+                    color = OverclockedColors.TextPrimary
+                )
+                PillButton(
+                    text = if (showAddPlatform) "Hide platforms" else "+ Add platform",
+                    onClick = { showAddPlatform = !showAddPlatform },
+                    textColor = accent.readableOn(),
+                    containerColor = accent
+                )
+            }
             Text(
-                "Platforms",
-                style = OverclockedTypography.titleLarge,
-                color = OverclockedColors.TextPrimary
-            )
-            Text(
-                "Which systems are linked and where their games live. Folders can be anywhere. Internal storage, SD card, or an external SSD.",
+                "Every linked platform, its folders, and its games. $linkedCount linked — rescan or re-scrape one platform without touching the rest.",
                 style = OverclockedTypography.bodyMedium,
                 color = OverclockedColors.TextMuted
             )
             Spacer(modifier = Modifier.height(16.dp))
         }
 
+        if (showAddPlatform) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()),
+                    border = com.overclocked.launcher.ui.theme.TileBorder,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            "Add a platform",
+                            style = OverclockedTypography.titleMedium,
+                            color = OverclockedColors.TextPrimary
+                        )
+                        Text(
+                            "Pick a platform, then its folder. Folders can be anywhere — internal storage, SD card, or an external SSD.",
+                            style = OverclockedTypography.bodyMedium,
+                            color = OverclockedColors.TextMuted
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (unlinkedSystems.isEmpty()) {
+                            Text(
+                                "Every platform Rift supports is already linked.",
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted
+                            )
+                        } else {
+                            unlinkedSystems.chunked(3).forEach { rowSystems ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowSystems.forEach { system ->
+                                        Row(
+                                            Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xB324232B), RoundedCornerShape(12.dp))
+                                                .clickable { onAddFolder(system) }
+                                                .focusOutline()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                Modifier
+                                                    .size(30.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(platformBadgeColor(system), RoundedCornerShape(8.dp)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    platformBadgeText(system.label),
+                                                    style = sans(10f, 800, Color.White),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Spacer(Modifier.size(10.dp))
+                                            Text(
+                                                system.label,
+                                                style = sans(12.5f, 700, OverclockedColors.TextPrimary),
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    repeat(3 - rowSystems.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (parentRomFolder != null) {
             item {
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
+                    colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()),
+                    border = com.overclocked.launcher.ui.theme.TileBorder,
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp)
@@ -133,28 +298,26 @@ fun PlatformsScreen(
             }
         }
 
-        items(systems, key = { it.name }, contentType = { "system" }) { system ->
+        items(linkedSystems, key = { it.name }, contentType = { "system" }) { system ->
             val folders = romFolders[system.name].orEmpty()
-            val gameCount = games.count { it.system == system }
-            val isExpanded = system.name in expanded
+            val systemGames = games.filter { it.system == system }
+            val gameCount = systemGames.size
+            val scrapedCount = systemGames.count { gameArtwork[it.id] != null }
             Card(
-                colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
+                colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()),
+                border = com.overclocked.launcher.ui.theme.TileBorder,
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .padding(bottom = 12.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                expanded = if (isExpanded) expanded - system.name
-                                else expanded + system.name
-                            },
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f)) {
                             Text(
                                 system.label,
                                 style = OverclockedTypography.titleMedium,
@@ -163,62 +326,85 @@ fun PlatformsScreen(
                             Text(
                                 if (system == GameSystem.PC) {
                                     "Opens DroidDeck. No ROM folder needed"
-                                } else if (folders.isEmpty()) {
-                                    "Not linked. Tap to add a folder"
                                 } else {
-                                    "${folders.size} folder${if (folders.size == 1) "" else "s"} · $gameCount game${if (gameCount == 1) "" else "s"}"
+                                    "${folders.size} folder${if (folders.size == 1) "" else "s"} linked · $gameCount game${if (gameCount == 1) "" else "s"}"
                                 },
                                 style = OverclockedTypography.bodyMedium,
                                 color = OverclockedColors.TextMuted
                             )
                         }
-                        Text(
-                            if (system == GameSystem.PC) "›" else if (isExpanded) "▾" else "▸",
-                            style = OverclockedTypography.titleMedium,
-                            color = OverclockedColors.TextMuted
-                        )
+                        val artContext = LocalContext.current
+                        val consoleArt = rememberArtworkBitmap(artContext, consoleArtwork[system.name])
+                        if (consoleArt != null) {
+                            Image(
+                                bitmap = consoleArt,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        } else {
+                            Box(
+                                Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(platformBadgeColor(system), RoundedCornerShape(10.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    platformBadgeText(system.label),
+                                    style = sans(12f, 800, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
+                    Spacer(Modifier.height(12.dp))
                     if (system == GameSystem.PC) {
-                        Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = onOpenDroidDeck,
                             colors = ButtonDefaults.buttonColors(containerColor = accent)
                         ) {
                             Text("Open DroidDeck", color = accent.readableOn(), style = OverclockedTypography.labelLarge)
                         }
-                    } else if (isExpanded) {
-                        Spacer(modifier = Modifier.height(12.dp))
+                    } else {
+                        PlatformSectionLabel("Folders")
                         if (folders.isEmpty()) {
-                            Text(
-                                "No folder linked yet.",
-                                style = OverclockedTypography.bodyMedium,
-                                color = OverclockedColors.TextMuted
-                            )
-                        }
-                        folders.forEach { folderUri ->
-                            val fromParent = parentMatchedFolders[system.name] == folderUri
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                PlatformStatPill("No folder linked yet")
+                                PillButton(
+                                    text = "Add folder",
+                                    onClick = { onAddFolder(system) },
+                                    textColor = accent
+                                )
+                            }
+                        } else {
+                            folders.forEach { folderUri ->
+                                val fromParent = parentMatchedFolders[system.name] == folderUri
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
                                         RomScanner.folderDisplayName(folderUri),
-                                        style = OverclockedTypography.bodyLarge,
-                                        color = OverclockedColors.TextPrimary
+                                        style = mono(10.5f, 600, OverclockedColors.TextPrimary),
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color(0xB324232B), RoundedCornerShape(999.dp))
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
                                     if (fromParent) {
-                                        Text(
-                                            "From parent folder",
-                                            style = OverclockedTypography.bodyMedium,
-                                            color = OverclockedColors.TextMuted
-                                        )
+                                        PlatformStatPill("From parent folder")
                                     }
-                                }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     PillButton(
                                         text = "Change",
                                         onClick = { onReplaceFolder(system, folderUri) },
@@ -231,15 +417,50 @@ fun PlatformsScreen(
                                     )
                                 }
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PillButton(
+                                    text = "Add folder",
+                                    onClick = { onAddFolder(system) },
+                                    textColor = accent
+                                )
+                            }
                         }
-                        Button(
-                            onClick = { onAddFolder(system) },
-                            colors = ButtonDefaults.buttonColors(containerColor = accent)
+                        Spacer(Modifier.height(12.dp))
+                        PlatformSectionLabel("Games")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                if (folders.isEmpty()) "Link a folder" else "Add another folder",
-                                color = accent.readableOn(),
-                                style = OverclockedTypography.labelLarge
+                            PlatformStatPill(
+                                if (system.name in rescannedSystems && !scanning) "$gameCount found · up to date"
+                                else "$gameCount found",
+                                good = system.name in rescannedSystems && !scanning
+                            )
+                            PillButton(
+                                text = if (scanning) "Rescanning…" else "Rescan",
+                                onClick = {
+                                    rescannedSystems = rescannedSystems + system.name
+                                    onRescan()
+                                },
+                                textColor = accent,
+                                enabled = !scanning
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        PlatformSectionLabel("Artwork")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PlatformStatPill(
+                                "$scrapedCount of $gameCount scraped",
+                                good = gameCount > 0 && scrapedCount == gameCount
+                            )
+                            PillButton(
+                                text = "Scrape missing",
+                                onClick = { onScrapeConsole(system) },
+                                textColor = accent,
+                                enabled = gameCount > 0 && scrapedCount < gameCount
                             )
                         }
                     }
