@@ -119,6 +119,71 @@ object FreeThisWeek {
         return monthDay.find(until)?.let { "until ${it.value}" }
     }
 
+    /**
+     * Short storefront name for a pick's chip ("Epic", "Steam"),
+     * or null when no reliable signal names one — the widget
+     * then shows no chip rather than guessing. The newsletter's
+     * printed store wins ("Epic Games Store" -> "Epic"); a
+     * claim link that points straight at a store is the
+     * fallback (today's links go through freegg.gg, so this
+     * only fires if the newsletter starts linking stores
+     * directly). "FreeGG" is never returned: it is where the
+     * picks come from, not where a game is claimed.
+     */
+    fun storefrontLabel(pick: FreePick): String? {
+        val printed = pick.store.trim()
+        if (printed.isNotEmpty()) return shortenStoreName(printed)
+        val url = pick.claimUrl.lowercase()
+        return when {
+            "epicgames.com" in url -> "Epic"
+            "steampowered.com" in url -> "Steam"
+            "gog.com" in url -> "GOG"
+            "stove.com" in url -> "STOVE"
+            "itch.io" in url -> "itch.io"
+            "humblebundle.com" in url -> "Humble"
+            "fanatical.com" in url -> "Fanatical"
+            "indiegala.com" in url -> "IndieGala"
+            "xbox.com" in url || "microsoft.com" in url -> "Xbox"
+            "playstation.com" in url -> "PlayStation"
+            "nintendo.com" in url -> "Nintendo"
+            "ubisoft.com" in url -> "Ubisoft"
+            "ea.com" in url -> "EA"
+            "amazon." in url -> "Amazon"
+            else -> null
+        }
+    }
+
+    /** "Epic Games Store" -> "Epic"; unknown names keep a short form. */
+    private fun shortenStoreName(store: String): String {
+        val lower = store.lowercase()
+        val known = when {
+            "epic" in lower -> "Epic"
+            "steam" in lower -> "Steam"
+            "gog" in lower -> "GOG"
+            "stove" in lower -> "STOVE"
+            "itch" in lower -> "itch.io"
+            "humble" in lower -> "Humble"
+            "fanatical" in lower -> "Fanatical"
+            "indiegala" in lower -> "IndieGala"
+            "xbox" in lower || "microsoft" in lower -> "Xbox"
+            "playstation" in lower -> "PlayStation"
+            "nintendo" in lower -> "Nintendo"
+            "ubisoft" in lower -> "Ubisoft"
+            "prime gaming" in lower -> "Prime Gaming"
+            "amazon" in lower -> "Amazon"
+            "ea app" in lower || lower == "ea" || "origin" in lower -> "EA"
+            else -> null
+        }
+        if (known != null) return known
+        val base = store
+            .removeSuffix(" Games Store")
+            .removeSuffix(" Store")
+            .trim()
+            .ifBlank { store }
+        return if (base.length <= 14) base
+        else base.substringBefore(' ').take(14)
+    }
+
     // ---- parsing (pure; pinned by FreeThisWeekTest) ----
 
     private val issueDateRegex = Regex("/newsletter/(\\d{4}-\\d{2}-\\d{2})")
