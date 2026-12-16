@@ -1275,6 +1275,7 @@ fun LauncherApp(
     // Games-tab content only (see the providers below) — never to a
     // screen, sheet or dialog.
     val tileOpacity by repository.tileOpacity.collectAsState(initial = 1f)
+    val solidTiles by repository.solidTiles.collectAsState(initial = false)
 
     // Hidden games are excluded everywhere games are listed; the Games
     // tab shows them in their own section with an Unhide action.
@@ -4855,6 +4856,7 @@ fun LauncherApp(
         LocalAccentColor provides accent,
         com.overclocked.launcher.ui.components.LocalAppArtwork provides appArtwork,
         com.overclocked.launcher.ui.theme.LocalReduceEffects provides reduceEffects,
+        com.overclocked.launcher.ui.theme.LocalSolidTiles provides solidTiles,
         com.overclocked.launcher.ui.components.LocalControllerType provides controllerType,
         LocalRippleConfiguration provides rippleConfig,
         LocalIndication provides focusIndication,
@@ -5744,6 +5746,8 @@ fun LauncherApp(
                                 scope.launch { repository.setDockOpacity(value) }
                             },
                             tileOpacity = tileOpacity,
+                            solidTiles = solidTiles,
+                            onSolidTilesChanged = { scope.launch { repository.setSolidTiles(it) } },
                             reduceEffects = reduceEffects,
                             onReduceEffectsChanged = { scope.launch { repository.setReduceEffects(it) } },
                             showControllerHints = showControllerHints,
