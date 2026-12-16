@@ -138,11 +138,16 @@ private val MsTrack = Color(0xFF2A2833)
 // to 50–1,500): Easy green, Medium pink, Hard violet, Legendary
 // gold, Tonight's Chase accent-led.
 private val MsViolet = Color(0xFF9B7EDE)
-private fun msTierColor(tier: Milestones.Tier): Color = when (tier) {
+@androidx.compose.runtime.Composable
+@androidx.compose.runtime.ReadOnlyComposable
+internal fun msTierColor(tier: Milestones.Tier): Color = when (tier) {
+    Milestones.Tier.FINISHER -> MsGoldDark
     Milestones.Tier.LEGENDARY -> MsGold
     Milestones.Tier.HARD -> MsViolet
-    Milestones.Tier.MEDIUM -> MsPink
+    // Medium follows the user's accent (owner decision, Dec 16 2026).
+    Milestones.Tier.MEDIUM -> LocalAccentColor.current
     Milestones.Tier.EASY -> MsGreen
+    // Tonight's Chase stays fixed pink; only its outline ring follows the accent.
     Milestones.Tier.CHASE -> MsPink
 }
 private fun msTierColor(points: Int): Color = when {
@@ -311,6 +316,29 @@ fun MilestonesTab(
     }
     val detail = summaries.firstOrNull { it.game.id == detailId }
 
+    // 0.6.0 dual screen: the Milestone Map takes the top screen while
+    // the bottom Presentation shows reward, Tonight's Chase and tier list.
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    if (dualActive) {
+        val dualScene = com.overclocked.launcher.data.DualScene.MilestonesScene(states)
+        androidx.compose.runtime.DisposableEffect(dualScene) {
+            com.overclocked.launcher.data.DualScreenBus.show(dualScene)
+            onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
+        }
+        val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+        if (detailId == null && dualSwapped) {
+            com.overclocked.launcher.ui.dual.DualListsOnTop(modifier.fillMaxWidth().height(760.dp))
+            return
+        }
+        if (detailId == null) {
+            com.overclocked.launcher.ui.dual.MilestoneMap(
+                states,
+                modifier.fillMaxWidth().height(760.dp)
+            )
+            return
+        }
+    }
+
     Column(
         modifier = modifier.fillMaxWidth()
             // LB / RB cycle the sort while a sort chip has focus
@@ -471,6 +499,13 @@ fun MilestonesTab(
             tier = Milestones.Tier.LEGENDARY,
             subtitle = "The long game",
             states = states.filter { it.def.tier == Milestones.Tier.LEGENDARY },
+            capturesCount = capturesCount,
+            onRequestCapturesAccess = onRequestCapturesAccess,
+        )
+        MsTierSection(
+            tier = Milestones.Tier.FINISHER,
+            subtitle = "The final climb",
+            states = states.filter { it.def.tier == Milestones.Tier.FINISHER },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
         )
@@ -1178,7 +1213,7 @@ private fun MsTierSection(
     if (states.isEmpty()) return
     Spacer(Modifier.height(26.dp))
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(tier.label, style = riftTitle(19f, 800, if (tier == Milestones.Tier.LEGENDARY) MsGold else MsInk), maxLines = 1, modifier = Modifier.weight(1f))
+        Text(tier.label, style = riftTitle(19f, 800, when (tier) { Milestones.Tier.LEGENDARY -> MsGold; Milestones.Tier.FINISHER -> MsGoldDark; Milestones.Tier.MEDIUM -> LocalAccentColor.current; else -> MsInk }), maxLines = 1, modifier = Modifier.weight(1f))
         Text(subtitle, style = sans(13.5f, 500, MsMuted), maxLines = 1)
     }
     Spacer(Modifier.height(12.dp))
@@ -1235,7 +1270,7 @@ private fun MsTierTile(
 ) {
     val accent = LocalAccentColor.current
     val tier = msTierColor(state.def.tier)
-    val legendary = state.def.tier == Milestones.Tier.LEGENDARY
+    val legendary = state.def.tier == Milestones.Tier.LEGENDARY || state.def.tier == Milestones.Tier.FINISHER
     val needsCaptures = state.def.id == "shutterbug" && capturesCount == null && !state.unlocked
     Column(
         modifier
@@ -1391,7 +1426,12 @@ private fun MsTierIcon(state: Milestones.State, sizeDp: Int) {
     Box(
         Modifier.size(sizeDp.dp)
             .background(tier.copy(alpha = 0.20f), CircleShape)
-            .border(1.5.dp, tier, CircleShape),
+            .border(
+                1.5.dp,
+                // Tonight's Chase: pink disc and glyph, accent outline ring.
+                if (state.def.tier == Milestones.Tier.CHASE) LocalAccentColor.current else tier,
+                CircleShape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(Modifier.size((sizeDp * 0.52f).dp)) {

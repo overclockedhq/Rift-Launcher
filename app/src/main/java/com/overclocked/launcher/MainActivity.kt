@@ -6326,13 +6326,19 @@ fun LauncherApp(
                         DiscordSocial.dismissIncomingDmToast()
                     }
                 }
-                RiftToastHost(
+                // Swap screens: while the map / art is on the bottom display, its Blade toast goes there too.
+                val toastOnBottom = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value &&
+                    com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState().value &&
+                    com.overclocked.launcher.data.DualScreenBus.scene.collectAsState().value != com.overclocked.launcher.data.DualScene.Idle
+                if (!toastOnBottom) RiftToastHost(
                     holdAppUpdate = updatePrompt != null,
                     onOpen = { event -> openToastTarget(event) },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 92.dp),
                 )
+                // 0.6.0: bottom-screen Presentation (off unless the Displays toggle is on and a second display exists).
+                com.overclocked.launcher.ui.dual.DualScreenHost(accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current)
 
                 // (The Through the Tear overlay moved out of
                 // this scaled layer — see below the Box.)
