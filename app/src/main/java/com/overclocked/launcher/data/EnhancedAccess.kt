@@ -332,12 +332,12 @@ object EnhancedAccess {
         mutex.withLock {
             if (_state.value != HelperState.RUNNING && !pingLocked()) {
                 _state.value = HelperState.UNRESPONSIVE
-                return@withLock null
+                return@withLock dumpsysFallback()
             }
             val lines = sendCommandLocked("SNAPSHOT") ?: run {
                 _state.value = HelperState.UNRESPONSIVE
                 ResumeDiagnostics.record("tier1-snapshot", "result=unavailable reason=no-reply")
-                return@withLock null
+                return@withLock dumpsysFallback()
             }
             // Fix #3: a helper-side snapshot failure must read
             // as no evidence (null), never as an empty task
@@ -345,16 +345,71 @@ object EnhancedAccess {
             // into an empty END-terminated reply, which the
             // regain handler treated as ground-truth "task
             // absent" and folded live sessions.
+            // Fix #4: an ERR (or a missing END) falls through
+            // to the client-side dumpsys route before giving
+            // up — Chris's Odin helper threw
+            // NoSuchMethodException on every snapshot, and a
+            // snapshot must essentially never be INVALID
+            // while the root bridge answers.
             val errorLine = lines.firstOrNull { it.startsWith("ERR") }
             if (errorLine != null || lines.lastOrNull() != "END") {
                 ResumeDiagnostics.record(
                     "tier1-snapshot",
                     "result=invalid error=${errorLine ?: "missing END"} lines=${lines.size}",
                 )
-                return@withLock null
+                return@withLock dumpsysFallback()
             }
-            lines.mapNotNull { parseTaskLine(it) }
+            val routeLine = lines.firstOrNull { it.startsWith("ROUTE ") }
+            val tasks = lines.mapNotNull { parseTaskLine(it) }
+            ResumeDiagnostics.record(
+                "tier1-snapshot",
+                "result=ok snapshot-route=${routeLine?.removePrefix("ROUTE ") ?: "reflect-legacy"} " +
+                    "tasks=${tasks.size}",
+            )
+            tasks
         }
+    }
+
+    /**
+     * Fix #4 client-side snapshot fallback: run
+     * `dumpsys activity recents` through the root bridge and
+     * parse it ([DumpsysRecentsParser]). Independent of the
+     * helper dex, so even a stale helper that still throws
+     * NoSuchMethodException cannot blind Tier 1. Null only
+     * when the bridge itself gives nothing parseable.
+     */
+    private fun dumpsysFallback(): List<TaskInfo>? {
+        val dump = rootExec("dumpsys activity recents")
+        if (dump.isNullOrBlank()) {
+            ResumeDiagnostics.record(
+                "tier1-snapshot",
+                "result=invalid snapshot-route=dumpsys-client error=no-dumpsys-output route=$route",
+            )
+            return null
+        }
+        val tasks = DumpsysRecentsParser.parse(dump).map {
+            TaskInfo(
+                taskId = it.taskId,
+                basePackage = it.basePackage,
+                baseClass = it.baseClass,
+                topClass = it.topClass,
+                displayId = 0,
+                numActivities = it.numActivities,
+                focused = it.focused,
+            )
+        }
+        if (tasks.isEmpty()) {
+            ResumeDiagnostics.record(
+                "tier1-snapshot",
+                "result=invalid snapshot-route=dumpsys-client error=unparseable chars=${dump.length}",
+            )
+            return null
+        }
+        ResumeDiagnostics.record(
+            "tier1-snapshot",
+            "result=ok snapshot-route=dumpsys-client tasks=${tasks.size}",
+        )
+        return tasks
     }
 
     private fun parseTaskLine(line: String): TaskInfo? {
