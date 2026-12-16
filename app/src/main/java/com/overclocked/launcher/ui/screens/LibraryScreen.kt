@@ -94,6 +94,7 @@ import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
 import androidx.compose.runtime.collectAsState
 import com.overclocked.launcher.data.DetectedGpu
+import com.overclocked.launcher.data.DownloadManager
 import com.overclocked.launcher.data.DownloadsHub
 import com.overclocked.launcher.data.DriversCache
 import com.overclocked.launcher.data.GpuDetect
@@ -1291,8 +1292,10 @@ internal fun ConsoleGamesMenu(
     val menuDriversCache by DownloadsHub.drivers(menuContext)
         .collectAsState(initial = DriversCache(null, null, 0L, false))
     var menuGpu by remember { mutableStateOf<DetectedGpu?>(null) }
-    var downloadingDriverId by remember { mutableStateOf<String?>(null) }
-    var driverDownloadProgress by remember { mutableStateOf(0f) }
+    // Concurrent downloads: chips render their own DownloadManager
+    // task; several recommended drivers can fetch side by side.
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val handledDriverDownloads = remember { mutableMapOf<String, Long>() }
     LaunchedEffect(system) {
         if (system != null && DownloadsHub.recommendedDrivers(system).isNotEmpty()) {
             menuGpu = GpuDetect.detect()
@@ -1316,6 +1319,32 @@ internal fun ConsoleGamesMenu(
         downloadedDriverIds = withContext(Dispatchers.IO) {
             picks.filter { (_, name) -> DownloadsHub.isDriverAssetDownloaded(menuContext, name) }
                 .map { it.first }.toSet()
+        }
+    }
+    // Per-chip completion: a finished recommended-driver download
+    // flips its chip to the green check and toasts once, however
+    // many chips are fetching at the same time.
+    LaunchedEffect(downloadTasks, system, menuDriversCache.drivers, menuGpu) {
+        if (system == null) return@LaunchedEffect
+        DownloadsHub.recommendedDrivers(system).forEach { rec ->
+            val asset = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+                ?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
+                ?: return@forEach
+            val task = downloadTasks[DownloadManager.driverTaskId(asset.url)] ?: return@forEach
+            val finished = task.status == DownloadManager.Status.DONE ||
+                task.status == DownloadManager.Status.FAILED
+            if (finished && handledDriverDownloads[task.id] != task.finishedAtMs) {
+                handledDriverDownloads[task.id] = task.finishedAtMs
+                if (task.status == DownloadManager.Status.DONE) {
+                    downloadedDriverIds = downloadedDriverIds + rec.driverId
+                }
+                Toast.makeText(
+                    menuContext,
+                    if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
+                    else "Download failed — check the connection and try again",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
     // B63: favorited games wear a star badge on their artwork tile /
@@ -1556,33 +1585,25 @@ internal fun ConsoleGamesMenu(
                                 val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
                                 val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
                                 val isDownloaded = downloadedDriverIds.contains(rec.driverId)
+                                val task = resolved?.let { downloadTasks[DownloadManager.driverTaskId(it.second.url)] }
                                 DriveModeChip(
-                                    label = if (downloadingDriverId == rec.driverId) {
-                                        if (driverDownloadProgress >= 0f) "${rec.shortName} ${(driverDownloadProgress * 100).toInt()}%" else "${rec.shortName} …"
-                                    } else rec.shortName,
+                                    label = when (task?.status) {
+                                        DownloadManager.Status.DOWNLOADING ->
+                                            if (task.progress >= 0f) "${rec.shortName} ${(task.progress * 100).toInt()}%" else "${rec.shortName} …"
+                                        DownloadManager.Status.QUEUED -> "${rec.shortName} Queued"
+                                        else -> rec.shortName
+                                    },
                                     selected = false,
-                                    leadingIcon = if (downloadingDriverId == rec.driverId) null
+                                    leadingIcon = if (task?.isActive == true) null
                                         else if (isDownloaded) Icons.Filled.CheckCircle
                                         else Icons.Filled.KeyboardArrowDown,
                                     leadingIconTint = if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok
                                         else OverclockedColors.TextMuted,
                                     onClick = {
-                                        if (resolved != null && downloadingDriverId == null) {
-                                            scope.launch {
-                                                downloadingDriverId = rec.driverId
-                                                driverDownloadProgress = 0f
-                                                val ok = DownloadsHub.downloadDriverAsset(menuContext, resolved.second) { done, total ->
-                                                    driverDownloadProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
-                                                }
-                                                downloadingDriverId = null
-                                                if (ok) downloadedDriverIds = downloadedDriverIds + rec.driverId
-                                                Toast.makeText(
-                                                    menuContext,
-                                                    if (ok) "Saved ${resolved.second.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
-                                                    else "Download failed — check the connection and try again",
-                                                    Toast.LENGTH_LONG
-                                                ).show()
-                                            }
+                                        if (resolved != null) {
+                                            // Tap again cancels just this chip's download.
+                                            if (task?.isActive == true) DownloadManager.cancel(task.id)
+                                            else DownloadManager.enqueueDriver(menuContext, resolved.second)
                                         }
                                     }
                                 )
