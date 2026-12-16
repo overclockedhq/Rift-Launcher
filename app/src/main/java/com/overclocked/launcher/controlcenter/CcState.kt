@@ -115,6 +115,10 @@ open class CcActions {
     /** Dec 16 full tile freedom: pick up / drop any layout element by key; move the picked element by one step. */
     open fun pickLayout(key: String?) {}
     open fun moveLayout(by: Int) {}
+    /** Round 3: touch drag dropped [key] onto [target]: move it to the target's place (live reflow). */
+    open fun moveLayoutTo(key: String, target: String) {}
+    /** Round 3: persist the layout after a touch drag ends. */
+    open fun saveLayoutEdits() {}
     /** Dec 16: overlay background opacity (1 opaque .. 0 transparent). */
     open fun setOverlayOpacity(v: Float) {}
     /** Dec 16: Rift Radio row. */

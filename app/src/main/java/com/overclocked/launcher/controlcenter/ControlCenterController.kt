@@ -627,7 +627,8 @@ class ControlCenterController(
         val back = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
         ui.pickedMeter?.let { moveMeter(it, if (back) -1 else 1); return }
         // Dec 16: any picked element moves through the one free layout.
-        moveLayout(if (back) -1 else 1)
+        val vertical = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+        moveLayout(if (vertical) (if (back) -1 else 1) * layoutRowStep(pickedKey(), back) else if (back) -1 else 1)
         return
         @Suppress("UNREACHABLE_CODE")
         ui.pickedSection?.let { moveSection(it, if (back) -1 else 1); return }
@@ -669,6 +670,46 @@ class ControlCenterController(
         order.add(order.indexOf(target) + if (tv > vi) 1 else 0, key)
         saveLayout(order)
     }
+
+    /** Round 3: steps needed to reach the same column in the previous or next grid row (4 columns). */
+    private fun layoutRowStep(key: String?, back: Boolean): Int {
+        val vis = freeLayoutItems(ui)
+        fun span(k: String) = when {
+            k.startsWith("TILE_") -> 1
+            k == CcSection.BRIGHTNESS.name || k == CcSection.VOLUME.name -> 2
+            else -> 4
+        }
+        // row index and column of each item
+        val row = IntArray(vis.size); val col = IntArray(vis.size)
+        var r = 0; var c = 0
+        vis.forEachIndexed { i, k ->
+            val sp = span(k)
+            if (c + sp > 4) { r++; c = 0 }
+            row[i] = r; col[i] = c; c += sp
+            if (c >= 4) { r++; c = 0 }
+        }
+        val i = vis.indexOf(key)
+        if (i < 0) return 1
+        val targetRow = row[i] + if (back) -1 else 1
+        val candidates = vis.indices.filter { row[it] == targetRow }
+        if (candidates.isEmpty()) return if (back) i else vis.lastIndex - i
+        val best = candidates.minByOrNull { kotlin.math.abs(col[it] - col[i]) } ?: return 1
+        return kotlin.math.abs(best - i).coerceAtLeast(1)
+    }
+
+    override fun moveLayoutTo(key: String, target: String) {
+        if (key == target) return
+        val order = layoutNow().toMutableList()
+        val from = order.indexOf(key)
+        val to = order.indexOf(target)
+        if (from < 0 || to < 0) return
+        order.removeAt(from)
+        order.add(to.coerceIn(0, order.size), key)
+        editConfig { c -> c.copy(layoutOrder = order) }
+    }
+
+    /** Touch drags edit the live config; persist it so the arrangement survives a restart. */
+    override fun saveLayoutEdits() { setConfig(ui.config) }
 
     override fun setOverlayOpacity(v: Float) {
         scope.launch { repo.update { it.copy(overlayOpacity = v.coerceIn(0f, 1f)) } }

@@ -46,6 +46,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -104,7 +110,7 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                 ui, actions,
                 Modifier
                     .fillMaxSize()
-                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp + BladeToastClearance),
+                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp),
             )
             if (drawHandle) {
                 Box(
@@ -674,7 +680,7 @@ private fun MetricsSection(ui: CcUi, a: CcActions, edit: Boolean) {
                 // Dec 16: background transparency slider, 0% (fully opaque) to 100% (fully transparent), both styles.
                 Spacer(Modifier.height(10.dp))
                 val bgOpacity = ui.config.overlayOpacityValue
-                FieldLab("Transparency · \${((1f - bgOpacity) * 100).roundToInt()}%")
+                FieldLab("Transparency · ${((1f - bgOpacity) * 100).roundToInt()}%")
                 var opW by remember { mutableStateOf(1) }
                 val setTransparency: (Float) -> Unit = { t -> a.setOverlayOpacity(1f - t.coerceIn(0f, 1f)) }
                 SliderTrack(
@@ -1160,7 +1166,7 @@ fun freeLayoutItems(ui: CcUi): List<String> {
             k.startsWith("TILE_") -> k.removePrefix("TILE_") in tileNames
             else -> {
                 val s = CcSection.entries.firstOrNull { it.name == k } ?: return@filter false
-                !cfg.hidden(s) && (s != CcSection.CLUSTER || ui.isAyn) && !(s == CcSection.BLADE_SPACE && ui.view != CcView.EDIT)
+                !cfg.hidden(s) && (s != CcSection.CLUSTER || ui.isAyn)
             }
         }
     }
@@ -1173,10 +1179,59 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = 6.dp
         val colW = (maxWidth - gap * (FreeCols - 1)) / FreeCols
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (edit) 10.dp else 6.dp)) {
+        val bounds = remember { mutableStateMapOf<String, Rect>() }
+        var dragKey by remember { mutableStateOf<String?>(null) }
+        var dragOffset by remember { mutableStateOf(Offset.Zero) }
+        val curPos = remember { mutableStateMapOf<String, Offset>() }
+        val startPos = remember { mutableStateMapOf<String, Offset>() }
+        var dragStartBounds by remember { mutableStateOf<Rect?>(null) }
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (edit) 10.dp else 6.dp),
+        ) {
             items.forEach { key ->
                 val span = freeSpan(key)
-                Box(Modifier.width(colW * span + gap * (span - 1)).padding(bottom = if (span == FreeCols) 4.dp else 0.dp)) {
+                val dragging = edit && dragKey == key
+                Box(
+                    Modifier.width(colW * span + gap * (span - 1)).padding(bottom = if (span == FreeCols) 4.dp else 0.dp)
+                        .onGloballyPositioned { curPos[key] = it.positionInRoot(); if (dragKey != key) bounds[key] = it.boundsInRoot() }
+                        .zIndex(if (dragging) 1f else 0f)
+                        .then(if (dragging) Modifier.offset { val cur = curPos[key] ?: Offset.Zero; val st = startPos[key] ?: cur; IntOffset((st.x + dragOffset.x - cur.x).roundToInt(), (st.y + dragOffset.y - cur.y).roundToInt()) }.scale(1.04f) else Modifier)
+                        .pointerInput(key, edit, ui.view) {
+                            detectDragGesturesAfterLongPress(
+                                onDragStart = {
+                                    if (!edit) {
+                                        // Round 3: long-press a tile enters edit mode, like the home screen.
+                                        if (ui.view == CcView.OPEN) a.enterEdit()
+                                    } else {
+                                        dragKey = key; dragOffset = Offset.Zero
+                                        startPos[key] = curPos[key] ?: Offset.Zero
+                                        dragStartBounds = bounds[key]
+                                        a.pickLayout(key)
+                                    }
+                                },
+                                onDrag = { ch, d ->
+                                    if (dragKey == key) {
+                                        ch.consume()
+                                        dragOffset += d
+                                        val start = dragStartBounds ?: bounds[key]
+                                        if (start != null) {
+                                            val finger = start.topLeft + Offset(start.width / 2, start.height / 2) + dragOffset
+                                            val target = bounds.entries.firstOrNull { (k, r) -> k != key && k in freeLayoutItems(ui) && r.contains(finger) }?.key
+                                            if (target != null) {
+                                                a.moveLayoutTo(key, target)
+                                                // keep the dragged tile under the finger after the reflow
+                                            }
+                                        }
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (dragKey == key) { dragKey = null; dragOffset = Offset.Zero; a.pickLayout(null); a.saveLayoutEdits() }
+                                },
+                                onDragCancel = { if (dragKey == key) { dragKey = null; dragOffset = Offset.Zero; a.pickLayout(null) } },
+                            )
+                        },
+                ) {
                     FreeItem(key, ui, a, edit)
                 }
             }
@@ -1255,10 +1310,11 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             CcSection.VOLUME -> SliderRow(CcIcons.Vol, "Volume", ui.volume, accent, labelWidth = 58) { a.volume(it) }
             CcSection.RADIO -> RadioRow(ui, a)
             CcSection.ACTIONS -> Actions(ui, a)
-            CcSection.BLADE_SPACE -> Box(
+            CcSection.BLADE_SPACE -> if (edit) Box(
                 Modifier.fillMaxWidth().height(BladeToastClearance).dashedOutline(accent.copy(alpha = 0.5f), 12.dp),
                 contentAlignment = Alignment.Center,
             ) { Text("BLADE TOAST SPACE", style = mono(10.5f, 700, Cc.Muted, 0.1f)) }
+            else Spacer(Modifier.fillMaxWidth().height(BladeToastClearance))
             else -> {}
         }
     }
