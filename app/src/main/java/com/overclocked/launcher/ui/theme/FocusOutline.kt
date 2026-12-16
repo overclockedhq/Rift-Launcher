@@ -67,20 +67,23 @@ import kotlin.math.min
  */
 class FocusOutlineIndication(
     private val color: Color,
-    private val style: FocusOutlineStyle
+    private val style: FocusOutlineStyle,
+    private val thicknessDp: Float = 3f
 ) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode =
-        FocusOutlineNode(color, style, interactionSource)
+        FocusOutlineNode(color, style, thicknessDp, interactionSource)
 
     override fun equals(other: Any?): Boolean =
-        other is FocusOutlineIndication && other.color == color && other.style == style
+        other is FocusOutlineIndication && other.color == color && other.style == style &&
+            other.thicknessDp == thicknessDp
 
-    override fun hashCode(): Int = 31 * color.hashCode() + style.hashCode()
+    override fun hashCode(): Int = 31 * (31 * color.hashCode() + style.hashCode()) + thicknessDp.hashCode()
 }
 
 private class FocusOutlineNode(
     private val color: Color,
     private val style: FocusOutlineStyle,
+    private val thicknessDp: Float,
     private val interactionSource: InteractionSource
 ) : DelegatingNode(), DrawModifierNode, CompositionLocalConsumerModifierNode {
     // The Material3 ripple (honors MainActivity's accent
@@ -106,7 +109,7 @@ private class FocusOutlineNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        if (focused && currentValueOf(LocalFocusOutlineReady)) drawFocusOutline(color, style)
+        if (focused && currentValueOf(LocalFocusOutlineReady)) drawFocusOutline(color, style, thicknessDp)
     }
 }
 
@@ -118,6 +121,9 @@ private class FocusOutlineNode(
  */
 val LocalFocusOutlineColor = staticCompositionLocalOf { OverclockedColors.Pink }
 val LocalFocusOutlineStyle = staticCompositionLocalOf { FocusOutlineStyle.FULL }
+
+/** Focus-ring thickness in dp (Dec 16 settings redo), 1..6, default 3. */
+val LocalFocusOutlineThickness = staticCompositionLocalOf { 3f }
 
 /** v0.3.2: sheets set this to false while they are opening, so the
  *  focus ring and the sheet hairline do not flash ahead of the enter animation. */
@@ -141,35 +147,40 @@ val LocalFocusOutlineReady = staticCompositionLocalOf { true }
 fun Modifier.focusOutline(): Modifier = composed {
     val color = LocalFocusOutlineColor.current
     val style = LocalFocusOutlineStyle.current
+    val thicknessDp = LocalFocusOutlineThickness.current
     val ready = LocalFocusOutlineReady.current
     var focused by remember { mutableStateOf(false) }
     this
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()
-            if (focused && ready) drawFocusOutline(color, style)
+            if (focused && ready) drawFocusOutline(color, style, thicknessDp)
         }
 }
 
 /** Draw the outline for [style] inside the item's bounds. Shared by
  * the indication node above and the explicit [focusOutline] modifier,
  * so both draw exactly the same thing. */
-internal fun DrawScope.drawFocusOutline(color: Color, style: FocusOutlineStyle) {
+internal fun DrawScope.drawFocusOutline(color: Color, style: FocusOutlineStyle, thicknessDp: Float = 3f) {
     // Contrast underlay (v0.1.10, item 5): a slightly wider dark
     // stroke underneath the accent one, so the outline stays visible
     // on ANY tile — light artwork, pink art, white cards — instead
     // of vanishing into a tile of a similar color. The accent stroke
     // itself is unchanged on top of it.
-    drawOutlineShape(Color.Black.copy(alpha = 0.55f), style, underlay = true)
-    drawOutlineShape(color, style, underlay = false)
+    drawOutlineShape(Color.Black.copy(alpha = 0.55f), style, underlay = true, thicknessDp = thicknessDp)
+    drawOutlineShape(color, style, underlay = false, thicknessDp = thicknessDp)
 }
 
 private fun DrawScope.drawOutlineShape(
     color: Color,
     style: FocusOutlineStyle,
-    underlay: Boolean
+    underlay: Boolean,
+    thicknessDp: Float
 ) {
-    val stroke = (if (underlay) 5.5.dp else 3.dp).toPx()
+    // Dec 16 settings redo: the ring's weight is the user's thickness
+    // setting (1..6dp, default 3 — the old fixed stroke). The dark
+    // underlay rides 2.5dp wider, as before.
+    val stroke = (if (underlay) thicknessDp + 2.5f else thicknessDp).dp.toPx()
     val radius = 16.dp.toPx()
     val inset = stroke / 2f
     when (style) {
@@ -200,7 +211,7 @@ private fun DrawScope.drawOutlineShape(
         }
         FocusOutlineStyle.PARTIAL -> {
             // Top + bottom edges only — a lighter partial frame.
-            val thin = (if (underlay) 4.5.dp else 2.dp).toPx()
+            val thin = (if (underlay) thicknessDp + 1.5f else (thicknessDp - 1f).coerceAtLeast(1f)).dp.toPx()
             val yTop = thin / 2f
             val yBottom = size.height - thin / 2f
             val partial = color.copy(alpha = if (underlay) 0.55f else 0.85f)
@@ -216,6 +227,19 @@ private fun DrawScope.drawOutlineShape(
                 Offset(inset + radius, yBottom),
                 Offset(size.width - inset - radius, yBottom),
                 strokeWidth = thin,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        }
+        FocusOutlineStyle.UNDERLINE -> {
+            // Dec 16 settings redo (approved mockup): one bar under
+            // the item, inset 12% on each side, round caps — the
+            // lightest focus mark of the four.
+            val y = size.height - stroke / 2f
+            drawLine(
+                color,
+                Offset(size.width * 0.12f, y),
+                Offset(size.width * 0.88f, y),
+                strokeWidth = stroke,
                 cap = androidx.compose.ui.graphics.StrokeCap.Round
             )
         }
