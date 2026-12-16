@@ -1,10 +1,15 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.compose.ui.draw.alpha
+import kotlin.math.roundToInt
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.background
 import android.widget.Toast
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.ui.theme.clickable
@@ -168,6 +173,7 @@ import com.overclocked.launcher.data.UpdateSchedule
 import com.overclocked.launcher.data.DriverEntry
 import com.overclocked.launcher.data.DriversCache
 import com.overclocked.launcher.data.EmulatorCatalog
+import com.overclocked.launcher.data.EmulatorEntry
 import com.overclocked.launcher.data.GpuChip
 import com.overclocked.launcher.data.GpuDetect
 import com.overclocked.launcher.ui.components.Kicker
@@ -225,6 +231,25 @@ private val ACCENT_PRESETS = listOf(
  * toggle is gone; the dock shortcut slot is gone too (item 2 — the
  * dock is exactly Home / Games / Apps / Settings).
  */
+/** Equalizer-bars icon for the Radio rail row (approved mockup). */
+private val RadioEqIcon: ImageVector = ImageVector.Builder(
+    name = "RadioEq", defaultWidth = 24.dp, defaultHeight = 24.dp,
+    viewportWidth = 24f, viewportHeight = 24f
+).apply {
+    val bar: (Float, Float, Float) -> Unit = { x, top, h ->
+        addPath(
+            pathFill = androidx.compose.ui.graphics.SolidColor(Color.Black),
+            pathStroke = null, strokeLineWidth = 0f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Butt,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Miter,
+            strokeLineMiter = 4f, pathFillAlpha = 1f, pathStrokeAlpha = 1f
+        ) {
+            moveTo(x, top); lineTo(x + 2.6f, top); lineTo(x + 2.6f, top + h); lineTo(x, top + h); close()
+        }
+    }
+    bar(3.2f, 9f, 6f); bar(7.6f, 5f, 14f); bar(12f, 10f, 4f); bar(16.4f, 3.5f, 17f); bar(20.2f, 8f, 8f)
+}.build()
+
 private enum class SettingsPage(
     val title: String,
     val subtitle: String,
@@ -232,6 +257,7 @@ private enum class SettingsPage(
 ) {
     APPEARANCE("Appearance", "How Rift looks — you, the theme, the home screen, and the library tiles.", Icons.Filled.Star),
     LIBRARY("Library", "Your games — where they live, how they launch, and how they get their art.", Icons.Filled.List),
+    RADIO("Radio", "Home-screen music by Rios — the station, the tracks, and the download pack.", RadioEqIcon),
     DOWNLOADS("Downloads & updates", "Everything that checks GitHub, in one place — Rift itself, emulators, and GPU drivers.", Icons.Filled.ExitToApp),
     OVERLAYS("Overlays & panels", "Everything Rift draws over other apps — and the permissions that let it.", Icons.Filled.Notifications),
     ACCOUNTS("Accounts", "The three services Rift talks to. All optional, never forced.", Icons.Filled.Person),
@@ -241,6 +267,7 @@ private enum class SettingsPage(
 private fun settingsPageForName(name: String?): SettingsPage = when (name) {
     "APPEARANCE", "CUSTOMIZATION" -> SettingsPage.APPEARANCE
     "LIBRARY", "GAMES", "ARTWORK" -> SettingsPage.LIBRARY
+    "RADIO", "MUSIC" -> SettingsPage.RADIO
     "DOWNLOADS", "ABOUT" -> SettingsPage.DOWNLOADS
     "OVERLAYS", "CONTROLS", "CONTROL_PANEL" -> SettingsPage.OVERLAYS
     "ACCOUNTS", "SOCIAL" -> SettingsPage.ACCOUNTS
@@ -293,14 +320,12 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("games_widget", SettingsPage.APPEARANCE, "Library look", name = "Games widget", description = "How the home Games widget shows your library", keywords = "covers box art hero collage"),
     SettingEntry("clock_format", SettingsPage.APPEARANCE, "Status bar", name = "Clock format", description = "12-hour or 24-hour clock"),
     SettingEntry("battery_display", SettingsPage.APPEARANCE, "Status bar", name = "Battery display", description = "How the battery shows in the status bar", keywords = "percent icon"),
-    SettingEntry("radio_enabled", SettingsPage.APPEARANCE, "Rift Radio", name = "Rift Radio", description = "Home-screen music by Rios, in the status pill", keywords = "radio music songs play"),
-    SettingEntry("radio_open", SettingsPage.APPEARANCE, "Rift Radio", name = "Open radio", description = "Player and station list", keywords = "radio player tracks"),
-    SettingEntry("radio_mix", SettingsPage.APPEARANCE, "Rift Radio", name = "Radio mix", description = "Radio bed is softer and low-passed for cruising", keywords = "radio bed full mix"),
-    SettingEntry("radio_volume", SettingsPage.APPEARANCE, "Rift Radio", name = "Radio volume", description = "How loud the radio sits under everything else", keywords = "radio volume loud"),
-    SettingEntry("radio_shuffle", SettingsPage.APPEARANCE, "Rift Radio", name = "Shuffle", description = "Calmest tracks first, shuffled within each tier", keywords = "radio shuffle order"),
-    SettingEntry("radio_pack", SettingsPage.APPEARANCE, "Rift Radio", name = "Downloaded pack", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage"),
-    SettingEntry("radio_tracks", SettingsPage.APPEARANCE, "Rift Radio", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
-    SettingEntry("radio_delete_all", SettingsPage.APPEARANCE, "Rift Radio", name = "Delete all radio downloads", description = "Removes every downloaded track; the radio can re-download", keywords = "radio delete storage free"),
+    SettingEntry("radio_enabled", SettingsPage.RADIO, "Playback", name = "Rift Radio", description = "Home-screen music by Rios, while you cruise the library", keywords = "radio music songs play"),
+    SettingEntry("radio_mix", SettingsPage.RADIO, "Playback", name = "Mix", description = "Quieter instrumental bed under the home screen", keywords = "radio bed full mix"),
+    SettingEntry("radio_volume", SettingsPage.RADIO, "Playback", name = "Volume", description = "Radio only — games keep their own volume", keywords = "radio volume loud"),
+    SettingEntry("radio_shuffle", SettingsPage.RADIO, "Playback", name = "Shuffle", description = "Mix up the order every session", keywords = "radio shuffle order"),
+    SettingEntry("radio_tracks", SettingsPage.RADIO, "Tracks", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
+    SettingEntry("radio_pack", SettingsPage.RADIO, "Storage", name = "Radio Pack v1", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage delete repair"),
     SettingEntry("rom_folders", SettingsPage.LIBRARY, "Folders", name = "ROM folders", description = "Link your ROM folder once, detect consoles", keywords = "folder linked systems"),
     SettingEntry("droiddeck_folder", SettingsPage.LIBRARY, "Folders", name = "DroidDeck games folder", description = "Import DroidDeck's .steam files into Steam / PC", keywords = "steam folder"),
     SettingEntry("platforms", SettingsPage.LIBRARY, "Platforms & launching", name = "Platforms", description = "Manage linked platforms", keywords = "manage consoles"),
@@ -693,9 +718,24 @@ fun SettingsScreen(
         ControllerType.NINTENDO -> "Nintendo"
         ControllerType.PLAYSTATION -> "PlayStation"
     }
+    val radioStateForRail by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
     fun statusLineFor(tab: SettingsPage): String = when (tab) {
         SettingsPage.APPEARANCE -> "$accentName accent · $homeLayoutShort"
         SettingsPage.LIBRARY -> if (foldersLinked) "Folders linked" else "No folders linked"
+        SettingsPage.RADIO -> when (val rs = radioStateForRail) {
+            is com.overclocked.launcher.data.RiftRadio.State.Off -> {
+                val n = com.overclocked.launcher.data.RiftRadio.manifestTracks().size
+                if (n == 0) "No tracks" else "Off · $n tracks"
+            }
+            is com.overclocked.launcher.data.RiftRadio.State.Downloading -> "Downloading · ${rs.percent}%"
+            is com.overclocked.launcher.data.RiftRadio.State.Failed -> "Download failed"
+            is com.overclocked.launcher.data.RiftRadio.State.Ready -> when {
+                rs.playing && rs.current != null -> "Playing · ${rs.current.title}"
+                rs.current != null -> "Paused · ${rs.current.title}"
+                rs.downloadedIds.isEmpty() -> "No tracks"
+                else -> "Paused"
+            }
+        }
         SettingsPage.DOWNLOADS -> (if (updateAlertsOn) "Alerts on" else "Alerts off") + " · Daily"
         SettingsPage.OVERLAYS -> (if (toastOverlayEnabled) "Toasts on" else "Toasts off") + " · Panel " + if (ccCfg.panelSide == com.overclocked.launcher.controlcenter.PanelSide.LEFT) "left" else "right"
         SettingsPage.ACCOUNTS -> "$linkedAccounts linked"
@@ -766,6 +806,7 @@ fun SettingsScreen(
                     page = tab
                     selectedEntryId = when (tab) {
                         SettingsPage.APPEARANCE -> "accent_color"
+                        SettingsPage.RADIO -> "radio_enabled"
                         SettingsPage.OVERLAYS -> "toasts_over_apps"
                         else -> SETTING_ENTRIES.firstOrNull { it.page == tab }?.id ?: selectedEntryId
                     }
@@ -1366,6 +1407,9 @@ private fun SettingsTabPane(
         // Real beta notice retained above the Control center group.
         // The entry renderer draws it in the Control center group.
     }
+    if (page == SettingsPage.RADIO) {
+        RadioNowPlayingCard()
+    }
     val groups = SETTING_ENTRIES.filter { it.page == page && it.parentFoldId == null }.groupBy { it.group }
     groups.forEach { (group, entries) ->
         SettingsGroupHead(group)
@@ -1811,31 +1855,76 @@ private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boole
 }
 
 @Composable
-private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, onValueChange: (Float) -> Unit) {
+private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, onValueChange: (Float) -> Unit) {
     val accent = LocalAccentColor.current
-    val fraction = ((value - min) / (max - min)).coerceIn(0f, 1f)
-    fun snap(v: Float): Float {
-        val steps = ((v - min) / step).toInt().coerceAtLeast(0)
-        val lower = min + steps * step
-        val upper = lower + step
-        return (if (v - lower >= upper - v) upper else lower).coerceIn(min, max)
+    fun snap(v: Float): Float =
+        (min + ((v - min) / step).roundToInt() * step).coerceIn(min, max)
+    // Dec 15 fix: this slider previously had NO drag gesture —
+    // only a tap detector that stepped +5% per tap regardless of
+    // position, so dragging did nothing (Chris's report). Now:
+    // horizontal drag + tap-to-seek map finger x to a snapped
+    // value, the thumb tracks the finger via optimistic local
+    // state while the persisted value catches up, and D-pad
+    // left/right still adjusts when focused. Horizontal drags
+    // are consumed here; vertical drags still scroll the pane.
+    val dragState = remember { mutableStateOf<Float?>(null) }
+    val draggingState = remember { mutableStateOf(false) }
+    val currentValue = rememberUpdatedState(value)
+    val currentOnValueChange = rememberUpdatedState(onValueChange)
+    val shown = dragState.value ?: value
+    val fraction = ((shown - min) / (max - min)).coerceIn(0f, 1f)
+    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    fun setFromX(x: Float, widthPx: Int, thumbPx: Float) {
+        val usable = (widthPx - thumbPx).coerceAtLeast(1f)
+        val raw = min + ((x - thumbPx / 2f) / usable).coerceIn(0f, 1f) * (max - min)
+        val snapped = snap(raw)
+        if (snapped != (dragState.value ?: currentValue.value)) {
+            dragState.value = snapped
+            currentOnValueChange.value(snapped)
+        }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .width(110.dp)
-                .height(24.dp)
+                .width(width)
+                .height(40.dp)
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
-                        Key.DirectionLeft -> { onValueChange(snap(value - step)); true }
-                        Key.DirectionRight -> { onValueChange(snap(value + step)); true }
+                        Key.DirectionLeft -> { currentOnValueChange.value(snap(shown - step)); true }
+                        Key.DirectionRight -> { currentOnValueChange.value(snap(shown + step)); true }
+                        Key.DirectionCenter, Key.Enter -> { currentOnValueChange.value(snap(shown + step)); true }
                         else -> false
                     }
                 }
                 .focusOutline()
+                .focusRequester(focusRequester)
                 .focusable()
-                .clickable { onValueChange(snap(value + step)) },
+                .pointerInput(min, max, step) {
+                    val thumbPx = 16.dp.toPx()
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            draggingState.value = true
+                            runCatching { focusRequester.requestFocus() }
+                            setFromX(offset.x, size.width, thumbPx)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            setFromX(change.position.x, size.width, thumbPx)
+                        },
+                        onDragEnd = { draggingState.value = false; dragState.value = null },
+                        onDragCancel = { draggingState.value = false; dragState.value = null }
+                    )
+                }
+                .pointerInput(min, max, step) {
+                    val thumbPx = 16.dp.toPx()
+                    detectTapGestures(onPress = { offset ->
+                        runCatching { focusRequester.requestFocus() }
+                        setFromX(offset.x, size.width, thumbPx)
+                        tryAwaitRelease()
+                        if (!draggingState.value) dragState.value = null
+                    })
+                },
             contentAlignment = Alignment.CenterStart
         ) {
             Box(Modifier.fillMaxWidth().height(6.dp).background(SettingsElevated2, RoundedCornerShape(99.dp)))
@@ -1845,7 +1934,7 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, on
             }
         }
         Spacer(Modifier.width(8.dp))
-        Text("${(value * 100).toInt()}%", style = com.overclocked.launcher.controlcenter.mono(11f, 700, OverclockedColors.TextMuted), modifier = Modifier.width(36.dp))
+        Text("${(shown * 100).toInt()}%", style = com.overclocked.launcher.controlcenter.mono(11f, 700, readoutColor), modifier = Modifier.width(36.dp))
     }
 }
 
@@ -1902,6 +1991,159 @@ private object RadioSettingsUiState {
     var deleteAllArmed by mutableStateOf(false)
 }
 
+
+/**
+ * Radio tab header card (approved mockup, copied 100%): artwork
+ * tile with crack lines + equalizer, NOW PLAYING kicker, track
+ * title, "Rios · Radio Pack v1", scrolling marquee pill, red
+ * play/pause circle + next circle. Off/empty states dim the
+ * card and swap the kicker (RADIO OFF / NO TRACKS).
+ */
+@Composable
+private fun RadioNowPlayingCard() {
+    val accent = LocalAccentColor.current
+    val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+    val ready = state as? com.overclocked.launcher.data.RiftRadio.State.Ready
+    val playing = ready?.playing == true
+    val current = ready?.current
+    val off = state is com.overclocked.launcher.data.RiftRadio.State.Off
+    val noTracks = ready != null && ready.downloadedIds.isEmpty()
+    val kicker = when {
+        off -> "RADIO OFF"
+        noTracks -> "NO TRACKS"
+        playing -> "NOW PLAYING"
+        current != null -> "PAUSED"
+        state is com.overclocked.launcher.data.RiftRadio.State.Downloading -> "DOWNLOADING"
+        state is com.overclocked.launcher.data.RiftRadio.State.Failed -> "DOWNLOAD FAILED"
+        else -> "NOW PLAYING"
+    }
+    val title = when {
+        noTracks -> "Radio Pack v1"
+        current != null -> current.title
+        off -> "Rift Radio"
+        else -> "Rift Radio"
+    }
+    val subtitle = when {
+        noTracks -> "Download the pack to bring the music back"
+        current != null -> "${current.artist} · Radio Pack v1"
+        off -> "Rios · Radio Pack v1"
+        else -> "Rios · Radio Pack v1"
+    }
+    val marquee = com.overclocked.launcher.data.RadioText.pillLine(state).ifEmpty { "Rift Radio · Off" }
+    val cardContext = androidx.compose.ui.platform.LocalContext.current
+    val cardScope = rememberCoroutineScope()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 2.dp)
+            .alpha(if (off) 0.45f else 1f)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.linearGradient(listOf(Color(0xFF211211), Color(0xFF161212))),
+                RoundedCornerShape(16.dp)
+            )
+            .border(1.dp, Color(0xFF3D2422), RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Artwork tile: crack lines behind the equalizer.
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF120B0B), RoundedCornerShape(12.dp))
+                .border(1.dp, Color(0xFF4A2622), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val crack = Color(0xFFC93E35).copy(alpha = 0.5f)
+                drawLine(crack, androidx.compose.ui.geometry.Offset(size.width * 0.15f, size.height * 0.1f), androidx.compose.ui.geometry.Offset(size.width * 0.45f, size.height * 0.5f), strokeWidth = 2f)
+                drawLine(crack, androidx.compose.ui.geometry.Offset(size.width * 0.45f, size.height * 0.5f), androidx.compose.ui.geometry.Offset(size.width * 0.35f, size.height * 0.9f), strokeWidth = 2f)
+                drawLine(crack, androidx.compose.ui.geometry.Offset(size.width * 0.45f, size.height * 0.5f), androidx.compose.ui.geometry.Offset(size.width * 0.85f, size.height * 0.65f), strokeWidth = 2f)
+                drawLine(crack, androidx.compose.ui.geometry.Offset(size.width * 0.7f, size.height * 0.08f), androidx.compose.ui.geometry.Offset(size.width * 0.45f, size.height * 0.5f), strokeWidth = 2f)
+            }
+            com.overclocked.launcher.ui.components.RadioEqualizerGlyph(playing = playing, color = Color(0xFFFF5A4E))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(kicker, style = com.overclocked.launcher.controlcenter.mono(9.5f, 600, Color(0xFF3FAE74), spacingEm = 0.06f))
+            Text(
+                title,
+                style = com.overclocked.launcher.controlcenter.sans(19f, 700, OverclockedColors.TextPrimary),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+            Text(subtitle, style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, Color(0xFFA39898)), maxLines = 1)
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier
+                    .width(240.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF0F0C0C), RoundedCornerShape(999.dp))
+                    .border(1.dp, Color(0xFF2C2121), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                com.overclocked.launcher.ui.components.RadioMarqueeText(
+                    text = marquee,
+                    style = com.overclocked.launcher.controlcenter.mono(10f, 600, Color(0xFFB9AEAE)),
+                    scrolling = playing
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        // Play / pause (red circle, mockup)
+        Box(
+            Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Color(0xFFE5483F), CircleShape)
+                .clickable {
+                    if (off) cardScope.launch { com.overclocked.launcher.data.RiftRadio.setEnabled(cardContext, true) }
+                    else com.overclocked.launcher.data.RiftRadio.togglePlayPause()
+                }
+                .focusOutline(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (playing) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Box(Modifier.width(4.dp).height(16.dp).background(Color.White, RoundedCornerShape(2.dp)))
+                    Box(Modifier.width(4.dp).height(16.dp).background(Color.White, RoundedCornerShape(2.dp)))
+                }
+            } else {
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        // Next track (dark circle, mockup)
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF1B1414), CircleShape)
+                .border(1.dp, Color(0xFF3A2A2A), CircleShape)
+                .clickable { com.overclocked.launcher.data.RiftRadio.next() }
+                .focusOutline(),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = "Next track", tint = OverclockedColors.TextPrimary, modifier = Modifier.size(16.dp))
+                Box(Modifier.width(3.dp).height(13.dp).background(OverclockedColors.TextPrimary, RoundedCornerShape(2.dp)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioDimmed(enabled: Boolean, content: @Composable () -> Unit) {
+    Box(Modifier.alpha(if (enabled) 1f else 0.4f)) {
+        content()
+        if (!enabled) {
+            Box(Modifier.matchParentSize().clickable { })
+        }
+    }
+}
+
 @Composable
 private fun RadioEnabledTrailing(context: android.content.Context) {
     val enabled by com.overclocked.launcher.data.RiftRadio.enabledFlow(context).collectAsState(initial = false)
@@ -1915,13 +2157,13 @@ private fun RadioMixTrailing(context: android.content.Context) {
         .collectAsState(initial = com.overclocked.launcher.data.RadioMix.BED)
     val scope = rememberCoroutineScope()
     SettingsSegmented(
-        listOf("Radio bed", "Full"),
-        if (mix == com.overclocked.launcher.data.RadioMix.BED) "Radio bed" else "Full"
+        listOf("Radio bed", "Full track"),
+        if (mix == com.overclocked.launcher.data.RadioMix.BED) "Radio bed" else "Full track"
     ) { label ->
         scope.launch {
             com.overclocked.launcher.data.RiftRadio.setMix(
                 context,
-                if (label == "Full") com.overclocked.launcher.data.RadioMix.FULL
+                if (label == "Full track") com.overclocked.launcher.data.RadioMix.FULL
                 else com.overclocked.launcher.data.RadioMix.BED
             )
         }
@@ -1933,7 +2175,7 @@ private fun RadioVolumeTrailing(context: android.content.Context) {
     val volume by com.overclocked.launcher.data.RiftRadio.volumeFlow(context)
         .collectAsState(initial = com.overclocked.launcher.data.RiftRadio.DEFAULT_VOLUME)
     val scope = rememberCoroutineScope()
-    SettingsSlider(volume, 0f, 1f, 0.05f) { v ->
+    SettingsSlider(volume, 0f, 1f, 0.05f, width = 170.dp, readoutColor = Color(0xFF3FAE74)) { v ->
         scope.launch { com.overclocked.launcher.data.RiftRadio.setVolume(context, v) }
     }
 }
@@ -1985,14 +2227,34 @@ private fun RadioTracksList(context: android.content.Context) {
     val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
     val ready = state as? com.overclocked.launcher.data.RiftRadio.State.Ready
     val tracks = com.overclocked.launcher.data.RiftRadio.manifestTracks()
-    if (tracks.isEmpty()) {
-        Text(
-            "No tracks yet — download the pack above.",
-            style = com.overclocked.launcher.controlcenter.sans(12.5f, 600, OverclockedColors.TextMuted)
-        )
+    val downloadedCount = ready?.downloadedIds?.size ?: 0
+    if (tracks.isEmpty() || downloadedCount == 0) {
+        // Empty state (approved mockup): pack downloads on first use.
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("No tracks on device", style = com.overclocked.launcher.controlcenter.sans(14f, 600, OverclockedColors.TextPrimary))
+            Text(
+                "Radio Pack v1 downloads on first use — the APK stays lean.",
+                style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted),
+                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
+            )
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFFE5483F), RoundedCornerShape(999.dp))
+                    .clickable { com.overclocked.launcher.data.RiftRadio.downloadMissing() }
+                    .focusOutline()
+                    .padding(horizontal = 18.dp, vertical = 9.dp)
+            ) {
+                Text("Download Radio Pack v1", style = com.overclocked.launcher.controlcenter.sans(12.5f, 600, Color.White))
+            }
+        }
         return
     }
-    tracks.forEach { track ->
+    val downloadedOrder = tracks.filter { ready?.downloadedIds?.contains(it.id) == true }.map { it.id }
+    tracks.forEachIndexed { i, track ->
         com.overclocked.launcher.ui.components.RadioTrackSettingsRow(
             track = track,
             downloaded = ready?.downloadedIds?.contains(track.id) == true,
@@ -2007,8 +2269,118 @@ private fun RadioTracksList(context: android.content.Context) {
                 } else {
                     RadioSettingsUiState.deleteArmedTrackId = track.id
                 }
-            }
+            },
+            index = downloadedOrder.indexOf(track.id) + 1
         )
+    }
+}
+
+/**
+ * Storage card (approved mockup): pack tile, live track count,
+ * mono on-device status, Repair pack + Delete all tracks
+ * (two-tap confirm), then the dashed folder note.
+ */
+@Composable
+private fun RadioStorageContent(context: android.content.Context) {
+    val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+    val ready = state as? com.overclocked.launcher.data.RiftRadio.State.Ready
+    val total = com.overclocked.launcher.data.RiftRadio.manifestTracks().size
+    val downloaded = ready?.downloadedIds?.size ?: 0
+    val downloading = state as? com.overclocked.launcher.data.RiftRadio.State.Downloading
+    val label = when {
+        total == 0 -> "Radio Pack v1 · not downloaded"
+        downloaded >= total -> "Radio Pack v1 · $total tracks · downloaded"
+        downloaded == 1 -> "Radio Pack v1 · 1 track · downloaded"
+        downloaded > 0 -> "Radio Pack v1 · $downloaded of $total tracks · downloaded"
+        else -> "Radio Pack v1 · not downloaded"
+    }
+    val status = when {
+        downloading != null -> "DOWNLOADING · ${downloading.percent}%"
+        state is com.overclocked.launcher.data.RiftRadio.State.Failed -> "DOWNLOAD FAILED · REPAIR RETRIES"
+        total > 0 && downloaded >= total -> "ON DEVICE · RIFT LAUNCHER/RADIO"
+        downloaded > 0 -> "${total - downloaded} MISSING · REPAIR RE-DOWNLOADS THEM"
+        else -> "DOWNLOADS ON FIRST USE"
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFF0F0C0C), RoundedCornerShape(11.dp))
+                    .border(1.dp, Color(0xFF2C2121), RoundedCornerShape(11.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                com.overclocked.launcher.ui.components.RadioEqualizerGlyph(playing = false, color = Color(0xFFE5483F))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(label, style = com.overclocked.launcher.controlcenter.sans(13f, 600, OverclockedColors.TextPrimary), maxLines = 1)
+                Text(status, style = com.overclocked.launcher.controlcenter.mono(9f, 600, Color(0xFF3FAE74), spacingEm = 0.02f), modifier = Modifier.padding(top = 3.dp), maxLines = 1)
+            }
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xFF1E1616), RoundedCornerShape(999.dp))
+                    .border(1.dp, Color(0xFF3A2A2A), RoundedCornerShape(999.dp))
+                    .clickable { com.overclocked.launcher.data.RiftRadio.downloadMissing() }
+                    .focusOutline()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(if (downloading != null) "Checking pack…" else "Repair pack", style = com.overclocked.launcher.controlcenter.sans(12f, 600, Color(0xFFECE4E4)))
+            }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (RadioSettingsUiState.deleteAllArmed) Color(0xFFC93E35) else Color.Transparent, RoundedCornerShape(999.dp))
+                    .border(1.dp, Color(0xFF6E2B26), RoundedCornerShape(999.dp))
+                    .alpha(if (downloaded == 0) 0.55f else 1f)
+                    .clickable(enabled = downloaded > 0) {
+                        if (RadioSettingsUiState.deleteAllArmed) {
+                            com.overclocked.launcher.data.RiftRadio.deleteAllDownloads()
+                            RadioSettingsUiState.deleteAllArmed = false
+                        } else {
+                            RadioSettingsUiState.deleteAllArmed = true
+                        }
+                    }
+                    .focusOutline()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    if (RadioSettingsUiState.deleteAllArmed) "Tap again to delete" else "Delete all tracks",
+                    style = com.overclocked.launcher.controlcenter.sans(12f, 600, if (RadioSettingsUiState.deleteAllArmed) Color.White else Color(0xFFFF6A5E))
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        // Folder note (dashed border, approved mockup).
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF121010), RoundedCornerShape(14.dp))
+                .androidx.compose.ui.draw.drawBehind {
+                    drawRoundRect(
+                        color = Color(0xFF332626),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                            width = 1.dp.toPx(),
+                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                        )
+                    )
+                }
+                .padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.List, contentDescription = null, tint = Color(0xFF8D8181), modifier = Modifier.size(17.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Tracks live in Rift Launcher/Radio — delete them anytime from your file manager too.",
+                style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, Color(0xFFA39898))
+            )
+        }
     }
 }
 
@@ -2338,9 +2710,9 @@ private fun SettingsEntryContent(
     val flash = flashEntryId == entry.id
     val child = entry.parentFoldId != null
     @Composable
-    fun row(onClick: (() -> Unit)? = null, enabled: Boolean = true, trailing: @Composable RowScope.() -> Unit) {
+    fun row(onClick: (() -> Unit)? = null, enabled: Boolean = true, entryOverride: SettingEntry = entry, trailing: @Composable RowScope.() -> Unit) {
         SettingsRowShell(
-            entry = entry,
+            entry = entryOverride,
             selected = selected,
             flash = flash,
             child = child,
@@ -2351,6 +2723,7 @@ private fun SettingsEntryContent(
             trailing = trailing
         )
     }
+    val radioEnabledForRows by com.overclocked.launcher.data.RiftRadio.enabledFlow(context).collectAsState(initial = false)
     when (entry.id) {
         "profile_name" -> row({ onProfileDialogOpenChange(true) }) { SettingsValueTrailing(userName.ifBlank { "Not set" }) }
         "device_visual" -> row { SettingsDropdown(showroomDevice.label, ShowroomDevice.entries.map { it.label }) { label -> ShowroomDevice.entries.firstOrNull { it.label == label }?.let(onShowroomDeviceSelected) } }
@@ -2359,7 +2732,7 @@ private fun SettingsEntryContent(
         "focus_outline" -> row({ onOutlineDialogOpenChange(true) }) { SettingsValueTrailing((focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Follows accent") + " · ${focusOutlineStyle.label}") }
         "home_layout" -> row { SettingsSegmented(listOf("Pages", "Down", "Right"), when (homeLayoutMode) { HomeLayoutMode.PAGES -> "Pages"; HomeLayoutMode.SCROLL_DOWN -> "Down"; HomeLayoutMode.SCROLL_RIGHT -> "Right" }) { label -> onHomeLayoutModeSelected(when (label) { "Down" -> HomeLayoutMode.SCROLL_DOWN; "Right" -> HomeLayoutMode.SCROLL_RIGHT; else -> HomeLayoutMode.PAGES }) } }
         "ui_size" -> row({ onUiSizeDialogOpenChange(true) }) { SettingsValueTrailing("${(uiScale / LauncherRepository.DEFAULT_UI_SCALE * 100).toInt()}%") }
-        "tile_transparency" -> row { SettingsSlider(tileOpacity, 0f, 1f, 0.05f, onTileOpacityChanged) }
+        "tile_transparency" -> row { SettingsSlider(tileOpacity, 0f, 1f, 0.05f, onValueChange = onTileOpacityChanged) }
         "reduce_effects" -> row { SettingsToggle(reduceEffects, onReduceEffectsChanged) }
         "quick_settings_toggles" -> row({ onQuickTogglesDialogOpenChange(true) }) { SettingsValueTrailing("${quickSettingsToggles.size} of ${QuickSettingsToggleDefaults.ALL.size} shown") }
         "menu_bar" -> {
@@ -2424,7 +2797,7 @@ private fun SettingsEntryContent(
         "menu_bar_position" -> row { SettingsSegmented(DockPosition.entries.map { it.label }, dockPosition.label) { label -> DockPosition.entries.firstOrNull { it.label == label }?.let(onDockPositionSelected) } }
         "menu_bar_auto_hide" -> row { SettingsDropdown(dockAutoHide.label, DockAutoHide.entries.map { it.label }) { label -> DockAutoHide.entries.firstOrNull { it.label == label }?.let(onDockAutoHideSelected) } }
         "menu_bar_labels" -> row { SettingsToggle(dockShowLabels, onDockShowLabelsChanged) }
-        "dock_transparency" -> row { SettingsSlider(dockOpacity, 0.25f, 1f, 0.05f, onDockOpacityChanged) }
+        "dock_transparency" -> row { SettingsSlider(dockOpacity, 0.25f, 1f, 0.05f, onValueChange = onDockOpacityChanged) }
         "games_grid" -> row { SettingsDropdown("$gridColumns across", (3..8).map { "$it across" }) { label -> label.removeSuffix(" across").toIntOrNull()?.let(onGridColumnsSelected) } }
         "game_counts" -> row { SettingsToggle(showGameCounts, onShowGameCountsChanged) }
         "console_tile_labels" -> row { SettingsSegmented(listOf("Below", "On tile"), if (consoleLabelPosition == ConsoleLabelPosition.UNDERNEATH) "Below" else "On tile") { label -> onConsoleLabelPositionSelected(if (label == "Below") ConsoleLabelPosition.UNDERNEATH else ConsoleLabelPosition.CORNER) } }
@@ -2797,29 +3170,40 @@ private fun SettingsEntryContent(
             }
         }
         "radio_enabled" -> row { RadioEnabledTrailing(context) }
-        "radio_open" -> row({ com.overclocked.launcher.data.RiftRadio.openSheet() }) { SettingsValueTrailing("Open") }
-        "radio_mix" -> row { RadioMixTrailing(context) }
-        "radio_volume" -> row { RadioVolumeTrailing(context) }
-        "radio_shuffle" -> row { RadioShuffleTrailing(context) }
-        "radio_pack" -> row({ com.overclocked.launcher.data.RiftRadio.downloadMissing() }) { RadioPackTrailing(context) }
-        "radio_tracks" -> {
-            row({ if (inSearch) onJump(entry) else RadioSettingsUiState.tracksExpanded = !RadioSettingsUiState.tracksExpanded }) {
-                SettingsFoldTrailing(RadioSettingsUiState.tracksExpanded, RadioPackSummary())
+        "radio_mix" -> {
+            val mixForSub by com.overclocked.launcher.data.RiftRadio.mixFlow(context)
+                .collectAsState(initial = com.overclocked.launcher.data.RadioMix.BED)
+            row(
+                enabled = radioEnabledForRows,
+                entryOverride = entry.copy(
+                    description = if (mixForSub == com.overclocked.launcher.data.RadioMix.BED)
+                        "Quieter instrumental bed under the home screen"
+                    else "Full songs, start to finish"
+                )
+            ) { RadioDimmed(radioEnabledForRows) { RadioMixTrailing(context) } }
+        }
+        "radio_volume" -> row(enabled = radioEnabledForRows) { RadioDimmed(radioEnabledForRows) { RadioVolumeTrailing(context) } }
+        "radio_shuffle" -> row(enabled = radioEnabledForRows) { RadioDimmed(radioEnabledForRows) { RadioShuffleTrailing(context) } }
+        "radio_pack" -> {
+            if (inSearch) {
+                row({ onJump(entry) }) { RadioPackTrailing(context) }
+            } else {
+                RadioStorageContent(context)
             }
-            if (!inSearch && RadioSettingsUiState.tracksExpanded) {
-                Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)).padding(start = 34.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)) {
+        }
+        "radio_tracks" -> {
+            // Radio tab: the track list is the section body, always
+            // expanded (approved mockup). In search, tapping jumps
+            // to the Radio tab like every other fold row.
+            row({ if (inSearch) onJump(entry) }) {
+                SettingsValueTrailing(RadioPackSummary())
+            }
+            if (!inSearch) {
+                Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)) {
                     RadioTracksList(context)
                 }
             }
         }
-        "radio_delete_all" -> row({
-            if (RadioSettingsUiState.deleteAllArmed) {
-                com.overclocked.launcher.data.RiftRadio.deleteAllDownloads()
-                RadioSettingsUiState.deleteAllArmed = false
-            } else {
-                RadioSettingsUiState.deleteAllArmed = true
-            }
-        }) { RadioDeleteAllTrailing(context) }
         else -> row { SettingsValueTrailing("") }
     }
 }
@@ -2852,6 +3236,11 @@ private fun DownloadsEntryContent(
 ) {
     val emuStates by DownloadsHub.emulatorStates(context)
         .collectAsState(initial = emptyMap())
+    // Dec 15: update-alert entries are the app's own "an update
+    // is available" signal (key "emu:<id>", atMs = when the new
+    // release was first seen). They drive the Downloads sort.
+    val updateAlertEntries by UpdateAlerts.entries(context)
+        .collectAsState(initial = emptyList())
     val driversCache by DownloadsHub.drivers(context)
         .collectAsState(initial = DriversCache(null, null, 0L, false))
     val gpuFilterKey by DownloadsHub.gpuFilter(context)
@@ -2877,16 +3266,24 @@ private fun DownloadsEntryContent(
     // an emulator installed just now via the
     // auto-install flow shows up without a restart.
     var installedPkgs by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // Dec 15: installed version + last-update time per package,
+    // so Downloads can tell "update available" from versions
+    // instead of guessing. installedPkgs stays the existence set
+    // the checkmarks already use.
+    var installedVersions by remember { mutableStateOf<Map<String, Pair<String?, Long>>>(emptyMap()) }
     fun refreshInstalled() {
-        installedPkgs = EmulatorCatalog.entries.flatMap {
+        val found = EmulatorCatalog.entries.flatMap {
             listOfNotNull(it.packageName, it.altPackageName)
-        }.filter { pkg ->
+        }.mapNotNull { pkg ->
             runCatching {
-                context.packageManager.getPackageInfo(
+                val info = context.packageManager.getPackageInfo(
                     pkg, PackageManager.PackageInfoFlags.of(0)
                 )
-            }.isSuccess
-        }.toSet()
+                pkg to (info.versionName to info.lastUpdateTime)
+            }.getOrNull()
+        }.toMap()
+        installedVersions = found
+        installedPkgs = found.keys
     }
     // Auto-fetch on open when stale + detect this
     // device's GPU once (drives the default chip).
@@ -2913,8 +3310,38 @@ private fun DownloadsEntryContent(
         else -> GpuChip.entries
             .firstOrNull { it.key == gpuFilterKey }?.gen
     }
+    val alertByEmuId = updateAlertEntries
+        .filter { it.kind == "emulator" }
+        .groupBy { it.key.removePrefix("emu:") }
+        .mapValues { (_, list) -> list.maxBy { it.atMs } }
+    // Dec 15 (Chris): emulators with updates available sort to
+    // the TOP, newest update first; the rest stay alphabetical.
+    // "Update available" is version-based (installed version vs
+    // latest tag), with release-date and alert fallbacks for
+    // unparseable tags — never raw string inequality, and never
+    // on error/blank states. The catalog order is untouched;
+    // this is a display sort over the GPU-filtered list.
+    fun emuHasUpdate(entry: EmulatorEntry): Boolean {
+        val state = emuStates[entry.id] ?: return false
+        if (!entry.hasDirectDownload || state.error || state.tag.isBlank()) return false
+        val installed = listOfNotNull(entry.packageName, entry.altPackageName)
+            .firstNotNullOfOrNull { installedVersions[it] } ?: return false
+        val cmp = com.overclocked.launcher.data.compareVersions(installed.first, state.tag)
+        return when {
+            cmp != null -> cmp < 0
+            com.overclocked.launcher.data.emulatorPublishedAtMs(state) > installed.second -> true
+            else -> alertByEmuId[entry.id]?.tag == state.tag
+        }
+    }
     val visibleEmus = EmulatorCatalog.entries
         .filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }
+    val (updatedEmus, otherEmus) = visibleEmus.partition { emuHasUpdate(it) }.let { (updates, rest) ->
+        updates.sortedWith(
+            compareByDescending<EmulatorEntry> { com.overclocked.launcher.data.emulatorPublishedAtMs(emuStates[it.id]) }
+                .thenByDescending { alertByEmuId[it.id]?.atMs ?: 0L }
+                .thenBy { it.name.lowercase() }
+        ) to rest.sortedBy { it.name.lowercase() }
+    }
     val hiddenPcCount = EmulatorCatalog.entries.size - visibleEmus.size
     val allDrivers = driversCache.drivers.orEmpty()
     val visibleDrivers = allDrivers
@@ -3007,7 +3434,20 @@ private fun DownloadsEntryContent(
         }
     }
 
-            visibleEmus.forEach { entry ->
+            // "Newest updates" group first (only when an update
+            // exists), then the rest under "All emulators".
+            val emuGroups: List<Pair<String?, List<EmulatorEntry>>> =
+                if (updatedEmus.isEmpty()) listOf(null to otherEmus)
+                else listOf("Newest updates" to updatedEmus, "All emulators" to otherEmus)
+            emuGroups.forEach { (groupLabel, groupEntries) ->
+            if (groupLabel != null) {
+                Text(
+                    groupLabel.uppercase(),
+                    style = com.overclocked.launcher.controlcenter.mono(9.5f, 800, LocalAccentColor.current, spacingEm = 0.06f),
+                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp)
+                )
+            }
+            groupEntries.forEach { entry ->
                 val state = emuStates[entry.id]
                 val fallbackLabel = when {
                     entry.fallbackUrl.contains("play.google.com") -> "Play Store"
@@ -3031,6 +3471,7 @@ private fun DownloadsEntryContent(
                     logoRes = entry.logoRes,
                     installed = (entry.packageName != null && installedPkgs.contains(entry.packageName)) ||
                         (entry.altPackageName != null && installedPkgs.contains(entry.altPackageName)),
+                    updateAvailable = emuHasUpdate(entry),
                     onClick = {
                         if (!entry.hasDirectDownload) {
                             com.overclocked.launcher.ui.components.openExternalUrl(context, entry.fallbackUrl)
@@ -3057,6 +3498,7 @@ private fun DownloadsEntryContent(
                         }
                     }
                 )
+            }
             }
             if (hiddenPcCount > 0) {
                 Text(
@@ -4572,7 +5014,8 @@ private fun DownloadRow(
     icon: ImageVector,
     onClick: () -> Unit,
     logoRes: Int? = null,
-    installed: Boolean = false
+    installed: Boolean = false,
+    updateAvailable: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -4608,6 +5051,17 @@ private fun DownloadRow(
             if (description.isNotEmpty()) {
                 Text(description, style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted))
             }
+        }
+        if (updateAvailable) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent, RoundedCornerShape(999.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text("UPDATE", style = com.overclocked.launcher.controlcenter.mono(9f, 800, Color.White, spacingEm = 0.04f))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
         }
         if (installed) {
             Icon(Icons.Filled.CheckCircle, contentDescription = "Installed", tint = OverclockedColors.Ok, modifier = Modifier.size(18.dp))
