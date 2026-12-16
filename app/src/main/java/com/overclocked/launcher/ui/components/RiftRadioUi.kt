@@ -29,7 +29,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -198,6 +201,18 @@ private fun RadioMarquee(text: String, style: TextStyle, scrolling: Boolean, mod
 // ---- Radio sheet ----
 
 /** Controls + station list. Opened by tapping the pill segment or from Settings. */
+/** Equalizer glyph for the Radio settings tab's now-playing card. */
+@Composable
+fun RadioEqualizerGlyph(playing: Boolean, color: Color) {
+    RadioEqualizer(playing = playing, color = color)
+}
+
+/** Marquee line for the Radio settings tab's now-playing card. */
+@Composable
+fun RadioMarqueeText(text: String, style: TextStyle, scrolling: Boolean, modifier: Modifier = Modifier) {
+    RadioMarquee(text = text, style = style, scrolling = scrolling, modifier = modifier)
+}
+
 @Composable
 fun RadioSheet() {
     val state by RiftRadio.state.collectAsState()
@@ -340,32 +355,47 @@ fun RadioTrackSettingsRow(
     deleteArmed: Boolean,
     onPlay: () -> Unit,
     onDeleteTap: () -> Unit,
+    index: Int = 0,
 ) {
     val accent = LocalAccentColor.current
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isCurrent) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (isCurrent) Color(0xFF221312) else Color.Transparent)
             .clickable(enabled = downloaded) { onPlay() }
             .focusOutline()
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(
-            Icons.Filled.PlayArrow,
-            contentDescription = null,
-            tint = if (downloaded) accent else OverclockedColors.TextMuted,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.width(10.dp))
+        // Number slot — the current track shows the animated
+        // equalizer instead of its number (approved mockup).
+        Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+            if (isCurrent) {
+                RadioEqualizer(playing = isPlaying, color = Color(0xFFFF5A4E))
+            } else {
+                Text(
+                    if (index > 0) index.toString() else "·",
+                    style = com.overclocked.launcher.controlcenter.mono(11f, 600, Color(0xFF6F6262)),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                "${track.title} — ${track.artist}",
-                style = sans(13f, 700, OverclockedColors.TextPrimary),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    track.title,
+                    style = sans(13.5f, 600, if (isCurrent) Color.White else OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Text(
+                    " · ${track.artist}",
+                    style = sans(11.5f, 500, Color(0xFF948989)),
+                    maxLines = 1,
+                )
+            }
             Text(
                 when {
                     isCurrent && isPlaying -> "Playing now"
@@ -377,16 +407,47 @@ fun RadioTrackSettingsRow(
                 maxLines = 1,
             )
         }
+        Spacer(Modifier.width(8.dp))
+        // Suitability stars (tier 5 = calmest) — display only.
+        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            repeat(5) { i ->
+                Icon(
+                    Icons.Filled.Star,
+                    contentDescription = null,
+                    tint = if (i < track.tier) Color(0xFFE8B34B) else Color(0xFF3D3232),
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
         if (downloaded) {
-            Text(
-                if (deleteArmed) "Tap again to delete" else "Delete",
-                style = sans(11.5f, 800, if (deleteArmed) MenuSheetColors.Danger else OverclockedColors.TextMuted),
-                modifier = Modifier
+            Icon(
+                Icons.Filled.CheckCircle,
+                contentDescription = "Downloaded",
+                tint = Color(0xFF3FAE74),
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier
                     .clip(RoundedCornerShape(999.dp))
+                    .background(if (deleteArmed) Color(0xFFC93E35) else Color.Transparent, RoundedCornerShape(999.dp))
                     .clickable { onDeleteTap() }
                     .focusOutline()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (deleteArmed) {
+                    Text("Tap again", style = sans(10.5f, 800, Color.White), maxLines = 1)
+                } else {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = "Delete track",
+                        tint = Color(0xFF6F6262),
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+            }
         }
     }
 }

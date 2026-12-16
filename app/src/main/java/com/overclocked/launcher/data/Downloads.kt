@@ -458,8 +458,42 @@ data class EmulatorLiveState(
     val apkName: String,
     val apkSize: Long,
     val fetchedAt: Long,
-    val error: Boolean = false
+    val error: Boolean = false,
+    /** ISO-8601 publish time of [tag] (GhRelease.published_at); "" = unknown (pre-0.6.0 cache). */
+    val publishedAt: String = ""
 )
+
+/** Publish time of an emulator release as epoch ms; 0 = unknown. */
+fun emulatorPublishedAtMs(state: EmulatorLiveState?): Long {
+    val raw = state?.publishedAt?.takeIf { it.isNotBlank() } ?: return 0L
+    return runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrDefault(0L)
+}
+
+/**
+ * Compare two version strings numerically, component by
+ * component ("v1.2" == "1.2.0", "1.9" < "1.10"). Returns null
+ * when either side has no numeric components to compare —
+ * callers fall back to date/alert evidence instead of claiming
+ * an update from raw string inequality.
+ */
+fun compareVersions(a: String?, b: String?): Int? {
+    fun parts(v: String?): List<Int>? {
+        val cleaned = v?.trim()?.removePrefix("v")?.removePrefix("V") ?: return null
+        val nums = cleaned.split('.', '-', '_').mapNotNull { seg ->
+            seg.takeWhile { it.isDigit() }.toIntOrNull()
+        }
+        return nums.ifEmpty { null }
+    }
+    val pa = parts(a) ?: return null
+    val pb = parts(b) ?: return null
+    val n = maxOf(pa.size, pb.size)
+    for (i in 0 until n) {
+        val x = pa.getOrElse(i) { 0 }
+        val y = pb.getOrElse(i) { 0 }
+        if (x != y) return x.compareTo(y)
+    }
+    return 0
+}
 
 /**
  * One driver zip asset from drivers.json. [size] is nullable: the
@@ -1000,7 +1034,8 @@ object DownloadsHub {
                     apkName = apk.name,
                     apkSize = apk.size,
                     fetchedAt = now,
-                    error = false
+                    error = false,
+                    publishedAt = release.published_at
                 )
             }
             else -> {

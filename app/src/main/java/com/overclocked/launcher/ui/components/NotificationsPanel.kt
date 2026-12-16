@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -356,18 +357,18 @@ fun NotificationsPanel(
                 // itself (isFocused) — the watcher below uses both
                 // to decide whether to re-place focus.
                 .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
-                .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
+                .padding(start = 26.dp, end = 24.dp, top = 16.dp, bottom = 10.dp)
         ) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.Top) {
                 Column(
                     Modifier.weight(1f).graphicsLayer {
                         val a = stage(anim.value, 0.30f, 0.75f)
                         alpha = a; translationY = (1f - a) * 14.dp.toPx()
                     }
                 ) {
-                    Text("Notifications", style = riftTitle(26f, 800, Cc.Ink, 1.1f))
-                    Spacer(Modifier.height(4.dp))
-                    Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(12.5f, 600, Cc.Muted))
+                    Text("Notifications", style = riftTitle(22f, 800, Cc.Ink, 1.1f))
+                    Spacer(Modifier.height(2.dp))
+                    Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(11.5f, 600, Cc.Muted))
                 }
                 // B63: the status pill is gone from this header (see
                 // the note at the bottom of the dialog) — the title
@@ -380,51 +381,23 @@ fun NotificationsPanel(
                     alpha = a; translationY = (1f - a) * 22.dp.toPx()
                 }
             ) {
-            scrapeItem?.let { item ->
-                ScrapeProgressRow(item, accent, Modifier.focusRequester(progressFocus)) {
-                    onOpenScraper()
-                    onClose()
+            // Dec 15 scroll fix: scrape progress and update alerts
+            // used to sit OUTSIDE the LazyColumn as fixed siblings,
+            // so with two emulator-update alerts present the notes
+            // list was squeezed to a sliver and D-pad focus could
+            // not travel past the fixed rows to the notes below
+            // (Chris's repro). Everything now scrolls as ONE list:
+            // finger scroll and D-pad focus both traverse scrape,
+            // update alerts, and notifications in order.
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(listState) {
+                androidx.compose.runtime.snapshotFlow {
+                    Triple(listState.firstVisibleItemIndex, listState.layoutInfo.totalItemsCount, listState.layoutInfo.viewportSize.height)
+                }.collect { (first, total, viewport) ->
+                    android.util.Log.d("RiftNotifScroll", "first=$first total=$total viewportH=$viewport alerts=${updateAlerts.size} notes=${notes.size}")
                 }
-                Spacer(Modifier.height(10.dp))
             }
-            if (updateAlerts.isNotEmpty()) {
-                Kicker("Downloads updates", accent)
-                Spacer(Modifier.height(8.dp))
-                updateAlerts.forEachIndexed { index, alert ->
-                    UpdateAlertRow(
-                        alert = alert,
-                        accent = accent,
-                        modifier = if (index == 0) Modifier.focusRequester(alertFocus) else Modifier,
-                        onOpen = { onOpenDownloads(); onClose() },
-                        onDismiss = { panelScope.launch { UpdateAlerts.dismiss(context, alert.id) } },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                Spacer(Modifier.height(4.dp))
-            }
-            if (!granted) {
-                GrantCard(accent, Modifier.focusRequester(grantFocus)) {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }
-                }
-            } else if (notes.isEmpty()) {
-                // With update alerts above, there is no "caught up"
-                // state to show — the alerts ARE the content.
-                if (updateAlerts.isEmpty()) {
-                Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(58.dp).background(Cc.OrbOff, CircleShape), contentAlignment = Alignment.Center) {
-                            CcIcon(CcIcons.Bell, Cc.Muted, 24.dp)
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Text("You're all caught up", style = riftTitle(16f, 800))
-                        Text("New notifications will show up here.", style = sans(12.5f, 600, Cc.Muted))
-                    }
-                }
-                }
-            } else {
-                val groups = notes.groupBy { it.packageName }
+            if (granted && notes.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Kicker("${notes.size} active", accent, modifier = Modifier.weight(1f))
                     Text(
@@ -432,20 +405,71 @@ fun NotificationsPanel(
                         modifier = Modifier.padding(bottom = 8.dp).ccClick(8.dp) { LauncherNotificationListener.clearAllNotifications() }.padding(4.dp),
                     )
                 }
-                // B65: first-row identity computed, not a mutated
-                // `var first` — LazyColumn item lambdas re-run on
-                // recomposition (every morph frame), so the flag
-                // could attach firstRowFocus to the wrong row or
-                // detach it mid-flight.
-                val firstNoteKey = groups.values.firstOrNull()?.firstOrNull()
-                    ?.let { it.key.ifBlank { it.packageName + it.postedMs } }
-                LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            }
+            val groups = notes.groupBy { it.packageName }
+            // B65: first-row identity computed, not a mutated
+            // `var first` — LazyColumn item lambdas re-run on
+            // recomposition (every morph frame), so the flag
+            // could attach firstRowFocus to the wrong row or
+            // detach it mid-flight.
+            val firstNoteKey = groups.values.firstOrNull()?.firstOrNull()
+                ?.let { it.key.ifBlank { it.packageName + it.postedMs } }
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                scrapeItem?.let { item ->
+                    item(key = "scrape") {
+                        ScrapeProgressRow(item, accent, Modifier.focusRequester(progressFocus)) {
+                            onOpenScraper()
+                            onClose()
+                        }
+                    }
+                }
+                if (updateAlerts.isNotEmpty()) {
+                    item(key = "alerts-head") { Kicker("Downloads updates", accent) }
+                    items(updateAlerts, key = { "alert-${it.id}" }) { alert ->
+                        UpdateAlertRow(
+                            alert = alert,
+                            accent = accent,
+                            modifier = if (alert.id == updateAlerts.first().id) Modifier.focusRequester(alertFocus) else Modifier,
+                            onOpen = { onOpenDownloads(); onClose() },
+                            onDismiss = { panelScope.launch { UpdateAlerts.dismiss(context, alert.id) } },
+                        )
+                    }
+                }
+                if (!granted) {
+                    item(key = "grant") {
+                        GrantCard(accent, Modifier.focusRequester(grantFocus)) {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }
+                    }
+                } else if (notes.isEmpty()) {
+                    // With update alerts above, there is no "caught
+                    // up" state to show — the alerts ARE the content.
+                    if (updateAlerts.isEmpty()) {
+                        item(key = "empty") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(Modifier.size(48.dp).background(Cc.OrbOff, CircleShape), contentAlignment = Alignment.Center) {
+                                        CcIcon(CcIcons.Bell, Cc.Muted, 20.dp)
+                                    }
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("You're all caught up", style = riftTitle(15f, 800))
+                                    Text("New notifications will show up here.", style = sans(12f, 600, Cc.Muted))
+                                }
+                            }
+                        }
+                    }
+                } else {
                     groups.forEach { (pkg, list) ->
                         item(key = "h$pkg") {
-                            // v0.4.3: the app name is the at-a-glance anchor —
-                            // bigger, bold, and bright (was a small muted mono kicker).
-                            // Chris feedback: +25% again (15 → 19sp).
-                            Text(appLabel(context, pkg).uppercase(), style = riftTitle(19f, 800, Cc.Ink), modifier = Modifier.padding(top = 6.dp))
+                            // Compact group label (Dec 15 mockup):
+                            // slim uppercase app name, was 19sp.
+                            Text(appLabel(context, pkg).uppercase(), style = riftTitle(13f, 800, Cc.Ink), modifier = Modifier.padding(top = 4.dp))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
                             val mod = if (n.key.ifBlank { n.packageName + n.postedMs } == firstNoteKey) Modifier.focusRequester(firstRowFocus) else Modifier
@@ -458,9 +482,9 @@ fun NotificationsPanel(
             Column(
                 Modifier.graphicsLayer { alpha = stage(anim.value, 0.60f, 1f) }
             ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
-                Modifier.fillMaxWidth().drawBehind { drawLine(Cc.Line, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(top = 12.dp),
+                Modifier.fillMaxWidth().drawBehind { drawLine(Cc.Line, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 listOf(Triple("A", Cc.Ok, "Open"), Triple("X", Cc.Blue, "Dismiss"), Triple("Y", Cc.Warn, "Clear all"), Triple("B", Cc.Bad, "Close")).forEach { (g, c, l) ->
@@ -591,27 +615,27 @@ private fun UpdateAlertRow(
                 }
             }
             .ccClick(14.dp, onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 11.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            CcIcon(if (alert.kind == "driver") CcIcons.Ram else CcIcons.Pad, kindColor, 16.dp)
+        Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            CcIcon(if (alert.kind == "driver") CcIcons.Ram else CcIcons.Pad, kindColor, 13.dp)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(alert.name, style = riftTitle(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(alert.name, style = riftTitle(15.5f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 "Version ${alert.tag} is out — open Downloads to grab it",
-                style = sans(17f, 400, Cc.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = sans(12.5f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.width(8.dp))
         Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(alert.atMs)), style = mono(11f, 600, Cc.Muted))
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.size(28.dp).background(Cc.OrbOff, CircleShape).ccClick(onClick = onDismiss),
+            Modifier.size(24.dp).background(Cc.OrbOff, CircleShape).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
             contentAlignment = Alignment.Center,
-        ) { Text("×", style = sans(14f, 800, Cc.Muted)) }
+        ) { Text("×", style = sans(12f, 800, Cc.Muted)) }
     }
 }
 
@@ -635,28 +659,28 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
                 }
             }
             .ccClick(14.dp, onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 11.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-            CcIcon(CcIcons.Bell, accent, 16.dp)
+        Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            CcIcon(CcIcons.Bell, accent, 13.dp)
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            // v0.4.3: bigger notification text — title 13 → 15sp, body
-            // 11.5 → 13.5sp and regular weight (was 600) so the bold app
-            // name above stands out at a glance.
-            // Chris feedback: +25% again (title 15 → 19sp, body 13.5 → 17sp).
-            Text(n.title.ifBlank { "Notification" }, style = riftTitle(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (n.text.isNotBlank()) Text(n.text, style = sans(17f, 400, Cc.Muted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // Dec 15 compact pass (Chris-approved mockup): title
+            // 15.5sp semibold, body 12.5sp one line — five
+            // notifications visible in the same sheet. (Supersedes
+            // the v0.4.3 +25% sizing.)
+            Text(n.title.ifBlank { "Notification" }, style = riftTitle(15.5f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (n.text.isNotBlank()) Text(n.text, style = sans(12.5f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))
         Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(n.postedMs)), style = mono(11f, 600, Cc.Muted))
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.size(28.dp).background(Cc.OrbOff, CircleShape).ccClick(onClick = onDismiss),
+            Modifier.size(24.dp).background(Cc.OrbOff, CircleShape).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
             contentAlignment = Alignment.Center,
-        ) { Text("×", style = sans(14f, 800, Cc.Muted)) }
+        ) { Text("×", style = sans(12f, 800, Cc.Muted)) }
     }
 }
 
@@ -689,21 +713,21 @@ private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, mo
                 ) { onOpen(); true } else false
             }
             .ccClick(14.dp, onClick = onOpen)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 11.dp, vertical = 7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                CcIcon(CcIcons.Bell, accent, 16.dp)
+            Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                CcIcon(CcIcons.Bell, accent, 13.dp)
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(item.title, style = sans(19f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, style = sans(15.5f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = when {
                     item.running && item.detail.isNotBlank() -> item.detail
                     item.running -> "Scraping in the background…"
                     else -> item.detail
                 }
-                if (sub.isNotBlank()) Text(sub, style = sans(17f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (sub.isNotBlank()) Text(sub, style = sans(12.5f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             Text("${item.percent}%", style = mono(13f, 700, barColor))
