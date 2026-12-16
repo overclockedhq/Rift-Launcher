@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -134,9 +135,15 @@ fun Modifier.ccFocus(radius: Dp = 999.dp): Modifier = composed {
 }
 
 /** Clickable without ripple, with the controller focus ring. */
+/** Dec 16: optional focus hook so a tile can report controller focus (hold A opens lists). */
+val LocalCcFocusHook = staticCompositionLocalOf<((Boolean) -> Unit)?> { null }
+
 fun Modifier.ccClick(radius: Dp = 999.dp, enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
     if (LocalCcEditLock.current) return@composed this
-    this.ccFocus(radius).clickable(
+    val focusHook = LocalCcFocusHook.current
+    this.ccFocus(radius)
+        .then(if (focusHook != null) Modifier.onFocusChanged { focusHook(it.isFocused) } else Modifier)
+        .clickable(
         interactionSource = remember { MutableInteractionSource() },
         indication = null,
         enabled = enabled,

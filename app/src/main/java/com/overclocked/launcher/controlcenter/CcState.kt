@@ -68,6 +68,10 @@ data class CcUi(
     val config: CcConfig = CcConfig(),
     /** v0.4.0 (31): render-only edit highlight (tile or section name) for previews. */
     val editHighlight: String? = null,
+    /** Dec 16: the Wi-Fi network name when it can be read (tile shows "On · <name>"). */
+    val wifiSsid: String? = null,
+    /** Dec 16: set when the live metrics overlay was tapped, so its options open expanded. */
+    val overlayOptionsOpen: Boolean = false,
     /** Set while a tile is picked up in edit mode. */
     val picked: TileId? = null,
     /** Build 35: a section (RAM, battery, performance, fan, ClusterTune) picked up with Y. */
@@ -84,6 +88,14 @@ data class CcUi(
     val launcherAccent: Long? = null,
     /** Render-test hook: initial scroll offset of the panel body (px). */
     val previewScroll: Int = 0,
+    /** Dec 16: Rift Radio now-playing row (null title = radio off / nothing loaded). */
+    val radioTitle: String? = null,
+    val radioArtist: String? = null,
+    val radioPlaying: Boolean = false,
+    /** Dec 16: Settings tile transparency (LauncherRepository.tileOpacity); the panel glass follows it. */
+    val launcherTileOpacity: Float? = null,
+    /** Dec 16: Settings Solid tiles. */
+    val solidTiles: Boolean = false,
 ) {
     val accent: Color get() = Color(launcherAccent ?: config.accent)
 }
@@ -100,6 +112,18 @@ open class CcActions {
     open fun tile(id: TileId) {}
     open fun clearRam() {}
     open fun screenshot() {}
+    /** Dec 16 full tile freedom: pick up / drop any layout element by key; move the picked element by one step. */
+    open fun pickLayout(key: String?) {}
+    open fun moveLayout(by: Int) {}
+    /** Round 3: touch drag dropped [key] onto [target]: move it to the target's place (live reflow). */
+    open fun moveLayoutTo(key: String, target: String) {}
+    /** Round 3: persist the layout after a touch drag ends. */
+    open fun saveLayoutEdits() {}
+    /** Dec 16: overlay background opacity (1 opaque .. 0 transparent). */
+    open fun setOverlayOpacity(v: Float) {}
+    /** Dec 16: Rift Radio row. */
+    open fun radioToggle() {}
+    open fun radioNext() {}
     open fun enterEdit() {}
     open fun cancelEdit() {}
     open fun doneEdit() {}

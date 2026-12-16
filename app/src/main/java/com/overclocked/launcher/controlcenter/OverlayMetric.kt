@@ -15,7 +15,9 @@ enum class OverlayMetric(val label: String, val shortLabel: String) {
     /** v0.4.2: how much RAM is in use (used / total). */
     RAM("RAM", "RAM"),
     /** v0.4.2: how much power the system is pulling, in watts. */
-    BATTERY_WATTS("Battery watts", "PWR");
+    BATTERY_WATTS("Battery watts", "PWR"),
+    /** Dec 16: estimated battery time left (charge counter / current draw); hidden when unreadable. */
+    BATTERY_LIFE("Battery life", "LEFT");
 
     /** Formatted value for the pill, or null when the device does not expose it. */
     fun value(stats: CcStats): String? = when (this) {
@@ -31,6 +33,7 @@ enum class OverlayMetric(val label: String, val shortLabel: String) {
             stats.ramUsedGb, stats.ramTotalGb, stats.ramUsedGb / stats.ramTotalGb * 100,
         ) else null
         BATTERY_WATTS -> stats.batteryWatts?.let { "%.1f W".format(it) }
+        BATTERY_LIFE -> stats.batteryNote?.takeIf { it.isNotBlank() }
     }
 
     companion object {

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,23 +50,29 @@ fun MetricsOverlayPill(
     scale: Float,
     locked: Boolean,
     transparent: Boolean,
+    /** Dec 16: background opacity 0..1 from the transparency slider. */
+    opacity: Float = if (transparent) 0f else 1f,
     onDrag: (dx: Float, dy: Float) -> Unit,
     onDragEnd: () -> Unit,
     onLockToggle: () -> Unit,
+    /** Dec 16: a tap on the pill body opens the overlay options (in the control center). */
+    onTap: () -> Unit = {},
 ) {
     val s = scale
     val shape = RoundedCornerShape((14 * s).dp)
     // Shadow under the text in transparent mode so it reads over a game.
-    fun readable(style: TextStyle) = if (transparent) style.copy(
+    fun readable(style: TextStyle) = if (opacity < 0.5f) style.copy(
         shadow = Shadow(Color.Black.copy(alpha = 0.9f), Offset(0f, 2f), 6f)
     ) else style
     Row(
         Modifier
             .background(
-                if (transparent) Color.Transparent else Color(0xFF1C1B21).copy(alpha = 0.92f),
+                Color(0xFF1C1B21).copy(alpha = 0.92f * opacity.coerceIn(0f, 1f)),
                 shape,
             )
             .border(1.dp, accent.copy(alpha = 0.55f), shape)
+            // Dec 16: tap opens the options. When locked the pill cannot be dragged, so a tap only opens them.
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .then(
                 if (locked) Modifier else Modifier.pointerInput(Unit) {
                     detectDragGestures(
@@ -133,20 +140,25 @@ fun MetricsOverlayTopBar(
     metrics: List<OverlayMetric>,
     accent: Color,
     transparent: Boolean,
+    /** Dec 16: background opacity 0..1 from the transparency slider. */
+    opacity: Float = if (transparent) 0f else 1f,
     alignment: OverlayAlignment = OverlayAlignment.LEFT,
+    /** Dec 16: a tap on the bar opens the overlay options (in the control center). */
+    onTap: () -> Unit = {},
 ) {
-    fun readable(style: TextStyle) = if (transparent) style.copy(
+    fun readable(style: TextStyle) = if (opacity < 0.5f) style.copy(
         shadow = Shadow(Color.Black.copy(alpha = 0.9f), Offset(0f, 2f), 6f)
     ) else style
     Row(
         Modifier
             .fillMaxWidth()
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .background(
-                if (transparent) Color.Transparent else Color(0xFF1C1B21).copy(alpha = 0.92f),
+                Color(0xFF1C1B21).copy(alpha = 0.92f * opacity.coerceIn(0f, 1f)),
             )
             .drawBehind {
                 // Opaque only: a 1px accent line along the bottom edge.
-                if (!transparent) drawLine(
+                if (opacity > 0.05f) drawLine(
                     accent.copy(alpha = 0.55f),
                     Offset(0f, size.height - 1.dp.toPx() / 2),
                     Offset(size.width, size.height - 1.dp.toPx() / 2),
