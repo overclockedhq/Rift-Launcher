@@ -13,10 +13,15 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.overclocked.launcher.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -686,6 +691,11 @@ object DownloadsHub {
     private const val DRIVERS_URL = "https://overclockedhq.com/drivers.json"
     private const val EMULATOR_DIR = "emulators"
 
+    // Concurrent downloads (DownloadManager) can hit the cache-miss
+    // path for two emulators at once; serialize the states
+    // read-modify-write so neither fetch clobbers the other's entry.
+    private val emulatorStatesWriteMutex = Mutex()
+
     // ---- GitHub API models (shared with UpdateAlerts' poll since
     // 0.5.7: one fetch per repo feeds both the alert diff and the
     // Downloads live state) ----
@@ -1126,6 +1136,7 @@ object DownloadsHub {
         url: String,
         file: File,
         expectedSize: Long = 0L,
+        isActive: () -> Boolean = { true },
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null
     ): Boolean {
         var connection: HttpURLConnection? = null
@@ -1142,6 +1153,10 @@ object DownloadsHub {
             connection.inputStream.use { input ->
                 FileOutputStream(file).use { output ->
                     while (true) {
+                        // Per-download cancel (DownloadManager): stop
+                        // between chunks; the caller deletes the
+                        // partial staging file.
+                        if (!isActive()) return false
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
@@ -1167,6 +1182,8 @@ object DownloadsHub {
                 }
                 else -> true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Emulator APK download failed: ${e.message}")
             false
@@ -1195,7 +1212,9 @@ object DownloadsHub {
             val now = System.currentTimeMillis()
             val fresh = fetchEmulatorLive(context, entry, now) ?: return@withContext null
             runCatching {
-                writeEmulatorStates(context, readEmulatorStates(context).toMutableMap().also { it[entry.id] = fresh })
+                emulatorStatesWriteMutex.withLock {
+                    writeEmulatorStates(context, readEmulatorStates(context).toMutableMap().also { it[entry.id] = fresh })
+                }
             }
             state = fresh
         }
@@ -1207,7 +1226,13 @@ object DownloadsHub {
         // Pre-0.5.0 copies in cacheDir/emulators are dropped (re-downloadable).
         runCatching { File(context.cacheDir, EMULATOR_DIR).deleteRecursively() }
         val staged = RiftStorage.stagingFile(context, name)
-        val ok = downloadToFile(state.apkUrl, staged, state.apkSize, onProgress)
+        val job = currentCoroutineContext()[Job]
+        val ok = try {
+            downloadToFile(state.apkUrl, staged, state.apkSize, isActive = { job?.isActive != false }, onProgress = onProgress)
+        } catch (e: CancellationException) {
+            runCatching { staged.delete() }
+            throw e
+        }
         if (!ok) {
             runCatching { staged.delete() }
             return@withContext null
@@ -1250,8 +1275,14 @@ object DownloadsHub {
         if (asset.url.isBlank()) return@withContext false
         val fileName = asset.name.ifBlank { "driver.zip" }
         val staged = RiftStorage.stagingFile(context, fileName)
-        val ok = RiftDownload.toFile(asset.url, staged) { done, total ->
-            onProgress?.invoke(done, if (total > 0) total else asset.size?.takeIf { it > 0 } ?: -1L)
+        val job = currentCoroutineContext()[Job]
+        val ok = try {
+            RiftDownload.toFile(asset.url, staged, isActive = { job?.isActive != false }) { done, total ->
+                onProgress?.invoke(done, if (total > 0) total else asset.size?.takeIf { it > 0 } ?: -1L)
+            }
+        } catch (e: CancellationException) {
+            runCatching { staged.delete() }
+            throw e
         }
         if (!ok) {
             Log.w(TAG, "Driver asset download failed for $fileName")
