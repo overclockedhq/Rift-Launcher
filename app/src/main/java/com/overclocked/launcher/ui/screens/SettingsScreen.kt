@@ -388,6 +388,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Use the second screen for Milestones and achievements on dual-screen handhelds like the AYN Thor", keywords = "dual screen thor second display bottom 0.6.0"),
+    SettingEntry("dual_screen_swap", SettingsPage.SYSTEM, "Displays", name = "Swap screens", description = "Put the Milestone Map and game art on the bottom screen, and the lists on the top screen", keywords = "dual screen swap flip orientation thor"),
     SettingEntry("enhanced_access", SettingsPage.SYSTEM, "Device access", name = "Enhanced device access", description = "True task-level resume for games, using this device's built-in service bridge", keywords = "resume root pserver task jump back in"),
     SettingEntry("resume_diagnostics", SettingsPage.SYSTEM, "Device access", name = "Resume diagnostics", description = "Last Jump Back In events: liveness reads, fold decisions, bring-forward results", keywords = "resume diagnostics debug log liveness"),
     SettingEntry("permissions_setup", SettingsPage.SYSTEM, "Data & setup", name = "Permissions & setup", description = "Re-run the setup wizard", keywords = "open wizard"),
@@ -3365,6 +3366,11 @@ private fun SettingsEntryContent(
             val dualOn by com.overclocked.launcher.data.DualScreenPrefs.enabled.collectAsState()
             androidx.compose.runtime.LaunchedEffect(Unit) { com.overclocked.launcher.data.DualScreenPrefs.init(context) }
             row { SettingsToggle(dualOn) { on -> com.overclocked.launcher.data.DualScreenPrefs.set(context, on) } }
+        }
+        "dual_screen_swap" -> {
+            val swapOn by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(Unit) { com.overclocked.launcher.data.DualScreenPrefs.init(context) }
+            row { SettingsToggle(swapOn) { on -> com.overclocked.launcher.data.DualScreenPrefs.setSwapped(context, on) } }
         }
         "enhanced_access" -> row { EnhancedAccessTrailing(repository, context) }
         "resume_diagnostics" -> row { ResumeDiagnosticsTrailing(repository) }

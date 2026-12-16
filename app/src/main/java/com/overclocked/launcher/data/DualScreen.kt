@@ -13,8 +13,12 @@ import kotlinx.coroutines.flow.asStateFlow
 object DualScreenPrefs {
     private const val PREFS = "rift_dual_screen"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_SWAPPED = "swapped"
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+    private val _swapped = MutableStateFlow(false)
+    /** Swap screens: map / hero art on the bottom display, lists on top. Off by default. */
+    val swapped: StateFlow<Boolean> = _swapped.asStateFlow()
     @Volatile private var loaded = false
 
     fun init(context: Context) {
@@ -23,6 +27,16 @@ object DualScreenPrefs {
         _enabled.value = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_ENABLED, false)
+        _swapped.value = context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_SWAPPED, false)
+    }
+
+    fun setSwapped(context: Context, on: Boolean) {
+        init(context)
+        _swapped.value = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_SWAPPED, on).apply()
     }
 
     fun set(context: Context, on: Boolean) {

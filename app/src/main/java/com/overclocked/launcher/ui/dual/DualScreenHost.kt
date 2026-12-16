@@ -1,4 +1,8 @@
 package com.overclocked.launcher.ui.dual
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 
 import android.app.Presentation
 import android.content.Context
@@ -67,6 +71,8 @@ fun DualScreenHost(accent: Color) {
         onDispose { dm.unregisterDisplayListener(listener) }
     }
     val accentState = rememberUpdatedState(accent)
+    val swapped by DualScreenPrefs.swapped.collectAsState()
+    val swappedState = rememberUpdatedState(swapped)
     val target = if (enabled) display else null
     DisposableEffect(target?.displayId) {
         val d = target
@@ -74,7 +80,7 @@ fun DualScreenHost(accent: Color) {
             DualScreenBus.setActive(false)
             onDispose { }
         } else {
-            val p = RiftBottomPresentation(activity, d) { accentState.value }
+            val p = RiftBottomPresentation(activity, d, { accentState.value }) { swappedState.value }
             val shown = runCatching { p.show(); true }.getOrDefault(false)
             DualScreenBus.setActive(shown)
             onDispose {
@@ -89,6 +95,7 @@ private class RiftBottomPresentation(
     private val owner: ComponentActivity,
     display: Display,
     private val accent: () -> Color,
+    private val swapped: () -> Boolean,
 ) : Presentation(owner, display) {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,7 +105,21 @@ private class RiftBottomPresentation(
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 CompositionLocalProvider(LocalAccentColor provides accent()) {
-                    DualBottomScreen()
+                    if (swapped()) {
+                        androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
+                            DualTopScreen()
+                            val sc = DualScreenBus.scene.collectAsState().value
+                            if (sc != com.overclocked.launcher.data.DualScene.Idle) {
+                                DualStageToast(
+                                    androidx.compose.ui.Modifier
+                                        .align(androidx.compose.ui.Alignment.BottomCenter)
+                                        .padding(bottom = 40.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        DualBottomScreen()
+                    }
                 }
             }
         }

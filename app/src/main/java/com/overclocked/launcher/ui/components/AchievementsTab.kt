@@ -317,6 +317,11 @@ fun AchievementsTab(
                 com.overclocked.launcher.data.DualScreenBus.show(dualScene)
                 onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
             }
+            val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+            if (dualSwapped) {
+                com.overclocked.launcher.ui.dual.DualListsOnTop(Modifier.fillMaxWidth().height(640.dp))
+                return@Column
+            }
             com.overclocked.launcher.ui.dual.DualAchievementsTop(
                 gameTitle = dualScene.gameTitle,
                 progress = detail.second,

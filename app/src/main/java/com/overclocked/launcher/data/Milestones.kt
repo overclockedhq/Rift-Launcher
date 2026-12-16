@@ -45,7 +45,9 @@ object Milestones {
         EASY("Easy"),
         MEDIUM("Medium"),
         HARD("Hard"),
-        LEGENDARY("Legendary")
+        LEGENDARY("Legendary"),
+        /** Sixth tier (owner decision, Dec 16 2026). */
+        FINISHER("The Finisher")
     }
 
     /** How a milestone's progress is measured. */
@@ -240,7 +242,7 @@ object Milestones {
         Def("half-a-thousand", "Half a Thousand", "500 hours played in total", 1000, Category.LIBRARY, Tier.LEGENDARY, Kind.TOTAL_MINUTES, 30000),
         Def("centurion", "Centurion", "Play 100 games for 15+ minutes each", 1000, Category.LIBRARY, Tier.LEGENDARY, Kind.GAMES_15MIN, 100),
         Def("console-historian", "Console Historian", "Play 1+ hour on 15 different systems", 1000, Category.LIBRARY, Tier.LEGENDARY, Kind.SYSTEMS_WITH_MINUTES, 15, 60),
-        Def("the-finisher", "The Finisher", "Beat 50 games", 1250, Category.LIBRARY, Tier.LEGENDARY, Kind.BEATEN_COUNT, 50),
+        Def("the-finisher", "The Finisher", "Beat 50 games", 1250, Category.LIBRARY, Tier.FINISHER, Kind.BEATEN_COUNT, 50),
         Def("vault-keeper", "Vault Keeper", "1,000 games in your library", 500, Category.LIBRARY, Tier.LEGENDARY, Kind.LIBRARY_SIZE, 1000),
         Def("rift-legend", "Rift Legend", "1,000 hours played in total", 1500, Category.LIBRARY, Tier.LEGENDARY, Kind.TOTAL_MINUTES, 60000)
     )

@@ -61,19 +61,14 @@ private val DsMuted = Color(0xFFA7A3B5)
 private val DsFaint = Color(0xFF6E6A80)
 private val DsGold = Color(0xFFE8B84B)
 
-private const val FINISHER_ID = "the-finisher"
+/** The six map stops, one per engine tier (The Finisher is the sixth tier). */
+private data class MapStop(val tier: Milestones.Tier, val label: String, val color: Color, val states: List<Milestones.State>)
 
-/** The six map stops: the five engine tiers plus The Finisher summit. */
-private data class MapStop(val label: String, val color: Color, val states: List<Milestones.State>)
-
-private fun mapStops(states: List<Milestones.State>): List<MapStop> {
-    val finisher = states.filter { it.def.id == FINISHER_ID }
-    val rest = states.filterNot { it.def.id == FINISHER_ID }
-    val stops = Milestones.Tier.entries.map { tier ->
-        MapStop(tier.label, msTierColor(tier), rest.filter { it.def.tier == tier })
+@Composable
+private fun mapStops(states: List<Milestones.State>): List<MapStop> =
+    Milestones.Tier.entries.map { tier ->
+        MapStop(tier, tier.label, msTierColor(tier), states.filter { it.def.tier == tier })
     }
-    return stops + MapStop("The Finisher", msTierColor(Milestones.Tier.LEGENDARY), finisher)
-}
 
 /** Top screen: the Milestone Map, six stops laid out as one path. */
 @Composable
@@ -129,12 +124,17 @@ fun MilestoneMap(states: List<Milestones.State>, modifier: Modifier = Modifier) 
                     val r = 7.dp.toPx()
                     for ((pos, s, color) in nodes) {
                         val isNext = next != null && s.def.id == next.def.id
+                        val chase = s.def.tier == Milestones.Tier.CHASE
                         if (isNext) {
                             drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.55f), Color.Transparent), center = pos, radius = r * 5f), radius = r * 5f, center = pos)
                             drawCircle(accent, radius = r * 1.9f, center = pos, style = Stroke(width = 2.dp.toPx()))
                         }
                         if (s.unlocked) {
                             drawCircle(color, radius = r, center = pos)
+                        } else if (chase) {
+                            // Tonight's Chase: fixed pink disc, accent outline ring.
+                            drawCircle(color, radius = r, center = pos)
+                            drawCircle(accent, radius = r, center = pos, style = Stroke(width = 1.5.dp.toPx()))
                         } else {
                             drawCircle(Color.White.copy(alpha = 0.06f), radius = r, center = pos)
                             drawCircle(color.copy(alpha = 0.35f), radius = r, center = pos, style = Stroke(width = 1.5.dp.toPx()))
@@ -205,9 +205,44 @@ private fun Stat(value: String, label: String) {
     }
 }
 
-/** Root of the bottom-screen Presentation. */
+/**
+ * Draws whichever content belongs on the physical bottom display.
+ * Swap screens (off by default) moves the map / hero art to the bottom.
+ */
 @Composable
 fun DualBottomScreen() {
+    val scene by DualScreenBus.scene.collectAsState()
+    val swapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+    DualSceneContent(scene, stage = swapped)
+}
+
+/** Draws whichever content belongs on the top (main) display. */
+@Composable
+fun DualTopScreen() {
+    val scene by DualScreenBus.scene.collectAsState()
+    val swapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+    DualSceneContent(scene, stage = !swapped)
+}
+
+/** [stage] true = the map / hero art side; false = the lists side. */
+@Composable
+private fun DualSceneContent(scene: DualScene, stage: Boolean) {
+    if (stage) {
+        Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
+            when (scene) {
+                is DualScene.MilestonesScene -> MilestoneMap(scene.states, Modifier.fillMaxSize())
+                is DualScene.Achievements -> DualAchievementsTop(scene.gameTitle, scene.progress, scene.heroArtPath, scene.boxArtPath, Modifier.fillMaxSize())
+                DualScene.Idle -> IdleBottom()
+            }
+        }
+    } else {
+        DualListsScreen()
+    }
+}
+
+/** The lists side: reward / Tonight's Chase / tier list, or the achievements grid. */
+@Composable
+private fun DualListsScreen() {
     val scene by DualScreenBus.scene.collectAsState()
     Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
         when (val s = scene) {
@@ -361,4 +396,21 @@ private fun MilestoneRow(s: Milestones.State) {
         Spacer(Modifier.width(12.dp))
         Text(if (s.unlocked) "EARNED" else s.progressText, style = mono(11f, 600, if (s.unlocked) tc else DsFaint), maxLines = 1)
     }
+}
+
+/** Swap screens: the lists side drawn over the top (main) display. */
+@Composable
+fun DualListsOnTop(modifier: Modifier = Modifier) {
+    Box(modifier) { DualListsScreen() }
+}
+
+/** Swap screens: the Blade toast, drawn on the bottom display next to the map / art. */
+@Composable
+fun DualStageToast(modifier: Modifier = Modifier) {
+    com.overclocked.launcher.ui.components.RiftToastHost(
+        holdAppUpdate = false,
+        onOpen = {},
+        modifier = modifier,
+        interactive = false,
+    )
 }
