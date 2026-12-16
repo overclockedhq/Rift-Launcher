@@ -405,13 +405,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Rift Radio (round 3): feed raw focus state for the
+        // post-unlock guard re-check; a focus regain is also
+        // an unlock resume trigger (handled inside).
+        com.overclocked.launcher.data.RiftRadio.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
         applyImmersive("focus")
-        // Rift Radio: focus regain is an unlock signal even
-        // when ON_RESUME never fired (already resumed behind
-        // the keyguard). Safe for user pauses — the radio
-        // only auto-resumes duck/background pauses.
-        com.overclocked.launcher.data.RiftRadio.onWindowFocusRegained()
         // The keyguard dismissal animation can finish after
         // focus lands and restore the bars over the hide
         // above; one delayed pass, still focus-guarded,
