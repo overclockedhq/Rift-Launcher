@@ -80,6 +80,11 @@ object CcIcons {
     val Lock = icon("lock", listOf("M8 10.5V7.5a4 4 0 0 1 8 0v3", rect(5f, 10.5f, 14f, 10.5f, 2f)))
     val Check = icon("check", listOf("M4.5 12.5l5 5 10-11"))
 
+    // GPU driver popup refresh (Dec 15 mockup): download arrow, CPU chip, bold check.
+    val Download = icon("download", listOf("M12 3v12", "M7 10l5 5 5-5", "M4 21h16"), width = 2.6f)
+    val Chip = icon("chip", listOf(rect(7f, 7f, 10f, 10f, 2f), "M10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3"), width = 2f)
+    val CheckBold = icon("checkbold", listOf("M4 12.5l5 5L20 6.5"), width = 3f)
+
     // 0.5.6 home widgets (storage / updates / battery forecast / today).
     val Disk = icon("disk", listOf(rect(3f, 4f, 18f, 7f, 2f), rect(3f, 13f, 18f, 7f, 2f), "M6.5 7.5h.01M6.5 16.5h.01"))
     val Refresh = icon("refresh", listOf("M20 12a8 8 0 1 1-2.3-5.6", "M20 3v5h-5"))
