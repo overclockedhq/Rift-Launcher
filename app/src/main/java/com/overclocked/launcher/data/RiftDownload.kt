@@ -7,9 +7,12 @@ import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -26,6 +29,7 @@ object RiftDownload {
         url: String,
         file: File,
         headers: Map<String, String> = emptyMap(),
+        isActive: () -> Boolean = { true },
         onProgress: ((downloaded: Long, total: Long) -> Unit)? = null,
     ): Boolean {
         var connection: HttpURLConnection? = null
@@ -44,6 +48,10 @@ object RiftDownload {
             connection.inputStream.use { input ->
                 FileOutputStream(file).use { output ->
                     while (true) {
+                        // Per-download cancel (DownloadManager): stop
+                        // between chunks; callers delete the partial
+                        // staging file.
+                        if (!isActive()) return false
                         val read = input.read(buffer)
                         if (read < 0) break
                         output.write(buffer, 0, read)
@@ -53,6 +61,8 @@ object RiftDownload {
                 }
             }
             file.length() > 0
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Download failed: ${e.message}")
             false
@@ -73,7 +83,14 @@ object RiftDownload {
         onProgress: ((Long, Long) -> Unit)? = null,
     ): String? = withContext(Dispatchers.IO) {
         val staged = RiftStorage.stagingFile(context, name)
-        if (!toFile(url, staged, onProgress = onProgress)) { staged.delete(); return@withContext null }
+        val job = currentCoroutineContext()[Job]
+        val ok = try {
+            toFile(url, staged, isActive = { job?.isActive != false }, onProgress = onProgress)
+        } catch (e: CancellationException) {
+            staged.delete()
+            throw e
+        }
+        if (!ok) { staged.delete(); return@withContext null }
         RiftStorage.commit(context, folder, name, staged)
     }
 }
