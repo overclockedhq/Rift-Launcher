@@ -350,6 +350,14 @@ class MainActivity : ComponentActivity() {
                 socialPanelRequests.value += 1
                 return true
             }
+            // Testing aid: Select flips the single-screen dual preview (top / bottom).
+            KeyEvent.KEYCODE_BUTTON_SELECT -> {
+                val bus = com.overclocked.launcher.data.DualScreenBus
+                if (bus.simulating.value && bus.scene.value != com.overclocked.launcher.data.DualScene.Idle) {
+                    if (event.repeatCount == 0) com.overclocked.launcher.data.DualScreenPrefs.flipPreview()
+                    return true
+                }
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
@@ -6328,7 +6336,8 @@ fun LauncherApp(
                 }
                 // Swap screens: while the map / art is on the bottom display, its Blade toast goes there too.
                 val toastOnBottom = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value &&
-                    com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState().value &&
+                    (com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState().value ||
+                        com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value) &&
                     com.overclocked.launcher.data.DualScreenBus.scene.collectAsState().value != com.overclocked.launcher.data.DualScene.Idle
                 if (!toastOnBottom) RiftToastHost(
                     holdAppUpdate = updatePrompt != null,
@@ -6339,6 +6348,8 @@ fun LauncherApp(
                 )
                 // 0.6.0: bottom-screen Presentation (off unless the Displays toggle is on and a second display exists).
                 com.overclocked.launcher.ui.dual.DualScreenHost(accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current)
+                // Testing aid: single-screen preview of the dual-screen layouts.
+                com.overclocked.launcher.ui.dual.DualSimOverlay(Modifier.matchParentSize())
 
                 // (The Through the Tear overlay moved out of
                 // this scaled layer — see below the Box.)

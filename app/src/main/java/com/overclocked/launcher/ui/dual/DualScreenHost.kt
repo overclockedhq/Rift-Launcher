@@ -74,6 +74,20 @@ fun DualScreenHost(accent: Color) {
     val swapped by DualScreenPrefs.swapped.collectAsState()
     val swappedState = rememberUpdatedState(swapped)
     val target = if (enabled) display else null
+    // Testing aid: single-screen preview. Only when the preview toggle is on,
+    // Dual screen is on, and there is no real second display.
+    val preview by DualScreenPrefs.preview.collectAsState()
+    val simulate = preview && enabled && display == null
+    DisposableEffect(simulate) {
+        DualScreenBus.setSimulating(simulate)
+        if (simulate) DualScreenBus.setActive(true)
+        onDispose {
+            if (simulate) {
+                DualScreenBus.setSimulating(false)
+                DualScreenBus.setActive(false)
+            }
+        }
+    }
     DisposableEffect(target?.displayId) {
         val d = target
         if (d == null) {
