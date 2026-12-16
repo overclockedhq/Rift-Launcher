@@ -15,6 +15,14 @@ object DualScreenPrefs {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_SWAPPED = "swapped"
     private const val KEY_PREVIEW = "single_preview"
+    private const val KEY_BOTTOM = "bottom_mode"
+    private const val KEY_DIRECTOR = "director"
+    private val _bottomMode = MutableStateFlow(DualBottomMode.CONTROL)
+    /** What fills the bottom screen when the current view has nothing for it. Control panel by default. */
+    val bottomMode: StateFlow<DualBottomMode> = _bottomMode.asStateFlow()
+    private val _director = MutableStateFlow(false)
+    /** Director mode: the hover hero renders as a scaled "as if running" preview. Off by default. */
+    val director: StateFlow<Boolean> = _director.asStateFlow()
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
     private val _swapped = MutableStateFlow(false)
@@ -40,6 +48,24 @@ object DualScreenPrefs {
         _preview.value = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_PREVIEW, false)
+        val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        _bottomMode.value = sp.getString(KEY_BOTTOM, null)
+            ?.let { n -> DualBottomMode.entries.firstOrNull { it.name == n } } ?: DualBottomMode.CONTROL
+        _director.value = sp.getBoolean(KEY_DIRECTOR, false)
+    }
+
+    fun setBottomMode(context: Context, mode: DualBottomMode) {
+        init(context)
+        _bottomMode.value = mode
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_BOTTOM, mode.name).apply()
+    }
+
+    fun setDirector(context: Context, on: Boolean) {
+        init(context)
+        _director.value = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_DIRECTOR, on).apply()
     }
 
     fun setSwapped(context: Context, on: Boolean) {
@@ -67,6 +93,23 @@ object DualScreenPrefs {
             .edit().putBoolean(KEY_ENABLED, on).apply()
     }
 }
+
+/** The bottom screen's fallback content (Settings > Displays > Bottom screen). */
+enum class DualBottomMode(val label: String) { CONTROL("Control panel"), APPS("Apps"), HOME("Home") }
+
+/** The game under controller focus, mirrored as a hero view on the other screen. */
+data class DualHero(
+    val id: String,
+    val title: String,
+    val platform: String,
+    val heroArtPath: String? = null,
+    val boxArtPath: String? = null,
+    val logoArtPath: String? = null,
+    val playtimeMinutes: Int = 0,
+    val lastPlayedEpochMs: Long = 0,
+    /** RetroAchievements completion, or null when the game has no matched set. */
+    val achievementPercent: Int? = null,
+)
 
 /** What the bottom screen is showing. */
 sealed interface DualScene {
@@ -99,4 +142,27 @@ object DualScreenBus {
     /** Clears [scene] only if it is still the one on screen. */
     fun clear(scene: DualScene) { if (_scene.value == scene) _scene.value = DualScene.Idle }
     fun clearIf(predicate: (DualScene) -> Boolean) { if (predicate(_scene.value)) _scene.value = DualScene.Idle }
+
+    private val _hover = MutableStateFlow<DualHero?>(null)
+    /** Hover hero: the focused game while browsing Games, Home or Achievements. */
+    val hover: StateFlow<DualHero?> = _hover.asStateFlow()
+    private val _recent = MutableStateFlow<List<DualHero>>(emptyList())
+    /** Games recently under focus, newest first (the Home shelf on the bottom screen). */
+    val recent: StateFlow<List<DualHero>> = _recent.asStateFlow()
+    fun hover(hero: DualHero) {
+        if (_hover.value == hero) return
+        _hover.value = hero
+        _recent.value = (listOf(hero) + _recent.value.filter { it.id != hero.id }).take(12)
+    }
+    /** Clears the hover hero only if it is still [id] (or any, when null). */
+    fun clearHover(id: String? = null) { if (id == null || _hover.value?.id == id) _hover.value = null }
+
+    private val _focusBottom = MutableStateFlow(false)
+    /** Which screen owns controller focus. The other screen mirrors the selection. */
+    val focusBottom: StateFlow<Boolean> = _focusBottom.asStateFlow()
+    fun setFocusBottom(on: Boolean) { _focusBottom.value = on }
+    fun toggleFocus() { _focusBottom.value = !_focusBottom.value }
+
+    /** Launches a game by id (set by the launcher host; quick-actions rail and Home shelf use it). */
+    @Volatile var launchGame: ((String) -> Unit)? = null
 }

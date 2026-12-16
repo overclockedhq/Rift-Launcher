@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.dp
 
 import android.app.Presentation
 import android.content.Context
+import kotlinx.coroutines.launch
 import android.content.ContextWrapper
 import android.hardware.display.DisplayManager
 import android.os.Bundle
@@ -88,6 +89,13 @@ fun DualScreenHost(accent: Color) {
             }
         }
     }
+    // Haptic-synced handoff: a short tick when the screens swap roles or focus moves.
+    val focusBottom by DualScreenBus.focusBottom.collectAsState()
+    val firstHandoff = remember { booleanArrayOf(true) }
+    LaunchedEffect(swapped, focusBottom) {
+        if (firstHandoff[0]) firstHandoff[0] = false
+        else if (enabled && (display != null || simulate)) dualTick(context)
+    }
     DisposableEffect(target?.displayId) {
         val d = target
         if (d == null) {
@@ -97,11 +105,49 @@ fun DualScreenHost(accent: Color) {
             val p = RiftBottomPresentation(activity, d, { accentState.value }) { swappedState.value }
             val shown = runCatching { p.show(); true }.getOrDefault(false)
             DualScreenBus.setActive(shown)
+            // Resilience: reopen the bottom screen when the launcher resumes and it was dismissed.
+            val obs = androidx.lifecycle.LifecycleEventObserver { _, ev ->
+                if (ev == androidx.lifecycle.Lifecycle.Event.ON_RESUME && !p.isShowing) {
+                    DualScreenBus.setActive(runCatching { p.show(); true }.getOrDefault(false))
+                }
+            }
+            activity.lifecycle.addObserver(obs)
             onDispose {
+                activity.lifecycle.removeObserver(obs)
                 runCatching { p.dismiss() }
                 DualScreenBus.setActive(false)
             }
         }
+    }
+}
+
+/** Hold Select and press R1: move controller focus to the other screen. Returns true when consumed. */
+internal object DualFocusCombo {
+    @Volatile private var selectHeld = false
+    fun handle(event: android.view.KeyEvent): Boolean {
+        if (!DualScreenBus.active.value) return false
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_SELECT) {
+            selectHeld = event.action == android.view.KeyEvent.ACTION_DOWN
+            return false
+        }
+        if (selectHeld && event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_R1) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) DualScreenBus.toggleFocus()
+            return true
+        }
+        return false
+    }
+}
+
+/** Short haptic tick when the screens hand off (swap or focus move). */
+internal fun dualTick(context: Context) {
+    runCatching {
+        val v: android.os.Vibrator? = if (android.os.Build.VERSION.SDK_INT >= 31) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }
+        v?.vibrate(android.os.VibrationEffect.createOneShot(18, android.os.VibrationEffect.DEFAULT_AMPLITUDE))
     }
 }
 
@@ -111,6 +157,16 @@ private class RiftBottomPresentation(
     private val accent: () -> Color,
     private val swapped: () -> Boolean,
 ) : Presentation(owner, display) {
+    private var focusJob: kotlinx.coroutines.Job? = null
+
+    override fun onStop() {
+        focusJob?.cancel()
+        super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val view = ComposeView(context).apply {
@@ -119,6 +175,7 @@ private class RiftBottomPresentation(
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 CompositionLocalProvider(LocalAccentColor provides accent()) {
+                  DualFocusFrame(isBottom = true) {
                     if (swapped()) {
                         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                             DualTopScreen()
@@ -134,10 +191,17 @@ private class RiftBottomPresentation(
                     } else {
                         DualBottomScreen()
                     }
+                  }
                 }
             }
         }
         setContentView(view)
+        // Controller focus follows the focus marker: the bottom window asks for focus when it owns it.
+        focusJob = kotlinx.coroutines.MainScope().launch {
+            DualScreenBus.focusBottom.collect { onBottom ->
+                if (onBottom) runCatching { window?.decorView?.requestFocus() }
+            }
+        }
         window?.decorView?.let {
             it.setViewTreeLifecycleOwner(owner)
             it.setViewTreeViewModelStoreOwner(owner)

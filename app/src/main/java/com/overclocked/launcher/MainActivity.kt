@@ -316,6 +316,10 @@ class MainActivity : ComponentActivity() {
     private val xPressRequests = MutableStateFlow(0)
     @Volatile private var notificationsPanelOpen = false
 
+    // 0.6.0 dual screen: hold Select + R1 moves controller focus to the other screen.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {
             KeyEvent.KEYCODE_BUTTON_Y -> {
@@ -6350,6 +6354,19 @@ fun LauncherApp(
                 com.overclocked.launcher.ui.dual.DualScreenHost(accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current)
                 // Testing aid: single-screen preview of the dual-screen layouts.
                 com.overclocked.launcher.ui.dual.DualSimOverlay(Modifier.matchParentSize())
+                // Dual screen: top-screen focus marker, tap-to-focus, hero mirror when Home is on the bottom.
+                val dualScope = androidx.compose.runtime.rememberCoroutineScope()
+                val dualLaunch: (String) -> Unit = androidx.compose.runtime.remember {
+                    { id: String ->
+                        dualScope.launch {
+                            repository.scannedGames.first().firstOrNull { it.id == id }?.let { launchGame(it) }
+                        }
+                        Unit
+                    }
+                }
+                com.overclocked.launcher.ui.dual.DualFocusFrame(isBottom = false, modifier = Modifier.matchParentSize()) {
+                    com.overclocked.launcher.ui.dual.DualMainLayer(onLaunch = dualLaunch, modifier = Modifier.matchParentSize())
+                }
 
                 // (The Through the Tear overlay moved out of
                 // this scaled layer — see below the Box.)
