@@ -54,6 +54,11 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
 import androidx.compose.ui.draw.clip
+import android.util.Log
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalDensity
+import kotlin.math.roundToInt
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.graphicsLayer
@@ -110,21 +115,46 @@ fun StatusPill(
     val accent = LocalAccentColor.current
     val anchor = LocalStatusPillAnchor.current?.takeIf { registerAnchor }
     val shape = RoundedCornerShape(999.dp)
+    // Double-halo fix (Dec 16): UI size scales LocalDensity, so at
+    // fractional scales (88/92/94/97%) a 1.dp border lands on a
+    // fractional pixel count and its antialiased stroke separates
+    // from the glow's clipped shadow edge into two visible rings,
+    // and the shadow layer can keep a stale raster from the
+    // previous scale. Snap the border to whole pixels (identical
+    // at integer densities, e.g. 100%) and key the decoration
+    // layer on the density so a scale change always rebuilds it.
+    val density = LocalDensity.current
+    val borderWidth = with(density) {
+        1.dp.toPx().roundToInt().coerceAtLeast(1).toDp()
+    }
+    LaunchedEffect(density.density, density.fontScale) {
+        Log.d(
+            "RiftPill",
+            "density=${density.density} fontScale=${density.fontScale} " +
+                "borderPx=${with(density) { borderWidth.toPx() }} " +
+                "glowBlurPx=${with(density) { 14.dp.toPx() }} chromeless=$chromeless"
+        )
+    }
     Box(
         modifier
             .onGloballyPositioned { anchor?.bounds = it.boundsInRoot() }
-            .then(
-                if (chromeless) Modifier
-                else Modifier
-                    .glow(accent.copy(alpha = 0.32f), 14.dp, shape)
-                    .background(GlassFill, shape)
-                    .border(1.dp, accent.copy(alpha = 0.55f), shape)
-            )
-            .padding(horizontal = 14.dp, vertical = 6.dp)
     ) {
+        if (!chromeless) {
+            key(density.density, density.fontScale) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .glow(accent.copy(alpha = 0.32f), 14.dp, shape)
+                        .background(GlassFill, shape)
+                        .border(borderWidth, accent.copy(alpha = 0.55f), shape)
+                )
+            }
+        }
         StatusPillContent(
             use24Hour, batteryDisplay,
-            Modifier.onGloballyPositioned { anchor?.contentBounds = it.boundsInRoot() }
+            Modifier
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .onGloballyPositioned { anchor?.contentBounds = it.boundsInRoot() }
         )
     }
 }

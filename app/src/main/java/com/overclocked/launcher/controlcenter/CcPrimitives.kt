@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /**
  * CSS `box-shadow: 0 0 <blur> <color>` — an outer glow drawn with a
@@ -71,7 +72,16 @@ fun Modifier.glow(color: Color, blur: Dp, shape: Shape = CircleShape, spread: Dp
             isAntiAlias = true
             this.color = color.copy(alpha = 1f).toArgb()
             // CSS blur radius B ≈ gaussian sigma B/2; Android radius r → sigma ≈ 0.577r.
-            setShadowLayer(blur.toPx() * 0.87f, dx.toPx(), 0f, color.toArgb())
+            // Snap to whole pixels: at fractional UI densities a
+            // fractional shadow radius rasters into a soft second
+            // edge beside the element's own border (the status
+            // pill's double halo); integer densities are unchanged.
+            setShadowLayer(
+                (blur.toPx() * 0.87f).roundToInt().coerceAtLeast(1).toFloat(),
+                dx.toPx().roundToInt().toFloat(),
+                0f,
+                color.toArgb()
+            )
         }
         nc.drawPath(path.asAndroidPath(), p)
         nc.restore()
