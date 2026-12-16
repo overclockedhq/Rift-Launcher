@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -164,6 +165,21 @@ class ResumeUiState {
     var diveBounds by mutableStateOf<Rect?>(null)
     var diveFired by mutableStateOf(false)
     val diveProgress = Animatable(0f)
+
+    /**
+     * 0.5.8 dive hold: after the dive reaches t=1 and the
+     * bring-forward has fired, the overlay holds its end
+     * frame over Android's task transition until Rift
+     * backgrounds or an 800 ms timeout releases it
+     * (MainActivity drives the hold; [drawDive] adds a
+     * dark veil while this is true). [diveFade] then fades
+     * the overlay out over ~120 ms before the dive state
+     * clears. Additive only: liveness, paint, seal-arming,
+     * fold, and bring-forward never read these.
+     */
+    var diveHolding by mutableStateOf(false)
+    var diveHoldStartMs by mutableStateOf(0L)
+    val diveFade = Animatable(1f)
 
     /**
      * True when [targetKey] is the tracked still-running
@@ -713,6 +729,10 @@ fun ResumeDiveOverlay(state: ResumeUiState) {
     Box(
         modifier = Modifier
             .fillMaxSize()
+            // 0.5.8: dive-hold release fades the overlay
+            // out over ~120 ms (MainActivity animates
+            // diveFade 1 -> 0, then clears the dive).
+            .alpha(state.diveFade.value)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -743,6 +763,17 @@ private fun DrawScope.drawDive(state: ResumeUiState) {
 
     // Dim the home surface (mockup brightness track).
     drawRect(Color.Black, alpha = 1f - ResumeMath.diveBright(t))
+
+    // 0.5.8 dive hold: at t=1 the ring, vignette, and bloom
+    // tracks have all faded to 0, leaving only the 50% dim
+    // over the 5.4x-pushed surface. While the hold covers
+    // Android's task transition, deepen that end frame with
+    // a steady veil (~75% total darkness) so the outgoing
+    // window reads as the dive's dark end state through the
+    // slide instead of a half-lit home surface.
+    if (state.diveHolding) {
+        drawRect(Color.Black, alpha = 0.5f)
+    }
 
     // Jagged opening in the middle of the artwork.
     val rx = ResumeMath.diveRx(t) * unit
