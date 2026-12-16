@@ -29,13 +29,14 @@ import androidx.compose.ui.semantics.Role
 private fun Modifier.focusRingBefore(): Modifier = composed {
     val color = LocalFocusOutlineColor.current
     val style = LocalFocusOutlineStyle.current
+    val thicknessDp = LocalFocusOutlineThickness.current
     val ready = LocalFocusOutlineReady.current
     var focused by remember { mutableStateOf(false) }
     this
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()
-            if (focused && ready) drawFocusOutline(color, style)
+            if (focused && ready) drawFocusOutline(color, style, thicknessDp)
         }
 }
 
