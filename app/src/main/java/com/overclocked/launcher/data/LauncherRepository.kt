@@ -117,7 +117,11 @@ class LauncherRepository(private val context: Context) {
     companion object {
         /** Default accent — Overclocked pink #C258A0. */
         const val DEFAULT_ACCENT_ARGB: Int = 0xFFC258A0.toInt()
-        const val MIN_UI_SCALE = 0.8f
+        // Dec 16 settings redo: the floor drops from 0.8 (89% shown)
+        // to 0.765 (85% shown) so the inline UI-size slider covers
+        // the mockup's 85% stop and its 88% quick stop. Stored values
+        // are all >= 0.8, so no existing setting moves.
+        const val MIN_UI_SCALE = 0.765f
         const val MAX_UI_SCALE = 1.2f
         /**
          * Standard UI scale (v0.1.2): 90% is the default and the baseline
@@ -125,6 +129,11 @@ class LauncherRepository(private val context: Context) {
          * shows scale relative to this: 0.9 renders as 100%.
          */
         const val DEFAULT_UI_SCALE = 0.9f
+
+        /** Focus-ring thickness bounds in dp (Dec 16 settings redo). */
+        const val MIN_FOCUS_OUTLINE_THICKNESS = 1f
+        const val MAX_FOCUS_OUTLINE_THICKNESS = 6f
+        const val DEFAULT_FOCUS_OUTLINE_THICKNESS = 3f
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -253,6 +262,8 @@ class LauncherRepository(private val context: Context) {
     // v0.1.8 keys.
     private val focusOutlineArgbKey = intPreferencesKey("focus_outline_argb")
     private val focusOutlineStyleKey = stringPreferencesKey("focus_outline_style")
+    // Dec 16 settings redo: focus-ring thickness in dp (1..6, default 3).
+    private val focusOutlineThicknessKey = floatPreferencesKey("focus_outline_thickness")
     private val dataFolderUriKey = stringPreferencesKey("data_folder_uri")
     private val languageCodeKey = stringPreferencesKey("language_code")
     private val gameArtworkFitKey = stringPreferencesKey("game_artwork_fit_json")
@@ -1352,6 +1363,19 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setFocusOutlineStyle(style: FocusOutlineStyle) {
         context.launcherDataStore.edit { it[focusOutlineStyleKey] = style.name }
+    }
+
+    /** Focus-ring thickness in dp (Dec 16 settings redo): 1..6, default 3. */
+    val focusOutlineThickness: Flow<Float> = context.launcherDataStore.data.map { prefs ->
+        (prefs[focusOutlineThicknessKey] ?: DEFAULT_FOCUS_OUTLINE_THICKNESS)
+            .coerceIn(MIN_FOCUS_OUTLINE_THICKNESS, MAX_FOCUS_OUTLINE_THICKNESS)
+    }
+
+    suspend fun setFocusOutlineThickness(thickness: Float) {
+        context.launcherDataStore.edit {
+            it[focusOutlineThicknessKey] =
+                thickness.coerceIn(MIN_FOCUS_OUTLINE_THICKNESS, MAX_FOCUS_OUTLINE_THICKNESS)
+        }
     }
 
     /**

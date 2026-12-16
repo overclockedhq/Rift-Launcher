@@ -21,7 +21,11 @@ object AppLanguages {
 enum class FocusOutlineStyle(val label: String) {
     FULL("Full outline"),
     CORNERS("Corners only"),
-    PARTIAL("Partial")
+    PARTIAL("Partial"),
+    // Dec 16 settings redo (approved mockup): a single bar under the
+    // focused item. PARTIAL (top + bottom edges) stays for anyone who
+    // already picked it; the settings pills offer all four.
+    UNDERLINE("Underline")
 }
 
 /**

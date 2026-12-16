@@ -212,6 +212,7 @@ import com.overclocked.launcher.ui.theme.FocusOutlineIndication
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalFocusOutlineColor
 import com.overclocked.launcher.ui.theme.LocalFocusOutlineStyle
+import com.overclocked.launcher.ui.theme.LocalFocusOutlineThickness
 import com.overclocked.launcher.ui.theme.LocalTileAlpha
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
@@ -1159,6 +1160,10 @@ fun LauncherApp(
     val focusOutlineArgb by repository.focusOutlineArgb.collectAsState(initial = null as Int?)
     val focusOutlineStyle by repository.focusOutlineStyle.collectAsState(
         initial = FocusOutlineStyle.FULL
+    )
+    // Dec 16 settings redo: focus-ring thickness (dp).
+    val focusOutlineThickness by repository.focusOutlineThickness.collectAsState(
+        initial = LauncherRepository.DEFAULT_FOCUS_OUTLINE_THICKNESS
     )
     val dataFolderUri by repository.dataFolderUri.collectAsState(initial = null as String?)
     // 0.5.0: the Rift Launcher folder. Point the shared storage at the
@@ -4844,10 +4849,11 @@ fun LauncherApp(
     // Focus outline (v0.1.8, item 2): the app-wide indication — an
     // outline in the chosen color (defaulting to the accent) in the
     // chosen style — so every clickable draws the same focus mark.
-    val focusIndication = remember(focusOutlineArgb, focusOutlineStyle) {
+    val focusIndication = remember(focusOutlineArgb, focusOutlineStyle, focusOutlineThickness) {
         FocusOutlineIndication(
             color = Color(focusOutlineArgb ?: accentArgb),
-            style = focusOutlineStyle
+            style = focusOutlineStyle,
+            thicknessDp = focusOutlineThickness
         )
     }
 
@@ -4865,6 +4871,7 @@ fun LauncherApp(
         // the indication chain does not.
         LocalFocusOutlineColor provides Color(focusOutlineArgb ?: accentArgb),
         LocalFocusOutlineStyle provides focusOutlineStyle,
+        LocalFocusOutlineThickness provides focusOutlineThickness,
         com.overclocked.launcher.ui.components.LocalGamesWidgetStyle provides gamesWidgetStyle,
         com.overclocked.launcher.ui.components.LocalFavoriteGameIds provides favoriteGameIds,
         com.overclocked.launcher.ui.components.LocalFavoriteAppPackages provides favoriteAppPackages,
@@ -5683,6 +5690,10 @@ fun LauncherApp(
                             onFocusOutlineStyleChanged = { style ->
                                 scope.launch { repository.setFocusOutlineStyle(style) }
                             },
+                            focusOutlineThickness = focusOutlineThickness,
+                            onFocusOutlineThicknessChanged = { thickness ->
+                                scope.launch { repository.setFocusOutlineThickness(thickness) }
+                            },
                             dataFolderUri = dataFolderUri,
                             onDataFolderPicked = ::onDataFolderPicked,
                             steamGridDbKey = steamGridDbKey,
@@ -5888,7 +5899,12 @@ fun LauncherApp(
                             },
                             onOpenDroidDeck = ::openDroidDeck,
                             onBack = { screen = platformsReturnTo },
-                            bottomClearance = dockClearance
+                            bottomClearance = dockClearance,
+                            gameArtwork = gameArtwork,
+                            consoleArtwork = consoleArtwork,
+                            onScrapeConsole = ::scrapeConsole,
+                            onRescan = ::doRescan,
+                            scanning = scanning
                         )
                     }
                     }
