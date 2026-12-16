@@ -653,12 +653,108 @@ object ResumeLogic {
         tier1TaskPresent: Boolean,
         lastKnown: RunningState,
         tier2: RunningState,
+    ): Boolean = shouldAttemptResume(
+        session, tappedKey, tier1TaskPresent, lastKnown, tier2,
+        hasLeaveEvidence = false,
+    )
+
+    /**
+     * Fix #4: leave evidence (Rift was left from inside this
+     * session's game) is positive evidence too. Chris's Dec 15
+     * 9:09 PM diagnostics showed both tiers blind on the Odin
+     * (Tier 1 snapshot threw NoSuchMethodException, Tier 2 saw
+     * zero UsageStats events), so lastKnown never reached
+     * ALIVE and the tap gate cold-launched a game Recents
+     * could still restore. With leave evidence and no
+     * confirmed death, attempt the resume — the bring-forward
+     * verification and cold-start fallback sort out a wrong
+     * attempt, and identity still gates everything.
+     */
+    fun shouldAttemptResume(
+        session: PlaySession?,
+        tappedKey: String?,
+        tier1TaskPresent: Boolean,
+        lastKnown: RunningState,
+        tier2: RunningState,
+        hasLeaveEvidence: Boolean,
     ): Boolean {
         if (session == null || session.packageName == null) return false
         if (tappedKey == null || tappedKey != session.targetKey) return false
         if (tier1TaskPresent) return true
         if (session.gameActivityClass == null) return false
-        return lastKnown == RunningState.ALIVE || tier2 == RunningState.ALIVE
+        if (lastKnown == RunningState.ALIVE || tier2 == RunningState.ALIVE) return true
+        return hasLeaveEvidence && lastKnown != RunningState.DEAD &&
+            tier2 != RunningState.DEAD
+    }
+
+    // ---- fix #4: UNKNOWN paints, Tier 2 cross-check, seal gating ----
+
+    /**
+     * Should the cracks paint for a suspended session? Fix #4:
+     * yes unless death is positively confirmed. #116 required
+     * ALIVE or a prior ALIVE verdict, but on Chris's Odin both
+     * tiers were blind (Tier 1 snapshot NoSuchMethodException,
+     * Tier 2 zero events), so neither ever landed: the seal
+     * kept the indicator up for ~1 s, then the seal clear
+     * unpainted live cracks. A suspended session exists
+     * because Rift left it running and no fold has confirmed
+     * its death — that is exactly the state the cracks mean.
+     * Folding ends the session, which unpaints by itself.
+     */
+    fun shouldPaintCracks(suspended: Boolean, state: RunningState): Boolean =
+        suspended && state != RunningState.DEAD
+
+    /**
+     * Tier 2 verdict with the UsageStats aggregate cross-check
+     * (fix #4). [eventsVerdict] is [runningState]'s verdict
+     * over class events. [lastTimeUsedMs] is the package's
+     * lastTimeUsed from queryUsageStats(INTERVAL_BEST) — proof
+     * the package was foreground during the session. It is
+     * alive evidence ONLY: it can upgrade UNKNOWN to ALIVE
+     * when the package was used at/after launch and no
+     * recorded-class destroy postdates that use; it never
+     * overrides an event-proven DEAD and never proves death.
+     * Chris's diagnostics showed events=0 for Xendroid while
+     * the game sat alive in Recents — the event stream alone
+     * cannot be Tier 2's only signal.
+     */
+    fun tier2Verdict(
+        eventsVerdict: RunningState,
+        lastTimeUsedMs: Long?,
+        launchedMs: Long,
+        lastDestroyMs: Long?,
+    ): RunningState {
+        if (eventsVerdict != RunningState.UNKNOWN) return eventsVerdict
+        if (lastTimeUsedMs == null || lastTimeUsedMs < launchedMs) {
+            return RunningState.UNKNOWN
+        }
+        if (lastDestroyMs != null && lastDestroyMs > lastTimeUsedMs) {
+            return RunningState.UNKNOWN
+        }
+        return RunningState.ALIVE
+    }
+
+    /** How long an armed seal waits for its tile to become visible. */
+    const val SEAL_VISIBLE_WINDOW_MS = 10_000L
+
+    enum class SealGate { START, WAIT, EXPIRED }
+
+    /**
+     * Seal visibility gate (fix #4). The seal clock starts
+     * when the tile is actually composed on screen
+     * ([visibleStartMs] > 0), not at ON_RESUME: #116's seal
+     * "played" at elapsedMs=2324 with nothing seen because
+     * its 650 ms window ran during the Home transition and
+     * the liveness resolution. An armed seal whose tile
+     * never becomes visible within [SEAL_VISIBLE_WINDOW_MS]
+     * (another home page) expires and is logged, not played
+     * invisibly.
+     */
+    fun sealGate(armedAtMs: Long, visibleStartMs: Long, nowMs: Long): SealGate = when {
+        armedAtMs <= 0L -> SealGate.EXPIRED
+        visibleStartMs > 0L -> SealGate.START
+        nowMs - armedAtMs >= SEAL_VISIBLE_WINDOW_MS -> SealGate.EXPIRED
+        else -> SealGate.WAIT
     }
 
     /** Total suspended (backgrounded-in-Rift) time inside a session. */
@@ -716,5 +812,109 @@ object TaskMatching {
         return pkgTasks.joinToString(prefix = "pkgTasks=[", postfix = "]") {
             "id=${it.taskId} base=${it.baseClass} top=${it.topClass} focused=${it.focused} acts=${it.numActivities}"
         }
+    }
+}
+
+/**
+ * Parser for `dumpsys activity recents` output (fix #4 Tier 1
+ * fallback). Chris's Dec 15 diagnostics proved the helper's
+ * IActivityTaskManager.getTasks(int) reflection throws
+ * NoSuchMethodException on the Odin — that 1-arg signature
+ * was removed in Android 12 — so every Tier 1 read was
+ * INVALID. The dumpsys route needs no hidden-API signature:
+ * the helper (and the client, via the same root bridge) can
+ * always run it. Pure so the parsing is unit tested against
+ * fixture dumps.
+ *
+ * Recents dump shape (Android 13/14, abridged):
+ * ```
+ *   * Recent #0: Task{8f3a1b2 #123 type=standard A=10123:xendroid.compose.fork U=0 ...}
+ *     mLastPausedActivity: ActivityRecord{...}
+ *     mTopActivity=ComponentInfo{xendroid.compose.fork/xendroid.compose.MainActivity}
+ *     intent={flg=0x... cmp=xendroid.compose.fork/.MainActivity}
+ *     Activities=[ActivityRecord{...}, ActivityRecord{...}]
+ * ```
+ * A task counts as focused when it carries a resumed
+ * activity (mResumedActivity / topResumedActivity lines).
+ */
+object DumpsysRecentsParser {
+
+    private val taskHeader = Regex("""Recent #\d+:\s*Task\{[^}]*#(\d+)""")
+    private val taskAffinity = Regex("""\bA=\d+:([A-Za-z0-9_.]+)""")
+    private val topActivity = Regex("""(?:mTopActivity|topActivity)=ComponentInfo\{([^}/]+)/([^}]+)\}""")
+    private val intentComponent = Regex("""\bcmp=([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)""")
+    private val resumedActivity = Regex("""(?:mResumedActivity|topResumedActivity)[:=]""")
+
+    fun parse(dump: String): List<TaskSnapshot> {
+        if (dump.isBlank()) return emptyList()
+        val out = ArrayList<TaskSnapshot>()
+        var taskId: Int? = null
+        var pkg: String? = null
+        var topClass: String? = null
+        var baseClass: String? = null
+        var focused = false
+        var activities = 0
+
+        fun flush() {
+            val id = taskId ?: return
+            out += TaskSnapshot(
+                taskId = id,
+                basePackage = pkg,
+                baseClass = baseClass,
+                topClass = topClass,
+                focused = focused,
+                numActivities = activities,
+            )
+        }
+
+        for (rawLine in dump.lineSequence()) {
+            val line = rawLine.trim()
+            val header = taskHeader.find(line)
+            if (header != null) {
+                flush()
+                taskId = header.groupValues[1].toIntOrNull()
+                pkg = taskAffinity.find(line)?.groupValues?.get(1)
+                topClass = null
+                baseClass = null
+                focused = false
+                activities = 0
+                continue
+            }
+            if (taskId == null) continue
+            topActivity.find(line)?.let { m ->
+                if (pkg == null) pkg = m.groupValues[1]
+                topClass = expandClass(m.groupValues[1], m.groupValues[2])
+            }
+            if (baseClass == null) {
+                intentComponent.find(line)?.let { m ->
+                    if (pkg == null) pkg = m.groupValues[1]
+                    baseClass = expandClass(m.groupValues[1], m.groupValues[2])
+                }
+            }
+            if (resumedActivity.containsMatchIn(line) &&
+                !line.contains("null")
+            ) {
+                focused = true
+            }
+            if (line.startsWith("Activities=[")) {
+                activities = line.countOccurrences("ActivityRecord{")
+            }
+        }
+        flush()
+        return out
+    }
+
+    /** "xendroid.compose.fork/.MainActivity" -> full class name. */
+    private fun expandClass(pkg: String, cls: String): String =
+        if (cls.startsWith(".")) pkg + cls else cls
+
+    private fun String.countOccurrences(needle: String): Int {
+        var count = 0
+        var idx = indexOf(needle)
+        while (idx >= 0) {
+            count++
+            idx = indexOf(needle, idx + needle.length)
+        }
+        return count
     }
 }
