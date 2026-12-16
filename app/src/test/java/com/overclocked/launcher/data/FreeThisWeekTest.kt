@@ -97,6 +97,43 @@ class FreeThisWeekTest {
         assertNull(FreeThisWeek.endsLabel(listOf(picks[0])))
     }
 
+    @Test fun storefrontLabelShortensPrintedStores() {
+        val picks = FreeThisWeek.parseFreePicks(issueHtml, "x")
+        assertEquals("STOVE", FreeThisWeek.storefrontLabel(picks[0]))
+        assertEquals("Epic", FreeThisWeek.storefrontLabel(picks[1]))
+        assertEquals("Epic", FreeThisWeek.storefrontLabel(picks[2]))
+    }
+
+    @Test fun storefrontLabelFallsBackToClaimHost() {
+        val steam = FreeThisWeek.FreePick(
+            title = "X",
+            claimUrl = "https://store.steampowered.com/app/123/X/"
+        )
+        assertEquals("Steam", FreeThisWeek.storefrontLabel(steam))
+        val gog = FreeThisWeek.FreePick(
+            title = "Y", claimUrl = "https://www.gog.com/game/y"
+        )
+        assertEquals("GOG", FreeThisWeek.storefrontLabel(gog))
+    }
+
+    @Test fun storefrontLabelOmitsWhenUnknown() {
+        // A FreeGG claim link names no storefront: no chip,
+        // never a guess and never "FreeGG".
+        val pick = FreeThisWeek.FreePick(
+            title = "Z", claimUrl = "https://freegg.gg/free/z/"
+        )
+        assertNull(FreeThisWeek.storefrontLabel(pick))
+    }
+
+    @Test fun storefrontLabelKeepsUnknownPrintedStoreShort() {
+        val pick = FreeThisWeek.FreePick(title = "W", store = "Gamesplanet")
+        assertEquals("Gamesplanet", FreeThisWeek.storefrontLabel(pick))
+        val long = FreeThisWeek.FreePick(
+            title = "V", store = "Some Very Long Storefront Name"
+        )
+        assertEquals("Some", FreeThisWeek.storefrontLabel(long))
+    }
+
     @Test fun stalenessWindow() {
         val now = 1_700_000_000_000L
         assertTrue(FreeThisWeek.isStale(0L, now))
