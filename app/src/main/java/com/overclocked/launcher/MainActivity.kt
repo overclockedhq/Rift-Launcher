@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -406,13 +407,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Rift Radio (round 3): feed raw focus state for the
+        // post-unlock guard re-check; a focus regain is also
+        // an unlock resume trigger (handled inside).
+        com.overclocked.launcher.data.RiftRadio.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
         applyImmersive("focus")
-        // Rift Radio: focus regain is an unlock signal even
-        // when ON_RESUME never fired (already resumed behind
-        // the keyguard). Safe for user pauses — the radio
-        // only auto-resumes duck/background pauses.
-        com.overclocked.launcher.data.RiftRadio.onWindowFocusRegained()
         // The keyguard dismissal animation can finish after
         // focus lands and restore the bars over the hide
         // above; one delayed pass, still focus-guarded,
@@ -1280,6 +1280,7 @@ fun LauncherApp(
     // Games-tab content only (see the providers below) — never to a
     // screen, sheet or dialog.
     val tileOpacity by repository.tileOpacity.collectAsState(initial = 1f)
+    val solidTiles by repository.solidTiles.collectAsState(initial = false)
 
     // Hidden games are excluded everywhere games are listed; the Games
     // tab shows them in their own section with an Unhide action.
@@ -4861,6 +4862,7 @@ fun LauncherApp(
         LocalAccentColor provides accent,
         com.overclocked.launcher.ui.components.LocalAppArtwork provides appArtwork,
         com.overclocked.launcher.ui.theme.LocalReduceEffects provides reduceEffects,
+        com.overclocked.launcher.ui.theme.LocalSolidTiles provides solidTiles,
         com.overclocked.launcher.ui.components.LocalControllerType provides controllerType,
         LocalRippleConfiguration provides rippleConfig,
         LocalIndication provides focusIndication,
@@ -5100,6 +5102,13 @@ fun LauncherApp(
                 // one out the other way — never the drawer's roll-up.
                 // Forward (Home → Games → Apps → Settings) slides left;
                 // going back slides right.
+                // Settings back-navigation fix: AnimatedContent disposes the
+                // outgoing screen, and rememberSaveable state inside it (the
+                // Settings page, folds, scroll spots) was lost on return —
+                // B from Artwork/Platforms landed back on Appearance. The
+                // holder keeps each screen's saveable state alive across
+                // swaps so Back returns to the tab you came from.
+                val screenStateHolder = rememberSaveableStateHolder()
                 AnimatedContent(
                     targetState = screen,
                     modifier = Modifier.onFocusChanged { homeContentHasFocus = it.hasFocus },
@@ -5117,6 +5126,7 @@ fun LauncherApp(
                     },
                     label = "tab-switch"
                 ) { targetScreen ->
+                    screenStateHolder.SaveableStateProvider(targetScreen) {
                     when (targetScreen) {
                         // Tile transparency (v0.1.7, item 9): the tile
                         // alpha is provided to the home content only —
@@ -5755,6 +5765,8 @@ fun LauncherApp(
                                 scope.launch { repository.setDockOpacity(value) }
                             },
                             tileOpacity = tileOpacity,
+                            solidTiles = solidTiles,
+                            onSolidTilesChanged = { scope.launch { repository.setSolidTiles(it) } },
                             reduceEffects = reduceEffects,
                             onReduceEffectsChanged = { scope.launch { repository.setReduceEffects(it) } },
                             showControllerHints = showControllerHints,
@@ -5894,6 +5906,7 @@ fun LauncherApp(
                             onRescan = ::doRescan,
                             scanning = scanning
                         )
+                    }
                     }
                 }
 
