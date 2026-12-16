@@ -1,5 +1,6 @@
 package com.overclocked.launcher.data
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -173,8 +174,76 @@ object RadioMemoryLogic {
         current: RadioPauseReason,
         wasPlaying: Boolean,
         auto: RadioPauseReason,
-    ): RadioPauseReason =
-        if (!wasPlaying || current == RadioPauseReason.USER) current else auto
+    ): RadioPauseReason = when {
+        !wasPlaying || current == RadioPauseReason.USER -> current
+        // A permanent focus loss (auto == NONE) must not downgrade
+        // an existing duck/background pause: on screen lock the
+        // focus loss can arrive after ON_STOP tagged the pause
+        // BACKGROUND, and overwriting it with NONE would erase
+        // the pending unlock resume (Chris's 0.5.8 test:
+        // playing -> lock -> unlock stayed paused).
+        auto == RadioPauseReason.NONE &&
+            (current == RadioPauseReason.DUCK || current == RadioPauseReason.BACKGROUND) -> current
+        else -> auto
+    }
+
+    /** What an automatic-resume trigger should do right now. */
+    enum class AutoResumeDecision { RESUME, SKIP, DEFER_KEYGUARD }
+
+    /**
+     * Decide an auto-resume trigger (foreground return, window
+     * focus regain, keyguard dismissal, audio-focus gain).
+     * Only duck/background pauses may resume; while the
+     * keyguard is still up the attempt is deferred (and
+     * retried), never consumed — an ON_RESUME behind the
+     * keyguard must not spend the one resume the unlock
+     * should get.
+     */
+    fun autoResumeDecision(
+        reason: RadioPauseReason,
+        keyguardLocked: Boolean,
+    ): AutoResumeDecision = when {
+        !shouldAutoResume(reason) -> AutoResumeDecision.SKIP
+        keyguardLocked -> AutoResumeDecision.DEFER_KEYGUARD
+        else -> AutoResumeDecision.RESUME
+    }
+
+    /**
+     * Pause reason after a resume attempt: cleared only when
+     * playback actually started. A failed attempt (audio focus
+     * denied/delayed behind the keyguard, player not ready)
+     * keeps the reason so the next trigger — or the bounded
+     * retry — can still resume. Clearing first and failing
+     * second is how the unlock resume was lost.
+     */
+    fun reasonAfterResumeAttempt(
+        reason: RadioPauseReason,
+        started: Boolean,
+    ): RadioPauseReason = if (started) RadioPauseReason.NONE else reason
+
+    /**
+     * Pause reason when Rift backgrounds (screen lock, game
+     * launch). Playing -> BACKGROUND. Already duck/background
+     * -> kept. A user pause -> kept. The remaining case is a
+     * ready player paused with reason NONE, which means an
+     * audio-focus loss beat ON_STOP to the pause (it flips
+     * playing=false first, so the wasPlaying rule above would
+     * leave NONE and the return would never resume): a
+     * mid-track player in that state is a background pause
+     * and resumes on return, where the focus request is
+     * re-checked before anything plays.
+     */
+    fun backgroundReason(
+        current: RadioPauseReason,
+        wasPlaying: Boolean,
+        hasMidTrackPlayer: Boolean,
+    ): RadioPauseReason = when {
+        current == RadioPauseReason.USER -> current
+        wasPlaying -> RadioPauseReason.BACKGROUND
+        current == RadioPauseReason.DUCK || current == RadioPauseReason.BACKGROUND -> current
+        hasMidTrackPlayer -> RadioPauseReason.BACKGROUND
+        else -> current
+    }
 
     /** Pause reason restored at startup from the persisted user-pause flag. */
     fun restoredReason(userPaused: Boolean): RadioPauseReason =
@@ -375,6 +444,9 @@ object RiftRadio {
     private var fadeJob: Job? = null
     private var memorySaverJob: Job? = null
 
+    /** Bounded unlock-resume retry (keyguard up / focus not yet granted). */
+    private var autoResumeRetryJob: Job? = null
+
     // ---- Prefs ----
 
     fun enabledFlow(context: Context): Flow<Boolean> =
@@ -459,14 +531,40 @@ object RiftRadio {
      */
     fun onRiftBackgrounded() {
         val ready = _state.value as? State.Ready ?: return
-        pauseReason = RadioMemoryLogic.reasonAfterAutoPause(
-            pauseReason, ready.playing, RadioPauseReason.BACKGROUND,
+        // No resume attempts while backgrounded/locked: the
+        // unlock triggers (focus regain, USER_PRESENT) start
+        // a fresh attempt then.
+        autoResumeRetryJob?.cancel()
+        autoResumeRetryJob = null
+        val before = pauseReason
+        pauseReason = RadioMemoryLogic.backgroundReason(
+            current = pauseReason,
+            wasPlaying = ready.playing,
+            hasMidTrackPlayer = hasMidTrackPlayer(),
+        )
+        Log.d(
+            TAG,
+            "backgrounded playing=${ready.playing} reason $before->$pauseReason track=${current?.id}",
         )
         if (!ready.playing) {
             saveMemory()
             return
         }
         fadeOutAndPause()
+    }
+
+    /**
+     * True when a prepared player is paused mid-track: the
+     * signature of an audio-focus loss that beat ON_STOP to
+     * the pause (see [RadioMemoryLogic.backgroundReason]).
+     */
+    private fun hasMidTrackPlayer(): Boolean {
+        val mp = player ?: return false
+        return runCatching {
+            val position = mp.currentPosition
+            val duration = mp.duration
+            position > 0 && (duration <= 0 || position < duration - 1_500)
+        }.getOrDefault(false)
     }
 
     /**
@@ -477,7 +575,29 @@ object RiftRadio {
      * playing playback (reason NONE) is left untouched.
      */
     fun onRiftForegrounded() {
-        autoResume()
+        autoResume("foreground")
+    }
+
+    /**
+     * The launcher window regained focus. Fingerprint unlock
+     * can regain focus without an ON_RESUME (the activity was
+     * already resumed behind the keyguard — the same ordering
+     * the 0.5.8 immersive re-apply covers), so focus regain
+     * is its own resume trigger, not just a bar re-hide.
+     */
+    fun onWindowFocusRegained() {
+        autoResume("focus")
+    }
+
+    /** The keyguard was dismissed (ACTION_USER_PRESENT): the definitive unlock signal. */
+    fun onUserPresent() {
+        autoResume("user-present")
+    }
+
+    private fun isKeyguardLocked(): Boolean {
+        val context = appContext ?: return false
+        val keyguard = context.getSystemService(KeyguardManager::class.java) ?: return false
+        return runCatching { keyguard.isKeyguardLocked }.getOrDefault(false)
     }
 
     fun openSheet() { _sheetOpen.value = true }
@@ -522,6 +642,8 @@ object RiftRadio {
     private fun disable() {
         downloadJob?.cancel()
         downloadJob = null
+        autoResumeRetryJob?.cancel()
+        autoResumeRetryJob = null
         // stopPlayer persists track + position (and the user-pause
         // flag as it stands) before releasing, so turning the
         // radio back on resumes where it left off.
@@ -555,6 +677,15 @@ object RiftRadio {
             _state.value = State.Ready(current = choice.track, playing = false, downloadedIds = downloadedIds)
             if (autoplay && pauseReason != RadioPauseReason.USER) {
                 playTrack(choice.track, currentMix(), choice.startAtMs)
+                // A start that could not play yet (audio focus
+                // denied behind the keyguard on a relaunch) is
+                // a background pause, not a dead end: the
+                // unlock triggers retry it.
+                if ((_state.value as? State.Ready)?.playing != true) {
+                    pauseReason = RadioPauseReason.BACKGROUND
+                    Log.d(TAG, "startup autoplay deferred reason=BACKGROUND track=${choice.track.id}")
+                    scheduleAutoResumeRetry("startup")
+                }
             } else {
                 // User-paused restore: prepare + seek now (no audio
                 // focus yet) so pressing Play lands on the exact
@@ -937,11 +1068,17 @@ object RiftRadio {
     private fun pauseWith(reason: RadioPauseReason) {
         fadeJob?.cancel()
         val wasPlaying = (_state.value as? State.Ready)?.playing == true
+        val before = pauseReason
         pauseReason = if (reason == RadioPauseReason.USER) {
+            // A user pause ends any pending unlock retry: it
+            // must never be undone automatically.
+            autoResumeRetryJob?.cancel()
+            autoResumeRetryJob = null
             RadioPauseReason.USER
         } else {
             RadioMemoryLogic.reasonAfterAutoPause(pauseReason, wasPlaying, reason)
         }
+        Log.d(TAG, "pauseWith requested=$reason wasPlaying=$wasPlaying reason $before->$pauseReason")
         runCatching { player?.pause() }
         memorySaverJob?.cancel()
         updateReady(playing = false)
@@ -950,26 +1087,112 @@ object RiftRadio {
 
     /** User pressed play: clears any user pause and resumes at the saved spot. */
     fun resume() {
+        autoResumeRetryJob?.cancel()
+        autoResumeRetryJob = null
         pauseReason = RadioPauseReason.NONE
         persistUserPaused(false)
         resumePlayback()
     }
 
     /**
-     * Automatic resume (foreground return, audio-focus regain):
-     * only ever undoes a duck/background pause. This guard is
-     * what makes every auto-resume call site safe for a user
-     * pause, including lifecycle cycles from page/tab changes.
+     * Automatic resume (foreground return, window-focus
+     * regain, keyguard dismissal, audio-focus gain): only
+     * ever undoes a duck/background pause. This guard is what
+     * makes every auto-resume call site safe for a user
+     * pause, including lifecycle cycles from page/tab
+     * changes.
+     *
+     * The reason is cleared only after playback actually
+     * starts. While the keyguard is still up, or when audio
+     * focus is denied/delayed (the behind-keyguard
+     * ON_RESUME), the attempt defers to a bounded retry
+     * instead of consuming the resume — the 0.5.8 unlock
+     * failure was exactly that consumption: the first
+     * attempt ran behind the keyguard, failed, cleared the
+     * reason, and no unlock trigger ever fired again.
      */
-    private fun autoResume() {
-        if (!RadioMemoryLogic.shouldAutoResume(pauseReason)) return
-        if (_state.value !is State.Ready) return
-        pauseReason = RadioPauseReason.NONE
-        resumePlayback()
+    private fun autoResume(trigger: String) {
+        val locked = isKeyguardLocked()
+        val decision = RadioMemoryLogic.autoResumeDecision(pauseReason, locked)
+        Log.d(
+            TAG,
+            "autoResume trigger=$trigger reason=$pauseReason keyguardLocked=$locked " +
+                "decision=$decision state=${_state.value::class.simpleName} track=${current?.id}",
+        )
+        when (decision) {
+            RadioMemoryLogic.AutoResumeDecision.SKIP -> Unit
+            RadioMemoryLogic.AutoResumeDecision.DEFER_KEYGUARD ->
+                scheduleAutoResumeRetry(trigger)
+            RadioMemoryLogic.AutoResumeDecision.RESUME -> {
+                if (_state.value !is State.Ready) {
+                    scheduleAutoResumeRetry(trigger)
+                    return
+                }
+                val started = resumePlayback()
+                pauseReason = RadioMemoryLogic.reasonAfterResumeAttempt(pauseReason, started)
+                Log.d(TAG, "autoResume attempt trigger=$trigger started=$started reason=$pauseReason")
+                if (started) {
+                    autoResumeRetryJob?.cancel()
+                    autoResumeRetryJob = null
+                } else {
+                    scheduleAutoResumeRetry(trigger)
+                }
+            }
+        }
     }
 
-    private fun resumePlayback() {
-        if (_state.value is State.Off) return
+    /**
+     * Bounded retry for a deferred auto-resume: re-checks
+     * every 350 ms (keyguard state, then a fresh attempt)
+     * for ~3.5 s. Exhaustion keeps the pause reason, so the
+     * next natural trigger (focus regain, USER_PRESENT,
+     * foreground return) can still resume. Stops the moment
+     * playback is running or the reason stops being
+     * auto-resumable (user pause, radio off).
+     */
+    private fun scheduleAutoResumeRetry(trigger: String) {
+        if (autoResumeRetryJob?.isActive == true) return
+        if (!RadioMemoryLogic.shouldAutoResume(pauseReason)) return
+        autoResumeRetryJob = scope.launch {
+            repeat(10) { attempt ->
+                delay(350)
+                if ((_state.value as? State.Ready)?.playing == true) {
+                    pauseReason = RadioPauseReason.NONE
+                    Log.d(TAG, "autoResume retry trigger=$trigger attempt=$attempt already-playing")
+                    return@launch
+                }
+                if (!RadioMemoryLogic.shouldAutoResume(pauseReason)) {
+                    Log.d(TAG, "autoResume retry trigger=$trigger attempt=$attempt stopped reason=$pauseReason")
+                    return@launch
+                }
+                val locked = isKeyguardLocked()
+                val decision = RadioMemoryLogic.autoResumeDecision(pauseReason, locked)
+                Log.d(
+                    TAG,
+                    "autoResume retry trigger=$trigger attempt=$attempt keyguardLocked=$locked decision=$decision",
+                )
+                if (decision == RadioMemoryLogic.AutoResumeDecision.RESUME &&
+                    _state.value is State.Ready
+                ) {
+                    val started = resumePlayback()
+                    pauseReason = RadioMemoryLogic.reasonAfterResumeAttempt(pauseReason, started)
+                    Log.d(TAG, "autoResume retry attempt trigger=$trigger started=$started reason=$pauseReason")
+                    if (started) return@launch
+                }
+            }
+            Log.d(TAG, "autoResume retry exhausted trigger=$trigger reason=$pauseReason (kept for next trigger)")
+        }
+    }
+
+    /**
+     * Start playback at the saved spot. Returns true only
+     * when the player actually started; async starts (no
+     * player prepared yet) return false and let the retry
+     * loop confirm playback, so a failed async start keeps
+     * its pause reason instead of losing the resume.
+     */
+    private fun resumePlayback(): Boolean {
+        if (_state.value is State.Off) return false
         val track = current ?: run {
             // Nothing cued (e.g. the current track was deleted):
             // start from memory / shuffle pick, never index 0.
@@ -982,18 +1205,26 @@ object RiftRadio {
                 ) ?: return@launch
                 playTrack(choice.track, currentMix(), choice.startAtMs)
             }
-            return
+            return false
         }
         if (player == null) {
             scope.launch { playTrack(track, currentMix(), pendingStartMs) }
-            return
+            return false
         }
-        if (!requestFocus()) return
+        if (!requestFocus()) {
+            Log.d(TAG, "resumePlayback focus denied/delayed track=${track.id}")
+            return false
+        }
         fadeJob?.cancel()
-        runCatching { player?.start() }
+        val started = runCatching { player?.start() }.isSuccess
+        if (!started) {
+            Log.w(TAG, "resumePlayback player.start failed track=${track.id}")
+            return false
+        }
         startMemorySaver()
         fadeIn()
         updateReady(playing = true)
+        return true
     }
 
     private suspend fun currentMix(): RadioMix {
@@ -1230,12 +1461,17 @@ object RiftRadio {
                     // pause, so focus events can't unpause either.
                     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pauseWith(RadioPauseReason.DUCK)
                     AudioManager.AUDIOFOCUS_LOSS -> pauseWith(RadioPauseReason.NONE)
-                    AudioManager.AUDIOFOCUS_GAIN -> autoResume()
+                    AudioManager.AUDIOFOCUS_GAIN -> autoResume("focus-gain")
                 }
             }
             .build()
         focusRequest = request
-        return audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        val result = audioManager.requestAudioFocus(request)
+        // DELAYED is not a grant: the caller treats it as a
+        // failed attempt and the retry loop re-asks; a later
+        // GAIN callback also re-enters autoResume.
+        Log.d(TAG, "requestFocus result=$result")
+        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     private fun abandonFocus() {
