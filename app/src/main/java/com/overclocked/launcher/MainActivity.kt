@@ -576,6 +576,13 @@ fun LauncherApp(
         repository.activeSession.collect { session ->
             resumeUi.session = session
             if (session == null) {
+                // Fix #4: a session ending unpaints the
+                // cracks — record why, so a future
+                // "cracks vanished" report names its path.
+                ResumeDiagnostics.record(
+                    "paint-cleared",
+                    "why=session-ended state=${resumeUi.runningState}",
+                )
                 resumeUi.runningState = RunningState.UNKNOWN
                 resumeUi.lastAliveTargetKey = null
             }
@@ -606,6 +613,17 @@ fun LauncherApp(
         )
         resumeUi.leaveSnapshot = snapshot
         resumeUi.leftSessionKey = session.targetKey
+        // Fix #4: leaving from inside the game is positive
+        // alive evidence. Record it as last-known-alive so
+        // the tap gate and diagnostics carry it even when
+        // both liveness tiers read blind at regain (Chris's
+        // Dec 15 diagnostics: Tier 1 INVALID, Tier 2
+        // UNKNOWN, painted=UNKNOWN — lastAlive was never
+        // set, so nothing downstream could tell the session
+        // had been verified running moments earlier).
+        if (!snapshot.wasSuspended) {
+            resumeUi.lastAliveTargetKey = session.targetKey
+        }
         ResumeDiagnostics.record(
             "leave-snapshot",
             "source=$source wasSuspended=${snapshot.wasSuspended} " +
@@ -677,11 +695,58 @@ fun LauncherApp(
             ResumeDiagnostics.record(
                 "seal-played",
                 "why=$why elapsedMs=${android.os.SystemClock.uptimeMillis() - armedAt} " +
+                    "visibleStart=${resumeUi.sealVisibleStartMs} " +
                     "target=${resumeUi.sealTargetKey}",
             )
             resumeUi.sealTargetKey = null
             resumeUi.sealPackage = null
             resumeUi.sealStartMs = 0L
+            resumeUi.sealVisibleStartMs = 0L
+            // Fix #4: if clearing the seal unpaints the
+            // cracks, name it. #116's cracks vanished ~1 s
+            // after Home with no readout line explaining
+            // why; every unpaint path now records itself.
+            val s = resumeUi.session
+            if (s != null && !resumeUi.cracksPainted(s.targetKey, s.packageName)) {
+                ResumeDiagnostics.record(
+                    "paint-cleared",
+                    "why=seal-cleared:$why state=${resumeUi.runningState} " +
+                        ResumeDiagnostics.sessionSummary(s),
+                )
+            }
+        }
+    }
+
+    /**
+     * Fix #4: wait until the armed seal has visibly played
+     * (its tile composed on screen and the draw-in elapsed),
+     * or the visible window expires unseen. #116 cleared
+     * the seal on a fixed SEAL_MS + 150 timer from arm time,
+     * so the animation could finish — or never start —
+     * before the tile was ever on screen.
+     */
+    suspend fun awaitSealVisibleDone(armedAt: Long) {
+        if (armedAt <= 0L) return
+        while (resumeUi.sealStartMs == armedAt) {
+            val now = android.os.SystemClock.uptimeMillis()
+            when (ResumeLogic.sealGate(armedAt, resumeUi.sealVisibleStartMs, now)) {
+                ResumeLogic.SealGate.START -> {
+                    val remaining = (resumeUi.sealVisibleStartMs + ResumeMath.SEAL_MS + 150L - now)
+                        .coerceAtLeast(0L)
+                    if (remaining == 0L) return
+                    kotlinx.coroutines.delay(minOf(remaining, 100L))
+                }
+                ResumeLogic.SealGate.WAIT -> kotlinx.coroutines.delay(100L)
+                ResumeLogic.SealGate.EXPIRED -> {
+                    if (resumeUi.sealVisibleStartMs == 0L) {
+                        ResumeDiagnostics.record(
+                            "seal-skipped",
+                            "why=offpage armedAt=$armedAt target=${resumeUi.sealTargetKey}",
+                        )
+                    }
+                    return
+                }
+            }
         }
     }
 
@@ -689,14 +754,20 @@ fun LauncherApp(
         val armedAt = resumeUi.sealStartMs
         val sealPlaying = armedAt > 0L && resumeUi.sealTargetKey == session.targetKey
         if (sealPlaying) {
-            val remaining = (ResumeMath.SEAL_MS + 150L -
-                (android.os.SystemClock.uptimeMillis() - armedAt)).coerceAtLeast(0L)
-            kotlinx.coroutines.delay(remaining)
+            // Fix #4: the seal earned by leave evidence plays
+            // visibly before the fold unpaints — wait for the
+            // visible draw-in, bounded by the visible window
+            // so an off-page tile cannot stall the fold.
+            awaitSealVisibleDone(armedAt)
             clearSealIfCurrent(armedAt, "fold:$why")
         }
         ResumeDiagnostics.record(
             "fold",
             "why=$why " + ResumeDiagnostics.sessionSummary(session),
+        )
+        ResumeDiagnostics.record(
+            "paint-cleared",
+            "why=fold:$why " + ResumeDiagnostics.sessionSummary(session),
         )
         resumeUi.runningState = RunningState.DEAD
         resumeUi.lastAliveTargetKey = null
@@ -715,7 +786,10 @@ fun LauncherApp(
             val armedAt = resumeUi.sealStartMs
             if (armedAt > 0L && resumeUi.sealTargetKey == session.targetKey) {
                 scope.launch {
-                    kotlinx.coroutines.delay(ResumeMath.SEAL_MS + 150L)
+                    // Fix #4: clear only after the seal has
+                    // visibly played (or the off-page window
+                    // expires) — never on a blind timer.
+                    awaitSealVisibleDone(armedAt)
                     clearSealIfCurrent(armedAt, "regain:$reason")
                 }
             }
@@ -1914,24 +1988,33 @@ fun LauncherApp(
                 }
                 // Fix #3: the seal arms from the leave-time
                 // snapshot alone, independent of the liveness
-                // verdict that lands below. The start is
-                // offset 120 ms so the first visible frames
-                // catch the draw-in instead of arriving after
-                // the Home transition already consumed it
-                // (Chris's Dec 15 test: cracks appeared fully
-                // formed, no seal seen).
+                // verdict that lands below. Fix #4: the arm
+                // timestamp no longer carries a +120 ms
+                // offset — the draw-in clock starts when the
+                // tile first composes on screen
+                // (RunningIndicator reports seal-visible), so
+                // the Home transition cannot consume it. The
+                // watchdog expires a seal whose tile never
+                // becomes visible within the window (another
+                // home page) instead of playing it invisibly.
                 if (returningSession != null &&
                     (ResumeLogic.shouldArmSeal(leaveSnapshot, returningSession) ||
                         ResumeLogic.shouldArmSeal(leftKey, returningSession))
                 ) {
                     resumeUi.sealTargetKey = returningSession.targetKey
                     resumeUi.sealPackage = returningSession.packageName
-                    resumeUi.sealStartMs = android.os.SystemClock.uptimeMillis() + 120L
+                    resumeUi.sealStartMs = android.os.SystemClock.uptimeMillis()
+                    resumeUi.sealVisibleStartMs = 0L
+                    val armedAt = resumeUi.sealStartMs
                     ResumeDiagnostics.record(
                         "seal-armed",
                         "target=${returningSession.targetKey} snapshotTask=${leaveSnapshot?.taskId} " +
                             "wasSuspended=${leaveSnapshot?.wasSuspended} leftKey=$leftKey",
                     )
+                    scope.launch {
+                        awaitSealVisibleDone(armedAt)
+                        clearSealIfCurrent(armedAt, "watchdog")
+                    }
                 } else {
                     ResumeDiagnostics.record(
                         "seal-skipped",
@@ -3748,13 +3831,19 @@ fun LauncherApp(
         // tasks Recents could still restore.
         val tier2 = repository.runningStateFor(session)
         val tier1Present = enhancedEnabled && session.taskId >= 0
+        // Fix #4: leave evidence counts — Rift was left from
+        // inside this game, so with no confirmed death the
+        // tap attempts resume even when both tiers read
+        // blind (the Dec 15 diagnostics state).
+        val leaveEvidence = resumeUi.lastAliveTargetKey == session.targetKey
         val attempt = ResumeLogic.shouldAttemptResume(
             session, tappedKey, tier1Present, resumeUi.runningState, tier2,
+            hasLeaveEvidence = leaveEvidence,
         )
         ResumeDiagnostics.record(
             "tap",
             "target=$tappedKey tappedPkg=$tappedPkg attempt=$attempt tier1Present=$tier1Present " +
-                "lastKnown=${resumeUi.runningState} tier2=$tier2 " +
+                "lastKnown=${resumeUi.runningState} tier2=$tier2 leaveEvidence=$leaveEvidence " +
                 ResumeDiagnostics.sessionSummary(session),
         )
         if (!attempt) return false
@@ -3779,13 +3868,15 @@ fun LauncherApp(
         if (session != null && session.packageName == packageName && !resumeUi.diveActive) {
             val tier2 = repository.runningStateFor(session)
             val tier1Present = enhancedEnabled && session.taskId >= 0
+            val leaveEvidence = resumeUi.lastAliveTargetKey == session.targetKey
             val attempt = ResumeLogic.shouldAttemptResume(
                 session, "app:$packageName", tier1Present, resumeUi.runningState, tier2,
+                hasLeaveEvidence = leaveEvidence,
             )
             ResumeDiagnostics.record(
                 "tap",
                 "target=app:$packageName attempt=$attempt tier1Present=$tier1Present " +
-                    "lastKnown=${resumeUi.runningState} tier2=$tier2 " +
+                    "lastKnown=${resumeUi.runningState} tier2=$tier2 leaveEvidence=$leaveEvidence " +
                     ResumeDiagnostics.sessionSummary(session),
             )
             if (attempt) {
