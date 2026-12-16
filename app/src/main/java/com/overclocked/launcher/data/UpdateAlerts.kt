@@ -422,6 +422,7 @@ object UpdateAlerts {
                                 apkSize = apk.size,
                                 fetchedAt = now,
                                 error = false,
+                                publishedAt = latest.published_at,
                             )
                         } else {
                             Log.w(TAG, "Latest ${entry.name} release ${latest.tag_name} has no usable APK asset")
