@@ -176,6 +176,7 @@ import com.overclocked.launcher.data.StockWallpaper
 import com.overclocked.launcher.data.stockWallpaperLabelFor
 import com.overclocked.launcher.data.AppUpdate
 import com.overclocked.launcher.data.DetectedGpu
+import com.overclocked.launcher.data.DownloadManager
 import com.overclocked.launcher.data.DownloadsHub
 import com.overclocked.launcher.data.UpdateAlerts
 import com.overclocked.launcher.data.GitHubBudget
@@ -3572,8 +3573,11 @@ private fun DownloadsEntryContent(
         .collectAsState(initial = UpdateSchedule.Schedule())
     var detectedGpu by remember { mutableStateOf<DetectedGpu?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    var downloadingEmuId by remember { mutableStateOf<String?>(null) }
-    var emuProgress by remember { mutableStateOf(0f) }
+    // Concurrent downloads: DownloadManager owns the queue (3 at
+    // once, extras wait); rows render their own task state and a
+    // tap on an active row cancels just that download.
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val handledDownloads = remember { mutableStateMapOf<String, Long>() }
     var driverDetail by remember { mutableStateOf<DriverEntry?>(null) }
     // B67: which catalogued emulators are already
     // installed (by package name) — drives the
@@ -3600,6 +3604,45 @@ private fun DownloadsEntryContent(
         }.toMap()
         installedVersions = found
         installedPkgs = found.keys
+    }
+    // Opens the system installer for a finished emulator download,
+    // with the same toasts the single-download flow showed. A
+    // started install dismisses the task (the row returns to its
+    // version tag; the installed checkmark lands on resume); the
+    // permission/failure paths keep the DONE task so the row stays
+    // on "Install" for the retry tap.
+    fun installDownloaded(taskId: String, name: String, location: String) {
+        when (DownloadsHub.installApk(context, location)) {
+            AppUpdate.InstallResult.Started -> DownloadManager.dismiss(taskId)
+            AppUpdate.InstallResult.NeedsUnknownSources ->
+                Toast.makeText(context, "Allow Rift to install apps (system Settings), then tap $name again", Toast.LENGTH_LONG).show()
+            AppUpdate.InstallResult.Failed ->
+                Toast.makeText(context, "Couldn't open the installer for $name", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    // Per-download completion handling: each finished emulator
+    // download opens its installer (or failure toast) exactly once,
+    // in finish order, however many ran side by side. Gated to the
+    // emulators entry instance — this content composes once per
+    // Downloads entry, and only that instance may handle finishes.
+    LaunchedEffect(downloadTasks) {
+        if (entry.id != "emulators") return@LaunchedEffect
+        downloadTasks.values
+            .filter { it.kind == DownloadManager.Kind.EMULATOR }
+            .sortedBy { it.finishedAtMs }
+            .forEach { task ->
+                val finished = task.status == DownloadManager.Status.DONE ||
+                    task.status == DownloadManager.Status.FAILED
+                if (finished && handledDownloads[task.id] != task.finishedAtMs) {
+                    handledDownloads[task.id] = task.finishedAtMs
+                    if (task.status == DownloadManager.Status.FAILED) {
+                        Toast.makeText(context, "Couldn't download ${task.label} — check the connection and try again", Toast.LENGTH_LONG).show()
+                    } else {
+                        task.resultLocation?.let { installDownloaded(task.id, task.label, it) }
+                    }
+                }
+            }
     }
     // Auto-fetch on open when stale + detect this
     // device's GPU once (drives the default chip).
@@ -3705,7 +3748,7 @@ private fun DownloadsEntryContent(
             row({ if (inSearch) onJump(entry) else onEmulatorsExpandedChange(!emulatorsExpanded) }) { SettingsFoldTrailing(emulatorsExpanded, "Browse") }
             if (!inSearch && emulatorsExpanded) {
                 Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)).padding(start = 34.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)) {
-                    Text("Tap an emulator to download its APK straight from GitHub — the system installer opens when it's done. Play Store and official-site rows open in your browser instead.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted, modifier = Modifier.padding(bottom = 12.dp))
+                    Text("Tap an emulator to download its APK straight from GitHub — up to three download at once and extras queue. Tap a downloading row again to cancel it. The system installer opens when each download finishes. Play Store and official-site rows open in your browser instead.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted, modifier = Modifier.padding(bottom = 12.dp))
     Row(
         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -3770,12 +3813,18 @@ private fun DownloadsEntryContent(
                     entry.fallbackUrl.contains("github.com") -> "GitHub"
                     else -> "Official site"
                 }
-                val trailing = when {
-                    downloadingEmuId == entry.id ->
-                        if (emuProgress >= 0f) "${(emuProgress * 100).toInt()}%" else "…"
-                    state != null -> state.tag
-                    entry.hasDirectDownload -> "Direct"
-                    else -> fallbackLabel
+                val task = downloadTasks[DownloadManager.emulatorTaskId(entry.id)]
+                val trailing = when (task?.status) {
+                    DownloadManager.Status.DOWNLOADING ->
+                        if (task.progress >= 0f) "${(task.progress * 100).toInt()}%" else "…"
+                    DownloadManager.Status.QUEUED -> "Queued"
+                    DownloadManager.Status.DONE -> "Install"
+                    DownloadManager.Status.FAILED -> "Retry"
+                    else -> when {
+                        state != null -> state.tag
+                        entry.hasDirectDownload -> "Direct"
+                        else -> fallbackLabel
+                    }
                 }
                 DownloadRow(
                     title = entry.name,
@@ -3791,26 +3840,13 @@ private fun DownloadsEntryContent(
                     onClick = {
                         if (!entry.hasDirectDownload) {
                             com.overclocked.launcher.ui.components.openExternalUrl(context, entry.fallbackUrl)
-                        } else if (downloadingEmuId == null) {
-                            raScope.launch {
-                                downloadingEmuId = entry.id
-                                emuProgress = 0f
-                                val file = DownloadsHub.downloadEmulatorApk(context, entry) { done, total ->
-                                    emuProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
-                                }
-                                downloadingEmuId = null
-                                if (file == null) {
-                                    Toast.makeText(context, "Couldn't download ${entry.name} — check the connection and try again", Toast.LENGTH_LONG).show()
-                                } else {
-                                    when (DownloadsHub.installApk(context, file)) {
-                                        AppUpdate.InstallResult.Started -> Unit
-                                        AppUpdate.InstallResult.NeedsUnknownSources ->
-                                            Toast.makeText(context, "Allow Rift to install apps (system Settings), then tap ${entry.name} again", Toast.LENGTH_LONG).show()
-                                        AppUpdate.InstallResult.Failed ->
-                                            Toast.makeText(context, "Couldn't open the installer for ${entry.name}", Toast.LENGTH_LONG).show()
-                                    }
-                                }
-                            }
+                        } else when (task?.status) {
+                            // Tap again cancels just this download.
+                            DownloadManager.Status.QUEUED, DownloadManager.Status.DOWNLOADING ->
+                                DownloadManager.cancel(task.id)
+                            DownloadManager.Status.DONE ->
+                                task.resultLocation?.let { installDownloaded(task.id, entry.name, it) }
+                            else -> DownloadManager.enqueueEmulator(context, entry)
                         }
                     }
                 )
@@ -5192,9 +5228,11 @@ private fun DriverVersionsDialog(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var downloadingAsset by remember(driver.id) { mutableStateOf<String?>(null) }
-    var assetProgress by remember(driver.id) { mutableStateOf(0f) }
+    // Concurrent downloads: each file row carries its own
+    // DownloadManager task (3 at once, extras queue); closing the
+    // popup no longer cancels a download in flight.
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val handledDownloads = remember(driver.id) { mutableStateMapOf<String, Long>() }
     var downloadedNames by remember(driver.id) { mutableStateOf<Set<String>>(emptySet()) }
     var downloadedLoaded by remember(driver.id) { mutableStateOf(false) }
     var gpu by remember(driver.id) { mutableStateOf(detectedGpu) }
@@ -5215,15 +5253,37 @@ private fun DriverVersionsDialog(
     LaunchedEffect(driver.id) {
         if (gpu == null) gpu = GpuDetect.detect()
     }
-    LaunchedEffect(driver.id, downloadingAsset) {
-        if (downloadingAsset == null) {
-            downloadedNames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                versions.flatMap { it.zips }.map { it.name }
-                    .filter { DownloadsHub.isDriverAssetDownloaded(context, it) }
-                    .toSet()
-            }
-            downloadedLoaded = true
+    LaunchedEffect(driver.id) {
+        downloadedNames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            versions.flatMap { it.zips }.map { it.name }
+                .filter { DownloadsHub.isDriverAssetDownloaded(context, it) }
+                .toSet()
         }
+        downloadedLoaded = true
+    }
+    // Per-download completion: each finished driver download
+    // toasts once, in finish order, and flips its row to
+    // Installed, however many files are fetching at once.
+    LaunchedEffect(downloadTasks) {
+        downloadTasks.values
+            .filter { it.kind == DownloadManager.Kind.DRIVER }
+            .sortedBy { it.finishedAtMs }
+            .forEach { task ->
+                val finished = task.status == DownloadManager.Status.DONE ||
+                    task.status == DownloadManager.Status.FAILED
+                if (finished && handledDownloads[task.id] != task.finishedAtMs) {
+                    handledDownloads[task.id] = task.finishedAtMs
+                    if (task.status == DownloadManager.Status.DONE) {
+                        downloadedNames = downloadedNames + task.label
+                    }
+                    Toast.makeText(
+                        context,
+                        if (task.status == DownloadManager.Status.DONE) "Saved ${task.label} to Downloads/Rift — import it in your emulator's driver manager"
+                        else "Download failed — check the connection and try again",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
     }
     // Focus lands only after the downloaded-state load, so the
     // requester is attached to a pill that stays composed.
@@ -5235,23 +5295,11 @@ private fun DriverVersionsDialog(
         }
     }
 
-    fun download(asset: DriverAsset) {
-        if (downloadingAsset != null) return
-        downloadingAsset = asset.url
-        assetProgress = 0f
-        scope.launch {
-            val ok = DownloadsHub.downloadDriverAsset(context, asset) { done, total ->
-                assetProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
-            }
-            downloadingAsset = null
-            if (ok) downloadedNames = downloadedNames + asset.name
-            Toast.makeText(
-                context,
-                if (ok) "Saved ${asset.name} to Downloads/Rift — import it in your emulator's driver manager"
-                else "Download failed — check the connection and try again",
-                Toast.LENGTH_LONG
-            ).show()
-        }
+    fun toggleDownload(asset: DriverAsset) {
+        // Tap again cancels just this download.
+        val task = DownloadManager.task(DownloadManager.driverTaskId(asset.url))
+        if (task?.isActive == true) DownloadManager.cancel(task.id)
+        else DownloadManager.enqueueDriver(context, asset)
     }
 
     HouseDialog(
@@ -5330,15 +5378,14 @@ private fun DriverVersionsDialog(
                                 isLive = release.tag in liveTags,
                                 sharedPrefix = sharedPrefix,
                                 downloadedNames = downloadedNames,
-                                downloadingAsset = downloadingAsset,
-                                assetProgress = assetProgress,
+                                downloadTasks = downloadTasks,
                                 expanded = expandedTags[release.tag] == true,
                                 firstDownloadUrl = firstDownloadUrl,
                                 firstDownloadFocus = firstDownloadFocus,
                                 onToggleExpanded = {
                                     expandedTags[release.tag] = expandedTags[release.tag] != true
                                 },
-                                onDownload = { download(it) },
+                                onDownload = { toggleDownload(it) },
                                 u = u
                             )
                         }
@@ -5355,7 +5402,7 @@ private fun DriverVersionsDialog(
                     DriverCloseHint(focusRequester = closeFocus, onClose = onClose, u = u)
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "Saves to Downloads/Rift",
+                        "Up to three at once · tap again to cancel · saves to Downloads/Rift",
                         style = com.overclocked.launcher.controlcenter.sans(1f * u, 700, DriverPopupFaint),
                         maxLines = 1
                     )
@@ -5426,8 +5473,7 @@ private fun DriverVersionCard(
     isLive: Boolean,
     sharedPrefix: String,
     downloadedNames: Set<String>,
-    downloadingAsset: String?,
-    assetProgress: Float,
+    downloadTasks: Map<String, DownloadManager.TaskState>,
     expanded: Boolean,
     firstDownloadUrl: String?,
     firstDownloadFocus: FocusRequester,
@@ -5504,9 +5550,7 @@ private fun DriverVersionCard(
                 sharedPrefix = sharedPrefix,
                 solid = recommended && index == 0,
                 installed = asset.name in downloadedNames,
-                downloading = downloadingAsset == asset.url,
-                progress = assetProgress,
-                downloadEnabled = downloadingAsset == null,
+                task = downloadTasks[DownloadManager.driverTaskId(asset.url)],
                 focusRequester = if (asset.url == firstDownloadUrl) firstDownloadFocus else null,
                 onDownload = { onDownload(asset) },
                 u = u
@@ -5529,9 +5573,7 @@ private fun DriverFileRow(
     sharedPrefix: String,
     solid: Boolean,
     installed: Boolean,
-    downloading: Boolean,
-    progress: Float,
-    downloadEnabled: Boolean,
+    task: DownloadManager.TaskState?,
     focusRequester: FocusRequester?,
     onDownload: () -> Unit,
     u: Float
@@ -5542,7 +5584,7 @@ private fun DriverFileRow(
             .fillMaxWidth()
             .padding(top = (0.85f * u).dp)
             .then(
-                if (!installed && downloadEnabled) Modifier.pointerInput(asset.url, downloadEnabled) {
+                if (!installed) Modifier.pointerInput(asset.url) {
                     detectTapGestures { onDownload() }
                 } else Modifier
             ),
@@ -5582,11 +5624,16 @@ private fun DriverFileRow(
             }
         } else {
             DriverDownloadPill(
-                label = if (downloading) {
-                    if (progress >= 0f) "${(progress * 100).toInt()}%" else "…"
-                } else "Download",
-                solid = solid && !downloading,
-                enabled = downloadEnabled,
+                label = when (task?.status) {
+                    DownloadManager.Status.DOWNLOADING ->
+                        if (task.progress >= 0f) "${(task.progress * 100).toInt()}%" else "…"
+                    DownloadManager.Status.QUEUED -> "Queued"
+                    DownloadManager.Status.DONE -> "Saved"
+                    DownloadManager.Status.FAILED -> "Retry"
+                    else -> "Download"
+                },
+                solid = solid && task?.isActive != true,
+                enabled = true,
                 focusRequester = focusRequester,
                 onClick = onDownload,
                 u = u
