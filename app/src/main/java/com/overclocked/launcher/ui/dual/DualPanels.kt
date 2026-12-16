@@ -255,15 +255,18 @@ private fun DualListsScreen() {
 
 @Composable
 private fun IdleBottom() {
-    val accent = LocalAccentColor.current
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("RIFT", style = riftTitle(40f, 700, accent))
-        Text("Open Milestones or a game's achievements to use this screen", style = sans(14f, 500, DsMuted))
-    }
+    // Always occupied: hover hero, else the chosen bottom screen (control panel by default).
+    DualIdleSecondary()
 }
 
 @Composable
 private fun AchievementsBottom(progress: RetroAchievements.RaGameProgress) {
+    DualAchievementsList(progress)
+}
+
+@Suppress("unused")
+@Composable
+private fun AchievementsBottomLegacy(progress: RetroAchievements.RaGameProgress) {
     val list = progress.achievements.sortedWith(compareByDescending<RetroAchievements.RaAchievement> { it.unlocked }.thenBy { it.displayOrder })
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),

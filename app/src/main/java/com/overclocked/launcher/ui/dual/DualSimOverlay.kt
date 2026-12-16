@@ -34,8 +34,8 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 fun DualSimOverlay(modifier: Modifier = Modifier) {
     val sim by DualScreenBus.simulating.collectAsState()
     val scene by DualScreenBus.scene.collectAsState()
-    if (!sim || scene == DualScene.Idle) return
     val showBottom by DualScreenPrefs.previewBottom.collectAsState()
+    if (!sim || (scene == DualScene.Idle && !showBottom)) return
     val swapped by DualScreenPrefs.swapped.collectAsState()
     val accent = LocalAccentColor.current
     // Which physical simulated screen holds the map / art (the stage).

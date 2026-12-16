@@ -1664,7 +1664,24 @@ internal fun ConsoleGamesMenu(
                                 onClick = { onLaunchGame(game) },
                                 onLongClick = { onLongPressGame(game) },
                                 onYPress = { onYPressGame(game) },
-                                modifier = if (idx == 0) Modifier.focusRequester(firstItemFocusRequester) else Modifier
+                                modifier = (if (idx == 0) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                                    .onFocusChanged {
+                                        if (it.hasFocus) {
+                                            val pt = playtime["game:" + game.id]
+                                            com.overclocked.launcher.data.DualScreenBus.hover(
+                                                com.overclocked.launcher.data.DualHero(
+                                                    id = game.id,
+                                                    title = game.title,
+                                                    platform = game.system.label,
+                                                    heroArtPath = gameHeroArtwork[game.id],
+                                                    boxArtPath = gameArtwork[game.id],
+                                                    logoArtPath = gameLogoArtwork[game.id],
+                                                    playtimeMinutes = pt?.totalMinutes ?: 0,
+                                                    lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
+                                                )
+                                            )
+                                        }
+                                    }
                             )
                         }
                     }
@@ -1965,6 +1982,10 @@ private fun ConsoleGameGridTile(
     val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
     val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
     var resumeFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    // Dual screen: drop this game's hover hero once its tile leaves the screen.
+    androidx.compose.runtime.DisposableEffect(game.id) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.clearHover(game.id) }
+    }
     Card(
         modifier = modifier
             .fillMaxWidth()

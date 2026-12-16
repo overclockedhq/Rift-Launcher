@@ -175,6 +175,10 @@ fun AchievementsTab(
     val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
     var sort by remember { mutableStateOf(AchSort.RECENT) }
     var restoreFocusId by remember { mutableStateOf<String?>(null) }
+    var achFocusId by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.clearHover() }
+    }
     val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
     // 0.5.6 item 4: manual RA refresh (the fallback next to the
     // automatic exit-refresh). force=true bypasses the 45 s buffer
@@ -305,6 +309,22 @@ fun AchievementsTab(
         }
         val detail = matched.firstOrNull { it.first.id == detailId }
 
+        // Dual screen: the focused cover card drives the bottom screen's
+        // achievements list (same resolved states, no extra network calls).
+        val browse = if (detail == null && dualActive) matched.firstOrNull { it.first.id == achFocusId } else null
+        if (browse != null) {
+            val browseScene = com.overclocked.launcher.data.DualScene.Achievements(
+                gameTitle = browse.second.title,
+                progress = browse.second,
+                heroArtPath = gameHeroArtwork[browse.first.id],
+                boxArtPath = gameArtwork[browse.first.id],
+            )
+            androidx.compose.runtime.DisposableEffect(browseScene) {
+                com.overclocked.launcher.data.DualScreenBus.show(browseScene)
+                onDispose { com.overclocked.launcher.data.DualScreenBus.clear(browseScene) }
+            }
+        }
+
         if (detail != null && dualActive) {
             // 0.6.0 dual screen: game on top, its achievements on the bottom screen.
             val dualScene = com.overclocked.launcher.data.DualScene.Achievements(
@@ -428,6 +448,25 @@ fun AchievementsTab(
                                 lastLabel = achLastLabel(game, progress, playtime),
                                 onOpen = { detailId = game.id },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
+                                    .onFocusChanged {
+                                        if (it.hasFocus) {
+                                            achFocusId = game.id
+                                            val pt = playtime["game:" + game.id]
+                                            com.overclocked.launcher.data.DualScreenBus.hover(
+                                                com.overclocked.launcher.data.DualHero(
+                                                    id = game.id,
+                                                    title = game.title,
+                                                    platform = game.system.label,
+                                                    heroArtPath = gameHeroArtwork[game.id],
+                                                    boxArtPath = gameArtwork[game.id],
+                                                    logoArtPath = gameLogoArtwork[game.id],
+                                                    playtimeMinutes = pt?.totalMinutes ?: 0,
+                                                    lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
+                                                    achievementPercent = achPercent(progress),
+                                                )
+                                            )
+                                        }
+                                    }
                                     .focusRequester(cardFocus.getOrPut(game.id) { FocusRequester() }),
                             )
                         }
