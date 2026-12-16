@@ -65,6 +65,7 @@ import com.overclocked.launcher.data.RiftToastBus
 import com.overclocked.launcher.data.RiftToastEvent
 import com.overclocked.launcher.data.RiftToastKind
 import com.overclocked.launcher.data.RiftToastTarget
+import com.overclocked.launcher.data.ToastSound
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -193,6 +194,7 @@ private fun BladeToast(
     val exit = remember(event.id) { Animatable(0f) }
     var phase by remember(event.id) { mutableStateOf(BladePhase.SEED_IN) }
     val dismissRequest by RiftToastBus.dismissRequestId.collectAsState()
+    val context = LocalContext.current
     val tapInteraction = remember { MutableInteractionSource() }
 
     suspend fun runExit() {
@@ -207,6 +209,10 @@ private fun BladeToast(
     }
 
     LaunchedEffect(event.id) {
+        // The Blade shink lands with the shard's pop. ToastSound
+        // dedupes by event id, so the in-app/overlay host handoff
+        // recomposing this toast never replays it.
+        ToastSound.playForToast(context, event.id)
         // Seed-in: the shard pops up bottom-center and settles by
         // 442 ms; the beat holds to 650 ms while the slash charges;
         // a squeeze at 728 ms, then the extend lands at 1,092 ms
