@@ -13,11 +13,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.ui.theme.clickable
-import androidx.compose.foundation.clickable as foundationClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -80,8 +78,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -109,7 +105,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -135,8 +130,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -170,6 +163,7 @@ import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.EnhancedAccess
 import com.overclocked.launcher.data.ResumeDiagnostics
 import com.overclocked.launcher.data.QuickSettingsToggleDefaults
+import com.overclocked.launcher.data.uiDisplayPercent
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.SteamGridDb
 import com.overclocked.launcher.data.ShowroomDevice
@@ -181,17 +175,13 @@ import com.overclocked.launcher.data.DownloadsHub
 import com.overclocked.launcher.data.UpdateAlerts
 import com.overclocked.launcher.data.GitHubBudget
 import com.overclocked.launcher.data.UpdateSchedule
-import com.overclocked.launcher.data.DriverAsset
 import com.overclocked.launcher.data.DriverEntry
-import com.overclocked.launcher.data.DriverRelease
 import com.overclocked.launcher.data.DriversCache
 import com.overclocked.launcher.data.EmulatorCatalog
 import com.overclocked.launcher.data.EmulatorEntry
 import com.overclocked.launcher.data.GpuChip
 import com.overclocked.launcher.data.GpuDetect
-import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.ui.components.Kicker
-import com.overclocked.launcher.ui.components.LocalStatusPillAnchor
 import com.overclocked.launcher.ui.components.PillButton
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -203,7 +193,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.Lifecycle
@@ -319,7 +308,6 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("home_layout", SettingsPage.APPEARANCE, "Home & layout", name = "Home layout", description = "Flip between pages, or scroll. Extra pages are added from home", keywords = "pages scroll down right"),
     SettingEntry("ui_size", SettingsPage.APPEARANCE, "Home & layout", name = "UI size", description = "Scale tiles, text, dock and drawer together", keywords = "scale percent"),
     SettingEntry("tile_transparency", SettingsPage.APPEARANCE, "Home & layout", name = "Tile transparency", description = "How see-through home and Games tiles are", keywords = "opacity slider"),
-    SettingEntry("solid_tiles", SettingsPage.APPEARANCE, "Home & layout", name = "Solid tiles", description = "Tiles fully opaque — ignores the transparency slider", keywords = "opaque solid tiles transparency"),
     SettingEntry("reduce_effects", SettingsPage.APPEARANCE, "Home & layout", name = "Reduce effects", description = "Solid tiles and no auto-scrolling rows. Smoother on busy screens"),
     SettingEntry("quick_settings_toggles", SettingsPage.APPEARANCE, "Home & layout", name = "Quick settings toggles", description = "Which toggles appear on the Quick settings home widget"),
     SettingEntry("menu_bar", SettingsPage.APPEARANCE, "Home & layout", name = "Menu bar", description = "Size, position, auto-hide, labels & transparency", keywords = "dock"),
@@ -341,7 +329,6 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("radio_shuffle", SettingsPage.RADIO, "Playback", name = "Shuffle", description = "Mix up the order every session", keywords = "radio shuffle order"),
     SettingEntry("radio_tracks", SettingsPage.RADIO, "Tracks", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
     SettingEntry("radio_pack", SettingsPage.RADIO, "Storage", name = "Radio Pack v1", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage delete repair"),
-    SettingEntry("radio_diagnostics", SettingsPage.RADIO, "Diagnostics", name = "Radio diagnostics", description = "Last lock/unlock events: pause reason, unlock triggers, focus result, player state", keywords = "radio diagnostics debug log unlock lock resume"),
     SettingEntry("rom_folders", SettingsPage.LIBRARY, "Folders", name = "ROM folders", description = "Link your ROM folder once, detect consoles", keywords = "folder linked systems"),
     SettingEntry("droiddeck_folder", SettingsPage.LIBRARY, "Folders", name = "DroidDeck games folder", description = "Import DroidDeck's .steam files into Steam / PC", keywords = "steam folder"),
     SettingEntry("platforms", SettingsPage.LIBRARY, "Platforms & launching", name = "Platforms", description = "Manage linked platforms", keywords = "manage consoles"),
@@ -363,9 +350,6 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("emulators", SettingsPage.DOWNLOADS, "Get more", name = "Emulators", description = "Every emulator Rift can launch into, from its official source", keywords = "browse download apk"),
     SettingEntry("gpu_drivers", SettingsPage.DOWNLOADS, "Get more", name = "GPU drivers", description = "Turnip builds filtered to this device", keywords = "turnip driver versions"),
     SettingEntry("toasts_over_apps", SettingsPage.OVERLAYS, "Toasts", name = "Toasts over other apps", description = "Milestones, updates, and messages pop up over games and apps", keywords = "toast overlay games"),
-    SettingEntry("toast_sound", SettingsPage.OVERLAYS, "Sounds", name = "Toast sound", description = "A soft blade shink when a Rift toast pops up", keywords = "sound shink blade toast audio"),
-    SettingEntry("toast_volume", SettingsPage.OVERLAYS, "Sounds", name = "Toast volume", description = "How loud the toast shink is", keywords = "sound volume loud"),
-    SettingEntry("toast_sound_preview", SettingsPage.OVERLAYS, "Sounds", name = "Preview toast sound", description = "Hear the shink at the current volume", keywords = "sound preview play test"),
     SettingEntry("cc_in_games", SettingsPage.OVERLAYS, "Control center", name = "Control center in games", description = "Hold Select, press R3 in any game or emulator", keywords = "panel select r3"),
     SettingEntry("cc_edge_handle", SettingsPage.OVERLAYS, "Control center", name = "Control center edge handle", description = "Swipe in or tap the screen edge over any app", keywords = "panel edge swipe"),
     SettingEntry("panel_appearance", SettingsPage.OVERLAYS, "Control center", name = "Panel appearance", description = "Visibility, side, width & the AYN side bar", keywords = "control center panel"),
@@ -477,6 +461,9 @@ fun SettingsScreen(
     onGamesWidgetStyleChanged: (com.overclocked.launcher.data.GamesWidgetStyle) -> Unit = {},
     focusOutlineStyle: FocusOutlineStyle = FocusOutlineStyle.FULL,
     onFocusOutlineStyleChanged: (FocusOutlineStyle) -> Unit = {},
+    // Dec 16 settings redo: focus-ring thickness (dp, 1..6).
+    focusOutlineThickness: Float = LauncherRepository.DEFAULT_FOCUS_OUTLINE_THICKNESS,
+    onFocusOutlineThicknessChanged: (Float) -> Unit = {},
     // Launcher data folder (v0.1.8, item 8): null = internal storage.
     dataFolderUri: String? = null,
     onDataFolderPicked: (android.net.Uri?) -> Unit = {},
@@ -519,8 +506,6 @@ fun SettingsScreen(
     showControllerHints: Boolean = true,
     onShowControllerHintsChanged: (Boolean) -> Unit = {},
     onTileOpacityChanged: (Float) -> Unit = {},
-    solidTiles: Boolean = false,
-    onSolidTilesChanged: (Boolean) -> Unit = {},
     // Custom lock screen (v0.1.13).
     lockScreenEnabled: Boolean = false,
     onLockScreenChanged: (Boolean) -> Unit = {},
@@ -576,7 +561,6 @@ fun SettingsScreen(
     var romFoldersExpanded by rememberSaveable { mutableStateOf(false) }
     var perConsoleExpanded by rememberSaveable { mutableStateOf(false) }
     var profileDialogOpen by remember { mutableStateOf(false) }
-    var uiSizeDialogOpen by remember { mutableStateOf(false) }
     var accentCustomDialogOpen by remember { mutableStateOf(false) }
     var backgroundDialogOpen by remember { mutableStateOf(false) }
     // B69: the stock wallpaper being previewed (null = no preview open).
@@ -593,10 +577,16 @@ fun SettingsScreen(
     val acceptFocus = remember { FocusRequester() }
     val firstWallpaperFocus = remember { FocusRequester() }
     val previewWallpaperFocus = remember { FocusRequester() }
-    var quickTogglesDialogOpen by remember { mutableStateOf(false) }
-    var lockWidgetsDialogOpen by remember { mutableStateOf(false) }
-    var outlineDialogOpen by remember { mutableStateOf(false) }
-    var gamesAppsDialogOpen by remember { mutableStateOf(false) }
+    // Dec 16 settings redo: the Quick settings / Focus outline /
+    // UI size / Lock screen popups became inline folds, and Games
+    // & apps became a full Library page (approved mockup).
+    var quickTogglesExpanded by rememberSaveable { mutableStateOf(false) }
+    var lockWidgetsExpanded by rememberSaveable { mutableStateOf(false) }
+    var focusOutlineExpanded by rememberSaveable { mutableStateOf(false) }
+    var uiSizeExpanded by rememberSaveable { mutableStateOf(false) }
+    var gamesAppsOpen by rememberSaveable { mutableStateOf(false) }
+    val gamesAppsRowFocus = remember { FocusRequester() }
+    var restoreGamesAppsFocus by rememberSaveable { mutableStateOf(false) }
     // v0.2.2 settings polish: the sidebar is always visible, so
     // there is no landing page any more — the first category is
     // selected by default and Back leaves Settings (MainActivity's
@@ -630,6 +620,12 @@ fun SettingsScreen(
         if (restorePlatformsFocus) {
             runCatching { platformsRowFocus.requestFocus() }
             restorePlatformsFocus = false
+        }
+    }
+    LaunchedEffect(restoreGamesAppsFocus) {
+        if (restoreGamesAppsFocus) {
+            runCatching { gamesAppsRowFocus.requestFocus() }
+            restoreGamesAppsFocus = false
         }
     }
     // v0.4.2 (updates): the notification deep link re-targets About
@@ -765,6 +761,10 @@ fun SettingsScreen(
     fun openFoldFor(entry: SettingEntry) {
         when (entry.parentFoldId ?: entry.id) {
             "menu_bar" -> menuBarExpanded = true
+            "quick_settings_toggles" -> quickTogglesExpanded = true
+            "focus_outline" -> focusOutlineExpanded = true
+            "ui_size" -> uiSizeExpanded = true
+            "lock_screen_widgets" -> lockWidgetsExpanded = true
             "metadata_sources" -> metadataSourcesExpanded = true
             "panel_appearance" -> panelAppearanceExpanded = true
             "discord" -> discordExpanded = true
@@ -774,6 +774,7 @@ fun SettingsScreen(
         if (entry.id == "rom_folders") romFoldersExpanded = true
         if (entry.id == "per_console") perConsoleExpanded = true
         if (entry.id == "about_rift") aboutExpanded = true
+        if (entry.id == "games_apps") gamesAppsOpen = true
     }
     fun jumpToEntry(entry: SettingEntry) {
         searchQuery = ""
@@ -781,7 +782,7 @@ fun SettingsScreen(
         openFoldFor(entry)
         selectedEntryId = entry.id
         flashEntryId = entry.id
-        pendingScrollEntryId = entry.id
+        pendingScrollEntryId = if (entry.id == "games_apps") null else entry.id
     }
     LaunchedEffect(flashEntryId) {
         if (flashEntryId != null) {
@@ -798,26 +799,9 @@ fun SettingsScreen(
         pendingScrollEntryId = null
     }
     BackHandler(enabled = searching) { searchQuery = "" }
-    // Back-navigation focus restore: when Settings remounts after a
-    // sub-screen (Artwork, Platforms) or a tab round-trip, put focus
-    // back on the row Chris left from — the selected entry, or its
-    // parent fold row when the selection is a fold child. The first
-    // mount keeps today's seeding (rail/dock), so this only fires on
-    // returns. SaveableStateHolder in MainActivity is what makes
-    // settingsMountedOnce (and page/scroll above) survive the swap.
-    val entryFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
-    var settingsMountedOnce by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (settingsMountedOnce) {
-            // Let the AnimatedContent swap (300ms) settle first.
-            kotlinx.coroutines.delay(380)
-            val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
-                ?.let { it.parentFoldId ?: it.id }
-            if (targetId != null) {
-                runCatching { entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus() }
-            }
-        }
-        settingsMountedOnce = true
+    BackHandler(enabled = gamesAppsOpen) {
+        gamesAppsOpen = false
+        restoreGamesAppsFocus = true
     }
 
     Column(
@@ -845,6 +829,7 @@ fun SettingsScreen(
                 statusLineFor = ::statusLineFor,
                 onSelect = { tab ->
                     searchQuery = ""
+                    gamesAppsOpen = false
                     page = tab
                     selectedEntryId = when (tab) {
                         SettingsPage.APPEARANCE -> "accent_color"
@@ -918,8 +903,6 @@ fun SettingsScreen(
                                         onDockOpacityChanged = onDockOpacityChanged,
                                         tileOpacity = tileOpacity,
                                         onTileOpacityChanged = onTileOpacityChanged,
-                                        solidTiles = solidTiles,
-                                        onSolidTilesChanged = onSolidTilesChanged,
                                         reduceEffects = reduceEffects,
                                         onReduceEffectsChanged = onReduceEffectsChanged,
                                         quickSettingsToggles = quickSettingsToggles,
@@ -927,11 +910,20 @@ fun SettingsScreen(
                                         onGamesWidgetStyleChanged = onGamesWidgetStyleChanged,
                                         backgroundValue = backgroundValue,
                                         onProfileDialogOpenChange = { profileDialogOpen = it },
-                                        onUiSizeDialogOpenChange = { uiSizeDialogOpen = it },
+                                        onUiScaleChanged = onUiScaleChanged,
+                                        uiSizeExpanded = uiSizeExpanded,
+                                        onUiSizeExpandedChange = { uiSizeExpanded = it },
                                         onAccentCustomDialogOpenChange = { accentCustomDialogOpen = it },
                                         onBackgroundDialogOpenChange = { backgroundDialogOpen = it },
-                                        onOutlineDialogOpenChange = { outlineDialogOpen = it },
-                                        onQuickTogglesDialogOpenChange = { quickTogglesDialogOpen = it },
+                                        onFocusOutlineColorChanged = onFocusOutlineColorChanged,
+                                        onFocusOutlineStyleChanged = onFocusOutlineStyleChanged,
+                                        focusOutlineThickness = focusOutlineThickness,
+                                        onFocusOutlineThicknessChanged = onFocusOutlineThicknessChanged,
+                                        focusOutlineExpanded = focusOutlineExpanded,
+                                        onFocusOutlineExpandedChange = { focusOutlineExpanded = it },
+                                        onQuickSettingsTogglesChanged = onQuickSettingsTogglesChanged,
+                                        quickTogglesExpanded = quickTogglesExpanded,
+                                        onQuickTogglesExpandedChange = { quickTogglesExpanded = it },
                                         menuBarExpanded = menuBarExpanded,
                                         onMenuBarExpandedChange = { menuBarExpanded = it },
                                         consoleDefaultEmulators = consoleDefaultEmulators,
@@ -965,7 +957,9 @@ fun SettingsScreen(
                                         onRomFoldersExpandedChange = { romFoldersExpanded = it },
                                         perConsoleExpanded = perConsoleExpanded,
                                         onPerConsoleExpandedChange = { perConsoleExpanded = it },
-                                        onGamesAppsDialogOpenChange = { gamesAppsDialogOpen = it },
+                                        onOpenGamesApps = { gamesAppsOpen = true },
+                                        gamesAppsRowFocus = gamesAppsRowFocus,
+                                        onSetAppGame = onSetAppGame,
                                         platformsRowFocus = platformsRowFocus,
                                         onRestorePlatformsFocusChange = { restorePlatformsFocus = it },
                                         steamGridDbKey = steamGridDbKey,
@@ -998,7 +992,9 @@ fun SettingsScreen(
                                         notificationAccessGranted = notificationAccessGranted,
                                         onOpenOverlaySettings = onOpenOverlaySettings,
                                         onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
-                                        onLockWidgetsDialogOpenChange = { lockWidgetsDialogOpen = it },
+                                        onLockScreenWidgetsChanged = onLockScreenWidgetsChanged,
+                                        lockWidgetsExpanded = lockWidgetsExpanded,
+                                        onLockWidgetsExpandedChange = { lockWidgetsExpanded = it },
                                         fingerprintAccessGranted = fingerprintAccessGranted,
                                         ccCfg = ccCfg,
                                         ccPerms = ccPerms,
@@ -1028,6 +1024,12 @@ fun SettingsScreen(
                                     )
                                 }
                             )
+                        } else if (gamesAppsOpen) {
+                            GamesAppsSettingsPage(
+                                apps = installedApps,
+                                overrides = appGameOverrides,
+                                onSet = onSetAppGame
+                            )
                         } else {
                             SettingsTabPane(
                                 page = page,
@@ -1036,9 +1038,6 @@ fun SettingsScreen(
                                 onSelectEntry = { selectedEntryId = it },
                                 onJump = ::jumpToEntry,
                                 onRowPositioned = { id, y -> rowPositions[id] = y },
-                                focusRestoreEntryId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
-                                    ?.let { it.parentFoldId ?: it.id },
-                                entryFocusRequesters = entryFocusRequesters,
                                 entryContent = { entry, inSearch ->
                                     SettingsEntryContent(
                                         entry = entry,
@@ -1080,8 +1079,6 @@ fun SettingsScreen(
                                         onDockOpacityChanged = onDockOpacityChanged,
                                         tileOpacity = tileOpacity,
                                         onTileOpacityChanged = onTileOpacityChanged,
-                                        solidTiles = solidTiles,
-                                        onSolidTilesChanged = onSolidTilesChanged,
                                         reduceEffects = reduceEffects,
                                         onReduceEffectsChanged = onReduceEffectsChanged,
                                         quickSettingsToggles = quickSettingsToggles,
@@ -1089,11 +1086,20 @@ fun SettingsScreen(
                                         onGamesWidgetStyleChanged = onGamesWidgetStyleChanged,
                                         backgroundValue = backgroundValue,
                                         onProfileDialogOpenChange = { profileDialogOpen = it },
-                                        onUiSizeDialogOpenChange = { uiSizeDialogOpen = it },
+                                        onUiScaleChanged = onUiScaleChanged,
+                                        uiSizeExpanded = uiSizeExpanded,
+                                        onUiSizeExpandedChange = { uiSizeExpanded = it },
                                         onAccentCustomDialogOpenChange = { accentCustomDialogOpen = it },
                                         onBackgroundDialogOpenChange = { backgroundDialogOpen = it },
-                                        onOutlineDialogOpenChange = { outlineDialogOpen = it },
-                                        onQuickTogglesDialogOpenChange = { quickTogglesDialogOpen = it },
+                                        onFocusOutlineColorChanged = onFocusOutlineColorChanged,
+                                        onFocusOutlineStyleChanged = onFocusOutlineStyleChanged,
+                                        focusOutlineThickness = focusOutlineThickness,
+                                        onFocusOutlineThicknessChanged = onFocusOutlineThicknessChanged,
+                                        focusOutlineExpanded = focusOutlineExpanded,
+                                        onFocusOutlineExpandedChange = { focusOutlineExpanded = it },
+                                        onQuickSettingsTogglesChanged = onQuickSettingsTogglesChanged,
+                                        quickTogglesExpanded = quickTogglesExpanded,
+                                        onQuickTogglesExpandedChange = { quickTogglesExpanded = it },
                                         menuBarExpanded = menuBarExpanded,
                                         onMenuBarExpandedChange = { menuBarExpanded = it },
                                         consoleDefaultEmulators = consoleDefaultEmulators,
@@ -1127,7 +1133,9 @@ fun SettingsScreen(
                                         onRomFoldersExpandedChange = { romFoldersExpanded = it },
                                         perConsoleExpanded = perConsoleExpanded,
                                         onPerConsoleExpandedChange = { perConsoleExpanded = it },
-                                        onGamesAppsDialogOpenChange = { gamesAppsDialogOpen = it },
+                                        onOpenGamesApps = { gamesAppsOpen = true },
+                                        gamesAppsRowFocus = gamesAppsRowFocus,
+                                        onSetAppGame = onSetAppGame,
                                         platformsRowFocus = platformsRowFocus,
                                         onRestorePlatformsFocusChange = { restorePlatformsFocus = it },
                                         steamGridDbKey = steamGridDbKey,
@@ -1160,7 +1168,9 @@ fun SettingsScreen(
                                         notificationAccessGranted = notificationAccessGranted,
                                         onOpenOverlaySettings = onOpenOverlaySettings,
                                         onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
-                                        onLockWidgetsDialogOpenChange = { lockWidgetsDialogOpen = it },
+                                        onLockScreenWidgetsChanged = onLockScreenWidgetsChanged,
+                                        lockWidgetsExpanded = lockWidgetsExpanded,
+                                        onLockWidgetsExpandedChange = { lockWidgetsExpanded = it },
                                         fingerprintAccessGranted = fingerprintAccessGranted,
                                         ccCfg = ccCfg,
                                         ccPerms = ccPerms,
@@ -1203,8 +1213,13 @@ fun SettingsScreen(
                     accent = accent,
                     toastOverlayEnabled = toastOverlayEnabled,
                     panelSide = ccCfg.panelSide,
-                    tileOpacity = tileOpacity,
-                    solidTiles = solidTiles
+                    uiScale = uiScale,
+                    accentArgb = accentArgb,
+                    focusOutlineArgb = focusOutlineArgb,
+                    focusOutlineStyle = focusOutlineStyle,
+                    focusOutlineThickness = focusOutlineThickness,
+                    quickSettingsToggles = quickSettingsToggles,
+                    lockScreenWidgets = lockScreenWidgets
                 )
             }
         }
@@ -1215,8 +1230,6 @@ fun SettingsScreen(
         SettingsDialogs(
         userName = userName,
         onUserNameChanged = onUserNameChanged,
-        uiScale = uiScale,
-        onUiScaleChanged = onUiScaleChanged,
         accentArgb = accentArgb,
         onAccentChanged = onAccentChanged,
         homeBackground = homeBackground,
@@ -1227,15 +1240,6 @@ fun SettingsScreen(
         onPickBackgroundGif = onPickBackgroundGif,
         onRemoveBackgroundGif = onRemoveBackgroundGif,
         onStockBackgroundSelected = onStockBackgroundSelected,
-        quickSettingsToggles = quickSettingsToggles,
-        onQuickSettingsTogglesChanged = onQuickSettingsTogglesChanged,
-        focusOutlineArgb = focusOutlineArgb,
-        onFocusOutlineColorChanged = onFocusOutlineColorChanged,
-        installedApps = installedApps,
-        appGameOverrides = appGameOverrides,
-        onSetAppGame = onSetAppGame,
-        focusOutlineStyle = focusOutlineStyle,
-        onFocusOutlineStyleChanged = onFocusOutlineStyleChanged,
         steamGridDbKey = steamGridDbKey,
         onSteamGridDbKeyChanged = onSteamGridDbKeyChanged,
         onTestApiKey = onTestApiKey,
@@ -1250,13 +1254,9 @@ fun SettingsScreen(
         onDockOpacityChanged = onDockOpacityChanged,
         tileOpacity = tileOpacity,
         onTileOpacityChanged = onTileOpacityChanged,
-        lockScreenWidgets = lockScreenWidgets,
-        onLockScreenWidgetsChanged = onLockScreenWidgetsChanged,
         accent = accent,
         profileDialogOpen = profileDialogOpen,
         onProfileDialogOpenChange = { profileDialogOpen = it },
-        uiSizeDialogOpen = uiSizeDialogOpen,
-        onUiSizeDialogOpenChange = { uiSizeDialogOpen = it },
         accentCustomDialogOpen = accentCustomDialogOpen,
         onAccentCustomDialogOpenChange = { accentCustomDialogOpen = it },
         backgroundDialogOpen = backgroundDialogOpen,
@@ -1268,14 +1268,6 @@ fun SettingsScreen(
         acceptFocus = acceptFocus,
         firstWallpaperFocus = firstWallpaperFocus,
         previewWallpaperFocus = previewWallpaperFocus,
-        quickTogglesDialogOpen = quickTogglesDialogOpen,
-        onQuickTogglesDialogOpenChange = { quickTogglesDialogOpen = it },
-        lockWidgetsDialogOpen = lockWidgetsDialogOpen,
-        onLockWidgetsDialogOpenChange = { lockWidgetsDialogOpen = it },
-        outlineDialogOpen = outlineDialogOpen,
-        onOutlineDialogOpenChange = { outlineDialogOpen = it },
-        gamesAppsDialogOpen = gamesAppsDialogOpen,
-        onGamesAppsDialogOpenChange = { gamesAppsDialogOpen = it },
         apiKeyDialogOpen = apiKeyDialogOpen,
         onApiKeyDialogOpenChange = { apiKeyDialogOpen = it },
         metadataDialogSource = metadataDialogSource,
@@ -1299,39 +1291,21 @@ fun SettingsScreen(
 // tab pages and search results render the same entry composables,
 // so a control edited from search edits the real setting in place.
 
-private val SettingsFaint = Color(0xFF6F6D7D)
+internal val SettingsFaint = Color(0xFF6F6D7D)
 private val LocalSearchTokens = androidx.compose.runtime.compositionLocalOf<List<String>> { emptyList() }
-private val SettingsElevated2 = Color(0xFF2B2A33)
-private val SettingsHairline = Color.White.copy(alpha = 0.08f)
+internal val SettingsElevated2 = Color(0xFF2B2A33)
+internal val SettingsHairline = Color.White.copy(alpha = 0.08f)
 private val SettingsStrongLine = Color.White.copy(alpha = 0.13f)
 
 @Composable
 private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, onClear: () -> Unit) {
     val accent = LocalAccentColor.current
-    val density = LocalDensity.current
-    val pillAnchor = LocalStatusPillAnchor.current
     var focused by remember { mutableStateOf(false) }
-    var barLeftPx by remember { mutableStateOf<Float?>(null) }
-    var barWidthPx by remember { mutableStateOf(0f) }
     val expanded = focused || query.isNotEmpty()
-    // Dec 15 (Chris): the expanded bar used a fixed 0.70 width and
-    // slid under the top-right status pill once the Rift Radio
-    // segment widened it. Cap the expansion at the pill's live left
-    // edge (StatusPillAnchor bounds, root coords) minus a 12dp gap:
-    // radio on, it stops short of the wide pill; radio off, it uses
-    // the freed space. With no anchor (previews) the old widths stay.
-    val pillLeftPx = pillAnchor?.bounds?.left
-    val availableFraction = when {
-        pillLeftPx == null -> 0.70f
-        barLeftPx == null || barWidthPx <= 0f -> 0.38f
-        else -> {
-            val gapPx = with(density) { 12.dp.toPx() }
-            ((pillLeftPx - gapPx - barLeftPx!!) / barWidthPx).coerceIn(0.24f, 0.86f)
-        }
-    }
-    val idleFraction = minOf(0.38f, availableFraction)
+    // Idle: a compact pill that leaves the top-right status pill clear.
+    // Focused/typing: grows toward it, still stopping short of it.
     val widthFraction = androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (expanded) availableFraction else idleFraction,
+        targetValue = if (expanded) 0.70f else 0.38f,
         animationSpec = androidx.compose.animation.core.tween(260),
         label = "settingsSearchWidth"
     ).value
@@ -1340,46 +1314,37 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
             .fillMaxWidth()
             .padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 10.dp)
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .onGloballyPositioned {
-                    barLeftPx = it.positionInRoot().x
-                    barWidthPx = it.size.width.toFloat()
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            placeholder = { Text("Search every setting…", style = com.overclocked.launcher.controlcenter.sans(16f, 500, SettingsFaint)) },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(20.dp)) },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    Text(
+                        "Clear",
+                        style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(SettingsElevated2, RoundedCornerShape(999.dp))
+                            .clickable { onClear() }
+                            .focusOutline()
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
                 }
-        ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                placeholder = { Text("Search every setting…", style = com.overclocked.launcher.controlcenter.sans(16f, 500, SettingsFaint)) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(20.dp)) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        Text(
-                            "Clear",
-                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(SettingsElevated2, RoundedCornerShape(999.dp))
-                                .clickable { onClear() }
-                                .focusOutline()
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                } else null,
-                textStyle = com.overclocked.launcher.controlcenter.sans(16f, 500, OverclockedColors.TextPrimary),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = OverclockedColors.Card,
-                    unfocusedContainerColor = OverclockedColors.Card,
-                    focusedBorderColor = accent,
-                    unfocusedBorderColor = SettingsStrongLine,
-                    cursorColor = accent
-                ),
-                shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth(widthFraction).onFocusChanged { focused = it.isFocused }
-            )
-        }
+            } else null,
+            textStyle = com.overclocked.launcher.controlcenter.sans(16f, 500, OverclockedColors.TextPrimary),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = OverclockedColors.Card,
+                unfocusedContainerColor = OverclockedColors.Card,
+                focusedBorderColor = accent,
+                unfocusedBorderColor = SettingsStrongLine,
+                cursorColor = accent
+            ),
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth(widthFraction).onFocusChanged { focused = it.isFocused }
+        )
     }
 }
 
@@ -1477,8 +1442,6 @@ private fun SettingsTabPane(
     onSelectEntry: (String) -> Unit,
     onJump: (SettingEntry) -> Unit,
     onRowPositioned: (String, Float) -> Unit,
-    focusRestoreEntryId: String? = null,
-    entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
     entryContent: @Composable (SettingEntry, Boolean) -> Unit
 ) {
     Text(page.title, style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
@@ -1496,13 +1459,7 @@ private fun SettingsTabPane(
         SettingsGroupCard {
             entries.forEachIndexed { index, entry ->
                 if (index > 0) SettingsHairline()
-                if (entry.id == focusRestoreEntryId) {
-                    Box(Modifier.focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })) {
-                        entryContent(entry, false)
-                    }
-                } else {
-                    entryContent(entry, false)
-                }
+                entryContent(entry, false)
             }
         }
     }
@@ -1575,7 +1532,7 @@ private fun SettingsGroupHead(text: String) {
 }
 
 @Composable
-private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -1587,7 +1544,7 @@ private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SettingsHairline() {
+internal fun SettingsHairline() {
     Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsHairline))
 }
 
@@ -1686,7 +1643,7 @@ private fun SettingsValueTrailing(value: String) {
 }
 
 @Composable
-private fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val accent = LocalAccentColor.current
     Box(
         Modifier
@@ -1704,7 +1661,7 @@ private fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit)
 }
 
 @Composable
-private fun SettingsSegmented(options: List<String>, selected: String, onSelect: (String) -> Unit) {
+internal fun SettingsSegmented(options: List<String>, selected: String, onSelect: (String) -> Unit) {
     val accent = LocalAccentColor.current
     Row(
         Modifier
@@ -1925,75 +1882,6 @@ private fun ResumeDiagnosticsTrailing(repository: LauncherRepository?) {
     }
 }
 
-/**
- * Rift Radio unlock-resume diagnostics readout (round 3):
- * the live radio snapshot plus the last lock/unlock events
- * (lock snapshot with pause reason + wasPlayingBeforeLock,
- * unlock triggers, focus results, player state before/after
- * each start attempt, final outcome), so a lock→unlock
- * failure can be read off one screenshot instead of guessed
- * at. Same lines go to logcat under RiftRadioDiag.
- */
-@Composable
-private fun RadioDiagnosticsTrailing() {
-    val events by com.overclocked.launcher.data.RadioDiagnostics.events.collectAsState()
-    val snapshot by com.overclocked.launcher.data.RadioDiagnostics.snapshot.collectAsState()
-    var show by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        SettingsPill("${events.size} events", outlineOnly = true)
-        Spacer(Modifier.width(10.dp))
-        Text(
-            "View",
-            style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted),
-            maxLines = 1,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .clickable { show = true }
-                .focusOutline()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-        )
-    }
-
-    if (show) {
-        AlertDialog(
-            onDismissRequest = { show = false },
-            title = { Text("Radio diagnostics") },
-            text = {
-                Column(
-                    Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Text(
-                        snapshot,
-                        style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted),
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    if (events.isEmpty()) {
-                        Text(
-                            "No radio events yet this run. Play a track, lock the " +
-                                "screen, unlock, then check here.",
-                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted),
-                        )
-                    } else {
-                        events.takeLast(24).forEach { event ->
-                            Text(
-                                event.render(),
-                                style = com.overclocked.launcher.controlcenter.mono(9.5f, 500, OverclockedColors.TextMuted),
-                                modifier = Modifier.padding(vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { show = false }) { Text("Close") }
-            },
-        )
-    }
-}
-
 @Composable
 private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boolean = false) {
     val color = if (warn) OverclockedColors.Warn else OverclockedColors.Ok
@@ -2010,7 +1898,7 @@ private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boole
 }
 
 @Composable
-private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, enabled: Boolean = true, onValueChange: (Float) -> Unit) {
+private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, onValueChange: (Float) -> Unit) {
     val accent = LocalAccentColor.current
     fun snap(v: Float): Float =
         (min + ((v - min) / step).roundToInt() * step).coerceIn(min, max)
@@ -2038,13 +1926,12 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
             currentOnValueChange.value(snapped)
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.alpha(if (enabled) 1f else 0.4f)) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
                 .width(width)
                 .height(40.dp)
                 .onPreviewKeyEvent { e ->
-                    if (!enabled) return@onPreviewKeyEvent false
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
                         Key.DirectionLeft -> { currentOnValueChange.value(snap(shown - step)); true }
@@ -2055,9 +1942,8 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
                 }
                 .focusOutline()
                 .focusRequester(focusRequester)
-                .focusable(enabled = enabled)
-                .pointerInput(min, max, step, enabled) {
-                    if (!enabled) return@pointerInput
+                .focusable()
+                .pointerInput(min, max, step) {
                     val thumbPx = 16.dp.toPx()
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
@@ -2073,8 +1959,7 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
                         onDragCancel = { draggingState.value = false; dragState.value = null }
                     )
                 }
-                .pointerInput(min, max, step, enabled) {
-                    if (!enabled) return@pointerInput
+                .pointerInput(min, max, step) {
                     val thumbPx = 16.dp.toPx()
                     detectTapGestures(onPress = { offset ->
                         runCatching { focusRequester.requestFocus() }
@@ -2125,7 +2010,7 @@ private fun SettingsSwatches(accentArgb: Int, onAccentChanged: (Int) -> Unit, on
 }
 
 @Composable
-private fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
+internal fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (value != null) {
             Text(value, style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted), maxLines = 1)
@@ -2355,23 +2240,6 @@ private fun RadioShuffleTrailing(context: android.content.Context) {
     SettingsToggle(shuffle) { on -> scope.launch { com.overclocked.launcher.data.RiftRadio.setShuffle(context, on) } }
 }
 
-@Composable
-private fun ToastSoundEnabledTrailing(context: android.content.Context) {
-    val enabled by com.overclocked.launcher.data.ToastSound.enabledFlow(context).collectAsState(initial = true)
-    val scope = rememberCoroutineScope()
-    SettingsToggle(enabled) { on -> scope.launch { com.overclocked.launcher.data.ToastSound.setEnabled(context, on) } }
-}
-
-@Composable
-private fun ToastSoundVolumeTrailing(context: android.content.Context) {
-    val volume by com.overclocked.launcher.data.ToastSound.volumeFlow(context)
-        .collectAsState(initial = com.overclocked.launcher.data.ToastSoundLogic.DEFAULT_VOLUME)
-    val scope = rememberCoroutineScope()
-    SettingsSlider(volume, 0f, 1f, 0.05f, width = 170.dp, readoutColor = Color(0xFF3FAE74)) { v ->
-        scope.launch { com.overclocked.launcher.data.ToastSound.setVolume(context, v) }
-    }
-}
-
 /** Short pack summary for the Tracks fold header ("9 of 13 downloaded"). */
 @Composable
 private fun RadioPackSummary(): String {
@@ -2590,8 +2458,13 @@ private fun SettingsPreviewPane(
     accent: Color,
     toastOverlayEnabled: Boolean,
     panelSide: com.overclocked.launcher.controlcenter.PanelSide,
-    tileOpacity: Float,
-    solidTiles: Boolean
+    uiScale: Float,
+    accentArgb: Int,
+    focusOutlineArgb: Int?,
+    focusOutlineStyle: FocusOutlineStyle,
+    focusOutlineThickness: Float,
+    quickSettingsToggles: List<String>,
+    lockScreenWidgets: List<HomeWidget>
 ) {
     Column(
         Modifier
@@ -2606,10 +2479,20 @@ private fun SettingsPreviewPane(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("LIVE PREVIEW", style = com.overclocked.launcher.controlcenter.sans(10f, 800, SettingsFaint))
-        SettingsPreviewStage(page, selectedEntry, accent, toastOverlayEnabled, panelSide, tileOpacity, solidTiles)
+        SettingsPreviewStage(
+            page, selectedEntry, accent, toastOverlayEnabled, panelSide,
+            uiScale, accentArgb, focusOutlineArgb, focusOutlineStyle,
+            focusOutlineThickness, quickSettingsToggles, lockScreenWidgets
+        )
         Text(selectedEntry.name, style = com.overclocked.launcher.controlcenter.sans(15f, 800, OverclockedColors.TextPrimary))
         Text(
-            selectedEntry.description.ifEmpty { "Part of ${page.title}." },
+            when (selectedEntry.id) {
+                "quick_settings_toggles" -> "The home widget as it will look — brightness on top, then the ${quickSettingsToggles.size} toggles you picked."
+                "focus_outline" -> "The focused tile with your ring — ${(focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "follows accent").lowercase()} · ${focusOutlineStyle.label.lowercase()}, thickness ${focusOutlineThickness.roundToInt()}."
+                "ui_size" -> "Tiles, labels, and dock at ${uiDisplayPercent(uiScale)}% — the preview scales as you move it."
+                "lock_screen_widgets" -> "The lock screen as it will wake up — flip a switch and watch it change."
+                else -> selectedEntry.description.ifEmpty { "Part of ${page.title}." }
+            },
             style = com.overclocked.launcher.controlcenter.sans(12f, 500, OverclockedColors.TextMuted)
         )
         Text(
@@ -2626,10 +2509,17 @@ private fun SettingsPreviewStage(
     accent: Color,
     toastOverlayEnabled: Boolean,
     panelSide: com.overclocked.launcher.controlcenter.PanelSide,
-    tileOpacity: Float,
-    solidTiles: Boolean
+    uiScale: Float,
+    accentArgb: Int,
+    focusOutlineArgb: Int?,
+    focusOutlineStyle: FocusOutlineStyle,
+    focusOutlineThickness: Float,
+    quickSettingsToggles: List<String>,
+    lockScreenWidgets: List<HomeWidget>
 ) {
     val stageKind = when {
+        entry.id == "quick_settings_toggles" || entry.id == "focus_outline" ||
+            entry.id == "ui_size" || entry.id == "lock_screen_widgets" -> "redo"
         page == SettingsPage.APPEARANCE -> "home"
         entry.id == "toasts_over_apps" || entry.id == "display_over_apps" -> "toast"
         entry.id == "lock_screen" || entry.id == "lock_screen_widgets" || entry.id == "fingerprint_unlock" || entry.id == "notification_access" -> "lock"
@@ -2654,6 +2544,17 @@ private fun SettingsPreviewStage(
         )
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp).background(Color(0xFF101820)))
         when (stageKind) {
+            "redo" -> RedoPreviewStageContent(
+                entryId = entry.id,
+                accent = accent,
+                uiScale = uiScale,
+                accentArgb = accentArgb,
+                focusOutlineArgb = focusOutlineArgb,
+                focusOutlineStyle = focusOutlineStyle,
+                focusOutlineThickness = focusOutlineThickness,
+                quickSettingsToggles = quickSettingsToggles,
+                lockScreenWidgets = lockScreenWidgets
+            )
             "toast" -> {
                 if (toastOverlayEnabled) {
                     Row(
@@ -2730,13 +2631,7 @@ private fun SettingsPreviewStage(
                                     Modifier
                                         .size(58.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(
-                                            com.overclocked.launcher.ui.theme.GlassTile.copy(
-                                                alpha = if (solidTiles) 1f
-                                                else com.overclocked.launcher.ui.theme.GlassTile.alpha * tileOpacity
-                                            ),
-                                            RoundedCornerShape(12.dp)
-                                        )
+                                        .background(OverclockedColors.CardElevated, RoundedCornerShape(12.dp))
                                         .then(if (r == 0 && c == 0) Modifier.border(2.dp, accent, RoundedCornerShape(12.dp)) else Modifier)
                                 )
                             }
@@ -2795,8 +2690,6 @@ private fun SettingsEntryContent(
     onDockOpacityChanged: (Float) -> Unit,
     tileOpacity: Float,
     onTileOpacityChanged: (Float) -> Unit,
-    solidTiles: Boolean,
-    onSolidTilesChanged: (Boolean) -> Unit,
     reduceEffects: Boolean,
     onReduceEffectsChanged: (Boolean) -> Unit,
     quickSettingsToggles: List<String>,
@@ -2804,11 +2697,20 @@ private fun SettingsEntryContent(
     onGamesWidgetStyleChanged: (com.overclocked.launcher.data.GamesWidgetStyle) -> Unit,
     backgroundValue: String,
     onProfileDialogOpenChange: (Boolean) -> Unit,
-    onUiSizeDialogOpenChange: (Boolean) -> Unit,
+    onUiScaleChanged: (Float) -> Unit,
+    uiSizeExpanded: Boolean,
+    onUiSizeExpandedChange: (Boolean) -> Unit,
     onAccentCustomDialogOpenChange: (Boolean) -> Unit,
     onBackgroundDialogOpenChange: (Boolean) -> Unit,
-    onOutlineDialogOpenChange: (Boolean) -> Unit,
-    onQuickTogglesDialogOpenChange: (Boolean) -> Unit,
+    onFocusOutlineColorChanged: (Int?) -> Unit,
+    onFocusOutlineStyleChanged: (FocusOutlineStyle) -> Unit,
+    focusOutlineThickness: Float,
+    onFocusOutlineThicknessChanged: (Float) -> Unit,
+    focusOutlineExpanded: Boolean,
+    onFocusOutlineExpandedChange: (Boolean) -> Unit,
+    onQuickSettingsTogglesChanged: (List<String>) -> Unit,
+    quickTogglesExpanded: Boolean,
+    onQuickTogglesExpandedChange: (Boolean) -> Unit,
     menuBarExpanded: Boolean,
     onMenuBarExpandedChange: (Boolean) -> Unit,
     consoleDefaultEmulators: Map<String, String>,
@@ -2842,7 +2744,9 @@ private fun SettingsEntryContent(
     onRomFoldersExpandedChange: (Boolean) -> Unit,
     perConsoleExpanded: Boolean,
     onPerConsoleExpandedChange: (Boolean) -> Unit,
-    onGamesAppsDialogOpenChange: (Boolean) -> Unit,
+    onOpenGamesApps: () -> Unit,
+    gamesAppsRowFocus: FocusRequester,
+    onSetAppGame: (String, Boolean?) -> Unit,
     platformsRowFocus: FocusRequester,
     onRestorePlatformsFocusChange: (Boolean) -> Unit,
     steamGridDbKey: String,
@@ -2875,7 +2779,9 @@ private fun SettingsEntryContent(
     notificationAccessGranted: Boolean,
     onOpenOverlaySettings: () -> Unit,
     onOpenNotificationAccessSettings: () -> Unit,
-    onLockWidgetsDialogOpenChange: (Boolean) -> Unit,
+    onLockScreenWidgetsChanged: (List<HomeWidget>) -> Unit,
+    lockWidgetsExpanded: Boolean,
+    onLockWidgetsExpandedChange: (Boolean) -> Unit,
     fingerprintAccessGranted: Boolean,
     ccCfg: com.overclocked.launcher.controlcenter.CcConfig,
     ccPerms: CcPerms,
@@ -2921,19 +2827,32 @@ private fun SettingsEntryContent(
         )
     }
     val radioEnabledForRows by com.overclocked.launcher.data.RiftRadio.enabledFlow(context).collectAsState(initial = false)
-    val toastSoundEnabledForRows by com.overclocked.launcher.data.ToastSound.enabledFlow(context).collectAsState(initial = true)
     when (entry.id) {
         "profile_name" -> row({ onProfileDialogOpenChange(true) }) { SettingsValueTrailing(userName.ifBlank { "Not set" }) }
         "device_visual" -> row { SettingsDropdown(showroomDevice.label, ShowroomDevice.entries.map { it.label }) { label -> ShowroomDevice.entries.firstOrNull { it.label == label }?.let(onShowroomDeviceSelected) } }
         "home_background" -> row({ onBackgroundDialogOpenChange(true) }) { SettingsValueTrailing(backgroundValue) }
         "accent_color" -> row { SettingsSwatches(accentArgb, onAccentChanged) { onAccentCustomDialogOpenChange(true) } }
-        "focus_outline" -> row({ onOutlineDialogOpenChange(true) }) { SettingsValueTrailing((focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Follows accent") + " · ${focusOutlineStyle.label}") }
+        "focus_outline" -> {
+            row({ if (inSearch) onJump(entry) else onFocusOutlineExpandedChange(!focusOutlineExpanded) }) { SettingsFoldTrailing(focusOutlineExpanded, (focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Follows accent") + " · ${focusOutlineStyle.label}") }
+            if (!inSearch && focusOutlineExpanded) {
+                FocusOutlineFold(accentArgb, focusOutlineArgb, onFocusOutlineColorChanged, focusOutlineStyle, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged)
+            }
+        }
         "home_layout" -> row { SettingsSegmented(listOf("Pages", "Down", "Right"), when (homeLayoutMode) { HomeLayoutMode.PAGES -> "Pages"; HomeLayoutMode.SCROLL_DOWN -> "Down"; HomeLayoutMode.SCROLL_RIGHT -> "Right" }) { label -> onHomeLayoutModeSelected(when (label) { "Down" -> HomeLayoutMode.SCROLL_DOWN; "Right" -> HomeLayoutMode.SCROLL_RIGHT; else -> HomeLayoutMode.PAGES }) } }
-        "ui_size" -> row({ onUiSizeDialogOpenChange(true) }) { SettingsValueTrailing("${(uiScale / LauncherRepository.DEFAULT_UI_SCALE * 100).toInt()}%") }
-        "tile_transparency" -> row { SettingsSlider(tileOpacity, 0f, 1f, 0.05f, enabled = !solidTiles, onValueChange = onTileOpacityChanged) }
-        "solid_tiles" -> row { SettingsToggle(solidTiles, onSolidTilesChanged) }
+        "ui_size" -> {
+            row({ if (inSearch) onJump(entry) else onUiSizeExpandedChange(!uiSizeExpanded) }) { SettingsFoldTrailing(uiSizeExpanded, "${uiDisplayPercent(uiScale)}%") }
+            if (!inSearch && uiSizeExpanded) {
+                UiSizeFold(uiScale, onUiScaleChanged)
+            }
+        }
+        "tile_transparency" -> row { SettingsSlider(tileOpacity, 0f, 1f, 0.05f, onValueChange = onTileOpacityChanged) }
         "reduce_effects" -> row { SettingsToggle(reduceEffects, onReduceEffectsChanged) }
-        "quick_settings_toggles" -> row({ onQuickTogglesDialogOpenChange(true) }) { SettingsValueTrailing("${quickSettingsToggles.size} of ${QuickSettingsToggleDefaults.ALL.size} shown") }
+        "quick_settings_toggles" -> {
+            row({ if (inSearch) onJump(entry) else onQuickTogglesExpandedChange(!quickTogglesExpanded) }) { SettingsFoldTrailing(quickTogglesExpanded, "${quickSettingsToggles.size} of ${QuickSettingsToggleDefaults.ALL.size} shown") }
+            if (!inSearch && quickTogglesExpanded) {
+                QuickSettingsFold(quickSettingsToggles, onQuickSettingsTogglesChanged)
+            }
+        }
         "menu_bar" -> {
             row({ if (inSearch) onJump(entry) else onMenuBarExpandedChange(!menuBarExpanded) }) { SettingsFoldTrailing(menuBarExpanded) }
             if (!inSearch && menuBarExpanded) {
@@ -2950,11 +2869,11 @@ private fun SettingsEntryContent(
                         gridColumns = gridColumns, onGridColumnsSelected = onGridColumnsSelected, consoleLabelPosition = consoleLabelPosition,
                         onConsoleLabelPositionSelected = onConsoleLabelPositionSelected, showGameCounts = showGameCounts, onShowGameCountsChanged = onShowGameCountsChanged,
                         focusOutlineArgb = focusOutlineArgb, focusOutlineStyle = focusOutlineStyle, dockOpacity = dockOpacity, onDockOpacityChanged = onDockOpacityChanged,
-                        tileOpacity = tileOpacity, onTileOpacityChanged = onTileOpacityChanged, solidTiles = solidTiles, onSolidTilesChanged = onSolidTilesChanged, reduceEffects = reduceEffects, onReduceEffectsChanged = onReduceEffectsChanged,
+                        tileOpacity = tileOpacity, onTileOpacityChanged = onTileOpacityChanged, reduceEffects = reduceEffects, onReduceEffectsChanged = onReduceEffectsChanged,
                         quickSettingsToggles = quickSettingsToggles, gamesWidgetStyle = gamesWidgetStyle, onGamesWidgetStyleChanged = onGamesWidgetStyleChanged,
-                        backgroundValue = backgroundValue, onProfileDialogOpenChange = onProfileDialogOpenChange, onUiSizeDialogOpenChange = onUiSizeDialogOpenChange,
+                        backgroundValue = backgroundValue, onProfileDialogOpenChange = onProfileDialogOpenChange, onUiScaleChanged = onUiScaleChanged, uiSizeExpanded = uiSizeExpanded, onUiSizeExpandedChange = onUiSizeExpandedChange,
                         onAccentCustomDialogOpenChange = onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange = onBackgroundDialogOpenChange,
-                        onOutlineDialogOpenChange = onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange = onQuickTogglesDialogOpenChange,
+                        onFocusOutlineColorChanged = onFocusOutlineColorChanged, onFocusOutlineStyleChanged = onFocusOutlineStyleChanged, focusOutlineThickness = focusOutlineThickness, onFocusOutlineThicknessChanged = onFocusOutlineThicknessChanged, focusOutlineExpanded = focusOutlineExpanded, onFocusOutlineExpandedChange = onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged = onQuickSettingsTogglesChanged, quickTogglesExpanded = quickTogglesExpanded, onQuickTogglesExpandedChange = onQuickTogglesExpandedChange,
                         menuBarExpanded = menuBarExpanded, onMenuBarExpandedChange = onMenuBarExpandedChange,
                         consoleDefaultEmulators = consoleDefaultEmulators, onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
                         consoleDriveModes = consoleDriveModes, onConsoleDriveModeSelected = onConsoleDriveModeSelected, consoleArtwork = consoleArtwork,
@@ -2966,7 +2885,7 @@ private fun SettingsEntryContent(
                         onRescan = onRescan, scanning = scanning, accent = accent, showPerConsoleLinking = showPerConsoleLinking,
                         onShowPerConsoleLinkingChange = onShowPerConsoleLinkingChange, romFoldersExpanded = romFoldersExpanded,
                         onRomFoldersExpandedChange = onRomFoldersExpandedChange, perConsoleExpanded = perConsoleExpanded,
-                        onPerConsoleExpandedChange = onPerConsoleExpandedChange, onGamesAppsDialogOpenChange = onGamesAppsDialogOpenChange,
+                        onPerConsoleExpandedChange = onPerConsoleExpandedChange, onOpenGamesApps = onOpenGamesApps, gamesAppsRowFocus = gamesAppsRowFocus, onSetAppGame = onSetAppGame,
                         platformsRowFocus = platformsRowFocus, onRestorePlatformsFocusChange = onRestorePlatformsFocusChange,
                         steamGridDbKey = steamGridDbKey, keyValid = keyValid, metadataCreds = metadataCreds, metadataScrapeStatus = metadataScrapeStatus,
                         metadataScraping = metadataScraping, onScrapeAllMetadata = onScrapeAllMetadata, onOpenArtwork = onOpenArtwork,
@@ -2978,7 +2897,7 @@ private fun SettingsEntryContent(
                         toastOverlayEnabled = toastOverlayEnabled, onToastOverlayChanged = onToastOverlayChanged, lockScreenEnabled = lockScreenEnabled,
                         onLockScreenChanged = onLockScreenChanged, lockScreenWidgets = lockScreenWidgets, overlayGranted = overlayGranted,
                         notificationAccessGranted = notificationAccessGranted, onOpenOverlaySettings = onOpenOverlaySettings,
-                        onOpenNotificationAccessSettings = onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange = onLockWidgetsDialogOpenChange,
+                        onOpenNotificationAccessSettings = onOpenNotificationAccessSettings, onLockScreenWidgetsChanged = onLockScreenWidgetsChanged, lockWidgetsExpanded = lockWidgetsExpanded, onLockWidgetsExpandedChange = onLockWidgetsExpandedChange,
                         fingerprintAccessGranted = fingerprintAccessGranted, ccCfg = ccCfg, ccPerms = ccPerms, ccActions = ccActions,
                         panelAppearanceExpanded = panelAppearanceExpanded, onPanelAppearanceExpandedChange = onPanelAppearanceExpandedChange,
                         steamId64 = steamId64, steamDisplayName = steamDisplayName, raUsername = raUsername, discordConnected = discordConnected,
@@ -3270,14 +3189,14 @@ private fun SettingsEntryContent(
                 }
             }
         }
-        "games_apps" -> row({ onGamesAppsDialogOpenChange(true) }) { SettingsValueTrailing("${installedApps.count { it.isGame(appGameOverrides) }} games") }
+        "games_apps" -> Box(Modifier.focusRequester(gamesAppsRowFocus)) { SettingsRowShell(entry, selected, flash, child, true, onSelectEntry, onRowPositioned, { if (inSearch) onJump(entry) else onOpenGamesApps() }) { SettingsValueTrailing("${installedApps.count { it.isGame(appGameOverrides) }} games") } }
         "artwork" -> row(onOpenArtwork) { SettingsValueTrailing("Open") }
         "scrape_all" -> row({ if (!metadataScraping) onScrapeAllMetadata() }) { SettingsValueTrailing(metadataScrapeStatus ?: if (metadataScraping) "Scraping…" else "Run") }
         "metadata_sources" -> {
             row({ if (inSearch) onJump(entry) else onMetadataSourcesExpandedChange(!metadataSourcesExpanded) }) { SettingsFoldTrailing(metadataSourcesExpanded) }
             if (!inSearch && metadataSourcesExpanded) {
                 SettingsFoldChildren(listOf("screenscraper", "steamgriddb", "thegamesdb", "mobygames", "igdb", "emumovies")) { childId ->
-                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiScaleChanged, uiSizeExpanded, onUiSizeExpandedChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onFocusOutlineColorChanged, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged, focusOutlineExpanded, onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged, quickTogglesExpanded, onQuickTogglesExpandedChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onOpenGamesApps, gamesAppsRowFocus, onSetAppGame, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockScreenWidgetsChanged, lockWidgetsExpanded, onLockWidgetsExpandedChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
                 }
             }
         }
@@ -3316,19 +3235,13 @@ private fun SettingsEntryContent(
             )
         }
         "toasts_over_apps" -> row { SettingsToggle(toastOverlayEnabled, onToastOverlayChanged) }
-        "toast_sound" -> row { ToastSoundEnabledTrailing(context) }
-        "toast_volume" -> row(enabled = toastSoundEnabledForRows) { RadioDimmed(toastSoundEnabledForRows) { ToastSoundVolumeTrailing(context) } }
-        "toast_sound_preview" -> row(
-            onClick = { com.overclocked.launcher.data.ToastSound.preview(context) },
-            enabled = toastSoundEnabledForRows
-        ) { RadioDimmed(toastSoundEnabledForRows) { SettingsValueTrailing("Play") } }
         "cc_in_games" -> { if (!inSearch) CcBetaNotice(ccActions); row { SettingsToggle(ccCfg.controllerShortcut && ccPerms.accessibility) { ccActions.controllerShortcut(it) } } }
         "cc_edge_handle" -> row { SettingsToggle(ccCfg.edgeHandle && ccPerms.overlay) { ccActions.edgeHandle(it) } }
         "panel_appearance" -> {
             row({ if (inSearch) onJump(entry) else onPanelAppearanceExpandedChange(!panelAppearanceExpanded) }) { SettingsFoldTrailing(panelAppearanceExpanded) }
             if (!inSearch && panelAppearanceExpanded) {
                 SettingsFoldChildren(listOf("edge_handle_visibility", "panel_visibility", "panel_side", "panel_width") + if (ccPerms.isAyn) listOf("ayn_side_bar") else emptyList()) { childId ->
-                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiScaleChanged, uiSizeExpanded, onUiSizeExpandedChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onFocusOutlineColorChanged, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged, focusOutlineExpanded, onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged, quickTogglesExpanded, onQuickTogglesExpandedChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onOpenGamesApps, gamesAppsRowFocus, onSetAppGame, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockScreenWidgetsChanged, lockWidgetsExpanded, onLockWidgetsExpandedChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
                 }
             }
         }
@@ -3338,7 +3251,12 @@ private fun SettingsEntryContent(
         "panel_width" -> row { SettingsSegmented(listOf("Slim", "Standard", "Wide"), when (ccCfg.panelWidth) { com.overclocked.launcher.controlcenter.PanelWidth.NARROW -> "Slim"; com.overclocked.launcher.controlcenter.PanelWidth.MEDIUM -> "Standard"; com.overclocked.launcher.controlcenter.PanelWidth.WIDE -> "Wide" }) { label -> ccActions.update { it.copy(width = when (label) { "Slim" -> com.overclocked.launcher.controlcenter.PanelWidth.NARROW.name; "Wide" -> com.overclocked.launcher.controlcenter.PanelWidth.WIDE.name; else -> com.overclocked.launcher.controlcenter.PanelWidth.MEDIUM.name }) } } }
         "ayn_side_bar" -> row { SettingsToggle(ccPerms.aynFloatingIcon != false) { ccActions.aynFloatingIcon(it) } }
         "lock_screen" -> row { SettingsToggle(lockScreenEnabled, onLockScreenChanged) }
-        "lock_screen_widgets" -> row({ onLockWidgetsDialogOpenChange(true) }) { SettingsValueTrailing(if (lockScreenWidgets.isEmpty()) "None chosen" else "${lockScreenWidgets.size} chosen") }
+        "lock_screen_widgets" -> {
+            row({ if (inSearch) onJump(entry) else onLockWidgetsExpandedChange(!lockWidgetsExpanded) }) { SettingsFoldTrailing(lockWidgetsExpanded, "${lockScreenWidgets.size + 1} shown") }
+            if (!inSearch && lockWidgetsExpanded) {
+                LockWidgetsFold(lockScreenWidgets, onLockScreenWidgetsChanged)
+            }
+        }
         "fingerprint_unlock" -> row({
             runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }) { SettingsPill(if (fingerprintAccessGranted) "Allowed" else "Allow", warn = !fingerprintAccessGranted) }
@@ -3351,7 +3269,7 @@ private fun SettingsEntryContent(
             row({ if (inSearch) onJump(entry) else onDiscordExpandedChange(!discordExpanded) }) { SettingsFoldTrailing(discordExpanded, if (discordConnected) "Connected" else "Not connected") }
             if (!inSearch && discordExpanded) {
                 SettingsFoldChildren(if (discordConnected) listOf("discord_reset") else listOf("discord_link", "discord_reset")) { childId ->
-                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiScaleChanged, uiSizeExpanded, onUiSizeExpandedChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onFocusOutlineColorChanged, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged, focusOutlineExpanded, onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged, quickTogglesExpanded, onQuickTogglesExpandedChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onOpenGamesApps, gamesAppsRowFocus, onSetAppGame, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockScreenWidgetsChanged, lockWidgetsExpanded, onLockWidgetsExpandedChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
                 }
             }
         }
@@ -3375,7 +3293,6 @@ private fun SettingsEntryContent(
             }
         }
         "radio_enabled" -> row { RadioEnabledTrailing(context) }
-        "radio_diagnostics" -> row { RadioDiagnosticsTrailing() }
         "radio_mix" -> {
             val mixForSub by com.overclocked.launcher.data.RiftRadio.mixFlow(context)
                 .collectAsState(initial = com.overclocked.launcher.data.RadioMix.BED)
@@ -3804,7 +3721,6 @@ private fun DownloadsEntryContent(
             driver = driverDetail!!,
             siteChecked = driversCache.checked,
             liveTags = driversCache.liveTags[driverDetail!!.id].orEmpty(),
-            detectedGpu = detectedGpu,
             onClose = { driverDetail = null }
         )
     }
@@ -3818,8 +3734,6 @@ private fun DownloadsEntryContent(
 private fun SettingsDialogs(
     userName: String,
     onUserNameChanged: (String) -> Unit,
-    uiScale: Float,
-    onUiScaleChanged: (Float) -> Unit,
     accentArgb: Int,
     onAccentChanged: (Int) -> Unit,
     homeBackground: HomeBackground,
@@ -3830,15 +3744,6 @@ private fun SettingsDialogs(
     onPickBackgroundGif: () -> Unit,
     onRemoveBackgroundGif: () -> Unit,
     onStockBackgroundSelected: (String, BackgroundTarget) -> Unit,
-    quickSettingsToggles: List<String>,
-    onQuickSettingsTogglesChanged: (List<String>) -> Unit,
-    focusOutlineArgb: Int?,
-    onFocusOutlineColorChanged: (Int?) -> Unit,
-    installedApps: List<com.overclocked.launcher.data.InstalledApp>,
-    appGameOverrides: Map<String, Boolean>,
-    onSetAppGame: (String, Boolean?) -> Unit,
-    focusOutlineStyle: FocusOutlineStyle,
-    onFocusOutlineStyleChanged: (FocusOutlineStyle) -> Unit,
     steamGridDbKey: String,
     onSteamGridDbKeyChanged: (String) -> Unit,
     onTestApiKey: (String, (SteamGridDb.KeyCheck) -> Unit) -> Unit,
@@ -3853,13 +3758,9 @@ private fun SettingsDialogs(
     onDockOpacityChanged: (Float) -> Unit,
     tileOpacity: Float,
     onTileOpacityChanged: (Float) -> Unit,
-    lockScreenWidgets: List<HomeWidget>,
-    onLockScreenWidgetsChanged: (List<HomeWidget>) -> Unit,
     accent: Color,
     profileDialogOpen: Boolean,
     onProfileDialogOpenChange: (Boolean) -> Unit,
-    uiSizeDialogOpen: Boolean,
-    onUiSizeDialogOpenChange: (Boolean) -> Unit,
     accentCustomDialogOpen: Boolean,
     onAccentCustomDialogOpenChange: (Boolean) -> Unit,
     backgroundDialogOpen: Boolean,
@@ -3871,14 +3772,6 @@ private fun SettingsDialogs(
     acceptFocus: FocusRequester,
     firstWallpaperFocus: FocusRequester,
     previewWallpaperFocus: FocusRequester,
-    quickTogglesDialogOpen: Boolean,
-    onQuickTogglesDialogOpenChange: (Boolean) -> Unit,
-    lockWidgetsDialogOpen: Boolean,
-    onLockWidgetsDialogOpenChange: (Boolean) -> Unit,
-    outlineDialogOpen: Boolean,
-    onOutlineDialogOpenChange: (Boolean) -> Unit,
-    gamesAppsDialogOpen: Boolean,
-    onGamesAppsDialogOpenChange: (Boolean) -> Unit,
     apiKeyDialogOpen: Boolean,
     onApiKeyDialogOpenChange: (Boolean) -> Unit,
     metadataDialogSource: String?,
@@ -3941,55 +3834,6 @@ if (profileDialogOpen) {
         )
     }
 
-    if (uiSizeDialogOpen) {
-        var draft by remember { mutableStateOf(uiScale) }
-        val displayPercent = (draft / LauncherRepository.DEFAULT_UI_SCALE * 100).toInt()
-        AlertDialog(
-            onDismissRequest = { onUiSizeDialogOpenChange( false) },
-            title = { Text("UI size", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Makes the whole launcher bigger or smaller. Tiles, text, dock and drawer together. Standard (100%) is 90%. The best fit for this screen.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "$displayPercent%",
-                        style = OverclockedTypography.titleMedium,
-                        color = OverclockedColors.TextPrimary
-                    )
-                    Slider(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        valueRange = LauncherRepository.MIN_UI_SCALE..LauncherRepository.MAX_UI_SCALE,
-                        steps = 7,
-                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
-                    )
-                    PillButton(
-                        text = "Reset to standard",
-                        onClick = { draft = LauncherRepository.DEFAULT_UI_SCALE },
-                        textColor = accent
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onUiScaleChanged(draft)
-                    onUiSizeDialogOpenChange( false)
-                }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            dismissButton = {
-                TextButton(onClick = { onUiSizeDialogOpenChange( false) }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
-                }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-        )
-    }
 
     if (dockOpacityDialogOpen) {
         var draft by remember { mutableStateOf(dockOpacity) }
@@ -4127,108 +3971,7 @@ if (profileDialogOpen) {
         )
     }
 
-    if (gamesAppsDialogOpen) {
-        GamesAppsDialog(
-            apps = installedApps,
-            overrides = appGameOverrides,
-            onSet = onSetAppGame,
-            onDismiss = { onGamesAppsDialogOpenChange( false) }
-        )
-    }
 
-    if (outlineDialogOpen) {
-        AlertDialog(
-            onDismissRequest = { onOutlineDialogOpenChange( false) },
-            title = { Text("Focus outline", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "The outline drawn around the focused tile, dock item, or drawer item. Instead of the old light wash covering the whole tile. Pick a color, or follow the accent, and choose how much of the item it covers.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        "Outline color",
-                        style = OverclockedTypography.titleMedium,
-                        color = OverclockedColors.TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    // v0.2.2 settings polish: one row of swatches,
-                    // like the accent row — the old rows of 4
-                    // overflowed the narrow dialog and clipped the
-                    // last swatches off-screen (v0.1.10, item 5).
-                    AccentSwatchRow(
-                        selectedArgb = focusOutlineArgb ?: -1,
-                        onSelect = { argb -> onFocusOutlineColorChanged(argb) },
-                        onCustomClick = { /* no custom swatch here — the RGB sliders below cover custom colors */ },
-                        showCustom = false
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val outlineColor = focusOutlineArgb?.let { Color(it) } ?: Color(accentArgb)
-                    ColorSlider("Red", outlineColor.red) { r ->
-                        onFocusOutlineColorChanged(
-                            Color(r, outlineColor.green, outlineColor.blue).toArgb()
-                        )
-                    }
-                    ColorSlider("Green", outlineColor.green) { g ->
-                        onFocusOutlineColorChanged(
-                            Color(outlineColor.red, g, outlineColor.blue).toArgb()
-                        )
-                    }
-                    ColorSlider("Blue", outlineColor.blue) { b ->
-                        onFocusOutlineColorChanged(
-                            Color(outlineColor.red, outlineColor.green, b).toArgb()
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Following accent",
-                            style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted)
-                        )
-                        PillButton(
-                            text = "Follow accent",
-                            onClick = { onFocusOutlineColorChanged(null) },
-                            textColor = accent
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        "Outline style",
-                        style = OverclockedTypography.titleMedium,
-                        color = OverclockedColors.TextPrimary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    // v0.2.2 settings polish: segmented pill instead
-                    // of the radio list.
-                    SegmentedPill(
-                        options = FocusOutlineStyle.entries.map { it.label },
-                        selected = focusOutlineStyle.label,
-                        onSelect = { label ->
-                            FocusOutlineStyle.entries.firstOrNull { it.label == label }
-                                ?.let(onFocusOutlineStyleChanged)
-                        }
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        "Full draws a complete rounded outline; Corners only draws corner brackets; Partial draws just the top and bottom edges.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { onOutlineDialogOpenChange( false) }) { Text("Done", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-        )
-    }
 
     // B70: backgrounds picker, reworked. The B69 picker was a narrow
     // AlertDialog whose stock grid scrolled inside a scrolling column,
@@ -4614,134 +4357,11 @@ if (profileDialogOpen) {
         }
     }
 
-    if (quickTogglesDialogOpen) {
-        var selected by remember { mutableStateOf(quickSettingsToggles) }
-        AlertDialog(
-            onDismissRequest = { onQuickTogglesDialogOpenChange( false) },
-            title = { Text("Quick settings toggles", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Which toggles appear on the Quick settings home widget. Brightness is always shown.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    QuickSettingsToggleDefaults.ALL.forEach { id ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selected = if (id in selected) selected - id else selected + id
-                                }.focusOutline(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = id in selected,
-                                onCheckedChange = { checked ->
-                                    selected = if (checked) selected + id else selected - id
-                                },
-                                colors = CheckboxDefaults.colors(checkedColor = accent)
-                            )
-                            Text(
-                                QuickSettingsToggleDefaults.LABELS[id] ?: id,
-                                style = OverclockedTypography.bodyLarge,
-                                color = OverclockedColors.TextPrimary
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onQuickSettingsTogglesChanged(selected)
-                    onQuickTogglesDialogOpenChange( false)
-                }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            dismissButton = {
-                TextButton(onClick = { onQuickTogglesDialogOpenChange( false) }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
-                }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-        )
-    }
 
     // Lock-screen widget picker (v0.1.13): the user picks which of
     // the launcher's own widgets appear on the lock screen. The
     // default is none — the lock screen ships nearly empty (clock,
     // date, battery) and the user adds one or two if they want them.
-    if (lockWidgetsDialogOpen) {
-        var selected by remember { mutableStateOf(lockScreenWidgets) }
-        AlertDialog(
-            onDismissRequest = { onLockWidgetsDialogOpenChange( false) },
-            title = { Text("Lock screen widgets", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    Text(
-                        "Which widgets appear on the lock screen, under the clock. The wallpaper stays visible above them.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    lockScreenWidgetOptions().forEach { (option, label) ->
-                        val checked = selected.any {
-                            it.type == option.type && it.target == option.target
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selected = if (checked) {
-                                        selected.filterNot {
-                                            it.type == option.type && it.target == option.target
-                                        }
-                                    } else {
-                                        selected + option.copy(position = selected.size)
-                                    }
-                                }.focusOutline(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Checkbox(
-                                checked = checked,
-                                onCheckedChange = { isChecked ->
-                                    selected = if (isChecked) {
-                                        selected + option.copy(position = selected.size)
-                                    } else {
-                                        selected.filterNot {
-                                            it.type == option.type && it.target == option.target
-                                        }
-                                    }
-                                },
-                                colors = CheckboxDefaults.colors(checkedColor = accent)
-                            )
-                            Text(
-                                label,
-                                style = OverclockedTypography.bodyLarge,
-                                color = OverclockedColors.TextPrimary
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    onLockScreenWidgetsChanged(selected)
-                    onLockWidgetsDialogOpenChange( false)
-                }) { Text("Save", color = accent, style = OverclockedTypography.labelLarge) }
-            },
-            dismissButton = {
-                TextButton(onClick = { onLockWidgetsDialogOpenChange( false) }) {
-                    Text("Cancel", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
-                }
-            },
-            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-        )
-    }
 
     if (apiKeyDialogOpen) {
         var draft by remember { mutableStateOf(steamGridDbKey) }
@@ -5279,646 +4899,116 @@ private fun DownloadRow(
     }
 }
 
-// ---- GPU driver versions popup (Dec 15 refresh: Concept A + device strip) ----
-// Mockup rift-gpu-driver-popup-mockups, Concept A version cards with
-// Concept B's device strip, copied 100%: measurements scale with
-// u = screenWidthDp / 100 (the mockup's cqw units), borders stay 1dp.
-// Reds are the mockup's fixed reds, not the user accent.
-
-private val DriverPopupBg = Color(0xFF1A161C)
-private val DriverPopupBorder = Color(0xFF322A36)
-private val DriverPopupText = Color(0xFFF4F1F4)
-private val DriverPopupMuted = Color(0xFFA89FA9)
-private val DriverPopupFaint = Color(0xFF766D78)
-private val DriverPopupMetaBold = Color(0xFFD8D0D9)
-private val DriverPopupRed = Color(0xFFE8503F)
-private val DriverPopupRedSoft = Color(0xFF3A1D1C)
-private val DriverPopupRedText = Color(0xFFFF7A6B)
-private val DriverPopupGreen = Color(0xFF5CC98D)
-private val DriverCardBg = Color(0xFF16121A)
-private val DriverCardBorder = Color(0xFF2E2733)
-private val DriverRecCardBg = Color(0xFF1D1518)
-private val DriverRecCardBorder = Color(0xFF5C2B26)
-private val DriverFileName = Color(0xFFE6DFE7)
-private val DriverFileNameDim = Color(0xFF6D646F)
-private val DriverHintsBorder = Color(0xFF29222D)
-private val DriverGlyphBorder = Color(0xFF453B4A)
-private val DriverStripAmberBg = Color(0xFF1F1A10)
-private val DriverStripAmberBorder = Color(0xFF4A3A1C)
-private val DriverStripAmberText = Color(0xFFE8D5A8)
-private val DriverStripAmberIcon = Color(0xFFE8B44A)
-private val DriverStripGreenBg = Color(0xFF14231A)
-private val DriverStripGreenBorder = Color(0xFF1E3A28)
-private val DriverStripGreenText = Color(0xFFBFE6CF)
-
-/** "2026-12-06" -> "Dec 6, 2026"; anything unparsable stays as-is. */
-private fun formatDriverDate(raw: String): String {
-    val trimmed = raw.trim()
-    if (trimmed.isBlank()) return trimmed
-    return runCatching {
-        val parsed = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(trimmed)
-        java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US).format(parsed!!)
-    }.getOrDefault(trimmed)
-}
-
-/**
- * Whether this device's GPU is in the driver's supported list:
- * exact model match against [DriverEntry.gpus] (Adreno 830 does
- * NOT match a 710/720/722/810 driver), falling back to the GPU
- * tokens in the driver name when the catalog omits gpus, then to
- * the generation filter. Null = GPU unknown, support unconfirmed.
- */
-private fun driverSupportsDevice(driver: DriverEntry, gpu: DetectedGpu?): Boolean? {
-    val label = gpu?.label?.trim().orEmpty()
-    if (gpu == null || label.isBlank() || label.equals("Unknown", ignoreCase = true)) return null
-    val lower = label.lowercase()
-    val deviceNorm = lower.replace("(tm)", "").replace(Regex("[^a-z0-9]"), "")
-    val adrenoModel = Regex("adreno\\s*(\\d{3})").find(lower)?.groupValues?.get(1)
-    val maliModel = Regex("mali[- ]?g(\\d{3})").find(lower)?.groupValues?.get(1)
-    val candidates = driver.gpus.ifEmpty {
-        val fromName = mutableListOf<String>()
-        Regex("Adreno\\s*(\\d{3})").findAll(driver.name).forEach { fromName += "Adreno ${it.groupValues[1]}" }
-        Regex("Mali[- ]?G(\\d{3})").findAll(driver.name).forEach { fromName += "Mali-G${it.groupValues[1]}" }
-        fromName
-    }
-    if (candidates.isEmpty()) return DownloadsHub.driverMatchesGpu(driver, gpu.gen)
-    return candidates.any { candidate ->
-        val candLower = candidate.lowercase()
-        val candNorm = candLower.replace(Regex("[^a-z0-9]"), "")
-        candNorm == deviceNorm ||
-            (adrenoModel != null && Regex("\\b$adrenoModel\\b").containsMatchIn(candLower)) ||
-            (maliModel != null && Regex("g$maliModel\\b").containsMatchIn(candLower))
-    }
-}
-
-/**
- * Mockup filename rule: dim the prefix every zip shares ("…722-")
- * and keep the distinguishing ending bright; never cut mid-name.
- */
-private fun driverFileDisplayName(name: String, sharedPrefix: String): AnnotatedString {
-    val bright = if (sharedPrefix.length >= 8) name.removePrefix(sharedPrefix) else ""
-    if (bright.isBlank() || bright == name) return AnnotatedString(name)
-    // Dim shows the prefix's last token plus its separator ("…722-").
-    val trimmedPrefix = sharedPrefix.trimEnd('-', '_', '.', ' ')
-    val lastToken = trimmedPrefix.takeLastWhile { it.isLetterOrDigit() }
-    val separator = sharedPrefix.drop(trimmedPrefix.length)
-    val dim = if (lastToken.isNotBlank()) "…" + lastToken + separator
-        else "…" + sharedPrefix.takeLast(5)
-    return buildAnnotatedString {
-        withStyle(SpanStyle(color = DriverFileNameDim)) { append(dim) }
-        append(bright)
-    }
-}
-
 @Composable
 private fun DriverVersionsDialog(
     driver: DriverEntry,
     siteChecked: String?,
     liveTags: Set<String> = emptySet(),
-    detectedGpu: DetectedGpu? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val accent = LocalAccentColor.current
     var downloadingAsset by remember(driver.id) { mutableStateOf<String?>(null) }
     var assetProgress by remember(driver.id) { mutableStateOf(0f) }
-    var downloadedNames by remember(driver.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var downloadedLoaded by remember(driver.id) { mutableStateOf(false) }
-    var gpu by remember(driver.id) { mutableStateOf(detectedGpu) }
-    val expandedTags = remember(driver.id) { mutableStateMapOf<String, Boolean>() }
-    val firstDownloadFocus = remember(driver.id) { FocusRequester() }
-    val closeFocus = remember(driver.id) { FocusRequester() }
-
-    val versions = driver.releases.ifEmpty { driver.latest }
-    val recommendedTag = driver.latest.firstOrNull()?.tag
-    val sharedPrefix = remember(driver.id) {
-        val names = versions.flatMap { it.zips }.map { it.name }.filter { it.isNotBlank() }
-        if (names.size < 2) "" else names.reduce { a, b -> a.commonPrefixWith(b) }
-    }
-    val firstDownloadUrl = versions.firstNotNullOfOrNull { release ->
-        release.zips.firstOrNull { it.name !in downloadedNames }?.url
-    }
-
-    LaunchedEffect(driver.id) {
-        if (gpu == null) gpu = GpuDetect.detect()
-    }
-    LaunchedEffect(driver.id, downloadingAsset) {
-        if (downloadingAsset == null) {
-            downloadedNames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                versions.flatMap { it.zips }.map { it.name }
-                    .filter { DownloadsHub.isDriverAssetDownloaded(context, it) }
-                    .toSet()
-            }
-            downloadedLoaded = true
-        }
-    }
-    // Focus lands only after the downloaded-state load, so the
-    // requester is attached to a pill that stays composed.
-    LaunchedEffect(driver.id, downloadedLoaded) {
-        if (!downloadedLoaded) return@LaunchedEffect
-        kotlinx.coroutines.delay(80)
-        runCatching {
-            if (firstDownloadUrl != null) firstDownloadFocus.requestFocus() else closeFocus.requestFocus()
-        }
-    }
-
-    fun download(asset: DriverAsset) {
-        if (downloadingAsset != null) return
-        downloadingAsset = asset.url
-        assetProgress = 0f
-        scope.launch {
-            val ok = DownloadsHub.downloadDriverAsset(context, asset) { done, total ->
-                assetProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
-            }
-            downloadingAsset = null
-            if (ok) downloadedNames = downloadedNames + asset.name
-            Toast.makeText(
-                context,
-                if (ok) "Saved ${asset.name} to Downloads/Rift — import it in your emulator's driver manager"
-                else "Download failed — check the connection and try again",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-
-    HouseDialog(
+    AlertDialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        BoxWithConstraints(
-            Modifier
-                .fillMaxSize()
-                .background(Color(0x8C050407))
-                .focusProperties { canFocus = false }
-                .foundationClickable(
-                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                    indication = null
-                ) { onClose() },
-            contentAlignment = Alignment.Center
-        ) {
-            val u = maxWidth.value / 100f
-            val popupShape = RoundedCornerShape((2f * u).dp)
-            val popupWidth = maxOf(maxWidth * 0.58f, minOf(340.dp, maxWidth - 32.dp))
-            Column(
-                Modifier
-                    .width(popupWidth)
-                    .heightIn(max = maxHeight * 0.92f)
-                    .shadow((2.5f * u).dp, popupShape)
-                    .clip(popupShape)
-                    .background(DriverPopupBg, popupShape)
-                    .border(1.dp, DriverPopupBorder, popupShape)
-                    .focusProperties { canFocus = false }
-                    .foundationClickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null
-                    ) { }
-                    .padding(
-                        start = (2.4f * u).dp, end = (2.4f * u).dp,
-                        top = (2.2f * u).dp, bottom = (1.6f * u).dp
-                    )
-            ) {
+        title = { Text(driver.name, color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+        text = {
+            Column {
                 Text(
-                    "GPU DRIVER",
-                    style = com.overclocked.launcher.controlcenter.sans(0.85f * u, 800, DriverPopupRedText)
-                        .copy(letterSpacing = 0.16.em),
-                    maxLines = 1
+                    "${driver.type} · ${driver.maintainer}",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
                 )
-                Text(
-                    driver.name,
-                    style = com.overclocked.launcher.controlcenter.sans(2.05f * u, 800, DriverPopupText, lineHeight = 1.15f)
-                        .copy(letterSpacing = (-0.015f).em),
-                    modifier = Modifier.padding(top = (0.55f * u).dp)
-                )
-                Text(
-                    buildAnnotatedString {
-                        append(driver.type)
-                        if (driver.maintainer.isNotBlank()) {
-                            append(" · ")
-                            withStyle(SpanStyle(color = DriverPopupMetaBold)) { append(driver.maintainer) }
-                        }
-                        if (siteChecked != null) append(" · Site data checked ${formatDriverDate(siteChecked)}")
-                    },
-                    style = com.overclocked.launcher.controlcenter.sans(1.15f * u, 600, DriverPopupMuted),
-                    modifier = Modifier.padding(top = (0.6f * u).dp)
-                )
-                DriverDeviceStrip(driver = driver, gpu = gpu, u = u)
-                if (versions.isEmpty()) {
+                if (siteChecked != null) {
                     Text(
-                        "No versions listed for this driver yet.",
-                        style = com.overclocked.launcher.controlcenter.sans(1.15f * u, 600, DriverPopupMuted),
-                        modifier = Modifier.padding(top = (1.4f * u).dp)
+                        "Site data checked $siteChecked",
+                        style = OverclockedTypography.bodySmall,
+                        color = OverclockedColors.TextMuted
                     )
-                } else {
-                    LazyColumn(Modifier.weight(1f, fill = false)) {
-                        items(versions, key = { it.tag }) { release ->
-                            DriverVersionCard(
-                                release = release,
-                                recommended = release.tag == recommendedTag,
-                                isLive = release.tag in liveTags,
-                                sharedPrefix = sharedPrefix,
-                                downloadedNames = downloadedNames,
-                                downloadingAsset = downloadingAsset,
-                                assetProgress = assetProgress,
-                                expanded = expandedTags[release.tag] == true,
-                                firstDownloadUrl = firstDownloadUrl,
-                                firstDownloadFocus = firstDownloadFocus,
-                                onToggleExpanded = {
-                                    expandedTags[release.tag] = expandedTags[release.tag] != true
-                                },
-                                onDownload = { download(it) },
-                                u = u
-                            )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                val versions = driver.releases.ifEmpty { driver.latest }
+                val recommendedTag = driver.latest.firstOrNull()?.tag
+                LazyColumn(modifier = Modifier.heightIn(max = 380.dp)) {
+                    items(versions, key = { it.tag }) { release ->
+                        Text(
+                            release.tag +
+                                (if (release.tag in liveTags) " · New on GitHub"
+                                 else if (release.tag == recommendedTag) " · Site recommended" else "") +
+                                (if (release.date.isNotBlank()) " · ${release.date}" else ""),
+                            style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
+                            modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)
+                        )
+                        release.zips.forEach { asset ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = downloadingAsset == null) {
+                                        scope.launch {
+                                            downloadingAsset = asset.url
+                                            assetProgress = 0f
+                                            val ok = DownloadsHub.downloadDriverAsset(context, asset) { done, total ->
+                                                assetProgress = if (total > 0) done.toFloat() / total.toFloat() else -1f
+                                            }
+                                            downloadingAsset = null
+                                            Toast.makeText(
+                                                context,
+                                                if (ok) "Saved ${asset.name} to Downloads/Rift — import it in your emulator's driver manager"
+                                                else "Download failed — check the connection and try again",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    }
+                                    .padding(vertical = 6.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    asset.name,
+                                    style = com.overclocked.launcher.controlcenter.sans(13f, 700, OverclockedColors.TextPrimary),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                val sizeText = asset.size?.let { formatDriverSize(it) }.orEmpty()
+                                if (sizeText.isNotBlank()) {
+                                    Text(
+                                        sizeText,
+                                        style = OverclockedTypography.bodySmall,
+                                        color = OverclockedColors.TextMuted,
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    )
+                                }
+                                Text(
+                                    if (downloadingAsset == asset.url) {
+                                        if (assetProgress >= 0f) "${(assetProgress * 100).toInt()}%" else "…"
+                                    } else "Download",
+                                    style = com.overclocked.launcher.controlcenter.sans(12f, 800, accent),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height((1.3f * u).dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(DriverHintsBorder))
-                Row(
-                    Modifier.fillMaxWidth().padding(top = (1.1f * u).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((1.6f * u).dp)
-                ) {
-                    DriverHintGlyph(letter = "A", label = "Download", u = u)
-                    DriverCloseHint(focusRequester = closeFocus, onClose = onClose, u = u)
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "Saves to Downloads/Rift",
-                        style = com.overclocked.launcher.controlcenter.sans(1f * u, 700, DriverPopupFaint),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Concept B's device strip: amber warning / green confirmation. */
-@Composable
-private fun DriverDeviceStrip(driver: DriverEntry, gpu: DetectedGpu?, u: Float) {
-    val supported = driverSupportsDevice(driver, gpu)
-    val deviceLabel = gpu?.label?.replace(" (TM)", "")?.takeIf { it.isNotBlank() } ?: "Unknown"
-    val bg = when (supported) {
-        true -> DriverStripGreenBg
-        false -> DriverStripAmberBg
-        null -> DriverCardBg
-    }
-    val border = when (supported) {
-        true -> DriverStripGreenBorder
-        false -> DriverStripAmberBorder
-        null -> DriverCardBorder
-    }
-    val textColor = when (supported) {
-        true -> DriverStripGreenText
-        false -> DriverStripAmberText
-        null -> DriverPopupMuted
-    }
-    val iconColor = when (supported) {
-        true -> DriverPopupGreen
-        false -> DriverStripAmberIcon
-        null -> DriverPopupMuted
-    }
-    val suffix = when (supported) {
-        true -> " — supported by this driver"
-        false -> " — not in this driver's list"
-        null -> " — support not confirmed"
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = (1.3f * u).dp)
-            .clip(RoundedCornerShape((1f * u).dp))
-            .background(bg, RoundedCornerShape((1f * u).dp))
-            .border(1.dp, border, RoundedCornerShape((1f * u).dp))
-            .padding(horizontal = (1.2f * u).dp, vertical = (0.95f * u).dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((0.9f * u).dp)
-    ) {
-        Icon(CcIcons.Chip, contentDescription = null, tint = iconColor, modifier = Modifier.size((1.4f * u).dp))
-        Text(
-            buildAnnotatedString {
-                append("Your device: ")
-                withStyle(SpanStyle(color = Color.White)) { append(deviceLabel) }
-                append(suffix)
-            },
-            style = com.overclocked.launcher.controlcenter.sans(1.1f * u, 700, textColor)
-        )
-    }
-}
-
-/** Concept A version card: header + file rows + fold. */
-@Composable
-private fun DriverVersionCard(
-    release: DriverRelease,
-    recommended: Boolean,
-    isLive: Boolean,
-    sharedPrefix: String,
-    downloadedNames: Set<String>,
-    downloadingAsset: String?,
-    assetProgress: Float,
-    expanded: Boolean,
-    firstDownloadUrl: String?,
-    firstDownloadFocus: FocusRequester,
-    onToggleExpanded: () -> Unit,
-    onDownload: (DriverAsset) -> Unit,
-    u: Float
-) {
-    val shape = RoundedCornerShape((1.4f * u).dp)
-    val sizes = release.zips.mapNotNull { it.size }.filter { it > 0 }
-    val summary = when {
-        release.zips.size == 1 ->
-            "1 file" + (sizes.firstOrNull()?.let { " · ${formatDriverSize(it)}" } ?: "")
-        sizes.size == release.zips.size && sizes.distinct().size == 1 ->
-            "${release.zips.size} files · ${formatDriverSize(sizes.first())} each"
-        else -> "${release.zips.size} files"
-    }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = (1.4f * u).dp)
-            .clip(shape)
-            .background(if (recommended) DriverRecCardBg else DriverCardBg, shape)
-            .border(1.dp, if (recommended) DriverRecCardBorder else DriverCardBorder, shape)
-            .padding(horizontal = (1.5f * u).dp, vertical = (1.3f * u).dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy((1f * u).dp)
-        ) {
-            Text(
-                release.tag,
-                style = com.overclocked.launcher.controlcenter.sans(1.85f * u, 800, DriverPopupText)
-                    .copy(letterSpacing = (-0.02f).em),
-                maxLines = 1
-            )
-            if (isLive || recommended) {
-                val solidPill = recommended && !isLive
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (solidPill) DriverPopupRed else DriverPopupRedSoft, RoundedCornerShape(999.dp))
-                        .padding(horizontal = (0.8f * u).dp, vertical = (0.38f * u).dp)
-                ) {
-                    Text(
-                        if (isLive) "NEW ON GITHUB" else "RECOMMENDED",
-                        style = com.overclocked.launcher.controlcenter.sans(
-                            0.8f * u, 800, if (solidPill) Color.White else DriverPopupRedText
-                        ).copy(letterSpacing = 0.10.em),
-                        maxLines = 1
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Column(horizontalAlignment = Alignment.End) {
-                if (release.date.isNotBlank()) {
-                    Text(
-                        formatDriverDate(release.date),
-                        style = com.overclocked.launcher.controlcenter.sans(1.1f * u, 700, DriverPopupMetaBold),
-                        maxLines = 1
-                    )
-                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    summary,
-                    style = com.overclocked.launcher.controlcenter.sans(0.95f * u, 700, DriverPopupFaint),
-                    modifier = Modifier.padding(top = (0.15f * u).dp),
-                    maxLines = 1
+                    "Driver zips download to Downloads/Rift — import the zip in your emulator (Settings → GPU driver manager). Rift never rehosts driver files.",
+                    style = OverclockedTypography.bodySmall,
+                    color = OverclockedColors.TextMuted
                 )
             }
-        }
-        val visibleZips = if (expanded || release.zips.size <= 3) release.zips else release.zips.take(3)
-        visibleZips.forEachIndexed { index, asset ->
-            DriverFileRow(
-                asset = asset,
-                sharedPrefix = sharedPrefix,
-                solid = recommended && index == 0,
-                installed = asset.name in downloadedNames,
-                downloading = downloadingAsset == asset.url,
-                progress = assetProgress,
-                downloadEnabled = downloadingAsset == null,
-                focusRequester = if (asset.url == firstDownloadUrl) firstDownloadFocus else null,
-                onDownload = { onDownload(asset) },
-                u = u
-            )
-        }
-        if (release.zips.size > 3) {
-            DriverFoldRow(
-                expanded = expanded,
-                hiddenCount = release.zips.size - 3,
-                onToggle = onToggleExpanded,
-                u = u
-            )
-        }
-    }
-}
-
-@Composable
-private fun DriverFileRow(
-    asset: DriverAsset,
-    sharedPrefix: String,
-    solid: Boolean,
-    installed: Boolean,
-    downloading: Boolean,
-    progress: Float,
-    downloadEnabled: Boolean,
-    focusRequester: FocusRequester?,
-    onDownload: () -> Unit,
-    u: Float
-) {
-    val ring = (0.22f * u).dp
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = (0.85f * u).dp)
-            .then(
-                if (!installed && downloadEnabled) Modifier.pointerInput(asset.url, downloadEnabled) {
-                    detectTapGestures { onDownload() }
-                } else Modifier
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((1.2f * u).dp)
-    ) {
-        Text(
-            driverFileDisplayName(asset.name, sharedPrefix),
-            style = com.overclocked.launcher.controlcenter.mono(1.18f * u, 500, DriverFileName),
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis
-        )
-        val sizeText = asset.size?.let { formatDriverSize(it) }.orEmpty()
-        if (sizeText.isNotBlank()) {
-            Text(
-                sizeText,
-                style = com.overclocked.launcher.controlcenter.sans(1.05f * u, 700, DriverPopupFaint),
-                maxLines = 1
-            )
-        }
-        if (installed) {
-            Box(Modifier.padding(ring)) {
-                Row(
-                    Modifier.padding(horizontal = (0.4f * u).dp, vertical = (0.62f * u).dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((0.5f * u).dp)
-                ) {
-                    Icon(CcIcons.CheckBold, contentDescription = null, tint = DriverPopupGreen, modifier = Modifier.size((1.15f * u).dp))
-                    Text(
-                        "Installed",
-                        style = com.overclocked.launcher.controlcenter.sans(1.1f * u, 800, DriverPopupGreen),
-                        maxLines = 1
-                    )
-                }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) {
+                Text("Close", color = accent, style = OverclockedTypography.labelLarge)
             }
-        } else {
-            DriverDownloadPill(
-                label = if (downloading) {
-                    if (progress >= 0f) "${(progress * 100).toInt()}%" else "…"
-                } else "Download",
-                solid = solid && !downloading,
-                enabled = downloadEnabled,
-                focusRequester = focusRequester,
-                onClick = onDownload,
-                u = u
-            )
-        }
-    }
-}
-
-/** Mockup download pill: solid red on the recommended version's first file, soft elsewhere; white focus ring. */
-@Composable
-private fun DriverDownloadPill(
-    label: String,
-    solid: Boolean,
-    enabled: Boolean,
-    focusRequester: FocusRequester?,
-    onClick: () -> Unit,
-    u: Float
-) {
-    var focused by remember { mutableStateOf(false) }
-    val ring = (0.22f * u).dp
-    Box(
-        Modifier
-            .then(if (focused) Modifier.border(ring, Color.White, RoundedCornerShape(999.dp)) else Modifier)
-            .padding(ring)
-    ) {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(if (solid) DriverPopupRed else DriverPopupRedSoft, RoundedCornerShape(999.dp))
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused }
-                .foundationClickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = (1.25f * u).dp, vertical = (0.62f * u).dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy((0.5f * u).dp)
-        ) {
-            Icon(
-                CcIcons.Download,
-                contentDescription = null,
-                tint = if (solid) Color.White else DriverPopupRedText,
-                modifier = Modifier.size((1.1f * u).dp)
-            )
-            Text(
-                label,
-                style = com.overclocked.launcher.controlcenter.sans(
-                    1.1f * u, 800, if (solid) Color.White else DriverPopupRedText
-                ),
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun DriverFoldRow(expanded: Boolean, hiddenCount: Int, onToggle: () -> Unit, u: Float) {
-    var focused by remember { mutableStateOf(false) }
-    val ring = (0.22f * u).dp
-    Box(
-        Modifier.fillMaxWidth().padding(top = (1f * u).dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            Modifier
-                .then(if (focused) Modifier.border(ring, Color.White, RoundedCornerShape(999.dp)) else Modifier)
-                .padding(ring)
-        ) {
-            Text(
-                if (expanded) "Show fewer files" else "Show $hiddenCount more files",
-                style = com.overclocked.launcher.controlcenter.sans(1.05f * u, 700, DriverPopupMuted),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .onFocusChanged { focused = it.isFocused }
-                    .foundationClickable(onClick = onToggle)
-                    .padding(horizontal = (1f * u).dp, vertical = (0.3f * u).dp),
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun DriverHintGlyph(letter: String, label: String, u: Float) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((0.5f * u).dp)
-    ) {
-        Box(
-            Modifier
-                .size((1.7f * u).dp)
-                .border(1.dp, DriverGlyphBorder, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                letter,
-                style = com.overclocked.launcher.controlcenter.sans(0.9f * u, 800, DriverPopupMetaBold),
-                maxLines = 1
-            )
-        }
-        Text(
-            label,
-            style = com.overclocked.launcher.controlcenter.sans(1f * u, 700, DriverPopupFaint),
-            maxLines = 1
-        )
-    }
-}
-
-/** The B Close hint doubles as the touch/gamepad Close button. */
-@Composable
-private fun DriverCloseHint(focusRequester: FocusRequester, onClose: () -> Unit, u: Float) {
-    var focused by remember { mutableStateOf(false) }
-    val ring = (0.22f * u).dp
-    Box(
-        Modifier
-            .then(if (focused) Modifier.border(ring, Color.White, RoundedCornerShape(999.dp)) else Modifier)
-            .padding(ring)
-    ) {
-        Row(
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .focusRequester(focusRequester)
-                .onFocusChanged { focused = it.isFocused }
-                .foundationClickable(onClick = onClose)
-                .padding(horizontal = (0.4f * u).dp, vertical = (0.2f * u).dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy((0.5f * u).dp)
-        ) {
-            Box(
-                Modifier
-                    .size((1.7f * u).dp)
-                    .border(1.dp, DriverGlyphBorder, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "B",
-                    style = com.overclocked.launcher.controlcenter.sans(0.9f * u, 800, DriverPopupMetaBold),
-                    maxLines = 1
-                )
-            }
-            Text(
-                "Close",
-                style = com.overclocked.launcher.controlcenter.sans(1f * u, 700, DriverPopupFaint),
-                maxLines = 1
-            )
-        }
-    }
+        },
+        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+        shape = RoundedCornerShape(22.dp),
+        tonalElevation = 0.dp
+    )
 }
 
 /** A [SettingCard] whose trailing is a segmented pill for an
@@ -6022,7 +5112,7 @@ private fun SettingPillRow(
  * ones muted — the Solid / Glass pattern from the reference.
  */
 @Composable
-private fun SegmentedPill(
+internal fun SegmentedPill(
     options: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
@@ -6299,7 +5389,7 @@ private fun AccentColorCard(
 
 /** One row of accent swatches + the custom picker at the end. */
 @Composable
-private fun AccentSwatchRow(
+internal fun AccentSwatchRow(
     selectedArgb: Int,
     onSelect: (Int) -> Unit,
     onCustomClick: () -> Unit,
@@ -6348,7 +5438,7 @@ private fun AccentSwatchRow(
 
 /** One RGB channel slider for the custom accent picker. */
 @Composable
-private fun ColorSlider(label: String, value: Float, onValueChange: (Float) -> Unit) {
+internal fun ColorSlider(label: String, value: Float, onValueChange: (Float) -> Unit) {
     val accent = LocalAccentColor.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -6377,75 +5467,6 @@ private fun ColorSlider(label: String, value: Float, onValueChange: (Float) -> U
 }
 
 
-/**
- * v0.3.3: review and toggle which installed apps count as GAMES. Playtime,
- * Last played and Jump back in only count games. Auto-detected from the
- * Play category / isGame flag and Steam-PC front-ends; a toggle here is a
- * saved override ("Reset" goes back to auto).
- */
-@Composable
-private fun GamesAppsDialog(
-    apps: List<com.overclocked.launcher.data.InstalledApp>,
-    overrides: Map<String, Boolean>,
-    onSet: (String, Boolean?) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val accent = LocalAccentColor.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Games & apps", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
-        text = {
-            Column {
-                Text(
-                    "Playtime only counts games. ROM entries are always games. For installed apps, switch on the ones that are games.",
-                    style = OverclockedTypography.bodyMedium,
-                    color = OverclockedColors.TextMuted
-                )
-                Spacer(Modifier.height(10.dp))
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                    items(apps.size) { i ->
-                        val app = apps[i]
-                        val isGame = app.isGame(overrides)
-                        val overridden = overrides.containsKey(app.packageName)
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSet(app.packageName, !isGame) }
-                                .padding(horizontal = 6.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(app.label, style = com.overclocked.launcher.controlcenter.sans(14f, 700, OverclockedColors.TextPrimary), maxLines = 1)
-                                Text(
-                                    if (overridden) "Set by you" else if (app.autoGame) "Auto: game" else "Auto: app",
-                                    style = com.overclocked.launcher.controlcenter.sans(11f, 600, OverclockedColors.TextMuted)
-                                )
-                            }
-                            Text(
-                                if (isGame) "Game" else "App",
-                                style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (isGame) accent else OverclockedColors.TextMuted)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            androidx.compose.material3.Switch(checked = isGame, onCheckedChange = { onSet(app.packageName, it) })
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done", color = accent, style = OverclockedTypography.labelLarge) }
-        },
-        dismissButton = {
-            TextButton(onClick = { overrides.keys.toList().forEach { onSet(it, null) } }) {
-                Text("Reset to auto", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
-            }
-        },
-        containerColor = com.overclocked.launcher.ui.components.SheetGlass,
-        shape = RoundedCornerShape(22.dp),
-        tonalElevation = 0.dp
-    )
-}
 
 /**
  * B72 (Wave 2): the metadata sources dialog — the optional
