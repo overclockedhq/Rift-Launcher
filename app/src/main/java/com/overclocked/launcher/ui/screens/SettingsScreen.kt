@@ -781,6 +781,27 @@ fun SettingsScreen(
         pendingScrollEntryId = null
     }
     BackHandler(enabled = searching) { searchQuery = "" }
+    // Back-navigation focus restore: when Settings remounts after a
+    // sub-screen (Artwork, Platforms) or a tab round-trip, put focus
+    // back on the row Chris left from — the selected entry, or its
+    // parent fold row when the selection is a fold child. The first
+    // mount keeps today's seeding (rail/dock), so this only fires on
+    // returns. SaveableStateHolder in MainActivity is what makes
+    // settingsMountedOnce (and page/scroll above) survive the swap.
+    val entryFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    var settingsMountedOnce by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (settingsMountedOnce) {
+            // Let the AnimatedContent swap (300ms) settle first.
+            kotlinx.coroutines.delay(380)
+            val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
+                ?.let { it.parentFoldId ?: it.id }
+            if (targetId != null) {
+                runCatching { entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus() }
+            }
+        }
+        settingsMountedOnce = true
+    }
 
     Column(
         modifier = modifier
@@ -996,6 +1017,9 @@ fun SettingsScreen(
                                 onSelectEntry = { selectedEntryId = it },
                                 onJump = ::jumpToEntry,
                                 onRowPositioned = { id, y -> rowPositions[id] = y },
+                                focusRestoreEntryId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
+                                    ?.let { it.parentFoldId ?: it.id },
+                                entryFocusRequesters = entryFocusRequesters,
                                 entryContent = { entry, inSearch ->
                                     SettingsEntryContent(
                                         entry = entry,
@@ -1403,6 +1427,8 @@ private fun SettingsTabPane(
     onSelectEntry: (String) -> Unit,
     onJump: (SettingEntry) -> Unit,
     onRowPositioned: (String, Float) -> Unit,
+    focusRestoreEntryId: String? = null,
+    entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
     entryContent: @Composable (SettingEntry, Boolean) -> Unit
 ) {
     Text(page.title, style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
@@ -1420,7 +1446,13 @@ private fun SettingsTabPane(
         SettingsGroupCard {
             entries.forEachIndexed { index, entry ->
                 if (index > 0) SettingsHairline()
-                entryContent(entry, false)
+                if (entry.id == focusRestoreEntryId) {
+                    Box(Modifier.focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })) {
+                        entryContent(entry, false)
+                    }
+                } else {
+                    entryContent(entry, false)
+                }
             }
         }
     }
