@@ -134,6 +134,7 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
     private var locked by mutableStateOf(false)
     private var style by mutableStateOf(OverlayStyle.PILL)
     private var transparent by mutableStateOf(false)
+    private var opacity by mutableStateOf(1f)
     private var alignment by mutableStateOf(OverlayAlignment.LEFT)
     private var posX by mutableStateOf(0)
     private var posY by mutableStateOf(0)
@@ -167,6 +168,7 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             locked = cfg.overlayLocked
             style = cfg.overlayStyleEnum
             transparent = cfg.overlayBackgroundEnum == OverlayBackground.TRANSPARENT
+            opacity = cfg.overlayOpacityValue
             alignment = cfg.overlayAlignmentEnum
             metrics = cfg.overlayMetricList.ifEmpty { OverlayMetric.Defaults }
             clampPos()
@@ -195,6 +197,7 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                     scale = c.overlayPillSizeEnum.scale
                     locked = c.overlayLocked
                     transparent = c.overlayBackgroundEnum == OverlayBackground.TRANSPARENT
+                    opacity = c.overlayOpacityValue
                     alignment = c.overlayAlignmentEnum
                     val newStyle = c.overlayStyleEnum
                     if (view == null) {
@@ -230,6 +233,15 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         return START_STICKY
     }
 
+    /** Dec 16: tapping the live overlay (either style) opens the control center with its overlay options expanded. */
+    private fun openOverlayOptions() {
+        CcPanelState.requestOverlayOptions()
+        if (ControlCenterOverlay.open(this)) return
+        runCatching {
+            startActivity(Intent(this, ControlCenterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        }
+    }
+
     private fun show(): Boolean {
         val wm = getSystemService(WindowManager::class.java)
         val cv = ComposeView(this).apply {
@@ -243,7 +255,9 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                         metrics = metrics,
                         accent = accent,
                         transparent = transparent,
+                        opacity = opacity,
                         alignment = alignment,
+                        onTap = { openOverlayOptions() },
                     )
                 } else {
                     MetricsOverlayPill(
@@ -253,9 +267,11 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                         scale = scale,
                         locked = locked,
                         transparent = transparent,
+                        opacity = opacity,
                         onDrag = { dx, dy -> moveBy(dx, dy) },
                         onDragEnd = { persistPosition() },
                         onLockToggle = { toggleLock() },
+                        onTap = { openOverlayOptions() },
                     )
                 }
             }

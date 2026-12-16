@@ -322,6 +322,24 @@ object ControlCenterOverlay {
             }
         }
 
+        private var holdAFired = false
+
+        /** True when this A event belongs to a hold on the Wi-Fi / Bluetooth tile (list opened once). */
+        private fun holdAOpensList(event: KeyEvent): Boolean {
+            val tile = CcOpenFocus.tile
+            if (tile != TileId.WIFI && tile != TileId.BLUETOOTH) { if (event.action == KeyEvent.ACTION_UP) holdAFired = false; return holdAFired }
+            if (event.action == KeyEvent.ACTION_DOWN && (event.isLongPress || event.eventTime - event.downTime >= 500L) && !holdAFired) {
+                holdAFired = true
+                controller.openTileList(tile)
+                return true
+            }
+            if (holdAFired) {
+                if (event.action == KeyEvent.ACTION_UP) holdAFired = false
+                return true
+            }
+            return false
+        }
+
         fun handleKey(event: KeyEvent): Boolean {
             val ui = controller.ui
             if (ui.view == CcView.EDIT) return controller.handleEditKey(event)
@@ -373,6 +391,8 @@ object ControlCenterOverlay {
                     return true // the game must not also move
                 }
                 KeyEvent.KEYCODE_BUTTON_A -> {
+                    // Dec 16: hold A on the focused Wi-Fi or Bluetooth tile opens its list.
+                    if (ui.view == CcView.OPEN && holdAOpensList(event)) return true
                     if (ui.view == CcView.EDIT && ui.picked != null) return true
                     if (ui.view == CcView.EDIT && (controller.focusedTile != null || controller.focusedSection != null)) {
                         if (down) controller.doneEdit()

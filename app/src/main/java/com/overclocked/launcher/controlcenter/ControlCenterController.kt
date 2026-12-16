@@ -78,6 +78,20 @@ class ControlCenterController(
         FpsSampler.start()
         startClusterObserver()
         scope.launch { launcherRepo.accentArgb.collect { argb -> ui = ui.copy(launcherAccent = (argb.toLong() and 0xFFFFFFFFL)) } }
+        // Dec 16: the panel reads Rift's Settings transparency + Solid tiles instead of its own glass slider.
+        scope.launch { launcherRepo.tileOpacity.collect { o -> ui = ui.copy(launcherTileOpacity = o) } }
+        scope.launch { launcherRepo.solidTiles.collect { s -> ui = ui.copy(solidTiles = s) } }
+        scope.launch { CcPanelState.overlayOptions.collect { o -> ui = ui.copy(overlayOptionsOpen = o); if (o) CcPanelState.clearOverlayOptions() } }
+        scope.launch {
+            com.overclocked.launcher.data.RiftRadio.state.collect { st ->
+                val ready = st as? com.overclocked.launcher.data.RiftRadio.State.Ready
+                ui = ui.copy(
+                    radioTitle = ready?.current?.title,
+                    radioArtist = ready?.current?.artist,
+                    radioPlaying = ready?.playing == true,
+                )
+            }
+        }
         scope.launch { launcherRepo.controllerType.collect { controllerType = it } }
         scope.launch {
             val first = repo.config.first()
@@ -109,7 +123,7 @@ class ControlCenterController(
 
     private fun setConfig(cfg: CcConfig) {
         val prevSide = ui.config.side; val prevWidth = ui.config.width
-        ui = ui.copy(config = cfg, tiles = tilesFor(cfg), addable = addableFor(cfg))
+        ui = ui.copy(config = cfg, tiles = tilesFor(cfg), addable = addableFor(cfg), wifiSsid = wifiSsid)
         if (cfg.side != prevSide || cfg.width != prevWidth) onWindowChanged()
     }
 
@@ -229,7 +243,30 @@ class ControlCenterController(
 
     private fun addableFor(cfg: CcConfig): List<String> {
         val tiles = TileId.entries.filter { it !in cfg.tileIds && (!it.aynOnly || isAyn) }.map { it.name }
-        return cfg.hiddenSections + tiles
+        return cfg.hiddenSections.filter { it != "TOGGLES" && it != "SLIDERS" } + tiles
+    }
+
+    /** Dec 16: last Wi-Fi network name read, surfaced on CcUi for the tile's state line. */
+    private var wifiSsid: String? = null
+
+    /**
+     * Dec 16: the connected network name, or null when it cannot be read (no location
+     * permission: Android returns "<unknown ssid>"). Never throws.
+     */
+    @Suppress("DEPRECATION")
+    private fun readSsid(): String? = runCatching {
+        val raw = ctx.getSystemService(WifiManager::class.java).connectionInfo?.ssid?.trim('"')
+        raw?.takeIf { it.isNotBlank() && !it.contains("unknown ssid", ignoreCase = true) && it != "0x" }
+    }.getOrNull()
+
+    /** Dec 16: hold A on the Wi-Fi or Bluetooth tile opens its list (the same settings the tap opens), falling back to system settings. */
+    fun openTileList(id: TileId) {
+        when (id) {
+            TileId.WIFI -> runCatching { ctx.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                .onFailure { open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+            TileId.BLUETOOTH -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            else -> {}
+        }
     }
 
     private fun tileUi(id: TileId): TileUi {
@@ -237,7 +274,11 @@ class ControlCenterController(
         fun sys(name: String) = runCatching { Settings.System.getString(cr, name) }.getOrNull()
         val failed = id in failedTiles
         return when (id) {
-            TileId.WIFI -> TileUi(id, id.label, runCatching { ctx.getSystemService(WifiManager::class.java).isWifiEnabled }.getOrDefault(false))
+            TileId.WIFI -> {
+                val on = runCatching { ctx.getSystemService(WifiManager::class.java).isWifiEnabled }.getOrDefault(false)
+                wifiSsid = if (on) readSsid() else null
+                TileUi(id, id.label, on)
+            }
             TileId.BLUETOOTH -> TileUi(id, id.label, runCatching { ctx.getSystemService(BluetoothManager::class.java).adapter?.isEnabled == true }.getOrDefault(false))
             TileId.DND -> TileUi(id, id.label, ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL)
             TileId.AIRPLANE -> TileUi(id, id.label, Settings.Global.getInt(cr, Settings.Global.AIRPLANE_MODE_ON, 0) == 1)
@@ -476,6 +517,9 @@ class ControlCenterController(
         }
     }
 
+    override fun radioToggle() { runCatching { com.overclocked.launcher.data.RiftRadio.togglePlayPause() } }
+    override fun radioNext() { runCatching { com.overclocked.launcher.data.RiftRadio.next() } }
+
     override fun screenshot() {
         if (ScreenshotService.instance == null) {
             say("Turn on \u201cRift control center\u201d in Accessibility to use Screenshot.")
@@ -538,7 +582,10 @@ class ControlCenterController(
     private var yHeld = false
 
     /** Meter names, then section names, then tile names: the order the cursor walks. */
-    fun editItems(): List<String> {
+    fun editItems(): List<String> = freeLayoutItems(ui)
+
+    @Suppress("unused")
+    private fun legacyEditItems(): List<String> {
         val cfg = ui.config
         return cfg.orderedMeters.filter { !cfg.hiddenMeter(it) }.map { "METER_${it.name}" } +
             cfg.orderedSections.filter { !cfg.hidden(it) }.map { it.name } +
@@ -579,6 +626,10 @@ class ControlCenterController(
     private fun movePicked(keyCode: Int) {
         val back = keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_UP
         ui.pickedMeter?.let { moveMeter(it, if (back) -1 else 1); return }
+        // Dec 16: any picked element moves through the one free layout.
+        moveLayout(if (back) -1 else 1)
+        return
+        @Suppress("UNREACHABLE_CODE")
         ui.pickedSection?.let { moveSection(it, if (back) -1 else 1); return }
         movePickedBy(when (keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1
@@ -586,8 +637,49 @@ class ControlCenterController(
         })
     }
 
+    private fun layoutNow(): List<String> = ui.config.layout(ui.tiles.map { it.id.name })
+
+    private fun saveLayout(order: List<String>) = editConfig { c -> c.copy(layoutOrder = order) }
+
+    /** Dec 16 full tile freedom: A picks any element up (touch tap in edit mode does the same). */
+    override fun pickLayout(key: String?) {
+        pick(null); ui = ui.copy(pickedSection = null, pickedMeter = null)
+        if (key == null) return
+        if (key.startsWith("TILE_")) {
+            TileId.entries.firstOrNull { "TILE_" + it.name == key }?.let { pick(it) }
+        } else {
+            CcSection.entries.firstOrNull { it.name == key }?.let { s -> ui = ui.copy(pickedSection = s, editHighlight = key) }
+        }
+    }
+
+    private fun pickedKey(): String? = ui.picked?.let { "TILE_" + it.name } ?: ui.pickedSection?.name ?: ui.pickedMeter?.let { "METER_" + it.name }
+
+    /** Moves the picked element one step earlier (-1) or later (+1) in the free layout. */
+    override fun moveLayout(by: Int) {
+        val key = pickedKey() ?: return
+        if (key.startsWith("METER_")) { ui.pickedMeter?.let { moveMeter(it, by) }; return }
+        val order = layoutNow().toMutableList()
+        val vis = freeLayoutItems(ui)
+        val vi = vis.indexOf(key)
+        if (vi < 0) return
+        val tv = (vi + by).coerceIn(0, vis.lastIndex)
+        if (tv == vi) return
+        val target = vis[tv]
+        order.remove(key)
+        order.add(order.indexOf(target) + if (tv > vi) 1 else 0, key)
+        saveLayout(order)
+    }
+
+    override fun setOverlayOpacity(v: Float) {
+        scope.launch { repo.update { it.copy(overlayOpacity = v.coerceIn(0f, 1f)) } }
+    }
+
     private fun pickAtCursor() {
         val key = cursorKey() ?: return
+        pickLayout(key)
+        return
+        @Suppress("UNREACHABLE_CODE")
+        val key2 = cursorKey() ?: return
         if (key.startsWith("METER_")) {
             CcMeter.entries.firstOrNull { "METER_${it.name}" == key }?.let { pickMeter(it); return }
         }
@@ -628,7 +720,12 @@ class ControlCenterController(
             KeyEvent.KEYCODE_BUTTON_X -> { if (first) removeAtCursor(); return true }
             KeyEvent.KEYCODE_BUTTON_START -> { if (first) doneEdit(); return true }
             KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                if (ui.picked == null && ui.pickedSection == null && ui.pickedMeter == null && first) doneEdit()
+                // Dec 16: A picks the highlighted module up, A again drops it. Start saves.
+                if (first) {
+                    if (ui.picked != null || ui.pickedSection != null || ui.pickedMeter != null) {
+                        pick(null); ui = ui.copy(pickedSection = null, pickedMeter = null)
+                    } else pickAtCursor()
+                }
                 return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {

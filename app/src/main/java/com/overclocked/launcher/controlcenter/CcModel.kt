@@ -33,12 +33,25 @@ enum class TileId(val label: String, val aynOnly: Boolean = false) {
     SCREEN_RECORD("Screen record");
 
     companion object {
-        val DefaultOrder = listOf(WIFI, BLUETOOTH, DND, BYPASS, AIRPLANE, XBOX, TRIGGERS, STICK, HZ120, SCREENSHOT)
+        // Dec 16 redesign: 8 large tiles; Bypass charge sits next to Alerts (Notifications).
+        // Saved layouts are untouched; this only changes the default for new installs / Reset.
+        val DefaultOrder = listOf(WIFI, BLUETOOTH, DND, AIRPLANE, HZ120, XBOX, NOTIFICATIONS, BYPASS)
     }
 }
 
 /** Removable blocks of the main view (edit mode "−"). */
-enum class CcSection { PERF, FAN, RAM, BATTERY, CLUSTER, METRICS }
+/**
+ * Movable blocks of the main view (edit mode). Dec 16: every control is a module:
+ * presets, live stats, the sliders, the Radio row, the quick toggles and the action
+ * buttons join the sections, so any of them can be moved anywhere or removed.
+ */
+enum class CcSection { PRESETS, STATS, PERF, FAN, RAM, BATTERY, CLUSTER, METRICS, SLIDERS, RADIO, TOGGLES, ACTIONS, BRIGHTNESS, VOLUME, OVERLAY_TOGGLE, HEADER, BLADE_SPACE }
+
+/** Modules added by the full-freedom pass; saved orders that lack them get them at their default place. */
+val CcFreedomModules = listOf(CcSection.BRIGHTNESS, CcSection.VOLUME, CcSection.OVERLAY_TOGGLE, CcSection.HEADER, CcSection.BLADE_SPACE)
+
+/** Dec 16 modules added to the section list; older saved orders get them at their default place. */
+val CcNewModules = listOf(CcSection.PRESETS, CcSection.STATS, CcSection.SLIDERS, CcSection.RADIO, CcSection.TOGGLES, CcSection.ACTIONS)
 
 enum class PanelSide { LEFT, RIGHT }
 
@@ -84,7 +97,12 @@ enum class CcMeter(val label: String) {
 @Serializable
 data class CcConfig(
     val tiles: List<String> = TileId.DefaultOrder.map { it.name },
-    val hiddenSections: List<String> = emptyList(),
+    /** Dec 16 defaults: Stats, Fan and RAM start hidden (the metrics overlay covers them); add them back in edit mode. */
+    val hiddenSections: List<String> = listOf("STATS", "FAN", "RAM"),
+    /** Dec 16: overlay background opacity, 1 = fully opaque, 0 = fully transparent (transparency slider 0 to 100%). Null = follow the old Opaque/Transparent switch. */
+    val overlayOpacity: Float? = null,
+    /** Dec 16 full tile freedom: one ordered list of every element (section names and "TILE_<id>"). Empty = derive from the section and tile orders. */
+    val layoutOrder: List<String> = emptyList(),
     val accent: Long = 0xFFC258A0,
     val glass: Float = 0.80f,
     val side: String = PanelSide.RIGHT.name,
@@ -132,7 +150,13 @@ data class CcConfig(
     /** Saved order first, then any block the saved list lacks (older configs), no duplicates. */
     val orderedSections: List<CcSection> get() {
         val saved = sectionOrder.mapNotNull { n -> CcSection.entries.firstOrNull { it.name == n } }.distinct()
-        return saved + CcSection.entries.filter { it !in saved }
+        // Dec 16: a saved pre-redesign order lacks the new modules. Presets and stats
+        // were always at the top, so they go first; sliders, Radio, toggles and actions
+        // were always below the sections, so they go last (the redesign default).
+        val missing = CcSection.entries.filter { it !in saved && it !in CcFreedomModules }
+        if (saved.isEmpty()) return DefaultSectionOrder
+        val head = listOf(CcSection.PRESETS, CcSection.STATS).filter { it in missing }
+        return head + saved + missing.filter { it !in head }
     }
 
     val orderedMeters: List<CcMeter> get() {
@@ -165,8 +189,32 @@ data class CcConfig(
     val preset: Preset? get() = Preset.entries.firstOrNull { it.name == activePreset }
     fun hidden(s: CcSection) = s.name in hiddenSections
 
+    /** Overlay background opacity actually used. */
+    val overlayOpacityValue: Float get() = (overlayOpacity ?: if (overlayBackgroundEnum == OverlayBackground.TRANSPARENT) 0f else 1f).coerceIn(0f, 1f)
+
+    /**
+     * Dec 16 full tile freedom: every element in one ordered list. Saved layout first; otherwise the
+     * saved section order with the quick tiles placed where the toggles module sits.
+     */
+    fun layout(tileNames: List<String>): List<String> {
+        val tiles = tileNames.map { "TILE_$it" }
+        val saved = layoutOrder.distinct().filter { k ->
+            if (k.startsWith("TILE_")) TileId.entries.any { t -> "TILE_" + t.name == k } else CcSection.entries.any { s -> s.name == k }
+        }
+        val base = if (saved.isNotEmpty()) saved else orderedSections.flatMap { s ->
+            if (s == CcSection.TOGGLES) listOf(s.name) + tiles else listOf(s.name)
+        }
+        val missingSections = CcSection.entries.map { it.name }.filter { it !in base }
+        val missingTiles = tiles.filter { it !in base }
+        val withSections = if (saved.isEmpty()) base else base + missingSections
+        val lastTile = withSections.indexOfLast { it.startsWith("TILE_") }
+        val out = withSections.toMutableList()
+        out.addAll(if (lastTile >= 0) lastTile + 1 else out.size, missingTiles)
+        return out.distinct()
+    }
+
     companion object {
-        val DefaultSectionOrder = listOf(CcSection.RAM, CcSection.BATTERY, CcSection.PERF, CcSection.FAN, CcSection.CLUSTER, CcSection.METRICS)
+        val DefaultSectionOrder = listOf(CcSection.HEADER, CcSection.OVERLAY_TOGGLE, CcSection.PRESETS, CcSection.STATS, CcSection.RAM, CcSection.BATTERY, CcSection.PERF, CcSection.FAN, CcSection.CLUSTER, CcSection.SLIDERS, CcSection.BRIGHTNESS, CcSection.VOLUME, CcSection.METRICS, CcSection.RADIO, CcSection.TOGGLES, CcSection.ACTIONS, CcSection.BLADE_SPACE)
         val DefaultCurve = listOf(CurvePoint(45, 0), CurvePoint(55, 18), CurvePoint(68, 42), CurvePoint(78, 70), CurvePoint(90, 100))
     }
 }

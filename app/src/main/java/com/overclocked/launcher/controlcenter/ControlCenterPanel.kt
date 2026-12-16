@@ -98,13 +98,13 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                     .glow(Color.Black.copy(alpha = 0.55f), 80.dp, shape, dx = (24 * sign).dp)
                     .glow(accent.copy(alpha = 0.18f), 40.dp, shape, dx = (8 * sign).dp)
                     .clip(shape)
-                    .drawBehind { drawGlass(accent, cfg.glass, right) }
+                    .drawBehind { drawGlass(accent, if (ui.solidTiles) 0.97f else (ui.launcherTileOpacity ?: cfg.glass).coerceIn(0.2f, 1f), right) }
             )
             ScrollingPanelBody(
                 ui, actions,
                 Modifier
                     .fillMaxSize()
-                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp),
+                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp + BladeToastClearance),
             )
             if (drawHandle) {
                 Box(
@@ -119,6 +119,9 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
         }
     }
 }
+
+/** Dec 16: room kept free at the bottom so a Blade toast never collides with the panel content. */
+private val BladeToastClearance = 56.dp
 
 /**
  * v0.3.3: the panel is bigger (the activity scales the whole panel up) and the
@@ -231,23 +234,8 @@ private fun Clock(clock: String, accent: Color) {
 private fun androidx.compose.foundation.layout.ColumnScope.OpenView(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val cfg = ui.config
-    Header(
-        "Control Center",
-        "Opened from the right edge. Press ${controllerKeyName("B", com.overclocked.launcher.ui.components.LocalControllerType.current)} to close.",
-        ui.clock, accent,
-        overlayOn = ui.config.overlayOn,
-        // Same behavior as the "Metrics overlay" quick toggle (permission flow included).
-        onOverlayToggle = { a.tile(TileId.FPS) },
-    )
-    Presets(ui, a)
-    StatsSection(ui, a, edit = false)
-    SectionBlocks(ui, a, edit = false)
-    Sliders(ui, a)
-    Column(Modifier.padding(bottom = 8.dp)) {
-        Kicker("Quick toggles", accent)
-        Toggles(ui, a, edit = false)
-    }
-    Actions(ui, a)
+    // Dec 16: every control is a movable module in the saved order.
+    FreeLayout(ui, a, edit = false)
     ui.message?.let {
         Text(it, style = sans(12f, 700, Cc.Warn), modifier = Modifier.padding(top = 8.dp), maxLines = 2)
     }
@@ -354,6 +342,8 @@ private fun Editable(
         androidx.compose.runtime.CompositionLocalProvider(LocalCcEditLock provides true) {
             content()
         }
+        // Dec 16: a remove button on every module in edit mode (X on the controller still works).
+        if (minus != null) Tools(false, minus, Modifier.align(Alignment.TopCenter))
     }
 }
 
@@ -474,9 +464,10 @@ private fun StatsSection(ui: CcUi, a: CcActions, edit: Boolean) {
 @Composable
 private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
     val cfg = ui.config
-    val order = cfg.orderedSections.filter { !cfg.hidden(it) }
+    val order = cfg.orderedSections.filter { !cfg.hidden(it) && (it != CcSection.CLUSTER || ui.isAyn) }
     val accent = ui.accent
     val s = ui.stats
+    @Composable fun Module(s: CcSection, content: @Composable () -> Unit) = Editable(edit, accent, 14, minus = { a.removeSection(s) }, a = a, section = s, highlighted = ui.editHighlight == s.name, picked = ui.pickedSection == s) { content() }
     @Composable fun ram() = Editable(edit, accent, 14, minus = { a.removeSection(CcSection.RAM) }, a = a, section = CcSection.RAM, highlighted = ui.editHighlight == "RAM", picked = ui.pickedSection == CcSection.RAM) {
         BarCard(
             "RAM",
@@ -514,6 +505,17 @@ private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
             cur == CcSection.PERF -> { PerfSection(ui, a, edit); i++ }
             cur == CcSection.FAN -> { FanSection(ui, a, edit); i++ }
             cur == CcSection.METRICS -> { MetricsSection(ui, a, edit); i++ }
+            cur == CcSection.PRESETS -> { Module(cur) { Presets(ui, a) }; i++ }
+            cur == CcSection.STATS -> { Module(cur) { StatsSection(ui, a, edit) }; i++ }
+            cur == CcSection.SLIDERS -> { Box(Modifier.fillMaxWidth()) { Module(cur) { Sliders(ui, a) } }; i++ }
+            cur == CcSection.RADIO -> { Box(Modifier.fillMaxWidth()) { Module(cur) { RadioRow(ui, a) } }; i++ }
+            cur == CcSection.TOGGLES -> {
+                Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                    Module(cur) { Column { Kicker("Quick toggles", accent); Toggles(ui, a, edit) } }
+                }
+                i++
+            }
+            cur == CcSection.ACTIONS -> { Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) { Module(cur) { Actions(ui, a) } }; i++ }
             else -> { ClusterSection(ui, a, edit); i++ }
         }
     }
@@ -619,7 +621,15 @@ private fun MetricsSection(ui: CcUi, a: CcActions, edit: Boolean) {
     Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
         Editable(edit, accent, 14, minus = { a.removeSection(CcSection.METRICS) }, a = a, section = CcSection.METRICS, highlighted = ui.editHighlight == "METRICS", picked = ui.pickedSection == CcSection.METRICS) {
             Column {
-                Kicker("Metrics overlay", accent, if (ui.config.overlayOn) "On" else null)
+                // Dec 16: the metric options are collapsed behind "Overlay options" in the main
+                // view; the quick toggle in the header turns the overlay itself on or off.
+                var expanded by remember { mutableStateOf(ui.overlayOptionsOpen) }
+                androidx.compose.runtime.LaunchedEffect(ui.overlayOptionsOpen) { if (ui.overlayOptionsOpen) expanded = true }
+                Row(Modifier.fillMaxWidth().ccClick { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Kicker("Overlay options", accent, if (ui.config.overlayOn) "On" else null) }
+                    if (!edit) Text(if (expanded) "Hide" else "Show", style = mono(11f, 700, accent, 0.1f))
+                }
+                if (edit || expanded) Column {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OverlayMetric.entries.chunked(2).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -661,13 +671,29 @@ private fun MetricsSection(ui: CcUi, a: CcActions, edit: Boolean) {
                         ui.config.overlayAlignmentEnum.ordinal, accent, Modifier.fillMaxWidth(),
                     ) { a.setOverlayAlignment(OverlayAlignment.entries[it]) }
                 }
-                // Shared background for both styles (pill keeps its accent border when transparent).
+                // Dec 16: background transparency slider, 0% (fully opaque) to 100% (fully transparent), both styles.
                 Spacer(Modifier.height(10.dp))
-                FieldLab("Background")
-                TinySeg(
-                    OverlayBackground.entries.map { it.label },
-                    ui.config.overlayBackgroundEnum.ordinal, accent, Modifier.fillMaxWidth(),
-                ) { a.setOverlayBackground(OverlayBackground.entries[it]) }
+                val bgOpacity = ui.config.overlayOpacityValue
+                FieldLab("Transparency · \${((1f - bgOpacity) * 100).roundToInt()}%")
+                var opW by remember { mutableStateOf(1) }
+                val setTransparency: (Float) -> Unit = { t -> a.setOverlayOpacity(1f - t.coerceIn(0f, 1f)) }
+                SliderTrack(
+                    1f - bgOpacity, accent, 10.dp,
+                    Modifier.fillMaxWidth().height(18.dp)
+                        .onSizeChanged { opW = it.width.coerceAtLeast(1) }
+                        .ccFocus()
+                        .onPreviewKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (e.key) {
+                                Key.DirectionLeft -> { a.setOverlayOpacity((bgOpacity + 0.05f).coerceIn(0f, 1f)); true }
+                                Key.DirectionRight -> { a.setOverlayOpacity((bgOpacity - 0.05f).coerceIn(0f, 1f)); true }
+                                else -> false
+                            }
+                        }
+                        .focusable()
+                        .pointerInput(Unit) { detectTapGestures { setTransparency(it.x / opW) } }
+                        .pointerInput(Unit) { detectDragGestures { ch, _ -> setTransparency(ch.position.x / opW) } },
+                )
                 Row(
                     Modifier.padding(top = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -687,6 +713,7 @@ private fun MetricsSection(ui: CcUi, a: CcActions, edit: Boolean) {
                             style = sans(12f, 600, Cc.Muted),
                         )
                     }
+                }
                 }
             }
         }
@@ -813,20 +840,49 @@ private fun ClusterLink(label: String, accent: Color, onClick: () -> Unit) {
 
 @Composable
 private fun Sliders(ui: CcUi, a: CcActions) {
-    Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SliderRow(CcIcons.Sun, "Brightness", ui.brightness, ui.accent) { a.brightness(it) }
-        SliderRow(CcIcons.Vol, "Volume", ui.volume, ui.accent) { a.volume(it) }
+    // Dec 16 redesign: volume sits next to brightness on one row.
+    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.weight(1f)) { SliderRow(CcIcons.Sun, "Bright", ui.brightness, ui.accent, labelWidth = 58) { a.brightness(it) } }
+        Box(Modifier.weight(1f)) { SliderRow(CcIcons.Vol, "Volume", ui.volume, ui.accent, labelWidth = 58) { a.volume(it) } }
+    }
+}
+
+/** Dec 16: Rift Radio now playing, wired to the existing RiftRadio player. */
+@Composable
+private fun RadioRow(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp)
+            .background(Cc.Card2, RoundedCornerShape(16.dp)).border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("RADIO", style = mono(11f, 700, accent, 0.12f))
+        Column(Modifier.weight(1f)) {
+            Text(ui.radioTitle ?: "Rift Radio is off", style = riftTitle(15f, 700, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ui.radioArtist ?: "Turn it on in Settings", style = sans(12f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val enabled = ui.radioTitle != null
+        Box(
+            Modifier.height(36.dp).background(if (enabled) accent else Cc.Card2, Pill).ccClick { a.radioToggle() }.padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text(if (ui.radioPlaying) "Pause" else "Play", style = sans(13f, 800, if (enabled) Color.White else Cc.Muted)) }
+        Box(
+            Modifier.height(36.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.radioNext() }.padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) { Text("Skip", style = sans(13f, 800, if (enabled) Cc.Ink else Cc.Muted)) }
     }
 }
 
 @Composable
-private fun SliderRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: Float, accent: Color, onChange: (Float) -> Unit) {
+private fun SliderRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: Float, accent: Color, labelWidth: Int = 92, onChange: (Float) -> Unit) {
     var width by remember { mutableStateOf(1) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
             CcIcon(icon, Cc.Muted, 16.dp)
         }
-        Text(label.uppercase(), style = mono(11f, 700, accent, 0.12f), modifier = Modifier.width(92.dp), maxLines = 1)
+        Text(label.uppercase(), style = mono(11f, 700, accent, 0.12f), modifier = Modifier.width(labelWidth.dp), maxLines = 1)
         SliderTrack(
             value, accent, 10.dp,
             Modifier.weight(1f).height(18.dp)
@@ -866,7 +922,7 @@ private fun Toggles(ui: CcUi, a: CcActions, edit: Boolean) {
             if (!edit || ui.picked == null) return@onPreviewKeyEvent false
             val d = when (e.nativeKeyEvent.keyCode) {
                 android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1; android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
-                android.view.KeyEvent.KEYCODE_DPAD_UP -> -5; android.view.KeyEvent.KEYCODE_DPAD_DOWN -> 5
+                android.view.KeyEvent.KEYCODE_DPAD_UP -> -TilesPerRow; android.view.KeyEvent.KEYCODE_DPAD_DOWN -> TilesPerRow
                 else -> return@onPreviewKeyEvent false
             }
             if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) a.movePickedBy(d)
@@ -874,10 +930,10 @@ private fun Toggles(ui: CcUi, a: CcActions, edit: Boolean) {
         },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        tiles.chunked(5).forEachIndexed { row, chunk ->
+        tiles.chunked(TilesPerRow).forEachIndexed { row, chunk ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 chunk.forEachIndexed { col, t ->
-                    val index = row * 5 + col
+                    val index = row * TilesPerRow + col
                     val picked = edit && ui.picked == t.id
                     Box(
                         Modifier.weight(1f)
@@ -892,7 +948,7 @@ private fun Toggles(ui: CcUi, a: CcActions, edit: Boolean) {
                                             val dx = (dragOffset.x / (cell.width + 6.dp.toPx())).roundToInt()
                                             val dy = (dragOffset.y / (cell.height + 8.dp.toPx())).roundToInt()
                                             dragOffset = Offset.Zero
-                                            a.moveTile(t.id, (index + dx + dy * 5).coerceIn(0, tiles.size - 1))
+                                            a.moveTile(t.id, (index + dx + dy * TilesPerRow).coerceIn(0, tiles.size - 1))
                                             a.pick(null)
                                         },
                                         onDragCancel = { dragOffset = Offset.Zero; a.pick(null) },
@@ -909,19 +965,28 @@ private fun Toggles(ui: CcUi, a: CcActions, edit: Boolean) {
                                     else if (edit) Modifier.dashedOutline(accent.copy(alpha = 0.75f), 16.dp) else Modifier
                                 )
                         ) {
-                            Tog(t, accent, edit, Modifier.focusRequester(reqs[index]), lit = edit && ui.editHighlight == t.id.name, onFocus = { f -> a.focusTile(t.id, f) }) { if (edit) a.pick(if (picked) null else t.id) else a.tile(t.id) }
+                            val trackFocus: (Boolean) -> Unit = { f -> if (f) CcOpenFocus.tile = t.id else if (CcOpenFocus.tile == t.id) CcOpenFocus.tile = null }
+                            androidx.compose.runtime.CompositionLocalProvider(LocalCcFocusHook provides (if (edit) null else trackFocus)) {
+                            Tog(t, accent, edit, Modifier.focusRequester(reqs[index]), ssid = ui.wifiSsid, lit = edit && ui.editHighlight == t.id.name, onFocus = { f -> a.focusTile(t.id, f) }) { if (edit) a.pick(if (picked) null else t.id) else a.tile(t.id) }
+                            }
                             if (edit) Tools(true, { a.removeTile(t.id) }, Modifier.align(Alignment.TopCenter))
                         }
                     }
                 }
-                repeat(5 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                repeat(TilesPerRow - chunk.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
+/** Dec 16: which quick toggle holds controller focus in the open view (hold A on Wi-Fi / Bluetooth opens its list). */
+object CcOpenFocus { var tile: TileId? = null }
+
+/** Dec 16 redesign: 8 large tiles in a 4 x 2 grid. */
+private const val TilesPerRow = 4
+
 @Composable
-private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
+private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, ssid: String? = null, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
     val ringC = t.ringColor ?: accent
     Column(
         modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }.ccClick(16.dp, onClick = onClick)
@@ -945,6 +1010,16 @@ private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Mo
         Text(
             t.label, style = sans(12.5f, 800, if (t.on) Cc.Ink else Cc.Muted, 1.2f), textAlign = TextAlign.Center,
             maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+        // Dec 16: every tile states its state in words.
+        Text(
+            when {
+                t.failed -> "Failed"
+                t.id == TileId.WIFI && t.on && !ssid.isNullOrBlank() -> "On · $ssid"
+                t.on -> "On"
+                else -> "Off"
+            },
+            style = mono(10.5f, 700, if (t.failed) Cc.Bad else if (t.on) accent else Cc.Muted, 0.08f), maxLines = 1,
         )
     }
 }
@@ -1006,18 +1081,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.EditView(ui: CcUi, a:
     val cfg = ui.config
     // v0.4.0 (31): edit mode only arranges tiles. Side, width, visibility,
     // the edge handle and the rest live in Launcher Settings > Control Panel.
-    Header("Arrange", "D-pad picks a block or tile, hold Y and move it. X removes it, A saves.", ui.clock, accent)
     Text(
         "Look and behavior settings are in Launcher Settings > Control Panel.",
         style = sans(12f, 700, Cc.Muted),
         modifier = Modifier.padding(bottom = 12.dp),
     )
-    StatsSection(ui, a, edit = true)
-    SectionBlocks(ui, a, edit = true)
-    Column(Modifier.padding(bottom = 8.dp)) {
-        Kicker("Tiles", accent)
-        Toggles(ui, a, edit = true)
-    }
+    FreeLayout(ui, a, edit = true)
     // .add-tray
     Column(
         Modifier.fillMaxWidth().padding(top = 8.dp)
@@ -1025,12 +1094,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.EditView(ui: CcUi, a:
             .dashedBorder(accent.copy(alpha = 0.4f), 16)
             .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp)
     ) {
-        Kicker("Add tile", accent, modifier = Modifier.padding(bottom = 0.dp))
+        Kicker("Add control", accent, modifier = Modifier.padding(bottom = 0.dp))
         FlowRow(Modifier.padding(top = 0.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (ui.addable.isEmpty()) Text("Every tile is on the panel.", style = sans(12f, 700, Cc.Muted))
+            if (ui.addable.isEmpty()) Text("Every control is on the panel.", style = sans(12f, 700, Cc.Muted))
             ui.addable.forEach { key ->
                 val label = TileId.entries.firstOrNull { it.name == key }?.label
-                    ?: when (key) { "PERF" -> "Performance"; "FAN" -> "Fan"; "RAM" -> "RAM"; "BATTERY" -> "Battery"; "CLUSTER" -> "ClusterTune"; else -> key }
+                    ?: when (key) { "PERF" -> "Performance"; "FAN" -> "Fan"; "RAM" -> "RAM"; "BATTERY" -> "Battery"; "CLUSTER" -> "ClusterTune"; "METRICS" -> "Overlay options"; "PRESETS" -> "Presets"; "STATS" -> "Live stats"; "SLIDERS" -> "Brightness and volume"; "RADIO" -> "Radio"; "TOGGLES" -> "Quick toggles"; "ACTIONS" -> "Clear RAM and Screenshot"; else -> key }
                 Row(
                     Modifier.background(Cc.Card, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.add(key) }
                         .padding(horizontal = 11.dp, vertical = 6.dp)
@@ -1068,4 +1137,129 @@ private fun Modifier.dashedBorder(color: Color, radius: Int) = drawBehind {
         color, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius.dp.toPx()),
         style = Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))),
     )
+}
+
+// ---------------------------------------------------------------- Dec 16 full tile freedom
+
+/** Columns in the free layout grid. Quick tiles take 1, brightness and volume 2, everything else the full width. */
+private const val FreeCols = 4
+
+private fun freeSpan(key: String): Int = when {
+    key.startsWith("TILE_") -> 1
+    key == CcSection.BRIGHTNESS.name || key == CcSection.VOLUME.name -> 2
+    else -> FreeCols
+}
+
+/** Visible elements of the free layout, in order. A layout with only FPS is valid: anything can be hidden. */
+fun freeLayoutItems(ui: CcUi): List<String> {
+    val cfg = ui.config
+    val tileNames = ui.tiles.map { it.id.name }
+    return cfg.layout(tileNames).filter { k ->
+        when {
+            k == CcSection.TOGGLES.name || k == CcSection.SLIDERS.name -> false
+            k.startsWith("TILE_") -> k.removePrefix("TILE_") in tileNames
+            else -> {
+                val s = CcSection.entries.firstOrNull { it.name == k } ?: return@filter false
+                !cfg.hidden(s) && (s != CcSection.CLUSTER || ui.isAyn) && !(s == CcSection.BLADE_SPACE && ui.view != CcView.EDIT)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
+    val items = freeLayoutItems(ui)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 6.dp
+        val colW = (maxWidth - gap * (FreeCols - 1)) / FreeCols
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (edit) 10.dp else 6.dp)) {
+            items.forEach { key ->
+                val span = freeSpan(key)
+                Box(Modifier.width(colW * span + gap * (span - 1)).padding(bottom = if (span == FreeCols) 4.dp else 0.dp)) {
+                    FreeItem(key, ui, a, edit)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
+    val accent = ui.accent
+    val s = ui.stats
+    if (key.startsWith("TILE_")) {
+        val id = TileId.entries.firstOrNull { "TILE_" + it.name == key } ?: return
+        val t = ui.tiles.firstOrNull { it.id == id } ?: return
+        val picked = edit && ui.picked == id
+        Box(
+            Modifier.fillMaxWidth()
+                .then(if (picked) Modifier.scale(1.06f) else Modifier)
+                .then(
+                    if (picked) Modifier.glow(Color.Black.copy(alpha = 0.55f), 24.dp, RoundedCornerShape(16.dp))
+                        .dashedOutline(accent, 16.dp, 2.dp, solid = true)
+                    else if (edit) Modifier.dashedOutline(accent.copy(alpha = 0.75f), 16.dp) else Modifier
+                )
+        ) {
+            val trackFocus: (Boolean) -> Unit = { f -> if (f) CcOpenFocus.tile = t.id else if (CcOpenFocus.tile == t.id) CcOpenFocus.tile = null }
+            androidx.compose.runtime.CompositionLocalProvider(LocalCcFocusHook provides (if (edit) null else trackFocus)) {
+                Tog(t, accent, edit, ssid = ui.wifiSsid, lit = edit && ui.editHighlight == key) { if (edit) a.pickLayout(if (picked) null else key) else a.tile(t.id) }
+            }
+            if (edit) Tools(true, { a.removeTile(t.id) }, Modifier.align(Alignment.TopCenter))
+        }
+        return
+    }
+    val sec = CcSection.entries.firstOrNull { it.name == key } ?: return
+    Editable(
+        edit, accent, 14, minus = { a.removeSection(sec) }, a = a, section = sec,
+        highlighted = ui.editHighlight == key, picked = ui.pickedSection == sec,
+    ) {
+        when (sec) {
+            CcSection.HEADER -> Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (edit) "Arrange" else "Control Center", style = riftTitle(29f, 800, Cc.Ink, 1.1f))
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        if (edit) "A picks a tile up, the D-pad moves it, A drops it. X removes it, Start saves."
+                        else "Swipe in from the edge to open. Press ${controllerKeyName("B", com.overclocked.launcher.ui.components.LocalControllerType.current)} to close.",
+                        style = sans(14f, 700, Cc.Muted),
+                    )
+                }
+                Clock(ui.clock, accent)
+            }
+            CcSection.OVERLAY_TOGGLE -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val on = ui.config.overlayOn
+                Row(
+                    Modifier.background(if (on) accent else Cc.Card2, Pill).border(1.dp, if (on) accent else Cc.Line, Pill)
+                        .ccClick { a.tile(TileId.FPS) }.padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CcIcon(CcIcons.Fps, if (on) Color.White else Cc.Muted, 14.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (on) "Overlay · On" else "Overlay · Off", style = sans(12.5f, 800, if (on) Color.White else Cc.Ink))
+                }
+            }
+            CcSection.PRESETS -> Presets(ui, a)
+            CcSection.STATS -> StatsSection(ui, a, edit)
+            CcSection.RAM -> BarCard(
+                "RAM",
+                "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb, s.ramTotalGb, if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb * 100 else 0f),
+                if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f, accent,
+            )
+            CcSection.BATTERY -> BarCard("Battery", "${s.batteryPct}%" + (s.batteryNote?.let { " · $it" } ?: ""), s.batteryPct / 100f, accent)
+            CcSection.PERF -> PerfSection(ui, a, false)
+            CcSection.FAN -> FanSection(ui, a, false)
+            CcSection.CLUSTER -> ClusterSection(ui, a, false)
+            CcSection.METRICS -> MetricsSection(ui, a, edit)
+            CcSection.BRIGHTNESS -> SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
+            CcSection.VOLUME -> SliderRow(CcIcons.Vol, "Volume", ui.volume, accent, labelWidth = 58) { a.volume(it) }
+            CcSection.RADIO -> RadioRow(ui, a)
+            CcSection.ACTIONS -> Actions(ui, a)
+            CcSection.BLADE_SPACE -> Box(
+                Modifier.fillMaxWidth().height(BladeToastClearance).dashedOutline(accent.copy(alpha = 0.5f), 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text("BLADE TOAST SPACE", style = mono(10.5f, 700, Cc.Muted, 0.1f)) }
+            else -> {}
+        }
+    }
 }

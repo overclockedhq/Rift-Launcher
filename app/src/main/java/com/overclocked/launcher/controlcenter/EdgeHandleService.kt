@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 /**
  * Optional system-wide edge handle (SYSTEM_ALERT_WINDOW): a thin pink grip on
- * the panel's edge over any app; swipe in or tap it to open the control center.
+ * the panel's edge over any app; swipe in from it to open the control center (taps never open it).
  */
 class EdgeHandleService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -57,7 +57,13 @@ class EdgeHandleService : Service() {
         }.getOrElse { cfg.accent.toInt() }
         val v = object : View(this) {
             private val p = handlePaint.apply { color = accent; setShadowLayer(8 * d, 0f, 0f, accent) }
+            // Swipe-only (Dec 16): track the down point; open only once the finger
+            // travels inward past the threshold, mostly perpendicular to the edge.
+            // A tap, a short move or a wrong-direction move never opens the panel.
             private var downX = 0f
+            private var downY = 0f
+            private var fired = false
+            private val openDist = maxOf(28 * d, android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
             override fun onDraw(c: Canvas) {
                 val w = 5 * d
                 val x = if (right) width - w - 3 * d else 3 * d
@@ -65,12 +71,14 @@ class EdgeHandleService : Service() {
                 c.drawRoundRect(RectF(x, (height - h) / 2, x + w, (height + h) / 2), w, w, p)
             }
             override fun onTouchEvent(e: MotionEvent): Boolean {
-                when (e.action) {
-                    MotionEvent.ACTION_DOWN -> downX = e.rawX
-                    MotionEvent.ACTION_UP -> {
-                        val dx = e.rawX - downX
-                        if (abs(dx) < 12 * d || (right && dx < 0) || (!right && dx > 0)) openPanel()
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; fired = false }
+                    MotionEvent.ACTION_MOVE -> if (!fired) {
+                        val inward = if (right) downX - e.rawX else e.rawX - downX
+                        val dy = abs(e.rawY - downY)
+                        if (inward >= openDist && inward > 1.5f * dy) { fired = true; openPanel() }
                     }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> fired = false
                 }
                 return true
             }
