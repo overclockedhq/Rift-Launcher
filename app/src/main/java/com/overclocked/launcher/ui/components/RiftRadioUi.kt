@@ -35,7 +35,9 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -158,12 +160,25 @@ private fun RadioMarquee(text: String, style: TextStyle, scrolling: Boolean, mod
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     var containerWidthPx by remember { mutableIntStateOf(0) }
-    val textWidthPx = remember(text, style) {
+    // Double-text fix (Dec 16): the measured width is in pixels
+    // under the density at measure time. UI size scales
+    // LocalDensity, so the measurement must be keyed on density —
+    // a stale width from a larger scale reads as overflow at a
+    // smaller one and the marquee draws its repeat copy inside
+    // the clip ("Rift Radio · Paused" twice, offset).
+    val textWidthPx = remember(text, style, density.density, density.fontScale) {
         measurer.measure(text, style, maxLines = 1).size.width
     }
     val gapPx = with(density) { 36.dp.roundToPx() }
     val cyclePx = textWidthPx + gapPx
     val overflows = textWidthPx > containerWidthPx && containerWidthPx > 0
+    LaunchedEffect(overflows, textWidthPx, containerWidthPx, scrolling) {
+        Log.d(
+            "RiftPill",
+            "marquee density=${density.density} fontScale=${density.fontScale} " +
+                "textPx=$textWidthPx containerPx=$containerWidthPx overflows=$overflows scrolling=$scrolling"
+        )
+    }
     val transition = rememberInfiniteTransition(label = "radioMarquee")
     // ~26dp per second: slow enough to read while cruising.
     val durationMs = if (cyclePx > 0) (cyclePx / with(density) { 26.dp.toPx() } * 1000f).toInt().coerceAtLeast(4000) else 8000
@@ -181,8 +196,11 @@ private fun RadioMarquee(text: String, style: TextStyle, scrolling: Boolean, mod
             .clip(RoundedCornerShape(2.dp))
             .onSizeChanged { containerWidthPx = it.width },
     ) {
-        if (!overflows) {
-            Text(text, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (!overflows || !scrolling) {
+            // Paused (or fitting) text is a single copy: the repeat
+            // copy exists only to fill the gap while scrolling, and
+            // drawing it frozen can show the line twice.
+            Text(text, style = style, maxLines = 1, overflow = TextOverflow.Clip)
         } else {
             Row {
                 Text(
