@@ -92,6 +92,13 @@ data class CcUi(
     val radioTitle: String? = null,
     val radioArtist: String? = null,
     val radioPlaying: Boolean = false,
+    /** 0..1 progress of the current Radio track, null when unknown. */
+    val radioProgress: Float? = null,
+    /** Wi-Fi detail view open. */
+    val wifiDetail: Boolean = false,
+    val wifiSignalPct: Int? = null,
+    val wifiNetworks: List<String> = emptyList(),
+    val wifiScanAllowed: Boolean = false,
     /** Dec 16: Settings tile transparency (LauncherRepository.tileOpacity); the panel glass follows it. */
     val launcherTileOpacity: Float? = null,
     /** Dec 16: Settings Solid tiles. */
@@ -124,6 +131,10 @@ open class CcActions {
     /** Dec 16: Rift Radio row. */
     open fun radioToggle() {}
     open fun radioNext() {}
+    open fun radioPrev() {}
+    /** Round 2: Wi-Fi detail view inside the control center. */
+    open fun openWifiDetail() {}
+    open fun closeWifiDetail() {}
     open fun enterEdit() {}
     open fun cancelEdit() {}
     open fun doneEdit() {}
