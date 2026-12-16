@@ -754,8 +754,7 @@ private fun MetricCheck(m: OverlayMetric, on: Boolean, accent: Color, modifier: 
 private fun PerfSection(ui: CcUi, a: CcActions, edit: Boolean) {
     Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
         Editable(edit, ui.accent, minus = { a.removeSection(CcSection.PERF) }, a = a, section = CcSection.PERF, highlighted = ui.editHighlight == "PERF", picked = ui.pickedSection == CcSection.PERF) {
-            Column {
-                Kicker("Performance", ui.accent, if (ui.perfFailed) "Didn't stick" else null)
+            PrimeCard("Performance mode", "Governor and power budget", CcIcons.Bolt, ui.accent, if (ui.perfFailed) "Didn't stick" else null) {
                 SegLg(PERF_LABELS, ui.perf, ui.perfFailed, ui.accent) { a.perf(it) }
             }
         }
@@ -805,8 +804,7 @@ private fun ClusterSection(ui: CcUi, a: CcActions, edit: Boolean) {
     }
     Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
         Editable(edit, ui.accent, minus = { a.removeSection(CcSection.CLUSTER) }, a = a, section = CcSection.CLUSTER, highlighted = ui.editHighlight == "CLUSTER", picked = ui.pickedSection == CcSection.CLUSTER) {
-            Column {
-                Kicker("ClusterTune", ui.accent, if (c.failed) "Didn't stick" else note)
+            PrimeCard("ClusterTune", "Per-cluster caps", CcIcons.Bolt, ui.accent, if (c.failed) "Didn't stick" else note) {
                 when (c.phase) {
                     ClusterPhase.READY -> {
                         SegLg(CLUSTER_LABELS, c.mode, c.failed, ui.accent) { a.clusterMode(it) }
@@ -1366,6 +1364,8 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                         style = sans(14f, 700, Cc.Muted),
                     )
                 }
+                HeaderStatus(ui, accent)
+                Spacer(Modifier.width(10.dp))
                 Clock(ui.clock, accent)
             }
             CcSection.OVERLAY_TOGGLE -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1461,5 +1461,47 @@ private fun BatteryReadouts(s: CcStats, accent: Color) {
         cell("Battery", s.batteryPct.toString() + "%", null)
         cell("Time left", s.batteryNote?.takeIf { it.isNotBlank() } ?: "n/a", "at this drain")
         cell("Session", "n/a", "not tracked here")
+    }
+}
+
+
+/** Mockup header status: Wi-Fi, Bluetooth, battery % (and Radio state), then the clock. */
+@Composable
+private fun HeaderStatus(ui: CcUi, accent: Color) {
+    val wifiOn = ui.tiles.firstOrNull { it.id == TileId.WIFI }?.on
+        ?: false
+    val btOn = ui.tiles.firstOrNull { it.id == TileId.BLUETOOTH }?.on ?: false
+    Row(
+        Modifier.padding(top = 4.dp).background(Cc.Card2.copy(alpha = 0.55f), Pill).border(1.dp, Cc.Line, Pill)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (ui.radioPlaying) Text("Rift Radio", style = mono(10.5f, 700, accent, 0.06f))
+        CcIcon(CcIcons.Wifi, if (wifiOn) Cc.Ink else Cc.Faint, 16.dp)
+        CcIcon(CcIcons.Bluetooth, if (btOn) Cc.Ink else Cc.Faint, 16.dp)
+        Text(ui.stats.batteryPct.toString() + "%", style = mono(12f, 700, if (ui.stats.batteryPct <= 20) Cc.Warn else Cc.Ink))
+    }
+}
+
+/** Mockup "prime" card: a titled block with icon, subtitle and the existing controls inside. */
+@Composable
+private fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, trailing: String?, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(18.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(34.dp).background(accent.copy(alpha = 0.18f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                CcIcon(icon, accent, 18.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = riftTitle(17f, 800, Cc.Ink))
+                Text(subtitle, style = sans(12f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (trailing != null) Text(trailing.uppercase(), style = mono(10.5f, 700, accent, 0.1f))
+        }
+        content()
     }
 }
