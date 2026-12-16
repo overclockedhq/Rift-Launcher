@@ -46,6 +46,9 @@ fun DualSimOverlay(modifier: Modifier = Modifier) {
         if (stageVisible) {
             DualStageToast(Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
         }
+        if (showBottom && dualStatusBarOnBottom()) {
+            DualBottomStatusBar(Modifier.align(Alignment.TopEnd).padding(top = 40.dp))
+        }
         Row(
             Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

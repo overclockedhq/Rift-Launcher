@@ -6051,6 +6051,13 @@ fun LauncherApp(
                 // true-fullscreen (no Android status bar). The
                 // translucent bar keeps the text readable over tiles
                 // scrolling behind it.
+                // Dual screen: the status bar lives on exactly one physical screen (Settings > System > Displays > Status bar).
+                val dualStatusActive = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value
+                val dualStatusBottom = com.overclocked.launcher.data.DualScreenPrefs.statusBarOnBottom.collectAsState().value
+                val dualSimShowing = com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value
+                // Single-screen preview covers this window: hide the bar only when the simulated bottom view is showing and the bar belongs there.
+                val dualHideTopStatus = dualStatusActive && dualStatusBottom &&
+                    (!dualSimShowing || com.overclocked.launcher.data.DualScreenPrefs.previewBottom.collectAsState().value)
                 AnimatedVisibility(
                     visible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS,
                     enter = fadeIn(animationSpec = tween(200)),
@@ -6091,6 +6098,7 @@ fun LauncherApp(
                             com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS ->
                                 if (raUsername == null) "RetroAchievements" else "RetroAchievements · $raUsername"
                         } else null,
+                        showStatusPill = !dualHideTopStatus,
                     )
                 }
 

@@ -388,6 +388,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Use the second screen for Milestones and achievements on dual-screen handhelds like the AYN Thor", keywords = "dual screen thor second display bottom 0.6.0"),
+    SettingEntry("dual_screen_status_bar", SettingsPage.SYSTEM, "Displays", name = "Status bar", description = "Choose which screen shows Rift's status bar on dual-screen handhelds. Only one screen shows it.", keywords = "dual screen status bar pill top bottom thor"),
     SettingEntry("dual_screen_bottom", SettingsPage.SYSTEM, "Displays", name = "Bottom screen", description = "What the bottom screen shows when the current view has nothing for it", keywords = "dual screen bottom control panel apps home thor"),
     SettingEntry("dual_screen_director", SettingsPage.SYSTEM, "Displays", name = "Director mode", description = "Show the focused game on the other screen as a scaled preview, as if it were running", keywords = "dual screen director preview hero thor"),
     SettingEntry("dual_screen_swap", SettingsPage.SYSTEM, "Displays", name = "Swap screens", description = "Put the Milestone Map and game art on the bottom screen, and the lists on the top screen", keywords = "dual screen swap flip orientation thor"),
@@ -3479,6 +3480,15 @@ private fun SettingsEntryContent(
             val dualOn by com.overclocked.launcher.data.DualScreenPrefs.enabled.collectAsState()
             androidx.compose.runtime.LaunchedEffect(Unit) { com.overclocked.launcher.data.DualScreenPrefs.init(context) }
             row { SettingsToggle(dualOn) { on -> com.overclocked.launcher.data.DualScreenPrefs.set(context, on) } }
+        }
+        "dual_screen_status_bar" -> {
+            val onBottom by com.overclocked.launcher.data.DualScreenPrefs.statusBarOnBottom.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(Unit) { com.overclocked.launcher.data.DualScreenPrefs.init(context) }
+            row {
+                SettingsSegmented(listOf("Status bar on top screen", "Status bar on bottom screen"), if (onBottom) "Status bar on bottom screen" else "Status bar on top screen") { label ->
+                    com.overclocked.launcher.data.DualScreenPrefs.setStatusBarOnBottom(context, label == "Status bar on bottom screen")
+                }
+            }
         }
         "dual_screen_bottom" -> {
             val mode by com.overclocked.launcher.data.DualScreenPrefs.bottomMode.collectAsState()

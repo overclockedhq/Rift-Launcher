@@ -106,7 +106,7 @@ fun perfLabel(v: Int?) = PERF_LABELS.firstOrNull { it.first == v }?.second ?: "â
  * (see [Cc]); wrap in [ControlCenterScale] when hosting on a device.
  */
 @Composable
-fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifier, drawHandle: Boolean = true, handleInside: Boolean = false) {
+fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifier, drawHandle: Boolean = true, handleInside: Boolean = false, showStatusPill: Boolean = true) {
     val accent = ui.accent
     val cfg = ui.config
     val right = cfg.panelSide == PanelSide.RIGHT
@@ -114,7 +114,7 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
     else RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
     val sign = if (right) -1f else 1f
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalCcAccent provides accent) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalCcAccent provides accent, LocalCcShowStatusPill provides showStatusPill) {
         Box(modifier.width(cfg.panelWidth.px.dp).fillMaxHeight()) {
             Box(
                 Modifier
@@ -1485,7 +1485,7 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                 }
                 Column(horizontalAlignment = Alignment.End) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CcStatusPill(accent)
+                        if (LocalCcShowStatusPill.current) CcStatusPill(accent)
                     }
                     if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
                         OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
