@@ -406,4 +406,190 @@ class RiftRadioMemoryTest {
             RadioLoFi.loFiBandGains(-1f, bandFreqsHz, minGainMb, maxGainMb),
         )
     }
+
+    // ---- Unlock force-start state machine (round 3) ----
+
+    @Test
+    fun lockWhilePlayingSetsFlag() {
+        assertTrue(
+            RadioMemoryLogic.flagAfterBackground(
+                currentFlag = false, reason = RadioPauseReason.BACKGROUND,
+                wasPlaying = true, hasMidTrackPlayer = true,
+            ),
+        )
+    }
+
+    @Test
+    fun lockAfterFocusLossBeatOnStopSetsFlag() {
+        // Focus loss paused the player before ON_STOP: not
+        // "playing" anymore, but the mid-track player proves
+        // playback was running at lock time.
+        assertTrue(
+            RadioMemoryLogic.flagAfterBackground(
+                currentFlag = false, reason = RadioPauseReason.BACKGROUND,
+                wasPlaying = false, hasMidTrackPlayer = true,
+            ),
+        )
+    }
+
+    @Test
+    fun lockWhileUserPausedNeverSetsFlag() {
+        assertFalse(
+            RadioMemoryLogic.flagAfterBackground(
+                currentFlag = false, reason = RadioPauseReason.USER,
+                wasPlaying = false, hasMidTrackPlayer = true,
+            ),
+        )
+        // A user pause also clears a flag set by an earlier lock.
+        assertFalse(
+            RadioMemoryLogic.flagAfterBackground(
+                currentFlag = true, reason = RadioPauseReason.USER,
+                wasPlaying = false, hasMidTrackPlayer = true,
+            ),
+        )
+    }
+
+    @Test
+    fun backgroundingWithNothingPlayingKeepsExistingFlag() {
+        // Only a confirmed start or a user pause/stop clears
+        // the flag; a quiet backgrounding must not spend it.
+        assertTrue(
+            RadioMemoryLogic.flagAfterBackground(
+                currentFlag = true, reason = RadioPauseReason.NONE,
+                wasPlaying = false, hasMidTrackPlayer = false,
+            ),
+        )
+        assertFalse(
+            RadioMemoryLogic.flagAfterBackground(
+                currentFlag = false, reason = RadioPauseReason.NONE,
+                wasPlaying = false, hasMidTrackPlayer = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unlockWithFlagForceStarts() {
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.FORCE_START,
+            RadioMemoryLogic.unlockDecision(
+                wasPlayingBeforeLock = true, reason = RadioPauseReason.BACKGROUND, keyguardLocked = false,
+            ),
+        )
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.FORCE_START,
+            RadioMemoryLogic.unlockDecision(
+                wasPlayingBeforeLock = true, reason = RadioPauseReason.NONE, keyguardLocked = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unlockWithUserPauseNeverForceStarts() {
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.SKIP_USER_PAUSE,
+            RadioMemoryLogic.unlockDecision(
+                wasPlayingBeforeLock = true, reason = RadioPauseReason.USER, keyguardLocked = false,
+            ),
+        )
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.SKIP_USER_PAUSE,
+            RadioMemoryLogic.unlockDecision(
+                wasPlayingBeforeLock = false, reason = RadioPauseReason.USER, keyguardLocked = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unlockWithoutFlagSkips() {
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.SKIP_NO_FLAG,
+            RadioMemoryLogic.unlockDecision(
+                wasPlayingBeforeLock = false, reason = RadioPauseReason.BACKGROUND, keyguardLocked = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unlockBehindKeyguardDefers() {
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.DEFER_KEYGUARD,
+            RadioMemoryLogic.unlockDecision(
+                wasPlayingBeforeLock = true, reason = RadioPauseReason.BACKGROUND, keyguardLocked = true,
+            ),
+        )
+    }
+
+    @Test
+    fun flagClearsOnlyOnConfirmedStart() {
+        assertFalse(RadioMemoryLogic.flagAfterStartAttempt(flag = true, confirmedPlaying = true))
+        // A start() that did not throw but left the player
+        // silent is not a confirmed start: the flag survives.
+        assertTrue(RadioMemoryLogic.flagAfterStartAttempt(flag = true, confirmedPlaying = false))
+        assertFalse(RadioMemoryLogic.flagAfterStartAttempt(flag = false, confirmedPlaying = false))
+    }
+
+    @Test
+    fun staleFocusLossInsideGuardIsIgnored() {
+        val guardUntil = 10_000L + RadioMemoryLogic.UNLOCK_GUARD_MS
+        assertTrue(
+            RadioMemoryLogic.ignoreAutoPauseInGuard(
+                RadioMemoryLogic.AutoPauseSource.FOCUS_LOSS, nowUptimeMs = 10_050L, guardUntilUptimeMs = guardUntil,
+            ),
+        )
+        assertTrue(
+            RadioMemoryLogic.ignoreAutoPauseInGuard(
+                RadioMemoryLogic.AutoPauseSource.FOCUS_LOSS, nowUptimeMs = guardUntil - 1, guardUntilUptimeMs = guardUntil,
+            ),
+        )
+        // At/after expiry a focus loss pauses normally again.
+        assertFalse(
+            RadioMemoryLogic.ignoreAutoPauseInGuard(
+                RadioMemoryLogic.AutoPauseSource.FOCUS_LOSS, nowUptimeMs = guardUntil, guardUntilUptimeMs = guardUntil,
+            ),
+        )
+        assertFalse(
+            RadioMemoryLogic.ignoreAutoPauseInGuard(
+                RadioMemoryLogic.AutoPauseSource.FOCUS_LOSS, nowUptimeMs = guardUntil + 5_000L, guardUntilUptimeMs = guardUntil,
+            ),
+        )
+    }
+
+    @Test
+    fun backgroundingInsideGuardIsDeferredNotIgnored() {
+        val guardUntil = 10_000L + RadioMemoryLogic.UNLOCK_GUARD_MS
+        // Backgroundings are never swallowed by the guard —
+        // they are re-checked at expiry so a real re-lock or
+        // game launch inside the window still pauses.
+        assertFalse(
+            RadioMemoryLogic.ignoreAutoPauseInGuard(
+                RadioMemoryLogic.AutoPauseSource.BACKGROUNDED, nowUptimeMs = 10_050L, guardUntilUptimeMs = guardUntil,
+            ),
+        )
+        assertTrue(RadioMemoryLogic.deferBackgroundInGuard(nowUptimeMs = 10_050L, guardUntilUptimeMs = guardUntil))
+        assertFalse(RadioMemoryLogic.deferBackgroundInGuard(nowUptimeMs = guardUntil, guardUntilUptimeMs = guardUntil))
+    }
+
+    @Test
+    fun fullLockUnlockCycleKeepsFlagUntilConfirmed() {
+        // Playing -> lock (flag set) -> unlock attempt fails
+        // to confirm (flag kept) -> retry confirms (flag
+        // cleared). The exact sequence rounds 1-2 lost.
+        var flag = RadioMemoryLogic.flagAfterBackground(
+            currentFlag = false, reason = RadioPauseReason.BACKGROUND,
+            wasPlaying = true, hasMidTrackPlayer = true,
+        )
+        assertTrue(flag)
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.FORCE_START,
+            RadioMemoryLogic.unlockDecision(flag, RadioPauseReason.BACKGROUND, keyguardLocked = false),
+        )
+        flag = RadioMemoryLogic.flagAfterStartAttempt(flag, confirmedPlaying = false)
+        assertTrue("failed attempt must keep the flag", flag)
+        assertEquals(
+            RadioMemoryLogic.UnlockDecision.FORCE_START,
+            RadioMemoryLogic.unlockDecision(flag, RadioPauseReason.BACKGROUND, keyguardLocked = false),
+        )
+        flag = RadioMemoryLogic.flagAfterStartAttempt(flag, confirmedPlaying = true)
+        assertFalse(flag)
+    }
 }
