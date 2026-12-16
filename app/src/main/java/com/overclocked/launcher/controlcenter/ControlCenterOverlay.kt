@@ -341,6 +341,8 @@ object ControlCenterOverlay {
         }
 
         fun handleKey(event: KeyEvent): Boolean {
+            // Odin fix: after a D-pad move, scroll the focused control or edit cursor into view.
+            if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) CcScrollFollow.follow(controller.ui.view == CcView.EDIT)
             val ui = controller.ui
             if (ui.view == CcView.EDIT) return controller.handleEditKey(event)
             val down = event.action == KeyEvent.ACTION_DOWN

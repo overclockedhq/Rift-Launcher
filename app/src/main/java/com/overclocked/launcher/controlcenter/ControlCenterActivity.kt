@@ -199,6 +199,8 @@ class ControlCenterActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Odin fix: after a D-pad move, scroll the focused control or edit cursor into view.
+        if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) CcScrollFollow.follow(controller.ui.view == CcView.EDIT)
         val ui = controller.ui
         // Build 35: edit mode runs on the controller's own cursor, not Compose focus.
         if (ui.view == CcView.EDIT && controller.handleEditKey(event)) return true

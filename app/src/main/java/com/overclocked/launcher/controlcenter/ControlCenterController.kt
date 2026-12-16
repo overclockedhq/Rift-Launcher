@@ -96,7 +96,19 @@ class ControlCenterController(
         scope.launch {
             val first = repo.config.first()
             if (!first.gamesSeeded) seedGames()
-            repo.config.collect { cfg -> if (editSnapshot == null) setConfig(cfg) }
+            repo.config.collect { cfg ->
+                if (editSnapshot == null) setConfig(cfg)
+                // Odin fix: Alerts (NOTIFICATIONS) is new in the redesign default and older saved tile
+                // lists never had it. Offer it once; tilesMigrated remembers that, so removing it sticks.
+                if ("NOTIFICATIONS" !in cfg.tilesMigrated) {
+                    scope.launch {
+                        repo.update { c ->
+                            if ("NOTIFICATIONS" in c.tilesMigrated) c
+                            else c.copy(tiles = if ("NOTIFICATIONS" in c.tiles) c.tiles else c.tiles + "NOTIFICATIONS", tilesMigrated = c.tilesMigrated + "NOTIFICATIONS")
+                        }
+                    }
+                }
+            }
         }
         scope.launch {
             while (isActive) {
@@ -262,7 +274,7 @@ class ControlCenterController(
     /** Dec 16: hold A on the Wi-Fi or Bluetooth tile opens its list (the same settings the tap opens), falling back to system settings. */
     fun openTileList(id: TileId) {
         when (id) {
-            TileId.WIFI -> runCatching { ctx.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            TileId.WIFI -> runCatching { if (ControlCenterOverlay.isOpen) ControlCenterOverlay.close(); ctx.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
             TileId.BLUETOOTH -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
             else -> {}
@@ -318,6 +330,10 @@ class ControlCenterController(
     }
 
     private fun open(intent: Intent) {
+        // Odin fix: the control center overlay window (TYPE_ACCESSIBILITY_OVERLAY or
+        // TYPE_APPLICATION_OVERLAY) sits above app activities, so a system panel or settings
+        // screen launched from a tile opened behind it. Close the overlay first.
+        if (ControlCenterOverlay.isOpen) ControlCenterOverlay.close()
         runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             .onFailure { say("This device has no screen for that setting.") }
     }

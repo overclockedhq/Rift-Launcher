@@ -97,6 +97,8 @@ enum class CcMeter(val label: String) {
 @Serializable
 data class CcConfig(
     val tiles: List<String> = TileId.DefaultOrder.map { it.name },
+    /** Odin fix: tile ids already offered to this saved layout by a migration (so a removed tile is not re-added). */
+    val tilesMigrated: List<String> = emptyList(),
     /** Dec 16 defaults: Stats, Fan and RAM start hidden (the metrics overlay covers them); add them back in edit mode. */
     val hiddenSections: List<String> = listOf("STATS", "FAN", "RAM"),
     /** Dec 16: overlay background opacity, 1 = fully opaque, 0 = fully transparent (transparency slider 0 to 100%). Null = follow the old Opaque/Transparent switch. */
@@ -153,10 +155,19 @@ data class CcConfig(
         // Dec 16: a saved pre-redesign order lacks the new modules. Presets and stats
         // were always at the top, so they go first; sliders, Radio, toggles and actions
         // were always below the sections, so they go last (the redesign default).
-        val missing = CcSection.entries.filter { it !in saved && it !in CcFreedomModules }
+        // Odin fix: the freedom modules (header, overlay quick toggle, brightness, volume,
+        // Blade space) were excluded here, so layouts saved before them never showed them.
+        val missing = CcSection.entries.filter { it !in saved }
         if (saved.isEmpty()) return DefaultSectionOrder
-        val head = listOf(CcSection.PRESETS, CcSection.STATS).filter { it in missing }
-        return head + saved + missing.filter { it !in head }
+        val head = listOf(CcSection.HEADER, CcSection.OVERLAY_TOGGLE, CcSection.PRESETS, CcSection.STATS).filter { it in missing }
+        val tail = listOf(CcSection.BRIGHTNESS, CcSection.VOLUME).filter { it in missing }
+        val end = listOf(CcSection.BLADE_SPACE).filter { it in missing }
+        val mid = missing.filter { it !in head && it !in tail && it !in end }
+        val body = saved + mid
+        // brightness and volume sit just before Radio (the redesign default), Blade space last
+        val ri = body.indexOf(CcSection.RADIO)
+        val withSliders: List<CcSection> = if (ri >= 0) body.subList(0, ri) + tail + body.subList(ri, body.size) else body + tail
+        return head + withSliders + end
     }
 
     val orderedMeters: List<CcMeter> get() {
