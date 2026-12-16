@@ -327,7 +327,7 @@ object ControlCenterOverlay {
         /** True when this A event belongs to a hold on the Wi-Fi / Bluetooth tile (list opened once). */
         private fun holdAOpensList(event: KeyEvent): Boolean {
             val tile = CcOpenFocus.tile
-            if (tile != TileId.WIFI && tile != TileId.BLUETOOTH) { if (event.action == KeyEvent.ACTION_UP) holdAFired = false; return holdAFired }
+            if (tile != TileId.WIFI && tile != TileId.BLUETOOTH && tile != TileId.STICK) { if (event.action == KeyEvent.ACTION_UP) holdAFired = false; return holdAFired }
             if (event.action == KeyEvent.ACTION_DOWN && (event.isLongPress || event.eventTime - event.downTime >= 500L) && !holdAFired) {
                 holdAFired = true
                 controller.openTileList(tile)
@@ -349,7 +349,7 @@ object ControlCenterOverlay {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                     if (down && event.repeatCount == 0) when (ui.view) {
-                        CcView.OPEN -> if (ui.wifiDetail) controller.closeWifiDetail() else requestClose()
+                        CcView.OPEN -> if (ui.stickDetail) controller.closeStickDetail() else if (ui.wifiDetail) controller.closeWifiDetail() else requestClose()
                         CcView.EDIT -> controller.cancelEdit()
                         CcView.CURVE -> controller.backFromCurve()
                     }
@@ -390,7 +390,7 @@ object ControlCenterOverlay {
                         return true
                     }
                     // D-pad down dead zone: open view up/down moves by grid geometry first.
-                    if (ui.view == CcView.OPEN && !ui.wifiDetail &&
+                    if (ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail &&
                         (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP) &&
                         CcScrollFollow.focused != null
                     ) {

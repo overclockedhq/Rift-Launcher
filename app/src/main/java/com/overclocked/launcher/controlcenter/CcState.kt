@@ -101,6 +101,9 @@ data class CcUi(
     val wifiSignalPct: Int? = null,
     val wifiNetworks: List<String> = emptyList(),
     val wifiScanAllowed: Boolean = false,
+    /** Joystick light panel open (long press or hold A on the Joystick light tile). */
+    val stickDetail: Boolean = false,
+    val stick: JoystickLight.State? = null,
     /** Dec 16: Settings tile transparency (LauncherRepository.tileOpacity); the panel glass follows it. */
     val launcherTileOpacity: Float? = null,
     /** Dec 16: Settings Solid tiles. */
@@ -139,6 +142,12 @@ open class CcActions {
     /** Round 2: Wi-Fi detail view inside the control center. */
     open fun openWifiDetail() {}
     open fun closeWifiDetail() {}
+    open fun openStickDetail() {}
+    open fun closeStickDetail() {}
+    open fun stickPower(on: Boolean) {}
+    open fun stickTarget(t: JoystickLight.Target) {}
+    open fun stickColor(rgb: Int) {}
+    open fun stickBrightness(v: Float) {}
     open fun enterEdit() {}
     open fun cancelEdit() {}
     open fun doneEdit() {}

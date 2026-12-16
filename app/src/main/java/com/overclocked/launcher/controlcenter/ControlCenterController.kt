@@ -287,6 +287,7 @@ class ControlCenterController(
             TileId.WIFI -> runCatching { if (ControlCenterOverlay.isOpen) ControlCenterOverlay.close(); ctx.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 .onFailure { open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
             TileId.BLUETOOTH -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            TileId.STICK -> openStickDetail()
             else -> {}
         }
     }
@@ -563,6 +564,35 @@ class ControlCenterController(
     }
 
     override fun closeWifiDetail() { ui = ui.copy(wifiDetail = false) }
+
+    // Joystick light panel (AYN only).
+    private fun stickState() = if (isAyn) runCatching { JoystickLight.read(ctx) }.getOrNull() else null
+
+    override fun openStickDetail() {
+        if (!isAyn) return
+        ui = ui.copy(stickDetail = true, wifiDetail = false, stick = stickState())
+    }
+
+    override fun closeStickDetail() { ui = ui.copy(stickDetail = false) }
+
+    private fun stickWrite(block: () -> Boolean) {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { runCatching { block() }.getOrDefault(false) }
+            if (ok) failedTiles.remove(TileId.STICK) else failedTiles.add(TileId.STICK)
+            if (!ok) say("The joystick light setting did not change.")
+            kotlinx.coroutines.delay(120)
+            ui = ui.copy(stick = stickState(), tiles = tilesFor(ui.config))
+        }
+    }
+
+    override fun stickPower(on: Boolean) {
+        val t = ui.stick?.target ?: JoystickLight.Target.BOTH
+        stickWrite { JoystickLight.setPower(ctx, on, t) }
+    }
+
+    override fun stickTarget(t: JoystickLight.Target) = stickWrite { JoystickLight.setTarget(ctx, t) }
+    override fun stickColor(rgb: Int) = stickWrite { JoystickLight.setColor(ctx, rgb) }
+    override fun stickBrightness(v: Float) = stickWrite { JoystickLight.setBrightness(ctx, v) }
 
     override fun radioPrev() { runCatching { com.overclocked.launcher.data.RiftRadio.previous() } }
     override fun radioNext() { runCatching { com.overclocked.launcher.data.RiftRadio.next() } }

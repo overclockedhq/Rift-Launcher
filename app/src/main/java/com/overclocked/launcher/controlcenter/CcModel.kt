@@ -20,7 +20,7 @@ enum class TileId(val label: String, val aynOnly: Boolean = false) {
     AIRPLANE("Airplane"),
     XBOX("Layout", aynOnly = true),
     TRIGGERS("Triggers", aynOnly = true),
-    STICK("Stick lights", aynOnly = true),
+    STICK("Joystick light", aynOnly = true),
     HZ120("120 Hz"),
     SCREENSHOT("Screenshot"),
     FLASHLIGHT("Flashlight"),
