@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -375,8 +376,52 @@ class MainActivity : ComponentActivity() {
         handleUpdateIntent(intent)
     }
 
+    /**
+     * 0.5.8: re-assert immersive mode. The stock status bar
+     * sometimes reappears after fingerprint unlock / launcher
+     * load and stays until a swipe: unlock can regain window
+     * focus without an ON_RESUME (the activity was already
+     * resumed behind the keyguard), and a hide issued before
+     * the keyguard dismissal animation finishes can be
+     * overridden by the system. Re-applying on resume AND on
+     * every focus regain (plus one delayed pass after focus,
+     * for dismissals that complete after focus lands) covers
+     * both. There is no keyguard hook in the codebase
+     * (no KeyguardManager / ACTION_USER_PRESENT usage), and
+     * none is needed: keyguard dismissal always returns
+     * window focus to the launcher, so the focus path is the
+     * keyguard path. BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+     * stays: the Control Center edge handle relies on
+     * swipe-revealed transient bars, and Rift's own status
+     * pill is Compose-drawn (StatusBarContent), unaffected
+     * by system bar state.
+     */
+    internal fun applyImmersive(why: String) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        Log.d("RiftInsets", "reapply why=$why")
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        applyImmersive("focus")
+        // The keyguard dismissal animation can finish after
+        // focus lands and restore the bars over the hide
+        // above; one delayed pass, still focus-guarded,
+        // catches that ordering.
+        window.decorView.postDelayed(
+            { if (hasWindowFocus()) applyImmersive("focus") },
+            350L,
+        )
+    }
+
     override fun onResume() {
         super.onResume()
+        applyImmersive("resume")
         // Build 37: the mode set can change (external display, power saver), so ask again on every return.
         com.overclocked.launcher.perf.RefreshRate.requestHighest(this)
         // v0.4.5/B54: returning to the launcher means the game is
@@ -873,10 +918,12 @@ fun LauncherApp(
     fun cancelDive() {
         if (!resumeUi.diveActive || resumeUi.diveFired) return
         resumeUi.diveActive = false
+        resumeUi.diveHolding = false
         resumeUi.diveTargetKey = null
         resumeUi.diveBounds = null
         scope.launch {
             resumeUi.diveProgress.snapTo(0f)
+            resumeUi.diveFade.snapTo(1f)
             repository.markSessionSuspended()
         }
     }
@@ -1727,12 +1774,10 @@ fun LauncherApp(
     // system settings page can restore the bars.
     val activity = context as? Activity
     fun hideSystemBars() {
-        val window = activity?.window ?: return
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        // 0.5.8: delegates to the activity's applyImmersive,
+        // which also re-applies on window-focus regain (the
+        // fingerprint-unlock path ON_RESUME alone missed).
+        (activity as? MainActivity)?.applyImmersive("resume")
     }
     LaunchedEffect(Unit) { hideSystemBars() }
 
@@ -1963,9 +2008,13 @@ fun LauncherApp(
                 if (resumeUi.diveActive) {
                     resumeUi.diveActive = false
                     resumeUi.diveFired = false
+                    resumeUi.diveHolding = false
                     resumeUi.diveTargetKey = null
                     resumeUi.diveBounds = null
-                    scope.launch { resumeUi.diveProgress.snapTo(0f) }
+                    scope.launch {
+                        resumeUi.diveProgress.snapTo(0f)
+                        resumeUi.diveFade.snapTo(1f)
+                    }
                 }
                 val returningSession = resumeUi.session
                 val leaveSnapshot = resumeUi.leaveSnapshot
@@ -3567,9 +3616,13 @@ fun LauncherApp(
     fun cancelDiveAfterFire() {
         resumeUi.diveActive = false
         resumeUi.diveFired = false
+        resumeUi.diveHolding = false
         resumeUi.diveTargetKey = null
         resumeUi.diveBounds = null
-        scope.launch { resumeUi.diveProgress.snapTo(0f) }
+        scope.launch {
+            resumeUi.diveProgress.snapTo(0f)
+            resumeUi.diveFade.snapTo(1f)
+        }
     }
 
     /**
@@ -3786,6 +3839,8 @@ fun LauncherApp(
                 return@launch
             }
             resumeUi.diveProgress.snapTo(0f)
+            resumeUi.diveFade.snapTo(1f)
+            resumeUi.diveHolding = false
             val fireJob = launch {
                 snapshotFlow { resumeUi.diveProgress.value }
                     .first { it >= ResumeMath.DIVE_FIRE_AT }
@@ -3798,11 +3853,62 @@ fun LauncherApp(
                 tween(ResumeMath.DIVE_MS, easing = androidx.compose.animation.core.LinearEasing),
             )
             fireJob.cancel()
-            // The overlay stays up until Rift backgrounds (the
-            // regain handler resets it). If Rift is somehow still
-            // in front, the resume did not take: fall back cold.
-            kotlinx.coroutines.delay(700)
-            if (resumeUi.diveActive && RiftForeground.isForeground.value) {
+            // 0.5.8 dive hold: the bring-forward fired at
+            // DIVE_FIRE_AT and the dive has reached its end
+            // frame (t=1: surface pushed 5.4x into the tile,
+            // dimmed 50%). Android's task slide plays over
+            // the handoff from here, so hold the overlay
+            // composed — with the hold veil drawDive adds
+            // while diveHolding — until Rift backgrounds
+            // (ON_PAUSE flips RiftForeground false: the game
+            // took the foreground), bounded by an 800 ms
+            // timeout from hold start (~100 ms after the
+            // fire, so ~900 ms post-fire worst case). Then
+            // fade the overlay out over ~120 ms and clear.
+            // If Rift is somehow still in front at timeout,
+            // the resume did not take: fall back cold, as
+            // before. moveTaskToFront and the tap gate are
+            // untouched; this only extends the overlay's
+            // lifetime around them.
+            resumeUi.diveHolding = true
+            resumeUi.diveHoldStartMs = android.os.SystemClock.uptimeMillis()
+            ResumeDiagnostics.record(
+                "dive-hold-start",
+                "target=$targetKey pkg=$pkg fired=${resumeUi.diveFired}",
+            )
+            while (resumeUi.diveActive && RiftForeground.isForeground.value) {
+                val elapsed = android.os.SystemClock.uptimeMillis() - resumeUi.diveHoldStartMs
+                if (elapsed >= 800L) break
+                kotlinx.coroutines.delay(16)
+            }
+            val releasedByFrame = resumeUi.diveActive && !RiftForeground.isForeground.value
+            ResumeDiagnostics.record(
+                "dive-hold-released",
+                "why=${if (releasedByFrame) "frame" else "timeout"} " +
+                    "elapsedMs=${android.os.SystemClock.uptimeMillis() - resumeUi.diveHoldStartMs} " +
+                    "target=$targetKey",
+            )
+            resumeUi.diveHolding = false
+            if (resumeUi.diveActive) {
+                // Bounded: a backgrounded activity may not
+                // tick the frame clock, so never let the
+                // fade suspend the clear below.
+                kotlinx.coroutines.withTimeoutOrNull(250) {
+                    resumeUi.diveFade.animateTo(0f, tween(120))
+                }
+            }
+            if (releasedByFrame) {
+                // The game holds the foreground; clear the
+                // dive now (the regain handler's reset stays
+                // as a no-op safety net) so no stale overlay
+                // can flash on the next return.
+                resumeUi.diveActive = false
+                resumeUi.diveFired = false
+                resumeUi.diveTargetKey = null
+                resumeUi.diveBounds = null
+                resumeUi.diveProgress.snapTo(0f)
+                resumeUi.diveFade.snapTo(1f)
+            } else if (resumeUi.diveActive && RiftForeground.isForeground.value) {
                 ResumeDiagnostics.record(
                     "dive-failed",
                     "target=$targetKey pkg=$pkg reason=rift-still-foreground",
