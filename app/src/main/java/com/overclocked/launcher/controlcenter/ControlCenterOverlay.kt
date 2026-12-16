@@ -349,7 +349,7 @@ object ControlCenterOverlay {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_BUTTON_B, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
                     if (down && event.repeatCount == 0) when (ui.view) {
-                        CcView.OPEN -> requestClose()
+                        CcView.OPEN -> if (ui.wifiDetail) controller.closeWifiDetail() else requestClose()
                         CcView.EDIT -> controller.cancelEdit()
                         CcView.CURVE -> controller.backFromCurve()
                     }

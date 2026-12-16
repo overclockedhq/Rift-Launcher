@@ -92,6 +92,15 @@ class ControlCenterController(
                 )
             }
         }
+        // Radio progress for the Radio tile's bar, polled while the panel lives.
+        scope.launch {
+            while (true) {
+                val pr = com.overclocked.launcher.data.RiftRadio.progress()
+                val f = pr?.let { (pos, dur) -> (pos.toFloat() / dur).coerceIn(0f, 1f) }
+                if (f != ui.radioProgress) ui = ui.copy(radioProgress = f)
+                kotlinx.coroutines.delay(1000)
+            }
+        }
         scope.launch { launcherRepo.controllerType.collect { controllerType = it } }
         scope.launch {
             val first = repo.config.first()
@@ -421,7 +430,7 @@ class ControlCenterController(
         val on = t?.on == true
         scope.launch {
             when (id) {
-                TileId.WIFI -> open(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                TileId.WIFI -> if (ui.wifiDetail) open(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)) else openWifiDetail()
                 TileId.BLUETOOTH -> open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                 TileId.AIRPLANE -> open(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
                 TileId.DND -> {
@@ -534,6 +543,20 @@ class ControlCenterController(
     }
 
     override fun radioToggle() { runCatching { com.overclocked.launcher.data.RiftRadio.togglePlayPause() } }
+    @Suppress("DEPRECATION")
+    override fun openWifiDetail() {
+        val wm = ctx.getSystemService(WifiManager::class.java)
+        val fine = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.ACCESS_FINE_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val signal = runCatching { WifiManager.calculateSignalLevel(wm.connectionInfo.rssi, 100) }.getOrNull()
+        val nets = if (fine) runCatching {
+            wm.scanResults.mapNotNull { it.SSID?.takeIf { s -> s.isNotBlank() } }.distinct().take(8)
+        }.getOrDefault(emptyList()) else emptyList()
+        ui = ui.copy(wifiDetail = true, wifiSignalPct = signal, wifiNetworks = nets, wifiScanAllowed = fine)
+    }
+
+    override fun closeWifiDetail() { ui = ui.copy(wifiDetail = false) }
+
+    override fun radioPrev() { runCatching { com.overclocked.launcher.data.RiftRadio.previous() } }
     override fun radioNext() { runCatching { com.overclocked.launcher.data.RiftRadio.next() } }
 
     override fun screenshot() {

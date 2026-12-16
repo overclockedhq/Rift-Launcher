@@ -50,6 +50,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.fillMaxHeight
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -152,7 +160,7 @@ private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier)
                 )
             ) {
                 when (ui.view) {
-                    CcView.OPEN -> OpenView(ui, actions)
+                    CcView.OPEN -> if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
                     CcView.EDIT -> EditView(ui, actions)
                     CcView.CURVE -> CurveView(ui, actions)
                 }
@@ -256,7 +264,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.OpenView(ui: CcUi, a:
 @Composable
 private fun OpenFooter(a: CcActions) {
     HintRow(
-        listOf(Triple("B", Cc.Bad, "Close"), Triple("Y", Cc.Warn, "Edit tiles"), Triple("A", Cc.Ok, "Apply preset"))
+        listOf(Triple("A", Cc.Ok, "Select"), Triple("B", Cc.Bad, "Close"), Triple("Y", Cc.Warn, "Edit tiles"))
     ) { g -> when (g) { "B" -> a.close(); "Y" -> a.enterEdit() } }
 }
 
@@ -746,8 +754,7 @@ private fun MetricCheck(m: OverlayMetric, on: Boolean, accent: Color, modifier: 
 private fun PerfSection(ui: CcUi, a: CcActions, edit: Boolean) {
     Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
         Editable(edit, ui.accent, minus = { a.removeSection(CcSection.PERF) }, a = a, section = CcSection.PERF, highlighted = ui.editHighlight == "PERF", picked = ui.pickedSection == CcSection.PERF) {
-            Column {
-                Kicker("Performance", ui.accent, if (ui.perfFailed) "Didn't stick" else null)
+            PrimeCard("Performance mode", "Governor and power budget", CcIcons.Bolt, ui.accent, if (ui.perfFailed) "Didn't stick" else null) {
                 SegLg(PERF_LABELS, ui.perf, ui.perfFailed, ui.accent) { a.perf(it) }
             }
         }
@@ -797,8 +804,7 @@ private fun ClusterSection(ui: CcUi, a: CcActions, edit: Boolean) {
     }
     Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
         Editable(edit, ui.accent, minus = { a.removeSection(CcSection.CLUSTER) }, a = a, section = CcSection.CLUSTER, highlighted = ui.editHighlight == "CLUSTER", picked = ui.pickedSection == CcSection.CLUSTER) {
-            Column {
-                Kicker("ClusterTune", ui.accent, if (c.failed) "Didn't stick" else note)
+            PrimeCard("ClusterTune", "Per-cluster caps", CcIcons.Bolt, ui.accent, if (c.failed) "Didn't stick" else note) {
                 when (c.phase) {
                     ClusterPhase.READY -> {
                         SegLg(CLUSTER_LABELS, c.mode, c.failed, ui.accent) { a.clusterMode(it) }
@@ -849,27 +855,97 @@ private fun Sliders(ui: CcUi, a: CcActions) {
 @Composable
 private fun RadioRow(ui: CcUi, a: CcActions) {
     val accent = ui.accent
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 14.dp)
+    val enabled = ui.radioTitle != null
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 10.dp)
             .background(Cc.Card2, RoundedCornerShape(16.dp)).border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("RADIO", style = mono(11f, 700, accent, 0.12f))
-        Column(Modifier.weight(1f)) {
-            Text(ui.radioTitle ?: "Rift Radio is off", style = riftTitle(15f, 700, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(ui.radioArtist ?: "Turn it on in Settings", style = sans(12f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RadioVisualizer(accent, playing = ui.radioPlaying)
+            Column(Modifier.weight(1f)) {
+                Text("RIFT RADIO", style = mono(10.5f, 700, accent, 0.12f))
+                Text(ui.radioTitle ?: "Rift Radio is off", style = riftTitle(16f, 700, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(ui.radioArtist?.let { "music by $it" } ?: "Turn it on in Settings", style = sans(12f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            RadioBtn("Prev", false, enabled) { a.radioPrev() }
+            RadioBtn(if (ui.radioPlaying) "Pause" else "Play", true, enabled, accent) { a.radioToggle() }
+            RadioBtn("Next", false, enabled) { a.radioNext() }
         }
-        val enabled = ui.radioTitle != null
-        Box(
-            Modifier.height(36.dp).background(if (enabled) accent else Cc.Card2, Pill).ccClick { a.radioToggle() }.padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(if (ui.radioPlaying) "Pause" else "Play", style = sans(13f, 800, if (enabled) Color.White else Cc.Muted)) }
-        Box(
-            Modifier.height(36.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.radioNext() }.padding(horizontal = 14.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text("Skip", style = sans(13f, 800, if (enabled) Cc.Ink else Cc.Muted)) }
+        val prog = ui.radioProgress ?: 0f
+        Box(Modifier.fillMaxWidth().height(4.dp).background(Color.White.copy(alpha = 0.10f), Pill)) {
+            Box(Modifier.fillMaxWidth(prog.coerceIn(0f, 1f)).height(4.dp).background(accent, Pill))
+        }
+    }
+}
+
+@Composable
+private fun RadioBtn(label: String, primary: Boolean, enabled: Boolean, accent: Color = Color.Transparent, onClick: () -> Unit) {
+    Box(
+        Modifier.height(36.dp)
+            .background(if (primary && enabled) accent else Cc.Card2, Pill)
+            .then(if (primary) Modifier else Modifier.border(1.dp, Cc.Line, Pill))
+            .ccClick { onClick() }.padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = sans(13f, 800, if (primary && enabled) Color.White else if (enabled) Cc.Ink else Cc.Muted)) }
+}
+
+/** Small accent square with bars that bounce while the radio plays and rest when paused. */
+@Composable
+private fun RadioVisualizer(accent: Color, playing: Boolean) {
+    val t = rememberInfiniteTransition(label = "radioViz")
+    val phase by t.animateFloat(
+        0f, (2 * Math.PI).toFloat(),
+        infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "radioVizPhase",
+    )
+    Row(
+        Modifier.size(40.dp).background(accent, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom,
+    ) {
+        repeat(4) { i ->
+            val h = if (playing) 0.35f + 0.65f * ((kotlin.math.sin(phase + i * 1.3f) + 1f) / 2f) else 0.3f
+            Box(Modifier.weight(1f).fillMaxHeight(h).background(Color.White, RoundedCornerShape(2.dp)))
+        }
+    }
+}
+
+/** Wi-Fi detail inside the control center (mockup cc-wifi state). */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.WifiDetailView(ui: CcUi, a: CcActions) {
+    val accent = ui.accent
+    val wifiOn = ui.tiles.firstOrNull { it.id == TileId.WIFI }?.on == true
+    Header("Wi-Fi", "Press ${controllerKeyName("B", com.overclocked.launcher.ui.components.LocalControllerType.current)} to go back.", ui.clock, accent)
+    Column(
+        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("CURRENT NETWORK", style = mono(10.5f, 700, accent, 0.12f))
+        Text(if (!wifiOn) "Wi-Fi is off" else ui.wifiSsid ?: "Connected, name unavailable", style = riftTitle(20f, 800, Cc.Ink))
+        Text(ui.wifiSignalPct?.let { "Signal $it%" } ?: "Signal n/a", style = mono(12f, 700, Cc.Muted))
+    }
+    Spacer(Modifier.height(10.dp))
+    Text("AVAILABLE NETWORKS", style = mono(10.5f, 700, accent, 0.12f))
+    Spacer(Modifier.height(6.dp))
+    if (ui.wifiScanAllowed && ui.wifiNetworks.isNotEmpty()) {
+        ui.wifiNetworks.forEach { n ->
+            Text(n, style = sans(14f, 700, if (n == ui.wifiSsid) accent else Cc.Ink), modifier = Modifier.padding(vertical = 5.dp))
+        }
+    } else {
+        Text(
+            if (ui.wifiScanAllowed) "No networks found yet." else "Allow location for Rift to list nearby networks here.",
+            style = sans(12.5f, 600, Cc.Muted),
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.height(40.dp).background(accent, Pill).ccClick { a.tile(TileId.WIFI) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text("System Wi-Fi settings", style = sans(13f, 800, Color.White))
+        }
+        Box(Modifier.height(40.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.closeWifiDetail() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text("Back", style = sans(13f, 800, Cc.Ink))
+        }
     }
 }
 
@@ -986,39 +1062,40 @@ private const val TilesPerRow = 4
 @Composable
 private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, ssid: String? = null, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onClick: () -> Unit) {
     val ringC = t.ringColor ?: accent
-    Column(
-        modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }.ccClick(16.dp, onClick = onClick)
-            .then(if (lit) Modifier.dashedOutline(Color.White, 16.dp, 2.dp, solid = true) else Modifier).padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    // Mockup pass: wide pill tile, icon on the left, name with its state underneath.
+    Row(
+        modifier.fillMaxWidth().onFocusChanged { onFocus(it.isFocused) }
+            .background(if (t.on) accent.copy(alpha = 0.16f) else Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, if (t.failed) Cc.Bad else if (t.on) accent.copy(alpha = 0.55f) else Cc.Line, RoundedCornerShape(18.dp))
+            .ccClick(18.dp, onClick = onClick)
+            .then(if (lit) Modifier.dashedOutline(Color.White, 18.dp, 2.dp, solid = true) else Modifier)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         val orbMod = when {
-            t.on && t.glowRing -> Modifier
-                .glow(ringC.copy(alpha = 0.6f), 18.dp, spread = 2.dp)
-                .background(ringC, CircleShape)
-                .padding(2.dp)
-                .background(androidx.compose.ui.graphics.lerp(ringC, Color(0xFF121116), 0.85f), CircleShape)
-            t.on -> Modifier.glow(accent.copy(alpha = 0.55f), 20.dp).background(accent, CircleShape)
+            t.on && t.glowRing -> Modifier.background(ringC, CircleShape)
+            t.on -> Modifier.glow(accent.copy(alpha = 0.55f), 14.dp).background(accent, CircleShape)
             else -> Modifier.background(Cc.OrbOff, CircleShape).border(1.dp, Color.White.copy(alpha = 0.05f), CircleShape)
         }
-        Box(
-            Modifier.size(66.dp).then(orbMod).then(if (t.failed) Modifier.border(2.dp, Cc.Bad, CircleShape) else Modifier),
-            contentAlignment = Alignment.Center,
-        ) { CcIcon(t.id.icon(), if (t.on) Color.White else Cc.Muted, 28.dp) }
-        Spacer(Modifier.height(7.dp))
-        Text(
-            t.label, style = sans(12.5f, 800, if (t.on) Cc.Ink else Cc.Muted, 1.2f), textAlign = TextAlign.Center,
-            maxLines = 2, overflow = TextOverflow.Ellipsis,
-        )
-        // Dec 16: every tile states its state in words.
-        Text(
-            when {
-                t.failed -> "Failed"
-                t.id == TileId.WIFI && t.on && !ssid.isNullOrBlank() -> "On · $ssid"
-                t.on -> "On"
-                else -> "Off"
-            },
-            style = mono(10.5f, 700, if (t.failed) Cc.Bad else if (t.on) accent else Cc.Muted, 0.08f), maxLines = 1,
-        )
+        Box(Modifier.size(40.dp).then(orbMod), contentAlignment = Alignment.Center) {
+            CcIcon(t.id.icon(), if (t.on) Color.White else Cc.Muted, 20.dp)
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                t.label, style = sans(13f, 800, if (t.on) Cc.Ink else Cc.Muted, 1.2f),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                when {
+                    t.failed -> "Failed"
+                    t.id == TileId.WIFI && t.on && !ssid.isNullOrBlank() -> "On · $ssid"
+                    t.on -> "On"
+                    else -> "Off"
+                },
+                style = mono(10.5f, 700, if (t.failed) Cc.Bad else if (t.on) accent else Cc.Muted, 0.08f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1119,7 +1196,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.EditView(ui: CcUi, a:
 @Composable
 private fun EditFooter(a: CcActions) {
     HintRow(
-        listOf(Triple("B", Cc.Bad, "Back"), Triple("Y", Cc.Warn, "Hold to move"), Triple("X", Color(0xFF5AA0E8), "Remove"), Triple("A", Cc.Ok, "Save"))
+        listOf(Triple("A", Cc.Ok, "Pick up / drop"), Triple("B", Cc.Bad, "Back"), Triple("X", Color(0xFF5AA0E8), "Remove"), Triple("Start", Cc.Warn, "Save"))
     ) { g -> when (g) { "B" -> a.cancelEdit(); "A" -> a.doneEdit() } }
 }
 
@@ -1287,6 +1364,8 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                         style = sans(14f, 700, Cc.Muted),
                     )
                 }
+                HeaderStatus(ui, accent)
+                Spacer(Modifier.width(10.dp))
                 Clock(ui.clock, accent)
             }
             CcSection.OVERLAY_TOGGLE -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1382,5 +1461,47 @@ private fun BatteryReadouts(s: CcStats, accent: Color) {
         cell("Battery", s.batteryPct.toString() + "%", null)
         cell("Time left", s.batteryNote?.takeIf { it.isNotBlank() } ?: "n/a", "at this drain")
         cell("Session", "n/a", "not tracked here")
+    }
+}
+
+
+/** Mockup header status: Wi-Fi, Bluetooth, battery % (and Radio state), then the clock. */
+@Composable
+private fun HeaderStatus(ui: CcUi, accent: Color) {
+    val wifiOn = ui.tiles.firstOrNull { it.id == TileId.WIFI }?.on
+        ?: false
+    val btOn = ui.tiles.firstOrNull { it.id == TileId.BLUETOOTH }?.on ?: false
+    Row(
+        Modifier.padding(top = 4.dp).background(Cc.Card2.copy(alpha = 0.55f), Pill).border(1.dp, Cc.Line, Pill)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (ui.radioPlaying) Text("Rift Radio", style = mono(10.5f, 700, accent, 0.06f))
+        CcIcon(CcIcons.Wifi, if (wifiOn) Cc.Ink else Cc.Faint, 16.dp)
+        CcIcon(CcIcons.Bluetooth, if (btOn) Cc.Ink else Cc.Faint, 16.dp)
+        Text(ui.stats.batteryPct.toString() + "%", style = mono(12f, 700, if (ui.stats.batteryPct <= 20) Cc.Warn else Cc.Ink))
+    }
+}
+
+/** Mockup "prime" card: a titled block with icon, subtitle and the existing controls inside. */
+@Composable
+private fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, trailing: String?, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(18.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(34.dp).background(accent.copy(alpha = 0.18f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                CcIcon(icon, accent, 18.dp)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, style = riftTitle(17f, 800, Cc.Ink))
+                Text(subtitle, style = sans(12f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (trailing != null) Text(trailing.uppercase(), style = mono(10.5f, 700, accent, 0.1f))
+        }
+        content()
     }
 }

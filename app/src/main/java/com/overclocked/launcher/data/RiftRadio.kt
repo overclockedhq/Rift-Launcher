@@ -1264,6 +1264,23 @@ object RiftRadio {
         scope.launch { playTrack(nextTrack, currentMix()) }
     }
 
+    /** Control center Radio tile: previous track in the current order (wraps). */
+    fun previous() {
+        if (order.isEmpty()) return
+        val index = order.indexOfFirst { it.id == current?.id }
+        val prev = order[if (index <= 0) order.lastIndex else index - 1]
+        pauseReason = RadioPauseReason.NONE
+        persistUserPaused(false)
+        scope.launch { playTrack(prev, currentMix()) }
+    }
+
+    /** Control center Radio tile: (position ms, duration ms) of the current track, or null. */
+    fun progress(): Pair<Int, Int>? = runCatching {
+        val mp = player ?: return null
+        val d = mp.duration
+        if (d <= 0) null else mp.currentPosition to d
+    }.getOrNull()
+
     fun playTrackById(trackId: String) {
         val context = appContext ?: return
         val track = manifest?.tracks?.firstOrNull { it.id == trackId } ?: return
