@@ -4590,8 +4590,10 @@ private fun FreeThisWeekWidgetCard(
     val picks = current?.picks.orEmpty()
     val compact = size.heightDp < 140f
     // Big PR: at 2x2 and down the FREE badge, cover art and
-    // store/price line drop so full game names show (the widget's
-    // whole point is they're free); the ends date stays.
+    // price line drop so full game names show (the widget's
+    // whole point is they're free); the ends date stays. The
+    // storefront chip stays at every size — which store a
+    // pick is free on is the first thing worth seeing.
     val namesOnly = size.heightDp < 170f || size.spanCols() <= 3
     Card(
         modifier = Modifier
@@ -4763,24 +4765,54 @@ private fun FreeThisWeekWidgetCard(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (!namesOnly) Text(
-                                    buildString {
-                                        append(pick.store.ifBlank { "FreeGG" })
-                                        pick.price?.let {
-                                            append(" · normally $")
-                                            append(it)
-                                        }
-                                        com.overclocked.launcher.data.FreeThisWeek
-                                            .untilShortLabel(pick)
-                                            ?.let {
-                                                append(" · ")
-                                                append(it)
-                                            }
-                                    },
+                                // The storefront rides in its chip
+                                // now, so the subtitle carries only
+                                // price and deadline — and hides
+                                // entirely when neither is stated
+                                // (the old line fell back to naming
+                                // FreeGG, which is the picks source,
+                                // not a store).
+                                val subtitle = buildList {
+                                    pick.price?.let { add("normally $" + it) }
+                                    com.overclocked.launcher.data.FreeThisWeek
+                                        .untilShortLabel(pick)
+                                        ?.let { add(it) }
+                                }.joinToString(" · ")
+                                if (!namesOnly && subtitle.isNotEmpty()) Text(
+                                    subtitle,
                                     style = sans(11f, 600, OverclockedColors.TextMuted),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            // At 1 column wide the chip would crush
+                            // the title to nothing, so it waits for
+                            // 2 columns; every wider size shows it.
+                            val storefront = com.overclocked.launcher.data
+                                .FreeThisWeek.storefrontLabel(pick)
+                            if (storefront != null && size.spanCols() >= 2) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(
+                                            LocalAccentColor.current.copy(alpha = 0.14f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            LocalAccentColor.current.copy(alpha = 0.55f),
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        storefront.uppercase(),
+                                        style = mono(
+                                            9.5f, 800, LocalAccentColor.current
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                             if (!namesOnly) Spacer(modifier = Modifier.width(8.dp))
                             if (!namesOnly) Box(
