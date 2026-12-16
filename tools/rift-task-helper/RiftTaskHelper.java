@@ -95,7 +95,13 @@ public final class RiftTaskHelper {
                         break;
                     case "SNAPSHOT":
                         try {
-                            for (Task t : snapshot()) writeLine(out, t.toLine());
+                            SnapshotResult result = snapshotWithRoute();
+                            for (Task t : result.tasks) writeLine(out, t.toLine());
+                            // Fix #4: name the route that produced
+                            // this snapshot so the client's
+                            // diagnostics prove which path works
+                            // on this device.
+                            writeLine(out, "ROUTE " + result.route);
                             writeLine(out, "END");
                         } catch (Exception e) {
                             // Fix #3: a failed snapshot is an
@@ -103,9 +109,15 @@ public final class RiftTaskHelper {
                             // The client treats ERR as "no
                             // evidence"; an empty END-terminated
                             // reply read as "task absent" and
-                            // folded live sessions.
+                            // folded live sessions. Fix #4: the
+                            // ERR names the failing reflective
+                            // method (Chris's Odin threw
+                            // NoSuchMethodException on
+                            // getTasks(int), removed in
+                            // Android 12) so the readout shows
+                            // exactly which call is missing.
                             System.err.println("snapshot error: " + e);
-                            writeLine(out, "ERR snapshot " + e.getClass().getSimpleName());
+                            writeLine(out, "ERR snapshot " + describeError(e));
                         }
                         break;
                     case "FOCUS":
@@ -225,20 +237,107 @@ public final class RiftTaskHelper {
     }
 
     private static int focusedTaskId(Object tm) {
+        // Fix #4: try both focused-root-task signatures; the
+        // no-arg form was replaced by a displayId form on
+        // newer Android, and a swallowed NoSuchMethodException
+        // here silently marked task[0] focused.
         try {
             Object info = call(tm, "getFocusedRootTaskInfo", new Class<?>[0]);
+            if (info != null) return intField(info, "taskId", "id");
+        } catch (Exception ignored) { }
+        try {
+            Object info = call(tm, "getFocusedRootTaskInfo", new Class<?>[]{int.class}, 0);
             if (info != null) return intField(info, "taskId", "id");
         } catch (Exception ignored) { }
         return -1;
     }
 
+    /** One snapshot plus the route that produced it (fix #4). */
+    private static final class SnapshotResult {
+        final List<Task> tasks;
+        final String route;
+
+        SnapshotResult(List<Task> tasks, String route) {
+            this.tasks = tasks;
+            this.route = route;
+        }
+    }
+
+    /** "NoSuchMethodException:getTasks(int)" — the failing call, named. */
+    private static String describeError(Exception e) {
+        Throwable cause = e;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        String detail = cause.getMessage();
+        return cause.getClass().getSimpleName()
+                + (detail == null || detail.isEmpty() ? "" : ":" + detail.replaceAll("\\s+", "_"));
+    }
+
+    /**
+     * Fix #4 snapshot: try every known IActivityTaskManager
+     * task-list signature in order, then fall back to parsing
+     * `dumpsys activity recents` (the helper runs as root, so
+     * dumpsys always answers). Chris's Dec 15 diagnostics
+     * showed the old single getTasks(int) call throwing
+     * NoSuchMethodException on the Odin — that signature was
+     * removed in Android 12 — which made every Tier 1 read
+     * INVALID. A snapshot must essentially never be INVALID
+     * again: if reflection fails entirely, dumpsys still
+     * returns the real task list.
+     */
+    private static SnapshotResult snapshotWithRoute() throws Exception {
+        Exception reflectError = null;
+        try {
+            return new SnapshotResult(snapshotReflect(), "reflect");
+        } catch (Exception e) {
+            reflectError = e;
+            System.err.println("reflect snapshot failed, trying dumpsys: " + e);
+        }
+        try {
+            List<Task> tasks = snapshotDumpsys();
+            if (!tasks.isEmpty()) return new SnapshotResult(tasks, "dumpsys");
+        } catch (Exception e) {
+            System.err.println("dumpsys snapshot failed: " + e);
+        }
+        throw reflectError;
+    }
+
     private static List<Task> snapshot() throws Exception {
+        return snapshotWithRoute().tasks;
+    }
+
+    private static List<Task> snapshotReflect() throws Exception {
         List<Task> out = new ArrayList<>();
         Object tm = taskManager();
         int focusedId = focusedTaskId(tm);
-        Object tasksObj = call(tm, "getTasks", new Class<?>[]{int.class}, 100);
+        Object tasksObj = null;
+        Exception lastError = null;
+        // Android 12+ signature first, then the pre-12 form,
+        // then recents/all-root-task variants. Each attempt
+        // that misses records its method name so the final
+        // error names the exact call this device lacks.
+        String[][] attempts = {
+                {"getTasks", "int,boolean,boolean,int"},
+                {"getTasks", "int"},
+                {"getRecentTasks", "int,int,int"},
+                {"getAllRootTaskInfos", ""},
+        };
+        for (String[] attempt : attempts) {
+            try {
+                tasksObj = callTaskList(tm, attempt[0], attempt[1]);
+                if (tasksObj instanceof List) break;
+                lastError = new IllegalStateException(
+                        attempt[0] + "(" + attempt[1] + ") returned " + tasksObj);
+                tasksObj = null;
+            } catch (Exception e) {
+                lastError = new NoSuchMethodException(attempt[0] + "(" + attempt[1] + ")");
+                lastError.initCause(e);
+            }
+        }
         if (!(tasksObj instanceof List)) {
-            throw new IllegalStateException("getTasks returned " + tasksObj);
+            throw lastError != null ? lastError
+                    : new IllegalStateException("no task-list method answered");
         }
         for (Object info : (List<?>) tasksObj) {
             Task t = new Task();
@@ -248,11 +347,107 @@ public final class RiftTaskHelper {
             t.basePkg = componentField(info, "baseActivity", true);
             t.baseClass = componentField(info, "baseActivity", false);
             t.topClass = componentField(info, "topActivity", false);
+            if (t.topClass == null) t.topClass = componentField(info, "topActivity", false);
             t.focused = t.id == focusedId;
             out.add(t);
         }
         if (focusedId < 0 && !out.isEmpty()) out.get(0).focused = true;
         return out;
+    }
+
+    private static Object callTaskList(Object tm, String method, String signature)
+            throws Exception {
+        switch (signature) {
+            case "int,boolean,boolean,int":
+                return call(tm, method,
+                        new Class<?>[]{int.class, boolean.class, boolean.class, int.class},
+                        100, false, false, 0);
+            case "int,int,int":
+                return call(tm, method,
+                        new Class<?>[]{int.class, int.class, int.class}, 100, 0, 0);
+            case "int":
+                return call(tm, method, new Class<?>[]{int.class}, 100);
+            default:
+                return call(tm, method, new Class<?>[0]);
+        }
+    }
+
+    // ---- dumpsys fallback (fix #4) ----
+
+    private static final java.util.regex.Pattern TASK_HEADER =
+            java.util.regex.Pattern.compile("Recent #\\d+:\\s*Task\\{[^}]*#(\\d+)");
+    private static final java.util.regex.Pattern TASK_AFFINITY =
+            java.util.regex.Pattern.compile("\\bA=\\d+:([A-Za-z0-9_.]+)");
+    private static final java.util.regex.Pattern TOP_ACTIVITY =
+            java.util.regex.Pattern.compile("(?:mTopActivity|topActivity)=ComponentInfo\\{([^}/]+)/([^}]+)\\}");
+    private static final java.util.regex.Pattern INTENT_COMPONENT =
+            java.util.regex.Pattern.compile("\\bcmp=([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)");
+    private static final java.util.regex.Pattern RESUMED_ACTIVITY =
+            java.util.regex.Pattern.compile("(?:mResumedActivity|topResumedActivity)[:=]");
+
+    private static List<Task> snapshotDumpsys() throws Exception {
+        Process process = new ProcessBuilder("/system/bin/dumpsys", "activity", "recents")
+                .redirectErrorStream(true)
+                .start();
+        StringBuilder dump = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(
+                new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                dump.append(line).append('\n');
+            }
+        }
+        process.waitFor();
+        return parseDumpsysRecents(dump.toString());
+    }
+
+    /** Parse `dumpsys activity recents` text into tasks. Mirrors the client's tested parser. */
+    static List<Task> parseDumpsysRecents(String dump) {
+        List<Task> out = new ArrayList<>();
+        Task current = null;
+        for (String raw : dump.split("\n")) {
+            String line = raw.trim();
+            java.util.regex.Matcher header = TASK_HEADER.matcher(line);
+            if (header.find()) {
+                if (current != null) out.add(current);
+                current = new Task();
+                current.id = Integer.parseInt(header.group(1));
+                java.util.regex.Matcher affinity = TASK_AFFINITY.matcher(line);
+                if (affinity.find()) current.basePkg = affinity.group(1);
+                continue;
+            }
+            if (current == null) continue;
+            java.util.regex.Matcher top = TOP_ACTIVITY.matcher(line);
+            if (top.find()) {
+                if (current.basePkg == null) current.basePkg = top.group(1);
+                current.topClass = expandClass(top.group(1), top.group(2));
+            }
+            if (current.baseClass == null) {
+                java.util.regex.Matcher intent = INTENT_COMPONENT.matcher(line);
+                if (intent.find()) {
+                    if (current.basePkg == null) current.basePkg = intent.group(1);
+                    current.baseClass = expandClass(intent.group(1), intent.group(2));
+                }
+            }
+            if (RESUMED_ACTIVITY.matcher(line).find() && !line.contains("null")) {
+                current.focused = true;
+            }
+            if (line.startsWith("Activities=[")) {
+                int count = 0;
+                int idx = line.indexOf("ActivityRecord{");
+                while (idx >= 0) {
+                    count++;
+                    idx = line.indexOf("ActivityRecord{", idx + 1);
+                }
+                current.numActivities = count;
+            }
+        }
+        if (current != null) out.add(current);
+        return out;
+    }
+
+    private static String expandClass(String pkg, String cls) {
+        return cls.startsWith(".") ? pkg + cls : cls;
     }
 
     private static String focus(String[] parts) {
@@ -277,7 +472,20 @@ public final class RiftTaskHelper {
                     call(tm, "setFocusedRootTask", new Class<?>[]{int.class}, taskId);
                     focused = true;
                 } catch (Exception e2) {
-                    System.err.println("focus error: " + e2);
+                    // Fix #4: last resort — the Recents
+                    // operation itself, IActivityManager
+                    // .moveTaskToFront, for devices whose
+                    // task-manager focus calls are missing.
+                    try {
+                        Class<?> am = Class.forName("android.app.ActivityManager");
+                        Object iam = am.getMethod("getService").invoke(null);
+                        call(iam, "moveTaskToFront",
+                                new Class<?>[]{int.class, int.class, android.os.Bundle.class},
+                                taskId, 0, null);
+                        focused = true;
+                    } catch (Exception e3) {
+                        System.err.println("focus error: " + e3);
+                    }
                 }
             }
             if (!focused) return "ERR focus";

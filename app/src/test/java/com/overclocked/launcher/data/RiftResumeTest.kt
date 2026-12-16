@@ -811,4 +811,228 @@ class RiftResumeTest {
         val tasks = listOf(task(1, pkg = "com.other.app"))
         assertEquals(null, TaskMatching.match(tasks, session()))
     }
+
+    // ---- fix #4: Chris's Dec 15 9:09 PM diagnostics (both tiers blind) ----
+
+    @Test fun unknownNeverFoldsAcrossAllReadCombinations() {
+        // The exact diagnostics state: Tier 1 INVALID
+        // (NoSuchMethodException), Tier 2 UNKNOWN (zero
+        // events). No combination of blind/unconfirmed reads
+        // may fold — death needs positive confirmed proof.
+        val tier1Reads = listOf(
+            ResumeLogic.Tier1Read.INVALID, ResumeLogic.Tier1Read.ABSENT,
+        )
+        val tier2Reads = listOf(RunningState.UNKNOWN, RunningState.DEAD)
+        for (t1a in tier1Reads) for (t1b in tier1Reads + null) {
+            for (t2a in tier2Reads) for (t2b in tier2Reads + null) {
+                val d = ResumeLogic.decideFold(t1a, t1b, t2a, t2b)
+                val confirmedTier1 = t1a == ResumeLogic.Tier1Read.ABSENT &&
+                    t1b == ResumeLogic.Tier1Read.ABSENT
+                val confirmedTier2 = t1a == ResumeLogic.Tier1Read.INVALID &&
+                    t1b != ResumeLogic.Tier1Read.ABSENT &&
+                    t2a == RunningState.DEAD && t2b == RunningState.DEAD
+                assertEquals(
+                    "t1=$t1a/$t1b t2=$t2a/$t2b",
+                    confirmedTier1 || confirmedTier2, d.fold,
+                )
+                if (!d.fold) assertTrue(d.state != RunningState.DEAD)
+            }
+        }
+        // The diagnostics combination itself:
+        val blind = ResumeLogic.decideFold(
+            ResumeLogic.Tier1Read.INVALID, null,
+            RunningState.UNKNOWN, RunningState.UNKNOWN,
+        )
+        assertFalse(blind.fold)
+        assertEquals(RunningState.UNKNOWN, blind.state)
+    }
+
+    @Test fun unknownPaintsCracksForSuspendedSession() {
+        // Fix #4 root cause #3: #116 unpainted after the seal
+        // because ALIVE never landed. A suspended session
+        // paints on UNKNOWN; only confirmed DEAD unpaints.
+        assertTrue(ResumeLogic.shouldPaintCracks(suspended = true, RunningState.UNKNOWN))
+        assertTrue(ResumeLogic.shouldPaintCracks(suspended = true, RunningState.ALIVE))
+        assertFalse(ResumeLogic.shouldPaintCracks(suspended = true, RunningState.DEAD))
+        assertFalse(ResumeLogic.shouldPaintCracks(suspended = false, RunningState.ALIVE))
+        assertFalse(ResumeLogic.shouldPaintCracks(suspended = false, RunningState.UNKNOWN))
+    }
+
+    @Test fun tier2LastTimeUsedUpgradesUnknownToAlive() {
+        // Package used during the session, no destroy after
+        // that use: alive evidence (events=0 case).
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.tier2Verdict(RunningState.UNKNOWN, 5_000, 1_000, null),
+        )
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.tier2Verdict(RunningState.UNKNOWN, 5_000, 1_000, 4_000),
+        )
+    }
+
+    @Test fun tier2LastTimeUsedNeverProvesDeathOrOverridesIt() {
+        // Event-proven DEAD stands even with recent use.
+        assertEquals(
+            RunningState.DEAD,
+            ResumeLogic.tier2Verdict(RunningState.DEAD, 5_000, 1_000, 4_500),
+        )
+        // Destroy after last use: stays UNKNOWN, never DEAD
+        // from the aggregate alone.
+        assertEquals(
+            RunningState.UNKNOWN,
+            ResumeLogic.tier2Verdict(RunningState.UNKNOWN, 5_000, 1_000, 6_000),
+        )
+        // Use before launch / no aggregate: no evidence.
+        assertEquals(
+            RunningState.UNKNOWN,
+            ResumeLogic.tier2Verdict(RunningState.UNKNOWN, 500, 1_000, null),
+        )
+        assertEquals(
+            RunningState.UNKNOWN,
+            ResumeLogic.tier2Verdict(RunningState.UNKNOWN, null, 1_000, null),
+        )
+        // ALIVE from events passes through untouched.
+        assertEquals(
+            RunningState.ALIVE,
+            ResumeLogic.tier2Verdict(RunningState.ALIVE, null, 1_000, 9_000),
+        )
+    }
+
+    @Test fun tapAttemptsResumeOnLeaveEvidenceWhenTiersBlind() {
+        // Both tiers blind (the diagnostics state) but Rift
+        // was left from inside the game: attempt the resume.
+        assertTrue(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.UNKNOWN,
+                hasLeaveEvidence = true,
+            ),
+        )
+        // Without leave evidence the blind tap still cold-launches.
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.UNKNOWN,
+                hasLeaveEvidence = false,
+            ),
+        )
+        // Confirmed death beats leave evidence.
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:zelda",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.DEAD,
+                tier2 = RunningState.UNKNOWN,
+                hasLeaveEvidence = true,
+            ),
+        )
+        // Identity still gates: a different game's tap never resumes.
+        assertFalse(
+            ResumeLogic.shouldAttemptResume(
+                session(), "game:other",
+                tier1TaskPresent = false,
+                lastKnown = RunningState.UNKNOWN,
+                tier2 = RunningState.UNKNOWN,
+                hasLeaveEvidence = true,
+            ),
+        )
+    }
+
+    @Test fun sealGateWaitsForVisibilityThenStarts() {
+        val armed = 10_000L
+        assertEquals(
+            ResumeLogic.SealGate.WAIT,
+            ResumeLogic.sealGate(armed, visibleStartMs = 0L, nowMs = armed + 500),
+        )
+        assertEquals(
+            ResumeLogic.SealGate.START,
+            ResumeLogic.sealGate(armed, visibleStartMs = armed + 300, nowMs = armed + 400),
+        )
+        // Paged to within the window: still starts.
+        assertEquals(
+            ResumeLogic.SealGate.START,
+            ResumeLogic.sealGate(armed, visibleStartMs = armed + 9_000, nowMs = armed + 9_100),
+        )
+    }
+
+    @Test fun sealGateExpiresUnseenAfterWindow() {
+        val armed = 10_000L
+        assertEquals(
+            ResumeLogic.SealGate.EXPIRED,
+            ResumeLogic.sealGate(
+                armed, visibleStartMs = 0L,
+                nowMs = armed + ResumeLogic.SEAL_VISIBLE_WINDOW_MS,
+            ),
+        )
+        assertEquals(
+            ResumeLogic.SealGate.EXPIRED,
+            ResumeLogic.sealGate(armedAtMs = 0L, visibleStartMs = 0L, nowMs = armed),
+        )
+    }
+
+    // ---- fix #4: dumpsys recents parsing ----
+
+    private val xendroidDump = """
+        ACTIVITY MANAGER RECENTS (dumpsys activity recents)
+        Recent tasks:
+          * Recent #0: Task{a1b2c3d #123 type=standard A=10123:xendroid.compose.fork U=0 visible=true}
+            userId=0 effectiveUid=u0a123 mCallingUid=10123 mCallingPackage=com.overclocked.launcher
+            mLastPausedActivity: ActivityRecord{9f8e7d6 u0 xendroid.compose.fork/.MainActivity t123}
+            mTopActivity=ComponentInfo{xendroid.compose.fork/xendroid.compose.MainActivity}
+            intent={flg=0x10200000 cmp=xendroid.compose.fork/.MainActivity}
+            Activities=[ActivityRecord{9f8e7d6 u0 xendroid.compose.fork/.MainActivity t123}]
+          * Recent #1: Task{b2c3d4e #98 type=standard A=10100:com.overclocked.launcher U=0 visible=true}
+            mResumedActivity: ActivityRecord{1a2b3c4 u0 com.overclocked.launcher/.MainActivity t98}
+            mTopActivity=ComponentInfo{com.overclocked.launcher/com.overclocked.launcher.MainActivity}
+            intent={flg=0x10200000 cmp=com.overclocked.launcher/.MainActivity}
+            Activities=[ActivityRecord{1a2b3c4 u0 com.overclocked.launcher/.MainActivity t98}]
+        """.trimIndent()
+
+    @Test fun dumpsysParserReadsXendroidTask() {
+        val tasks = DumpsysRecentsParser.parse(xendroidDump)
+        assertEquals(2, tasks.size)
+        val game = tasks.first { it.taskId == 123 }
+        assertEquals("xendroid.compose.fork", game.basePackage)
+        assertEquals("xendroid.compose.MainActivity", game.topClass)
+        assertEquals("xendroid.compose.fork.MainActivity", game.baseClass)
+        assertEquals(1, game.numActivities)
+        assertFalse(game.focused)
+        val rift = tasks.first { it.taskId == 98 }
+        assertTrue(rift.focused)
+    }
+
+    @Test fun dumpsysParserMatchesSessionTask() {
+        // The parsed snapshot feeds the same identity rules
+        // as the reflection route.
+        val tasks = DumpsysRecentsParser.parse(xendroidDump)
+        val xSession = session(
+            target = "game:crackdown", pkg = "xendroid.compose.fork",
+            gameCls = "xendroid.compose.MainActivity",
+            frontCls = "xendroid.compose.MainActivity",
+        )
+        assertEquals(123, TaskMatching.match(tasks, xSession)?.taskId)
+    }
+
+    @Test fun dumpsysParserHandlesEmptyAndGarbage() {
+        assertTrue(DumpsysRecentsParser.parse("").isEmpty())
+        assertTrue(DumpsysRecentsParser.parse("no tasks here\n").isEmpty())
+    }
+
+    @Test fun dumpsysParserExpandsRelativeClassNames() {
+        val dump = """
+          * Recent #0: Task{aa #7 type=standard A=10001:com.example.game U=0}
+            mTopActivity=ComponentInfo{com.example.game/.GameActivity}
+            intent={cmp=com.example.game/.GameActivity}
+            Activities=[ActivityRecord{x u0 com.example.game/.GameActivity t7}, ActivityRecord{y u0 com.example.game/.SplashActivity t7}]
+        """.trimIndent()
+        val tasks = DumpsysRecentsParser.parse(dump)
+        assertEquals(1, tasks.size)
+        assertEquals("com.example.game.GameActivity", tasks[0].topClass)
+        assertEquals(2, tasks[0].numActivities)
+    }
 }

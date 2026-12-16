@@ -21,8 +21,10 @@ export PATH="$JDK_HOME/bin:$PATH"
 mkdir -p "$OUT/classes"
 "$JDK_HOME/bin/javac" -encoding UTF-8 -cp "$ANDROID_JAR" -source 8 -target 8 \
     -d "$OUT/classes" "$HERE/RiftTaskHelper.java"
-"$D8" --min-api 33 --output "$OUT" "$OUT/classes/com/overclocked/launcher/helper/RiftTaskHelper.class" \
-    "$OUT/classes/com/overclocked/launcher/helper/RiftTaskHelper\$Task.class"
+# Fix #4: dex every compiled helper class, not a named
+# subset — RiftTaskHelper gained an inner class
+# (SnapshotResult) and a named list would silently drop it.
+"$D8" --min-api 33 --output "$OUT" "$OUT"/classes/com/overclocked/launcher/helper/*.class
 
 mkdir -p "$REPO/app/src/main/assets/enhanced-access"
 base64 -w 76 "$OUT/classes.dex" > "$REPO/app/src/main/assets/enhanced-access/classes.dex.b64"
