@@ -4,6 +4,8 @@ import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.toArgb
@@ -1174,7 +1176,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.EditView(ui: CcUi, a:
             if (ui.addable.isEmpty()) Text("Every control is on the panel.", style = sans(12f, 700, Cc.Muted))
             ui.addable.forEach { key ->
                 val label = TileId.entries.firstOrNull { it.name == key }?.label
-                    ?: when (key) { "PERF" -> "Performance"; "FAN" -> "Fan"; "RAM" -> "RAM"; "BATTERY" -> "Battery"; "CLUSTER" -> "ClusterTune"; "METRICS" -> "Overlay options"; "PRESETS" -> "Presets"; "STATS" -> "Live stats"; "SLIDERS" -> "Brightness and volume"; "RADIO" -> "Radio"; "TOGGLES" -> "Quick toggles"; "ACTIONS" -> "Clear RAM and Screenshot"; else -> key }
+                    ?: when (key) { "PERF" -> "Performance"; "FAN" -> "Fan"; "RAM" -> "RAM"; "BATTERY" -> "Battery"; "CLUSTER" -> "ClusterTune"; "METRICS" -> "Overlay options"; "PRESETS" -> "Presets"; "STATS" -> "Live stats squares"; "SLIDERS" -> "Sliders"; "BRIGHTNESS" -> "Brightness"; "METER_CPU" -> "CPU"; "METER_GPU" -> "GPU"; "METER_FPS" -> "FPS"; "RADIO" -> "Radio"; "TOGGLES" -> "Quick toggles"; "ACTIONS" -> "Clear RAM and Screenshot"; else -> key }
                 Row(
                     Modifier.background(Cc.Card, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.add(key) }
                         .padding(horizontal = 11.dp, vertical = 6.dp)
@@ -1220,8 +1222,8 @@ private fun Modifier.dashedBorder(color: Color, radius: Int) = drawBehind {
 private const val FreeCols = 4
 
 private fun freeSpan(key: String): Int = when {
-    key.startsWith("TILE_") -> 1
-    key == CcSection.BRIGHTNESS.name || key == CcSection.VOLUME.name -> 2
+    key.startsWith("TILE_") || key in METER_KEYS || key == CcSection.RAM.name -> 1
+    key == CcSection.BRIGHTNESS.name -> FreeCols
     else -> FreeCols
 }
 
@@ -1233,6 +1235,8 @@ fun freeLayoutItems(ui: CcUi): List<String> {
         when {
             k == CcSection.TOGGLES.name || k == CcSection.SLIDERS.name -> false
             k.startsWith("TILE_") -> k.removePrefix("TILE_") in tileNames
+            k == CcSection.VOLUME.name || k == CcSection.OVERLAY_TOGGLE.name -> false
+            k in METER_KEYS -> !cfg.meterHiddenKey(k)
             else -> {
                 val s = CcSection.entries.firstOrNull { it.name == k } ?: return@filter false
                 !cfg.hidden(s) && (s != CcSection.CLUSTER || ui.isAyn)
@@ -1327,6 +1331,21 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
 private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
     val accent = ui.accent
     val s = ui.stats
+    if (key in METER_KEYS) {
+        val st = ui.stats
+        Box(Modifier.fillMaxWidth()) {
+            when (key) {
+                "METER_CPU" -> SquareMeter("CPU", st.cpuTemp?.let { "$it°C" } ?: "–", st.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth())
+                "METER_GPU" -> SquareMeter("GPU", st.gpuTemp?.let { "$it°C" } ?: "–", st.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth())
+                else -> SquareMeter("FPS", st.fps?.toString() ?: "–", when (st.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.fillMaxWidth())
+            }
+            if (edit) {
+                if (ui.editHighlight == key || ui.pickedMeter?.let { meterKeyOf(it) == key } == true) Box(Modifier.matchParentSize().dashedOutline(if (ui.pickedMeter != null) accent else Color.White, 18.dp, 2.dp, solid = true))
+                Tools(true, { a.removeMeterSquare(key) }, Modifier.align(Alignment.TopCenter))
+            }
+        }
+        return
+    }
     if (key.startsWith("TILE_")) {
         val id = TileId.entries.firstOrNull { "TILE_" + it.name == key } ?: return
         val t = ui.tiles.firstOrNull { it.id == id } ?: return
@@ -1364,20 +1383,15 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                         style = sans(14f, 700, Cc.Muted),
                     )
                 }
-                HeaderStatus(ui, accent)
-                Spacer(Modifier.width(10.dp))
-                Clock(ui.clock, accent)
-            }
-            CcSection.OVERLAY_TOGGLE -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val on = ui.config.overlayOn
-                Row(
-                    Modifier.background(if (on) accent else Cc.Card2, Pill).border(1.dp, if (on) accent else Cc.Line, Pill)
-                        .ccClick { a.tile(TileId.FPS) }.padding(horizontal = 11.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CcIcon(CcIcons.Fps, if (on) Color.White else Cc.Muted, 14.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (on) "Overlay · On" else "Overlay · Off", style = sans(12.5f, 800, if (on) Color.White else Cc.Ink))
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        HeaderStatus(ui, accent)
+                        Spacer(Modifier.width(10.dp))
+                        Clock(ui.clock, accent)
+                    }
+                    if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
+                        OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
+                    }
                 }
             }
             CcSection.PRESETS -> Presets(ui, a)
@@ -1385,7 +1399,7 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             CcSection.RAM -> SquareMeter(
                 "RAM",
                 "%.1f GB".format(s.ramUsedGb),
-                "of %.0f GB".format(s.ramTotalGb), null, accent, Modifier.fillMaxWidth(0.25f),
+                "of %.0f GB".format(s.ramTotalGb), null, accent, Modifier.fillMaxWidth(),
             )
             CcSection.BATTERY -> BatteryReadouts(s, accent)
             CcSection.PERF -> PerfSection(ui, a, false)
@@ -1393,7 +1407,6 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             CcSection.CLUSTER -> ClusterSection(ui, a, false)
             CcSection.METRICS -> MetricsSection(ui, a, edit)
             CcSection.BRIGHTNESS -> SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
-            CcSection.VOLUME -> SliderRow(CcIcons.Vol, "Volume", ui.volume, accent, labelWidth = 58) { a.volume(it) }
             CcSection.RADIO -> RadioRow(ui, a)
             CcSection.ACTIONS -> Actions(ui, a)
             CcSection.BLADE_SPACE -> if (edit) Box(
@@ -1503,5 +1516,31 @@ private fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui
             if (trailing != null) Text(trailing.uppercase(), style = mono(10.5f, 700, accent, 0.1f))
         }
         content()
+    }
+}
+
+private fun meterKeyOf(m: CcMeter) = when (m) {
+    CcMeter.FPS -> "METER_FPS"
+    CcMeter.GPU_TEMP, CcMeter.GPU_LOAD -> "METER_GPU"
+    else -> "METER_CPU"
+}
+
+/** Overlay toggle in the gap under the header status pill: "OVL" in accent when on, muted when off. */
+@Composable
+private fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTap: () -> Unit) {
+    Box(
+        Modifier.padding(top = 2.dp).size(48.dp)
+            .then(if (edit) Modifier else Modifier.ccClick(999.dp) { onTap() })
+            .semantics { contentDescription = "Overlay on/off" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(38.dp)
+                .background(Cc.Card2.copy(alpha = 0.55f), CircleShape)
+                .border(1.5.dp, if (on) accent else Cc.Line, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("OVL", style = mono(12f, 700, if (on) accent else Cc.Muted, 0.06f), maxLines = 1)
+        }
     }
 }

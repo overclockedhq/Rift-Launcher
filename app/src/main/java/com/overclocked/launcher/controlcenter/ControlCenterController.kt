@@ -264,7 +264,8 @@ class ControlCenterController(
 
     private fun addableFor(cfg: CcConfig): List<String> {
         val tiles = TileId.entries.filter { it !in cfg.tileIds && (!it.aynOnly || isAyn) }.map { it.name }
-        return cfg.hiddenSections.filter { it != "TOGGLES" && it != "SLIDERS" } + tiles
+        val squares = if ("STATS" in cfg.hiddenSections) emptyList() else METER_KEYS.filter { cfg.meterHiddenKey(it) }
+        return cfg.hiddenSections.filter { it != "TOGGLES" && it != "SLIDERS" && it != "VOLUME" && it != "OVERLAY_TOGGLE" } + squares + tiles
     }
 
     /** Dec 16: last Wi-Fi network name read, surfaced on CcUi for the tile's state line. */
@@ -682,9 +683,25 @@ class ControlCenterController(
     private fun saveLayout(order: List<String>) = editConfig { c -> c.copy(layoutOrder = order) }
 
     /** Dec 16 full tile freedom: A picks any element up (touch tap in edit mode does the same). */
+    override fun removeMeterSquare(key: String) = editConfig { c ->
+        c.copy(
+            hiddenMeters = c.hiddenMeters + when (key) {
+                "METER_FPS" -> setOf(CcMeter.FPS.name)
+                "METER_GPU" -> setOf(CcMeter.GPU_TEMP.name, CcMeter.GPU_LOAD.name)
+                else -> setOf(CcMeter.CPU_TEMP.name, CcMeter.CPU_LOAD.name)
+            },
+            // keep the expanded squares saved so the old Live stats block does not come back
+            layoutOrder = layoutNow(),
+        )
+    }
+
     override fun pickLayout(key: String?) {
         pick(null); ui = ui.copy(pickedSection = null, pickedMeter = null)
         if (key == null) return
+        if (key in METER_KEYS) {
+            ui = ui.copy(pickedMeter = if (key == "METER_FPS") CcMeter.FPS else if (key == "METER_GPU") CcMeter.GPU_TEMP else CcMeter.CPU_TEMP, editHighlight = key)
+            return
+        }
         if (key.startsWith("TILE_")) {
             TileId.entries.firstOrNull { "TILE_" + it.name == key }?.let { pick(it) }
         } else {
@@ -692,12 +709,14 @@ class ControlCenterController(
         }
     }
 
-    private fun pickedKey(): String? = ui.picked?.let { "TILE_" + it.name } ?: ui.pickedSection?.name ?: ui.pickedMeter?.let { "METER_" + it.name }
+    private fun pickedKey(): String? = ui.picked?.let { "TILE_" + it.name } ?: ui.pickedSection?.name ?: ui.pickedMeter?.let { m ->
+        when (m) { CcMeter.FPS -> "METER_FPS"; CcMeter.GPU_TEMP, CcMeter.GPU_LOAD -> "METER_GPU"; else -> "METER_CPU" }
+    }
 
     /** Moves the picked element one step earlier (-1) or later (+1) in the free layout. */
     override fun moveLayout(by: Int) {
         val key = pickedKey() ?: return
-        if (key.startsWith("METER_")) { ui.pickedMeter?.let { moveMeter(it, by) }; return }
+        // four-square meters move through the one free layout like any other tile
         val order = layoutNow().toMutableList()
         val vis = freeLayoutItems(ui)
         val vi = vis.indexOf(key)
@@ -715,7 +734,7 @@ class ControlCenterController(
         val vis = freeLayoutItems(ui)
         fun span(k: String) = when {
             k.startsWith("TILE_") -> 1
-            k == CcSection.BRIGHTNESS.name || k == CcSection.VOLUME.name -> 2
+            k == CcSection.BRIGHTNESS.name -> 4
             else -> 4
         }
         // row index and column of each item
@@ -771,8 +790,8 @@ class ControlCenterController(
         val key = cursorKey() ?: return
         val items = editItems()
         val at = items.indexOf(key)
-        if (key.startsWith("METER_")) {
-            CcMeter.entries.firstOrNull { "METER_${it.name}" == key }?.let { removeMeter(it) }
+        if (key in METER_KEYS) {
+            removeMeterSquare(key)
         } else {
             TileId.entries.firstOrNull { it.name == key }?.let { removeTile(it) }
                 ?: CcSection.entries.firstOrNull { it.name == key }?.let { removeSection(it) }
@@ -874,7 +893,19 @@ class ControlCenterController(
     override fun removeSection(s: CcSection) = editConfig { c -> c.copy(hiddenSections = (c.hiddenSections + s.name).distinct()) }
     override fun add(key: String) = editConfig { c ->
         when {
-            key.startsWith("METER_") -> c.copy(hiddenMeters = c.hiddenMeters - key.removePrefix("METER_"))
+            key in METER_KEYS -> {
+                val names = when (key) {
+                    "METER_FPS" -> setOf(CcMeter.FPS.name)
+                    "METER_GPU" -> setOf(CcMeter.GPU_TEMP.name, CcMeter.GPU_LOAD.name)
+                    else -> setOf(CcMeter.CPU_TEMP.name, CcMeter.CPU_LOAD.name)
+                }
+                val order = c.layout(ui.tiles.map { it.id.name }).toMutableList()
+                if (key !in order) {
+                    val anchor = order.indexOfLast { it in METER_KEYS || it == CcSection.RAM.name }
+                    order.add(if (anchor >= 0) anchor + 1 else order.size.coerceAtMost(1), key)
+                }
+                c.copy(hiddenMeters = c.hiddenMeters - names, hiddenSections = c.hiddenSections - "STATS", layoutOrder = order)
+            }
             CcSection.entries.any { it.name == key } -> c.copy(hiddenSections = c.hiddenSections - key)
             else -> c.copy(tiles = c.tiles + key)
         }

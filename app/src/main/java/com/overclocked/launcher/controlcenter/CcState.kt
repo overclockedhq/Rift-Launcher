@@ -126,6 +126,8 @@ open class CcActions {
     open fun moveLayoutTo(key: String, target: String) {}
     /** Round 3: persist the layout after a touch drag ends. */
     open fun saveLayoutEdits() {}
+    /** Four-square meters: remove one square (CPU / GPU / FPS). */
+    open fun removeMeterSquare(key: String) {}
     /** Dec 16: overlay background opacity (1 opaque .. 0 transparent). */
     open fun setOverlayOpacity(v: Float) {}
     /** Dec 16: Rift Radio row. */
