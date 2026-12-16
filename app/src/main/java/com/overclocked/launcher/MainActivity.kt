@@ -476,6 +476,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         super.onCreate(savedInstanceState)
+        // Joystick light self-repair: fix light keys left in a format the device does not use (see JoystickLight.repair).
+        Thread { com.overclocked.launcher.controlcenter.JoystickLight.repair(applicationContext) }.start()
         // v0.4.5/B60: Discord Social SDK requires its engine Activity
         // before any native Client use — it stores the Activity,
         // initializes WebRTC's ContextUtils, and calls

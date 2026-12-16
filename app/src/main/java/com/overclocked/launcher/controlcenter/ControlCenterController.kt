@@ -320,7 +320,7 @@ class ControlCenterController(
             }
             TileId.STICK -> {
                 val on = OdinControl.read(ctx, Key.JOYSTICK_LIGHT)?.split(",")?.any { it.trim() == "1" } == true
-                val c = sys(OdinControl.KEY_LED_COLOR)?.trim()?.toLongOrNull()?.let { Color((it or 0xFF000000L).toInt()) }
+                val c = runCatching { JoystickLight.read(ctx).color }.getOrNull()?.let { Color(0xFF000000.toInt() or it) }
                 TileUi(id, id.label, on, glowRing = true, ringColor = c, failed = failed)
             }
             TileId.HZ120 -> TileUi(id, "120 Hz", (OdinControl.read(ctx, Key.PEAK_REFRESH)?.toFloatOrNull() ?: 60f) >= 119f, failed = failed)
@@ -593,6 +593,12 @@ class ControlCenterController(
     override fun stickTarget(t: JoystickLight.Target) = stickWrite { JoystickLight.setTarget(ctx, t) }
     override fun stickColor(rgb: Int) = stickWrite { JoystickLight.setColor(ctx, rgb) }
     override fun stickBrightness(v: Float) = stickWrite { JoystickLight.setBrightness(ctx, v) }
+
+    /** Opens AYN's own settings app (guarded); closes the overlay first so the settings screen is visible. */
+    fun openAynLightSettings() {
+        runCatching { if (ControlCenterOverlay.isOpen) ControlCenterOverlay.close() }
+        if (!JoystickLight.openAynSettings(ctx)) say("AYN settings could not be opened.")
+    }
 
     override fun radioPrev() { runCatching { com.overclocked.launcher.data.RiftRadio.previous() } }
     override fun radioNext() { runCatching { com.overclocked.launcher.data.RiftRadio.next() } }

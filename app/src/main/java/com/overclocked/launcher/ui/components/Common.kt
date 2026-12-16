@@ -265,7 +265,9 @@ fun StableTextField(
 fun StatusBarContent(
     use24Hour: Boolean = false,
     batteryDisplay: BatteryDisplayMode = BatteryDisplayMode.ICON_AND_PERCENT,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Control center: the battery fill follows the control center accent; null keeps the launcher accent. */
+    batteryAccent: androidx.compose.ui.graphics.Color? = null,
 ) {
     val context = LocalContext.current
     // v0.2.1, item 25: refresh the Bluetooth check the moment a
@@ -321,7 +323,7 @@ fun StatusBarContent(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (batteryLevel >= 0 && batteryDisplay != BatteryDisplayMode.PERCENT_ONLY) {
-            BatteryGlyph(percent = batteryLevel)
+            BatteryGlyph(percent = batteryLevel, accentOverride = batteryAccent)
         }
         if (batteryLevel >= 0 && batteryDisplay != BatteryDisplayMode.ICON_ONLY) {
             Text(
@@ -489,8 +491,8 @@ fun GreetingHeader(
 
 /** Small battery outline with a fill level, drawn from boxes. */
 @Composable
-fun BatteryGlyph(percent: Int, modifier: Modifier = Modifier) {
-    val accent = LocalAccentColor.current
+fun BatteryGlyph(percent: Int, modifier: Modifier = Modifier, accentOverride: androidx.compose.ui.graphics.Color? = null) {
+    val accent = accentOverride ?: LocalAccentColor.current
     Box(
         modifier = modifier.size(width = 22.dp, height = 12.dp),
         contentAlignment = Alignment.CenterStart
