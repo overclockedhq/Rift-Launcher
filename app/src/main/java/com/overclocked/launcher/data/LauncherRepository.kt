@@ -206,6 +206,7 @@ class LauncherRepository(private val context: Context) {
     // v0.1.6 keys.
     private val dockOpacityKey = floatPreferencesKey("dock_opacity")
     private val tileOpacityKey = floatPreferencesKey("tile_opacity")
+    private val solidTilesKey = booleanPreferencesKey("solid_tiles")
     private val clock24HourKey = booleanPreferencesKey("clock_24_hour")
     private val reduceEffectsKey = booleanPreferencesKey("reduce_effects")
     private val showControllerHintsKey = booleanPreferencesKey("show_controller_hints")
@@ -871,6 +872,18 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setTileOpacity(value: Float) {
         context.launcherDataStore.edit { it[tileOpacityKey] = value.coerceIn(0f, 1f) }
+    }
+
+    /**
+     * Solid tiles: when on, tiles render fully opaque (alpha 1.0)
+     * and the tile-transparency slider is ignored (its value is
+     * kept, so turning this off restores the previous look).
+     * Default off — the slider governs, as before.
+     */
+    val solidTiles: Flow<Boolean> = context.launcherDataStore.data.map { prefs -> prefs[solidTilesKey] ?: false }
+
+    suspend fun setSolidTiles(enabled: Boolean) {
+        context.launcherDataStore.edit { it[solidTilesKey] = enabled }
     }
 
     /** 12-hour clock by default; 24-hour is a Settings toggle (v0.1.5). */

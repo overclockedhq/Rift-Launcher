@@ -51,10 +51,19 @@ val LocalTileAlpha = androidx.compose.runtime.compositionLocalOf { 1f }
 /** Build 37: the "Reduce effects" setting. Tiles draw fully solid (no blending over the wallpaper). */
 val LocalReduceEffects = staticCompositionLocalOf { false }
 
+/**
+ * Solid tiles setting: tiles render fully opaque (alpha 1.0),
+ * ignoring the tile-transparency slider. Provided by
+ * MainActivity at the root; read by the tile color helpers and
+ * the social panel background — the same surfaces
+ * [LocalTileAlpha] reaches.
+ */
+val LocalSolidTiles = staticCompositionLocalOf { false }
+
 /** Tile background color: the card color at the tile-transparency setting. */
 @Composable
 fun tileCardColor(): Color =
-    if (LocalReduceEffects.current) GlassTile.copy(alpha = 1f)
+    if (LocalReduceEffects.current || LocalSolidTiles.current) GlassTile.copy(alpha = 1f)
     else GlassTile.copy(alpha = GlassTile.alpha * LocalTileAlpha.current)
 
 /**
@@ -69,7 +78,7 @@ val TileBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF
 /** Elevated tile background color, at the tile-transparency setting. */
 @Composable
 fun tileCardElevatedColor(): Color =
-    Color(0xD024232B).copy(alpha = if (LocalReduceEffects.current) 1f else 0.82f * LocalTileAlpha.current)
+    Color(0xD024232B).copy(alpha = if (LocalReduceEffects.current || LocalSolidTiles.current) 1f else 0.82f * LocalTileAlpha.current)
 
 /** A darker shade of a color (used for icon tiles / secondary accent). */
 fun Color.darker(factor: Float = 0.55f): Color =

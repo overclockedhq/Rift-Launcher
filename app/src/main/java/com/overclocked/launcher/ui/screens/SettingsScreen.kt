@@ -319,6 +319,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("home_layout", SettingsPage.APPEARANCE, "Home & layout", name = "Home layout", description = "Flip between pages, or scroll. Extra pages are added from home", keywords = "pages scroll down right"),
     SettingEntry("ui_size", SettingsPage.APPEARANCE, "Home & layout", name = "UI size", description = "Scale tiles, text, dock and drawer together", keywords = "scale percent"),
     SettingEntry("tile_transparency", SettingsPage.APPEARANCE, "Home & layout", name = "Tile transparency", description = "How see-through home and Games tiles are", keywords = "opacity slider"),
+    SettingEntry("solid_tiles", SettingsPage.APPEARANCE, "Home & layout", name = "Solid tiles", description = "Tiles fully opaque — ignores the transparency slider", keywords = "opaque solid tiles transparency"),
     SettingEntry("reduce_effects", SettingsPage.APPEARANCE, "Home & layout", name = "Reduce effects", description = "Solid tiles and no auto-scrolling rows. Smoother on busy screens"),
     SettingEntry("quick_settings_toggles", SettingsPage.APPEARANCE, "Home & layout", name = "Quick settings toggles", description = "Which toggles appear on the Quick settings home widget"),
     SettingEntry("menu_bar", SettingsPage.APPEARANCE, "Home & layout", name = "Menu bar", description = "Size, position, auto-hide, labels & transparency", keywords = "dock"),
@@ -515,6 +516,8 @@ fun SettingsScreen(
     showControllerHints: Boolean = true,
     onShowControllerHintsChanged: (Boolean) -> Unit = {},
     onTileOpacityChanged: (Float) -> Unit = {},
+    solidTiles: Boolean = false,
+    onSolidTilesChanged: (Boolean) -> Unit = {},
     // Custom lock screen (v0.1.13).
     lockScreenEnabled: Boolean = false,
     onLockScreenChanged: (Boolean) -> Unit = {},
@@ -891,6 +894,8 @@ fun SettingsScreen(
                                         onDockOpacityChanged = onDockOpacityChanged,
                                         tileOpacity = tileOpacity,
                                         onTileOpacityChanged = onTileOpacityChanged,
+                                        solidTiles = solidTiles,
+                                        onSolidTilesChanged = onSolidTilesChanged,
                                         reduceEffects = reduceEffects,
                                         onReduceEffectsChanged = onReduceEffectsChanged,
                                         quickSettingsToggles = quickSettingsToggles,
@@ -1048,6 +1053,8 @@ fun SettingsScreen(
                                         onDockOpacityChanged = onDockOpacityChanged,
                                         tileOpacity = tileOpacity,
                                         onTileOpacityChanged = onTileOpacityChanged,
+                                        solidTiles = solidTiles,
+                                        onSolidTilesChanged = onSolidTilesChanged,
                                         reduceEffects = reduceEffects,
                                         onReduceEffectsChanged = onReduceEffectsChanged,
                                         quickSettingsToggles = quickSettingsToggles,
@@ -1168,7 +1175,9 @@ fun SettingsScreen(
                         ?: settingEntry(if (page == SettingsPage.APPEARANCE) "accent_color" else "toasts_over_apps"),
                     accent = accent,
                     toastOverlayEnabled = toastOverlayEnabled,
-                    panelSide = ccCfg.panelSide
+                    panelSide = ccCfg.panelSide,
+                    tileOpacity = tileOpacity,
+                    solidTiles = solidTiles
                 )
             }
         }
@@ -1966,7 +1975,7 @@ private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boole
 }
 
 @Composable
-private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, onValueChange: (Float) -> Unit) {
+private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, enabled: Boolean = true, onValueChange: (Float) -> Unit) {
     val accent = LocalAccentColor.current
     fun snap(v: Float): Float =
         (min + ((v - min) / step).roundToInt() * step).coerceIn(min, max)
@@ -1994,12 +2003,13 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
             currentOnValueChange.value(snapped)
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.alpha(if (enabled) 1f else 0.4f)) {
         Box(
             Modifier
                 .width(width)
                 .height(40.dp)
                 .onPreviewKeyEvent { e ->
+                    if (!enabled) return@onPreviewKeyEvent false
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
                         Key.DirectionLeft -> { currentOnValueChange.value(snap(shown - step)); true }
@@ -2010,8 +2020,9 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
                 }
                 .focusOutline()
                 .focusRequester(focusRequester)
-                .focusable()
-                .pointerInput(min, max, step) {
+                .focusable(enabled = enabled)
+                .pointerInput(min, max, step, enabled) {
+                    if (!enabled) return@pointerInput
                     val thumbPx = 16.dp.toPx()
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
@@ -2027,7 +2038,8 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
                         onDragCancel = { draggingState.value = false; dragState.value = null }
                     )
                 }
-                .pointerInput(min, max, step) {
+                .pointerInput(min, max, step, enabled) {
+                    if (!enabled) return@pointerInput
                     val thumbPx = 16.dp.toPx()
                     detectTapGestures(onPress = { offset ->
                         runCatching { focusRequester.requestFocus() }
@@ -2525,7 +2537,9 @@ private fun SettingsPreviewPane(
     selectedEntry: SettingEntry,
     accent: Color,
     toastOverlayEnabled: Boolean,
-    panelSide: com.overclocked.launcher.controlcenter.PanelSide
+    panelSide: com.overclocked.launcher.controlcenter.PanelSide,
+    tileOpacity: Float,
+    solidTiles: Boolean
 ) {
     Column(
         Modifier
@@ -2540,7 +2554,7 @@ private fun SettingsPreviewPane(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("LIVE PREVIEW", style = com.overclocked.launcher.controlcenter.sans(10f, 800, SettingsFaint))
-        SettingsPreviewStage(page, selectedEntry, accent, toastOverlayEnabled, panelSide)
+        SettingsPreviewStage(page, selectedEntry, accent, toastOverlayEnabled, panelSide, tileOpacity, solidTiles)
         Text(selectedEntry.name, style = com.overclocked.launcher.controlcenter.sans(15f, 800, OverclockedColors.TextPrimary))
         Text(
             selectedEntry.description.ifEmpty { "Part of ${page.title}." },
@@ -2559,7 +2573,9 @@ private fun SettingsPreviewStage(
     entry: SettingEntry,
     accent: Color,
     toastOverlayEnabled: Boolean,
-    panelSide: com.overclocked.launcher.controlcenter.PanelSide
+    panelSide: com.overclocked.launcher.controlcenter.PanelSide,
+    tileOpacity: Float,
+    solidTiles: Boolean
 ) {
     val stageKind = when {
         page == SettingsPage.APPEARANCE -> "home"
@@ -2662,7 +2678,13 @@ private fun SettingsPreviewStage(
                                     Modifier
                                         .size(58.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(OverclockedColors.CardElevated, RoundedCornerShape(12.dp))
+                                        .background(
+                                            com.overclocked.launcher.ui.theme.GlassTile.copy(
+                                                alpha = if (solidTiles) 1f
+                                                else com.overclocked.launcher.ui.theme.GlassTile.alpha * tileOpacity
+                                            ),
+                                            RoundedCornerShape(12.dp)
+                                        )
                                         .then(if (r == 0 && c == 0) Modifier.border(2.dp, accent, RoundedCornerShape(12.dp)) else Modifier)
                                 )
                             }
@@ -2721,6 +2743,8 @@ private fun SettingsEntryContent(
     onDockOpacityChanged: (Float) -> Unit,
     tileOpacity: Float,
     onTileOpacityChanged: (Float) -> Unit,
+    solidTiles: Boolean,
+    onSolidTilesChanged: (Boolean) -> Unit,
     reduceEffects: Boolean,
     onReduceEffectsChanged: (Boolean) -> Unit,
     quickSettingsToggles: List<String>,
@@ -2853,7 +2877,8 @@ private fun SettingsEntryContent(
         "focus_outline" -> row({ onOutlineDialogOpenChange(true) }) { SettingsValueTrailing((focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Follows accent") + " · ${focusOutlineStyle.label}") }
         "home_layout" -> row { SettingsSegmented(listOf("Pages", "Down", "Right"), when (homeLayoutMode) { HomeLayoutMode.PAGES -> "Pages"; HomeLayoutMode.SCROLL_DOWN -> "Down"; HomeLayoutMode.SCROLL_RIGHT -> "Right" }) { label -> onHomeLayoutModeSelected(when (label) { "Down" -> HomeLayoutMode.SCROLL_DOWN; "Right" -> HomeLayoutMode.SCROLL_RIGHT; else -> HomeLayoutMode.PAGES }) } }
         "ui_size" -> row({ onUiSizeDialogOpenChange(true) }) { SettingsValueTrailing("${(uiScale / LauncherRepository.DEFAULT_UI_SCALE * 100).toInt()}%") }
-        "tile_transparency" -> row { SettingsSlider(tileOpacity, 0f, 1f, 0.05f, onValueChange = onTileOpacityChanged) }
+        "tile_transparency" -> row { SettingsSlider(tileOpacity, 0f, 1f, 0.05f, enabled = !solidTiles, onValueChange = onTileOpacityChanged) }
+        "solid_tiles" -> row { SettingsToggle(solidTiles, onSolidTilesChanged) }
         "reduce_effects" -> row { SettingsToggle(reduceEffects, onReduceEffectsChanged) }
         "quick_settings_toggles" -> row({ onQuickTogglesDialogOpenChange(true) }) { SettingsValueTrailing("${quickSettingsToggles.size} of ${QuickSettingsToggleDefaults.ALL.size} shown") }
         "menu_bar" -> {
@@ -2872,7 +2897,7 @@ private fun SettingsEntryContent(
                         gridColumns = gridColumns, onGridColumnsSelected = onGridColumnsSelected, consoleLabelPosition = consoleLabelPosition,
                         onConsoleLabelPositionSelected = onConsoleLabelPositionSelected, showGameCounts = showGameCounts, onShowGameCountsChanged = onShowGameCountsChanged,
                         focusOutlineArgb = focusOutlineArgb, focusOutlineStyle = focusOutlineStyle, dockOpacity = dockOpacity, onDockOpacityChanged = onDockOpacityChanged,
-                        tileOpacity = tileOpacity, onTileOpacityChanged = onTileOpacityChanged, reduceEffects = reduceEffects, onReduceEffectsChanged = onReduceEffectsChanged,
+                        tileOpacity = tileOpacity, onTileOpacityChanged = onTileOpacityChanged, solidTiles = solidTiles, onSolidTilesChanged = onSolidTilesChanged, reduceEffects = reduceEffects, onReduceEffectsChanged = onReduceEffectsChanged,
                         quickSettingsToggles = quickSettingsToggles, gamesWidgetStyle = gamesWidgetStyle, onGamesWidgetStyleChanged = onGamesWidgetStyleChanged,
                         backgroundValue = backgroundValue, onProfileDialogOpenChange = onProfileDialogOpenChange, onUiSizeDialogOpenChange = onUiSizeDialogOpenChange,
                         onAccentCustomDialogOpenChange = onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange = onBackgroundDialogOpenChange,
@@ -3199,7 +3224,7 @@ private fun SettingsEntryContent(
             row({ if (inSearch) onJump(entry) else onMetadataSourcesExpandedChange(!metadataSourcesExpanded) }) { SettingsFoldTrailing(metadataSourcesExpanded) }
             if (!inSearch && metadataSourcesExpanded) {
                 SettingsFoldChildren(listOf("screenscraper", "steamgriddb", "thegamesdb", "mobygames", "igdb", "emumovies")) { childId ->
-                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
                 }
             }
         }
@@ -3244,7 +3269,7 @@ private fun SettingsEntryContent(
             row({ if (inSearch) onJump(entry) else onPanelAppearanceExpandedChange(!panelAppearanceExpanded) }) { SettingsFoldTrailing(panelAppearanceExpanded) }
             if (!inSearch && panelAppearanceExpanded) {
                 SettingsFoldChildren(listOf("edge_handle_visibility", "panel_visibility", "panel_side", "panel_width") + if (ccPerms.isAyn) listOf("ayn_side_bar") else emptyList()) { childId ->
-                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
                 }
             }
         }
@@ -3267,7 +3292,7 @@ private fun SettingsEntryContent(
             row({ if (inSearch) onJump(entry) else onDiscordExpandedChange(!discordExpanded) }) { SettingsFoldTrailing(discordExpanded, if (discordConnected) "Connected" else "Not connected") }
             if (!inSearch && discordExpanded) {
                 SettingsFoldChildren(if (discordConnected) listOf("discord_reset") else listOf("discord_link", "discord_reset")) { childId ->
-                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, showroomDevice, onShowroomDeviceSelected, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiSizeDialogOpenChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onOutlineDialogOpenChange, onQuickTogglesDialogOpenChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onGamesAppsDialogOpenChange, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockWidgetsDialogOpenChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
                 }
             }
         }
