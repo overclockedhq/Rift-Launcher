@@ -240,6 +240,16 @@ class ControlCenterActivity : ComponentActivity() {
                 return true
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                // D-pad down dead zone: open view up/down moves by grid geometry first.
+                if (ui.view == CcView.OPEN && !ui.wifiDetail && CcScrollFollow.focused != null &&
+                    (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == KeyEvent.KEYCODE_DPAD_UP)
+                ) {
+                    if (!down) return true
+                    if (CcScrollFollow.moveVertical(event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                        CcScrollFollow.follow(false)
+                        return true
+                    }
+                }
                 if (ui.view == CcView.EDIT && ui.picked != null) {
                     if (down) controller.moveFocusedBy(
                         when (event.keyCode) {
