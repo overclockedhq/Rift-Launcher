@@ -50,6 +50,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.layout.onGloballyPositioned
+import kotlinx.coroutines.launch
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.geometry.Size
@@ -141,6 +144,8 @@ private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier)
     androidx.compose.runtime.key(ui.view) {
         Column(modifier) {
             val scroll = androidx.compose.foundation.rememberScrollState(ui.previewScroll)
+            CcScrollFollow.scroll = scroll
+            CcScrollFollow.editHighlight = if (ui.view == CcView.EDIT) ui.editHighlight else null
             Column(
                 Modifier.weight(1f).then(
                     if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll)
@@ -390,24 +395,11 @@ private fun StatsSection(ui: CcUi, a: CcActions, edit: Boolean) {
                 Box(modifier = borderModifier) {
                     Row(Modifier.fillMaxWidth()) {
                         when (meter) {
-                            CcMeter.CPU_TEMP -> Gauge(s.cpuTemp?.div(100f), tc(s.cpuTemp), s.cpuTemp?.let { "$it°" } ?: "–", "CPU", s.cpuLoad?.let { "$it% load" } ?: "load –", ring, inner, gv)
-                            CcMeter.GPU_TEMP -> Gauge(s.gpuTemp?.div(100f), tc(s.gpuTemp), s.gpuTemp?.let { "$it°" } ?: "–", "GPU", s.gpuLoad?.let { "$it% load" } ?: "load –", ring, inner, gv)
-                            CcMeter.CPU_LOAD -> Gauge(s.cpuLoad?.div(100f), accent, s.cpuLoad?.let { "$it%" } ?: "–", "CPU", "Load", ring, inner, gv)
-                            CcMeter.GPU_LOAD -> Gauge(s.gpuLoad?.div(100f), accent, s.gpuLoad?.let { "$it%" } ?: "–", "GPU", "Load", ring, inner, gv)
-                            CcMeter.FPS -> Gauge(
-                                s.fps?.let { (it / s.displayRefreshHz.toFloat().coerceAtLeast(60f)).coerceIn(0f, 1f) },
-                                Cc.Ok,
-                                s.fps?.toString() ?: "–",
-                                "FPS",
-                                // Honest sublabel: game frames vs Rift's own UI
-                                // cadence vs no real source (panel Hz only).
-                                when (s.fpsSource) {
-                                    FpsSource.GAME_FRAMES -> "game · ${s.displayRefreshHz} Hz"
-                                    FpsSource.LAUNCHER_UI -> "launcher UI"
-                                    null -> "${s.displayRefreshHz} Hz panel"
-                                },
-                                ring, inner, gv
-                            )
+                            CcMeter.CPU_TEMP -> SquareMeter("CPU", s.cpuTemp?.let { "$it°C" } ?: "–", s.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
+                            CcMeter.GPU_TEMP -> SquareMeter("GPU", s.gpuTemp?.let { "$it°C" } ?: "–", s.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
+                            CcMeter.CPU_LOAD -> SquareMeter("CPU", s.cpuTemp?.let { "$it°C" } ?: "–", s.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
+                            CcMeter.GPU_LOAD -> SquareMeter("GPU", s.gpuTemp?.let { "$it°C" } ?: "–", s.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.weight(1f))
+                            CcMeter.FPS -> SquareMeter("FPS", s.fps?.toString() ?: "–", when (s.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.weight(1f))
                         }
                     }
                     if (edit) {
@@ -1172,29 +1164,42 @@ fun freeLayoutItems(ui: CcUi): List<String> {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
     val items = freeLayoutItems(ui)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = 6.dp
-        val colW = (maxWidth - gap * (FreeCols - 1)) / FreeCols
         val bounds = remember { mutableStateMapOf<String, Rect>() }
         var dragKey by remember { mutableStateOf<String?>(null) }
         var dragOffset by remember { mutableStateOf(Offset.Zero) }
         val curPos = remember { mutableStateMapOf<String, Offset>() }
         val startPos = remember { mutableStateMapOf<String, Offset>() }
         var dragStartBounds by remember { mutableStateOf<Rect?>(null) }
-        FlowRow(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(if (edit) 10.dp else 6.dp),
-        ) {
-            items.forEach { key ->
+        // Odin fix: explicit rows instead of FlowRow with fixed column widths, which wrapped to
+        // 3 columns when rounding pushed the 4th tile over. Quick tiles share their row equally.
+        val rows = mutableListOf<MutableList<String>>()
+        var used = 0
+        items.forEach { key ->
+            val sp = freeSpan(key)
+            if (rows.isEmpty() || used + sp > FreeCols) { rows.add(mutableListOf()); used = 0 }
+            rows.last().add(key); used += sp
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (edit) 10.dp else 6.dp)) {
+          rows.forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap)) {
+            row.forEach { key ->
                 val span = freeSpan(key)
                 val dragging = edit && dragKey == key
+                val widthMod = if (span == 1) Modifier.weight(1f) else Modifier.weight(span.toFloat())
                 Box(
-                    Modifier.width(colW * span + gap * (span - 1)).padding(bottom = if (span == FreeCols) 4.dp else 0.dp)
-                        .onGloballyPositioned { curPos[key] = it.positionInRoot(); if (dragKey != key) bounds[key] = it.boundsInRoot() }
+                    widthMod.padding(bottom = if (span == FreeCols) 4.dp else 0.dp)
+                        .onGloballyPositioned {
+                            curPos[key] = it.positionInRoot(); if (dragKey != key) bounds[key] = it.boundsInRoot()
+                            CcScrollFollow.items[key] = it
+                        }
+                        .onFocusChanged { if (it.hasFocus) CcScrollFollow.focused = key }
+                        .bringIntoViewRequester(CcScrollFollow.requesters.getOrPut(key) { androidx.compose.foundation.relocation.BringIntoViewRequester() })
                         .zIndex(if (dragging) 1f else 0f)
                         .then(if (dragging) Modifier.offset { val cur = curPos[key] ?: Offset.Zero; val st = startPos[key] ?: cur; IntOffset((st.x + dragOffset.x - cur.x).roundToInt(), (st.y + dragOffset.y - cur.y).roundToInt()) }.scale(1.04f) else Modifier)
                         .pointerInput(key, edit, ui.view) {
@@ -1235,6 +1240,8 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
                     FreeItem(key, ui, a, edit)
                 }
             }
+            }
+          }
         }
     }
 }
@@ -1296,12 +1303,12 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             }
             CcSection.PRESETS -> Presets(ui, a)
             CcSection.STATS -> StatsSection(ui, a, edit)
-            CcSection.RAM -> BarCard(
+            CcSection.RAM -> SquareMeter(
                 "RAM",
-                "%.1f / %.0f GB · %.0f%%".format(s.ramUsedGb, s.ramTotalGb, if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb * 100 else 0f),
-                if (s.ramTotalGb > 0) s.ramUsedGb / s.ramTotalGb else 0f, accent,
+                "%.1f GB".format(s.ramUsedGb),
+                "of %.0f GB".format(s.ramTotalGb), null, accent, Modifier.fillMaxWidth(0.25f),
             )
-            CcSection.BATTERY -> BarCard("Battery", "${s.batteryPct}%" + (s.batteryNote?.let { " · $it" } ?: ""), s.batteryPct / 100f, accent)
+            CcSection.BATTERY -> BatteryReadouts(s, accent)
             CcSection.PERF -> PerfSection(ui, a, false)
             CcSection.FAN -> FanSection(ui, a, false)
             CcSection.CLUSTER -> ClusterSection(ui, a, false)
@@ -1317,5 +1324,63 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             else Spacer(Modifier.fillMaxWidth().height(BladeToastClearance))
             else -> {}
         }
+    }
+}
+
+/** Odin fix: keeps the focused control (open view) or edit cursor in view when the D-pad moves. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+object CcScrollFollow {
+    var scroll: androidx.compose.foundation.ScrollState? = null
+    var focused: String? = null
+    var editHighlight: String? = null
+    val items = mutableMapOf<String, androidx.compose.ui.layout.LayoutCoordinates>()
+    val requesters = mutableMapOf<String, androidx.compose.foundation.relocation.BringIntoViewRequester>()
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate + kotlinx.coroutines.SupervisorJob())
+
+    fun follow(edit: Boolean) {
+        val key = (if (edit) editHighlight else focused) ?: return
+        val req = requesters[key] ?: return
+        scope.launch { kotlinx.coroutines.delay(30); runCatching { req.bringIntoView() } }
+    }
+}
+
+/** Odin fix / mockup: square meter tile. [big] is the primary number, [small] the secondary readout. */
+@Composable
+private fun SquareMeter(label: String, big: String, small: String, smallTag: String?, accent: Color, modifier: Modifier = Modifier) {
+    Column(
+        modifier.aspectRatio(1f)
+            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(label.uppercase(), style = mono(10.5f, 700, accent, 0.12f), maxLines = 1)
+        Text(big, style = riftTitle(26f, 800, Cc.Ink, 1f), maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(small, style = mono(11f, 700, Cc.Muted), maxLines = 1)
+            if (smallTag != null) Text(smallTag, style = sans(10f, 600, Cc.Faint), maxLines = 1)
+        }
+    }
+}
+
+/** Mockup battery tile: three spaced readouts instead of one bar. */
+@Composable
+private fun BatteryReadouts(s: CcStats, accent: Color) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+            .border(1.dp, Cc.Line, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        @Composable fun cell(label: String, value: String, note: String?) = Column {
+            Text(label.uppercase(), style = mono(10f, 700, Cc.Muted, 0.12f))
+            Spacer(Modifier.height(3.dp))
+            Text(value, style = riftTitle(20f, 800, Cc.Ink, 1f))
+            if (note != null) Text(note, style = sans(10.5f, 600, Cc.Faint))
+        }
+        cell("Battery", s.batteryPct.toString() + "%", null)
+        cell("Time left", s.batteryNote?.takeIf { it.isNotBlank() } ?: "n/a", "at this drain")
+        cell("Session", "n/a", "not tracked here")
     }
 }
