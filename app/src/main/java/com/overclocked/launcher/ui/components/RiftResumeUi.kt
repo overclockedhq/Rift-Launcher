@@ -116,6 +116,18 @@ class ResumeUiState {
     var sealStartMs by mutableStateOf(0L)
 
     /**
+     * Fix #4: uptime when the sealing tile first composed on
+     * screen and the seal animation actually started. The
+     * seal clock runs from here, not from [sealStartMs]
+     * (arm time): #116's seal "played" during the Home
+     * transition and Chris never saw it. 0 = armed but not
+     * yet visible (tile on another home page); MainActivity
+     * expires the seal after
+     * [ResumeLogic.SEAL_VISIBLE_WINDOW_MS] unseen.
+     */
+    var sealVisibleStartMs by mutableStateOf(0L)
+
+    /**
      * Target key of the session Rift was in when it last
      * paused (recorded on ON_PAUSE while the session was not
      * yet suspended). The seal arms on regain whenever this
@@ -189,20 +201,25 @@ class ResumeUiState {
 
     /**
      * Cracks stay painted while the session's death is
-     * unconfirmed: the session is suspended in Rift, was
-     * positively ALIVE at the last verdict, and no confirmed
-     * DEAD has landed since (fix #3 — #113's cracks vanished
-     * seconds after Home while the task was still alive in
-     * Recents).
+     * unconfirmed. Fix #4 ([ResumeLogic.shouldPaintCracks]):
+     * a suspended session paints unless DEAD is positively
+     * confirmed. #116 also required ALIVE or a prior ALIVE
+     * verdict — on Chris's Odin both tiers were blind (Tier 1
+     * snapshot NoSuchMethodException, Tier 2 zero events), so
+     * neither ever landed and the cracks unpainted ~1 s
+     * after Home when the seal cleared, while the game sat
+     * alive in Recents. Folding ends the session, which
+     * unpaints by itself; UNKNOWN never unpaints.
      */
     fun cracksPainted(targetKey: String?, pkg: String?): Boolean {
         val s = session ?: return false
-        if (runningState == RunningState.DEAD) return false
-        if (s.suspendedAtEpochMs <= 0L) return false
         val identityMatches = (targetKey != null && targetKey == s.targetKey) ||
             (pkg != null && pkg == s.packageName)
         if (!identityMatches) return false
-        return runningState == RunningState.ALIVE || lastAliveTargetKey == s.targetKey
+        return ResumeLogic.shouldPaintCracks(
+            suspended = s.suspendedAtEpochMs > 0L,
+            state = runningState,
+        )
     }
 
     /** Seal start timestamp for this tile, or 0 when it is not sealing. */
@@ -336,22 +353,48 @@ fun RunningIndicator(
 ) {
     val context = LocalContext.current
     val reduced = rememberResumeMotionReduced()
+    val resumeState = LocalResumeUi.current
     var visible by remember { mutableStateOf(true) }
 
-    // Seal progress from the start timestamp, frame-driven for
-    // its 650 ms; the first frame after regaining foreground
-    // already reads ~0.
-    var sealNowMs by remember(sealStartMs) { mutableStateOf(sealStartMs) }
+    // Fix #4 seal visibility gate: the seal clock starts at
+    // the first frame this tile is actually composed on
+    // screen, not at arm time. #116 started the 650 ms
+    // draw-in at ON_RESUME + 120 ms; the Home transition and
+    // the ~2.3 s liveness resolution consumed it before
+    // Chris could see anything (diagnostics: seal-played
+    // elapsedMs=2324, no animation seen). The tile reports
+    // its visible start to the shared state so MainActivity
+    // clears the seal only after it has visibly played; a
+    // tile on another home page starts its seal when paged
+    // to, within the visible window.
+    var sealVisibleStartMs by remember(sealStartMs) { mutableStateOf(0L) }
+    var sealNowMs by remember(sealStartMs) { mutableStateOf(0L) }
     androidx.compose.runtime.LaunchedEffect(sealStartMs) {
         if (sealStartMs > 0L) {
-            while (sealNowMs - sealStartMs < ResumeMath.SEAL_MS) {
+            // Wait for the first on-screen frame.
+            while (sealVisibleStartMs == 0L) {
+                androidx.compose.runtime.withFrameMillis { frameMs ->
+                    if (visible) sealVisibleStartMs = frameMs
+                }
+            }
+            if (resumeState != null && resumeState.sealStartMs == sealStartMs) {
+                resumeState.sealVisibleStartMs = sealVisibleStartMs
+                com.overclocked.launcher.data.ResumeDiagnostics.record(
+                    "seal-visible",
+                    "armedAt=$sealStartMs visibleAt=$sealVisibleStartMs " +
+                        "target=${resumeState.sealTargetKey}",
+                )
+            }
+            sealNowMs = sealVisibleStartMs
+            while (sealNowMs - sealVisibleStartMs < ResumeMath.SEAL_MS) {
                 androidx.compose.runtime.withFrameMillis { sealNowMs = it }
             }
         }
     }
     val sealProgress = when {
         sealStartMs <= 0L || reduced -> 1f
-        else -> ((sealNowMs - sealStartMs).toFloat() / ResumeMath.SEAL_MS).coerceIn(0f, 1f)
+        sealVisibleStartMs == 0L -> 0f
+        else -> ((sealNowMs - sealVisibleStartMs).toFloat() / ResumeMath.SEAL_MS).coerceIn(0f, 1f)
     }
 
     val transition = rememberInfiniteTransition(label = "rift-resume-indicator")
