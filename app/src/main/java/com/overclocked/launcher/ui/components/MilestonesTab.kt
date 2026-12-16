@@ -138,7 +138,7 @@ private val MsTrack = Color(0xFF2A2833)
 // to 50–1,500): Easy green, Medium pink, Hard violet, Legendary
 // gold, Tonight's Chase accent-led.
 private val MsViolet = Color(0xFF9B7EDE)
-private fun msTierColor(tier: Milestones.Tier): Color = when (tier) {
+internal fun msTierColor(tier: Milestones.Tier): Color = when (tier) {
     Milestones.Tier.LEGENDARY -> MsGold
     Milestones.Tier.HARD -> MsViolet
     Milestones.Tier.MEDIUM -> MsPink
@@ -310,6 +310,24 @@ fun MilestonesTab(
         }
     }
     val detail = summaries.firstOrNull { it.game.id == detailId }
+
+    // 0.6.0 dual screen: the Milestone Map takes the top screen while
+    // the bottom Presentation shows reward, Tonight's Chase and tier list.
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    if (dualActive) {
+        val dualScene = com.overclocked.launcher.data.DualScene.MilestonesScene(states)
+        androidx.compose.runtime.DisposableEffect(dualScene) {
+            com.overclocked.launcher.data.DualScreenBus.show(dualScene)
+            onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
+        }
+        if (detailId == null) {
+            com.overclocked.launcher.ui.dual.MilestoneMap(
+                states,
+                modifier.fillMaxWidth().height(760.dp)
+            )
+            return
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth()

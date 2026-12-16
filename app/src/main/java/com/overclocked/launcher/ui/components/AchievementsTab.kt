@@ -172,6 +172,7 @@ fun AchievementsTab(
     val username by RetroAchievements.username.collectAsState()
     var states by remember { mutableStateOf<Map<String, RetroAchievements.ResolveResult>>(emptyMap()) }
     var detailId by remember { mutableStateOf<String?>(null) }
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
     var sort by remember { mutableStateOf(AchSort.RECENT) }
     var restoreFocusId by remember { mutableStateOf<String?>(null) }
     val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
@@ -304,6 +305,27 @@ fun AchievementsTab(
         }
         val detail = matched.firstOrNull { it.first.id == detailId }
 
+        if (detail != null && dualActive) {
+            // 0.6.0 dual screen: game on top, its achievements on the bottom screen.
+            val dualScene = com.overclocked.launcher.data.DualScene.Achievements(
+                gameTitle = detail.second.title,
+                progress = detail.second,
+                heroArtPath = gameHeroArtwork[detail.first.id],
+                boxArtPath = gameArtwork[detail.first.id],
+            )
+            androidx.compose.runtime.DisposableEffect(dualScene) {
+                com.overclocked.launcher.data.DualScreenBus.show(dualScene)
+                onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
+            }
+            com.overclocked.launcher.ui.dual.DualAchievementsTop(
+                gameTitle = dualScene.gameTitle,
+                progress = detail.second,
+                heroArtPath = dualScene.heroArtPath,
+                boxArtPath = dualScene.boxArtPath,
+                modifier = Modifier.fillMaxWidth().height(640.dp),
+            )
+            return@Column
+        }
         if (detail != null) {
             AchGameDetail(
                 game = detail.first,

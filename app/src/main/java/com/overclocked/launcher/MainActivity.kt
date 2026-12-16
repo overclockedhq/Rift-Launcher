@@ -6317,6 +6317,8 @@ fun LauncherApp(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 92.dp),
                 )
+                // 0.6.0: bottom-screen Presentation (off unless the Displays toggle is on and a second display exists).
+                com.overclocked.launcher.ui.dual.DualScreenHost(accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current)
 
                 // (The Through the Tear overlay moved out of
                 // this scaled layer — see below the Box.)
