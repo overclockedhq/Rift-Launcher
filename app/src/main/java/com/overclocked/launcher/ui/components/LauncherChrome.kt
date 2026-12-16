@@ -333,6 +333,8 @@ fun LauncherTopBar(
     title: String? = null,
     /** Muted line beside [title]. */
     subtitle: String? = null,
+    /** Dual screen: false hides only the status pill when the status bar is placed on the bottom screen. */
+    showStatusPill: Boolean = true,
 ) {
     Row(
         modifier
@@ -393,7 +395,7 @@ fun LauncherTopBar(
         } else {
             Spacer(Modifier.weight(1f))
         }
-        StatusPill(use24Hour = use24Hour, batteryDisplay = batteryDisplay)
+        if (showStatusPill) StatusPill(use24Hour = use24Hour, batteryDisplay = batteryDisplay)
     }
 }
 

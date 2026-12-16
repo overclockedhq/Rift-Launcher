@@ -46,6 +46,9 @@ object Cc {
 
 val LocalCcAccent = staticCompositionLocalOf { Cc.DefaultAccent }
 
+/** Dual screen: false hides the control center's own status pill when it is embedded on the bottom screen. */
+val LocalCcShowStatusPill = staticCompositionLocalOf { true }
+
 val Manrope = FontFamily(
     Font(R.font.manrope_400, FontWeight.Normal),
     Font(R.font.manrope_500, FontWeight.Medium),

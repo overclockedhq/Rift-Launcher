@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -254,7 +256,9 @@ fun DualControlPanelEmbed() {
         com.overclocked.launcher.ui.components.LocalControllerType provides controller.controllerType
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            ControlCenterPanel(controller.ui, controller, Modifier, drawHandle = false)
+            // The embedded panel never draws its own status pill: the dual-screen status bar
+            // setting decides which one physical screen shows Rift's status bar.
+            ControlCenterPanel(controller.ui, controller, Modifier, drawHandle = false, showStatusPill = false)
         }
     }
 }
@@ -491,6 +495,67 @@ fun DualMainLayer(onLaunch: (String) -> Unit, modifier: Modifier = Modifier) {
         }
         if (!focusBottom) {
             Box(Modifier.fillMaxWidth().height(3.dp).background(accent.copy(alpha = 0.85f)))
+        }
+    }
+}
+
+/**
+ * Dual screen status bar placement. True when Rift's status bar belongs on the physical
+ * BOTTOM screen. Only meaningful while dual screen is active; tied to the physical screen,
+ * so Swap screens never moves it. Single-screen devices never call this with dual active.
+ */
+@Composable
+fun dualStatusBarOnBottom(): Boolean {
+    val onBottom by DualScreenPrefs.statusBarOnBottom.collectAsState()
+    return onBottom
+}
+
+/** Rift's status pill, drawn at the top end of the bottom screen when the setting puts it there. */
+@Composable
+fun DualBottomStatusBar(modifier: Modifier = Modifier) {
+    Box(modifier.padding(top = 8.dp, end = 18.dp)) {
+        com.overclocked.launcher.ui.components.StatusPill(use24Hour = false, batteryDisplay = com.overclocked.launcher.data.BatteryDisplayMode.ICON_AND_PERCENT)
+    }
+}
+
+/**
+ * Bottom-screen orientation guard. A Presentation is not an Activity, so the launcher's
+ * sensorLandscape lock does not apply to it. If the bottom display hands us a portrait
+ * window (for example a dual-screen emulator whose secondary display stays in its natural
+ * portrait orientation while the top screen rotates to landscape), lay the content out in
+ * landscape and turn it to match that display's own rotation, so it is upright like the top.
+ * Landscape windows (the normal case on a real device) are passed through unchanged.
+ */
+@Composable
+fun DualOrientedContent(content: @Composable () -> Unit) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    var rotation by remember { mutableStateOf(view.display?.rotation ?: android.view.Surface.ROTATION_0) }
+    DisposableEffect(view) {
+        val dm = view.context.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val listener = object : android.hardware.display.DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) {}
+            override fun onDisplayRemoved(displayId: Int) {}
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId == view.display?.displayId) rotation = view.display?.rotation ?: rotation
+            }
+        }
+        dm?.registerDisplayListener(listener, android.os.Handler(android.os.Looper.getMainLooper()))
+        onDispose { dm?.unregisterDisplayListener(listener) }
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        if (maxHeight > maxWidth) {
+            val w = maxWidth
+            val h = maxHeight
+            // ROTATION_270: the display turned the other way, so turn the content the other way.
+            val angle = if (rotation == android.view.Surface.ROTATION_270) -90f else 90f
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .requiredSize(h, w)
+                    .graphicsLayer { rotationZ = angle }
+            ) { content() }
+        } else {
+            content()
         }
     }
 }

@@ -17,12 +17,20 @@ object DualScreenPrefs {
     private const val KEY_PREVIEW = "single_preview"
     private const val KEY_BOTTOM = "bottom_mode"
     private const val KEY_DIRECTOR = "director"
+    private const val KEY_STATUS_BOTTOM = "status_bar_bottom"
     private val _bottomMode = MutableStateFlow(DualBottomMode.CONTROL)
     /** What fills the bottom screen when the current view has nothing for it. Control panel by default. */
     val bottomMode: StateFlow<DualBottomMode> = _bottomMode.asStateFlow()
     private val _director = MutableStateFlow(false)
     /** Director mode: the hover hero renders as a scaled "as if running" preview. Off by default. */
     val director: StateFlow<Boolean> = _director.asStateFlow()
+    private val _statusBarOnBottom = MutableStateFlow(false)
+    /**
+     * Dual screen: which physical screen shows Rift's status bar. False (default) = top screen,
+     * true = bottom screen. Independent of the Dual screen switch and of Swap screens
+     * (it is tied to the physical screen, so swapping content never moves the bar).
+     */
+    val statusBarOnBottom: StateFlow<Boolean> = _statusBarOnBottom.asStateFlow()
     private val _enabled = MutableStateFlow(false)
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
     private val _swapped = MutableStateFlow(false)
@@ -52,6 +60,7 @@ object DualScreenPrefs {
         _bottomMode.value = sp.getString(KEY_BOTTOM, null)
             ?.let { n -> DualBottomMode.entries.firstOrNull { it.name == n } } ?: DualBottomMode.CONTROL
         _director.value = sp.getBoolean(KEY_DIRECTOR, false)
+        _statusBarOnBottom.value = sp.getBoolean(KEY_STATUS_BOTTOM, false)
     }
 
     fun setBottomMode(context: Context, mode: DualBottomMode) {
@@ -66,6 +75,13 @@ object DualScreenPrefs {
         _director.value = on
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_DIRECTOR, on).apply()
+    }
+
+    fun setStatusBarOnBottom(context: Context, on: Boolean) {
+        init(context)
+        _statusBarOnBottom.value = on
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_STATUS_BOTTOM, on).apply()
     }
 
     fun setSwapped(context: Context, on: Boolean) {

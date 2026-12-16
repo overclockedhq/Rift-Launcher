@@ -175,6 +175,8 @@ private class RiftBottomPresentation(
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 CompositionLocalProvider(LocalAccentColor provides accent()) {
+                  DualOrientedContent {
+                  Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                   DualFocusFrame(isBottom = true) {
                     if (swapped()) {
                         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
@@ -191,6 +193,11 @@ private class RiftBottomPresentation(
                     } else {
                         DualBottomScreen()
                     }
+                  }
+                  if (dualStatusBarOnBottom()) {
+                      DualBottomStatusBar(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopEnd))
+                  }
+                  }
                   }
                 }
             }
