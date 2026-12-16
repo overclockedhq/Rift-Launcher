@@ -51,6 +51,9 @@ enum class CcSection { PRESETS, STATS, PERF, FAN, RAM, BATTERY, CLUSTER, METRICS
 val CcFreedomModules = listOf(CcSection.BRIGHTNESS, CcSection.VOLUME, CcSection.OVERLAY_TOGGLE, CcSection.HEADER, CcSection.BLADE_SPACE)
 
 /** Dec 16 modules added to the section list; older saved orders get them at their default place. */
+/** Four-square meter tiles in the free layout. */
+val METER_KEYS = listOf("METER_CPU", "METER_GPU", "METER_FPS")
+
 val CcNewModules = listOf(CcSection.PRESETS, CcSection.STATS, CcSection.SLIDERS, CcSection.RADIO, CcSection.TOGGLES, CcSection.ACTIONS)
 
 enum class PanelSide { LEFT, RIGHT }
@@ -200,6 +203,57 @@ data class CcConfig(
     val preset: Preset? get() = Preset.entries.firstOrNull { it.name == activePreset }
     fun hidden(s: CcSection) = s.name in hiddenSections
 
+    /**
+     * Four-square mockup: the Live stats block becomes separate square tiles FPS, CPU and GPU, with
+     * RAM placed right after CPU, so the row reads FPS, CPU, RAM, GPU. Old CPU/GPU load meters
+     * collapse into the single CPU/GPU squares. A hidden Live stats block or removed meter stays
+     * hidden; RAM keeps its own visibility. Volume is gone (the device volume rocker covers it) and
+     * the old overlay chip moved into the header, so neither is ever placed again.
+     */
+    private fun expandMeters(input: List<String>): List<String> {
+        val list = input.filter { it != CcSection.VOLUME.name }
+        if (list.none { it == CcSection.STATS.name } && list.any { it in METER_KEYS }) {
+            // already migrated: keep the user's arrangement, drop squares they removed
+            return list.distinct().filter { it !in METER_KEYS || (!hidden(CcSection.STATS) && !meterHiddenKey(it)) }
+        }
+        val statsShown = !hidden(CcSection.STATS)
+        val ramVisible = !hidden(CcSection.RAM) && CcSection.RAM.name in list
+        val out = mutableListOf<String>()
+        if (statsShown && CcSection.STATS.name in list) {
+            for (k in list) {
+                when {
+                    k == CcSection.STATS.name -> {
+                        out.add("METER_FPS")
+                        out.add("METER_CPU")
+                        if (ramVisible) out.add(CcSection.RAM.name)
+                        out.add("METER_GPU")
+                    }
+                    k == CcSection.RAM.name && ramVisible -> continue
+                    else -> out.add(k)
+                }
+            }
+        } else if (statsShown && CcSection.STATS.name !in list) {
+            // Live stats was added back after the old block had been dropped: place the squares
+            // where the block used to sit (after Presets), RAM right after CPU.
+            val squares = mutableListOf("METER_FPS", "METER_CPU")
+            if (ramVisible) squares.add(CcSection.RAM.name)
+            squares.add("METER_GPU")
+            val rest = list.filter { !(it == CcSection.RAM.name && ramVisible) }
+            val at = rest.indexOf(CcSection.PRESETS.name).let { if (it >= 0) it + 1 else 0 }
+            out.addAll(rest.subList(0, at)); out.addAll(squares); out.addAll(rest.subList(at, rest.size))
+        } else {
+            out.addAll(list.filter { it != CcSection.STATS.name })
+        }
+        return out.distinct().filter { it !in METER_KEYS || !meterHiddenKey(it) }
+    }
+
+    fun meterHiddenKey(key: String) = when (key) {
+        "METER_CPU" -> hiddenMeter(CcMeter.CPU_TEMP) && hiddenMeter(CcMeter.CPU_LOAD)
+        "METER_GPU" -> hiddenMeter(CcMeter.GPU_TEMP) && hiddenMeter(CcMeter.GPU_LOAD)
+        "METER_FPS" -> hiddenMeter(CcMeter.FPS)
+        else -> false
+    }
+
     /** Overlay background opacity actually used. */
     val overlayOpacityValue: Float get() = (overlayOpacity ?: if (overlayBackgroundEnum == OverlayBackground.TRANSPARENT) 0f else 1f).coerceIn(0f, 1f)
 
@@ -210,22 +264,27 @@ data class CcConfig(
     fun layout(tileNames: List<String>): List<String> {
         val tiles = tileNames.map { "TILE_$it" }
         val saved = layoutOrder.distinct().filter { k ->
-            if (k.startsWith("TILE_")) TileId.entries.any { t -> "TILE_" + t.name == k } else CcSection.entries.any { s -> s.name == k }
+            if (k.startsWith("TILE_")) TileId.entries.any { t -> "TILE_" + t.name == k }
+            else if (k.startsWith("METER_")) k in METER_KEYS
+            else CcSection.entries.any { s -> s.name == k }
         }
         val base = if (saved.isNotEmpty()) saved else orderedSections.flatMap { s ->
             if (s == CcSection.TOGGLES) listOf(s.name) + tiles else listOf(s.name)
         }
         val missingSections = CcSection.entries.map { it.name }.filter { it !in base }
         val missingTiles = tiles.filter { it !in base }
+        // Four-square meters: expand the old Live stats block (and the RAM card) into single squares
+        // CPU, RAM, GPU, FPS. Old separate temp/load meters collapse into one CPU and one GPU square.
+
         val withSections = if (saved.isEmpty()) base else base + missingSections
         val lastTile = withSections.indexOfLast { it.startsWith("TILE_") }
         val out = withSections.toMutableList()
         out.addAll(if (lastTile >= 0) lastTile + 1 else out.size, missingTiles)
-        return out.distinct()
+        return expandMeters(out.distinct())
     }
 
     companion object {
-        val DefaultSectionOrder = listOf(CcSection.HEADER, CcSection.OVERLAY_TOGGLE, CcSection.PRESETS, CcSection.STATS, CcSection.RAM, CcSection.BATTERY, CcSection.PERF, CcSection.FAN, CcSection.CLUSTER, CcSection.SLIDERS, CcSection.BRIGHTNESS, CcSection.VOLUME, CcSection.METRICS, CcSection.RADIO, CcSection.TOGGLES, CcSection.ACTIONS, CcSection.BLADE_SPACE)
+        val DefaultSectionOrder = listOf(CcSection.HEADER, CcSection.PRESETS, CcSection.STATS, CcSection.RAM, CcSection.BATTERY, CcSection.PERF, CcSection.FAN, CcSection.CLUSTER, CcSection.SLIDERS, CcSection.BRIGHTNESS, CcSection.METRICS, CcSection.RADIO, CcSection.TOGGLES, CcSection.ACTIONS, CcSection.BLADE_SPACE)
         val DefaultCurve = listOf(CurvePoint(45, 0), CurvePoint(55, 18), CurvePoint(68, 42), CurvePoint(78, 70), CurvePoint(90, 100))
     }
 }
