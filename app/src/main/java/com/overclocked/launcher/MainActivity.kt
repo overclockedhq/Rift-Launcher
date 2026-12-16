@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -5094,6 +5095,13 @@ fun LauncherApp(
                 // one out the other way — never the drawer's roll-up.
                 // Forward (Home → Games → Apps → Settings) slides left;
                 // going back slides right.
+                // Settings back-navigation fix: AnimatedContent disposes the
+                // outgoing screen, and rememberSaveable state inside it (the
+                // Settings page, folds, scroll spots) was lost on return —
+                // B from Artwork/Platforms landed back on Appearance. The
+                // holder keeps each screen's saveable state alive across
+                // swaps so Back returns to the tab you came from.
+                val screenStateHolder = rememberSaveableStateHolder()
                 AnimatedContent(
                     targetState = screen,
                     modifier = Modifier.onFocusChanged { homeContentHasFocus = it.hasFocus },
@@ -5111,6 +5119,7 @@ fun LauncherApp(
                     },
                     label = "tab-switch"
                 ) { targetScreen ->
+                    screenStateHolder.SaveableStateProvider(targetScreen) {
                     when (targetScreen) {
                         // Tile transparency (v0.1.7, item 9): the tile
                         // alpha is provided to the home content only —
@@ -5881,6 +5890,7 @@ fun LauncherApp(
                             onBack = { screen = platformsReturnTo },
                             bottomClearance = dockClearance
                         )
+                    }
                     }
                 }
 
