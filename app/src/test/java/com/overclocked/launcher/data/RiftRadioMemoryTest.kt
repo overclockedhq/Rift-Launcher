@@ -388,8 +388,9 @@ class RiftRadioMemoryTest {
 
     @Test
     fun defaultLoFiRollsOffHighsAndKeepsMids() {
-        val gains = RadioLoFi.loFiBandGains(0.4f, bandFreqsHz, minGainMb, maxGainMb)
-        // ~9 kHz rolloff at the default: 3.6 kHz untouched, 14 kHz cut.
+        assertEquals(0.6f, RiftRadio.DEFAULT_LOFI, 0f)
+        val gains = RadioLoFi.loFiBandGains(RiftRadio.DEFAULT_LOFI, bandFreqsHz, minGainMb, maxGainMb)
+        // ~4.8 kHz rolloff at the 0.6 default: 3.6 kHz untouched, 14 kHz cut.
         assertEquals(0, gains[3])
         assertTrue(gains[4] < 0)
         assertTrue(gains[4] > minGainMb)

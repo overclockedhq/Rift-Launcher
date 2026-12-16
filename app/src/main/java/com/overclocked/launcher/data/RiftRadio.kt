@@ -390,8 +390,8 @@ object RadioLoFi {
     /**
      * Per-band gains in millibels for [centerFreqsHz], clamped to
      * [[minGainMb], [maxGainMb]] and never positive (Lo-fi only
-     * cuts). loFi = 0 is flat (all zeros); the default 0.4 rolls
-     * off above roughly 9 kHz with a mild low trim.
+     * cuts). loFi = 0 is flat (all zeros); the default 0.6 rolls
+     * off above roughly 4.8 kHz with a mild low trim.
      */
     fun loFiBandGains(loFi: Float, centerFreqsHz: List<Int>, minGainMb: Int, maxGainMb: Int): List<Int> {
         val x = loFi.coerceIn(0f, 1f)
@@ -399,7 +399,7 @@ object RadioLoFi {
         val maxCutMb = (-minGainMb).coerceAtLeast(0).toDouble()
         if (maxCutMb == 0.0) return centerFreqsHz.map { 0 }
         val depth = sqrt(x.toDouble())
-        // Log sweeps; the 1.8 exponent puts the 0.4 default at ~9 kHz.
+        // Log sweeps; the 1.8 exponent puts the 0.6 default at ~4.8 kHz.
         val highCutoffHz = 16_000.0 * 0.05.pow(x.toDouble().pow(1.8))
         val lowCutoffHz = 40.0 * 7.5.pow(x.toDouble())
         return centerFreqsHz.map { freqHz ->
@@ -486,7 +486,7 @@ object RiftRadio {
     private val WAS_PLAYING_BEFORE_LOCK_KEY = booleanPreferencesKey("radio_was_playing_before_lock")
 
     const val DEFAULT_VOLUME = 0.35f
-    const val DEFAULT_LOFI = 0.4f
+    const val DEFAULT_LOFI = 0.6f
 
     sealed interface State {
         data object Off : State
