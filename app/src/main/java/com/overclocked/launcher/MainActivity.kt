@@ -733,6 +733,11 @@ fun LauncherApp(
     // Recents-equivalent resume. Tier 2 (UsageStats + launcher
     // intent) runs whenever Tier 1 is off or unhealthy.
     EnhancedAccess.init(context)
+
+    // Rift Radio (0.6.0 track): home-screen music in the status
+    // pill. Init loads the cached manifest + download state and
+    // starts playback when the radio was left on.
+    com.overclocked.launcher.data.RiftRadio.init(context)
     val enhancedEnabled by repository.enhancedAccessEnabled.collectAsState(initial = false)
     LaunchedEffect(enhancedEnabled) {
         if (enhancedEnabled) EnhancedAccess.start() else EnhancedAccess.stop()
@@ -1860,9 +1865,15 @@ fun LauncherApp(
                 // Rift Resume Tier 1: the root helper only runs
                 // while Rift is in use; it restarts on regain.
                 scope.launch { EnhancedAccess.stop() }
+                // Rift Radio: a game/app took the screen — fade
+                // the music out (it resumes on return).
+                com.overclocked.launcher.data.RiftRadio.onRiftBackgrounded()
             }
             if (event == Lifecycle.Event.ON_RESUME) {
                 RiftForeground.set(true)
+                // Rift Radio: back in Rift — resume if it was
+                // playing when we left.
+                com.overclocked.launcher.data.RiftRadio.onRiftForegrounded()
                 // Rift Resume: Rift is back in front. Clear any
                 // dive state from the resume that took us away,
                 // and pre-arm the suspend seal NOW (synchronously,
@@ -5777,6 +5788,13 @@ fun LauncherApp(
                                 if (raUsername == null) "RetroAchievements" else "RetroAchievements · $raUsername"
                         } else null,
                     )
+                }
+
+                // Rift Radio sheet (0.6.0 track): opened from the
+                // status-pill segment or Settings → Rift Radio.
+                val radioSheetOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
+                if (radioSheetOpen) {
+                    com.overclocked.launcher.ui.components.RadioSheet()
                 }
 
                 // v0.3.0 shared frame: controller hint bar (opposite the
