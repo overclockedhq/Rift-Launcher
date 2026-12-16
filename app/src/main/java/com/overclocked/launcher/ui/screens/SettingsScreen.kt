@@ -106,6 +106,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -236,16 +242,13 @@ private val RadioEqIcon: ImageVector = ImageVector.Builder(
     name = "RadioEq", defaultWidth = 24.dp, defaultHeight = 24.dp,
     viewportWidth = 24f, viewportHeight = 24f
 ).apply {
-    val bar: (Float, Float, Float) -> Unit = { x, top, h ->
+    // Same addPath/addPathNodes pattern as CcIcons (the pathFill/
+    // pathStroke parameter names don't exist on this BOM).
+    fun bar(x: Float, top: Float, h: Float) {
         addPath(
-            pathFill = androidx.compose.ui.graphics.SolidColor(Color.Black),
-            pathStroke = null, strokeLineWidth = 0f,
-            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Butt,
-            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Miter,
-            strokeLineMiter = 4f, pathFillAlpha = 1f, pathStrokeAlpha = 1f
-        ) {
-            moveTo(x, top); lineTo(x + 2.6f, top); lineTo(x + 2.6f, top + h); lineTo(x, top + h); close()
-        }
+            pathData = addPathNodes("M$x,$top h2.6 v$h h-2.6 z"),
+            fill = SolidColor(Color.Black)
+        )
     }
     bar(3.2f, 9f, 6f); bar(7.6f, 5f, 14f); bar(12f, 10f, 4f); bar(16.4f, 3.5f, 17f); bar(20.2f, 8f, 8f)
 }.build()
@@ -2361,13 +2364,13 @@ private fun RadioStorageContent(context: android.content.Context) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF121010), RoundedCornerShape(14.dp))
-                .androidx.compose.ui.draw.drawBehind {
+                .drawBehind {
                     drawRoundRect(
                         color = Color(0xFF332626),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(14.dp.toPx()),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        cornerRadius = CornerRadius(14.dp.toPx()),
+                        style = Stroke(
                             width = 1.dp.toPx(),
-                            pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
                         )
                     )
                 }
