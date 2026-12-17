@@ -358,10 +358,11 @@ class MainActivity : ComponentActivity() {
                 socialPanelRequests.value += 1
                 return true
             }
-            // Testing aid: Select flips the single-screen dual preview (top / bottom).
+            // Testing aid: Select flips the single-screen dual preview (top / bottom)
+            // on every tab and page, not only while Milestones or Achievements show a scene.
             KeyEvent.KEYCODE_BUTTON_SELECT -> {
                 val bus = com.overclocked.launcher.data.DualScreenBus
-                if (bus.simulating.value && bus.scene.value != com.overclocked.launcher.data.DualScene.Idle) {
+                if (bus.simulating.value) {
                     if (event.repeatCount == 0) com.overclocked.launcher.data.DualScreenPrefs.flipPreview()
                     return true
                 }

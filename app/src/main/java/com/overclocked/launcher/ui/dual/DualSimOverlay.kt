@@ -35,9 +35,24 @@ fun DualSimOverlay(modifier: Modifier = Modifier) {
     val sim by DualScreenBus.simulating.collectAsState()
     val scene by DualScreenBus.scene.collectAsState()
     val showBottom by DualScreenPrefs.previewBottom.collectAsState()
-    if (!sim || (scene == DualScene.Idle && !showBottom)) return
+    if (!sim) return
     val swapped by DualScreenPrefs.swapped.collectAsState()
     val accent = LocalAccentColor.current
+    if (scene == DualScene.Idle && !showBottom) {
+        // Idle top (Home, the Games tab, Settings, ...): the real launcher UI is the
+        // simulated top view, so leave it visible and only float the flip controls,
+        // so the preview can switch to the bottom view from any tab.
+        Box(modifier.fillMaxSize()) {
+            SimControls(
+                showBottom = false,
+                swapped = swapped,
+                accent = accent,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp),
+            )
+            SimHint(Modifier.align(Alignment.TopEnd).padding(top = 50.dp, end = 18.dp))
+        }
+        return
+    }
     // Which physical simulated screen holds the map / art (the stage).
     val stageOnBottom = swapped
     val stageVisible = showBottom == stageOnBottom
@@ -49,29 +64,13 @@ fun DualSimOverlay(modifier: Modifier = Modifier) {
         if (showBottom && dualStatusBarOnBottom()) {
             DualBottomStatusBar(Modifier.align(Alignment.TopEnd).padding(top = 40.dp))
         }
-        Row(
-            Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Badge("TESTING · SIM " + (if (showBottom) "BOTTOM" else "TOP") + (if (swapped) " · SWAPPED" else ""), Color(0xFFE8C15A))
-            Box(
-                Modifier
-                    .background(accent, RoundedCornerShape(999.dp))
-                    .clickable { DualScreenPrefs.flipPreview() }
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    if (showBottom) "SHOW TOP" else "SHOW BOTTOM",
-                    style = mono(11f, 700, Color(0xFF121116), spacingEm = 0.08f),
-                )
-            }
-        }
-        Text(
-            "Press Select to flip",
-            style = mono(10f, 600, Color(0xFF9A98A6)),
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 50.dp, end = 18.dp),
+        SimControls(
+            showBottom = showBottom,
+            swapped = swapped,
+            accent = accent,
+            modifier = Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp),
         )
+        SimHint(Modifier.align(Alignment.TopEnd).padding(top = 50.dp, end = 18.dp))
     }
 }
 
@@ -85,4 +84,36 @@ private fun Badge(text: String, color: Color) {
     ) {
         Text(text, style = mono(10.5f, 700, color, spacingEm = 0.08f))
     }
+}
+
+/** Badge plus the SHOW TOP / SHOW BOTTOM flip button. */
+@Composable
+private fun SimControls(showBottom: Boolean, swapped: Boolean, accent: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Badge("TESTING · SIM " + (if (showBottom) "BOTTOM" else "TOP") + (if (swapped) " · SWAPPED" else ""), Color(0xFFE8C15A))
+        Box(
+            Modifier
+                .background(accent, RoundedCornerShape(999.dp))
+                .clickable { DualScreenPrefs.flipPreview() }
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+        ) {
+            Text(
+                if (showBottom) "SHOW TOP" else "SHOW BOTTOM",
+                style = mono(11f, 700, Color(0xFF121116), spacingEm = 0.08f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SimHint(modifier: Modifier = Modifier) {
+    Text(
+        "Press Select to flip",
+        style = mono(10f, 600, Color(0xFF9A98A6)),
+        modifier = modifier,
+    )
 }
