@@ -231,6 +231,8 @@ private fun DualSceneContent(scene: DualScene, stage: Boolean) {
         Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
             when (scene) {
                 is DualScene.MilestonesScene -> MilestoneMap(scene.states, Modifier.fillMaxSize())
+                is DualScene.MilestonesListScene -> MilestoneMap(scene.states, Modifier.fillMaxSize())
+                is DualScene.MilestoneGame -> DualMilestoneGameTop(scene, Modifier.fillMaxSize())
                 is DualScene.Achievements -> DualAchievementsTop(scene.gameTitle, scene.progress, scene.heroArtPath, scene.boxArtPath, Modifier.fillMaxSize())
                 DualScene.Idle -> IdleBottom()
             }
@@ -248,6 +250,8 @@ private fun DualListsScreen() {
         when (val s = scene) {
             is DualScene.Achievements -> AchievementsBottom(s.progress)
             is DualScene.MilestonesScene -> MilestonesBottom(s.states)
+            is DualScene.MilestonesListScene -> MilestoneMap(s.states, Modifier.fillMaxSize())
+            is DualScene.MilestoneGame -> GameMilestonesList(s.states)
             DualScene.Idle -> IdleBottom()
         }
     }
@@ -398,6 +402,14 @@ private fun MilestoneRow(s: Milestones.State) {
         }
         Spacer(Modifier.width(12.dp))
         Text(if (s.unlocked) "EARNED" else s.progressText, style = mono(11f, 600, if (s.unlocked) tc else DsFaint), maxLines = 1)
+    }
+}
+
+/** One game's milestones, every one of them, for the secondary screen of the dual game view. */
+@Composable
+private fun GameMilestonesList(states: List<Milestones.State>) {
+    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(states, key = { "g-" + it.def.id }) { MilestoneRow(it) }
     }
 }
 

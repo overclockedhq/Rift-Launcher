@@ -139,6 +139,18 @@ sealed interface DualScene {
     ) : DualScene
     /** The Milestone Map on top, reward / chase / tier list on the bottom. */
     data class MilestonesScene(val states: List<Milestones.State>) : DualScene
+    /**
+     * Milestones tab list view on dual screen: the games list (then category
+     * milestones) stays on the main screen, the Milestone Map fills the secondary.
+     */
+    data class MilestonesListScene(val states: List<Milestones.State>) : DualScene
+    /** One game's milestones on dual screen: hero pre-screen on main, that game's milestones on secondary. */
+    data class MilestoneGame(
+        val gameTitle: String,
+        val states: List<Milestones.State>,
+        val heroArtPath: String?,
+        val boxArtPath: String?,
+    ) : DualScene
 }
 
 /** Shared state between the top (main) display and the bottom Presentation. */
@@ -172,6 +184,22 @@ object DualScreenBus {
     }
     /** Clears the hover hero only if it is still [id] (or any, when null). */
     fun clearHover(id: String? = null) { if (id == null || _hover.value?.id == id) _hover.value = null }
+
+    private val _gameCycling = MutableStateFlow(false)
+    /**
+     * True while a dual-screen game view (Achievements or Milestones) is open.
+     * LB / RB then cycle games instead of switching tabs; cleared on B / exit.
+     */
+    val gameCycling: StateFlow<Boolean> = _gameCycling.asStateFlow()
+    fun setGameCycling(on: Boolean) { _gameCycling.value = on }
+    /** Step to the previous (-1) or next (+1) game; set by the open game view. */
+    @Volatile var cycleGame: ((Int) -> Unit)? = null
+    /** Routes an LB / RB press to the open game view. Returns true when consumed. */
+    fun handleCycleKey(step: Int): Boolean {
+        if (!_gameCycling.value) return false
+        cycleGame?.invoke(step)
+        return true
+    }
 
     private val _focusBottom = MutableStateFlow(false)
     /** Which screen owns controller focus. The other screen mirrors the selection. */

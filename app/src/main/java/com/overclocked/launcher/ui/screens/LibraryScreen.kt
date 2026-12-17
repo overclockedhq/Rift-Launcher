@@ -525,6 +525,11 @@ fun LibraryScreen(
                         onFocusConsumed = onAchievementsFocusConsumed
                     )
                 }
+                // Dock clearance, same as the Games page footer, so the dock never
+                // covers the last Achievements card or row.
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Spacer(modifier = Modifier.height(bottomClearance))
+                }
             } else {
             // 0.5.6 library polish (option B): the Playlists view
             // takes the whole Games content area; Console/Cover
@@ -924,18 +929,24 @@ fun LibraryScreen(
                     .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+            val noTabChipFocus = Modifier.focusProperties { canFocus = false }
+            // Tab chips are tap / bumper only: not controller focus stops, so a chip
+            // visited earlier never keeps a focus ring next to the active chip.
             com.overclocked.launcher.ui.components.SegTrack {
                 com.overclocked.launcher.ui.components.SegPill(
                     "Games", subTab == LibrarySubTab.GAMES,
-                    onClick = { subTab = LibrarySubTab.GAMES }
+                    onClick = { subTab = LibrarySubTab.GAMES },
+                    modifier = noTabChipFocus
                 )
                 com.overclocked.launcher.ui.components.SegPill(
                     "Milestones", subTab == LibrarySubTab.MILESTONES,
-                    onClick = { subTab = LibrarySubTab.MILESTONES }
+                    onClick = { subTab = LibrarySubTab.MILESTONES },
+                    modifier = noTabChipFocus
                 )
                 com.overclocked.launcher.ui.components.SegPill(
                     "Achievements", subTab == LibrarySubTab.ACHIEVEMENTS,
-                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
+                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS },
+                    modifier = noTabChipFocus
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
