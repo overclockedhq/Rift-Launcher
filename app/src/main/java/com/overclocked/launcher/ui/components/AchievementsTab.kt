@@ -337,18 +337,37 @@ fun AchievementsTab(
                 com.overclocked.launcher.data.DualScreenBus.show(dualScene)
                 onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
             }
-            val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
-            if (dualSwapped) {
-                com.overclocked.launcher.ui.dual.DualListsOnTop(Modifier.fillMaxWidth().height(640.dp))
-                return@Column
+            // Dual game view: the pre-screen (hero, name, percentage) stays on the
+            // main screen, the game's achievements on the secondary screen, in both
+            // Swap screens states. LB / RB cycle games; B returns to the list.
+            val cycleOrder = achSortedGames(matched, sort, playtime)
+            val cycleTo: (Int) -> Unit = { step ->
+                if (cycleOrder.size > 1) {
+                    val i = cycleOrder.indexOfFirst { it.first.id == detailId }.coerceAtLeast(0)
+                    val n = cycleOrder.size
+                    detailId = cycleOrder[(i + step + n) % n].first.id
+                }
             }
-            com.overclocked.launcher.ui.dual.DualAchievementsTop(
-                gameTitle = dualScene.gameTitle,
-                progress = detail.second,
-                heroArtPath = dualScene.heroArtPath,
-                boxArtPath = dualScene.boxArtPath,
-                modifier = Modifier.fillMaxWidth().height(640.dp),
-            )
+            val latestCycle by androidx.compose.runtime.rememberUpdatedState(cycleTo)
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                val bus = com.overclocked.launcher.data.DualScreenBus
+                val handler: (Int) -> Unit = { step -> latestCycle(step) }
+                bus.cycleGame = handler
+                bus.setGameCycling(true)
+                onDispose {
+                    if (bus.cycleGame === handler) bus.cycleGame = null
+                    bus.setGameCycling(false)
+                }
+            }
+            com.overclocked.launcher.ui.dual.DualGameCycleFrame(Modifier.fillMaxWidth()) {
+                com.overclocked.launcher.ui.dual.DualAchievementsTop(
+                    gameTitle = dualScene.gameTitle,
+                    progress = detail.second,
+                    heroArtPath = dualScene.heroArtPath,
+                    boxArtPath = dualScene.boxArtPath,
+                    modifier = Modifier.fillMaxWidth().height(640.dp),
+                )
+            }
             return@Column
         }
         if (detail != null) {
@@ -1409,4 +1428,23 @@ private fun rememberRaBadge(badgeName: String?, unlocked: Boolean): ImageBitmap?
         }
     }
     return bitmap
+}
+
+/** The cover grid order for the current sort (shared by the grid and LB / RB game cycling). */
+private fun achSortedGames(
+    matched: List<Pair<GameEntry, RetroAchievements.RaGameProgress>>,
+    sort: AchSort,
+    playtime: Map<String, PlaytimeEntry>,
+): List<Pair<GameEntry, RetroAchievements.RaGameProgress>> = when (sort) {
+    AchSort.RECENT -> matched.sortedWith(
+        compareByDescending<Pair<GameEntry, RetroAchievements.RaGameProgress>> {
+            playtime["game:${it.first.id}"]?.lastPlayedEpochMs ?: 0L
+        }.thenBy { it.first.title.lowercase(Locale.US) }
+    )
+    AchSort.CLOSEST -> matched.sortedWith(
+        compareByDescending<Pair<GameEntry, RetroAchievements.RaGameProgress>> {
+            achPercent(it.second)
+        }.thenBy { it.first.title.lowercase(Locale.US) }
+    )
+    AchSort.AZ -> matched.sortedBy { it.first.title.lowercase(Locale.US) }
 }

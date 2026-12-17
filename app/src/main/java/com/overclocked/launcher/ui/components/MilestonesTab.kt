@@ -316,26 +316,26 @@ fun MilestonesTab(
     }
     val detail = summaries.firstOrNull { it.game.id == detailId }
 
-    // 0.6.0 dual screen: the Milestone Map takes the top screen while
-    // the bottom Presentation shows reward, Tonight's Chase and tier list.
+    // Dual screen, list view: the games list (then the category milestones)
+    // stays on the main screen and the Milestone Map goes to the secondary
+    // screen. Selecting a game opens the dual game view: pre-screen on main,
+    // that game's milestones on secondary. Leaving the tab clears the scene,
+    // so the secondary screen returns to what it showed before.
     val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
     if (dualActive) {
-        val dualScene = com.overclocked.launcher.data.DualScene.MilestonesScene(states)
+        val dualScene: com.overclocked.launcher.data.DualScene = if (detail != null) {
+            com.overclocked.launcher.data.DualScene.MilestoneGame(
+                gameTitle = detail.game.title,
+                states = detail.states,
+                heroArtPath = gameHeroArtwork[detail.game.id],
+                boxArtPath = gameArtwork[detail.game.id],
+            )
+        } else {
+            com.overclocked.launcher.data.DualScene.MilestonesListScene(states)
+        }
         androidx.compose.runtime.DisposableEffect(dualScene) {
             com.overclocked.launcher.data.DualScreenBus.show(dualScene)
             onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
-        }
-        val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
-        if (detailId == null && dualSwapped) {
-            com.overclocked.launcher.ui.dual.DualListsOnTop(modifier.fillMaxWidth().height(760.dp))
-            return
-        }
-        if (detailId == null) {
-            com.overclocked.launcher.ui.dual.MilestoneMap(
-                states,
-                modifier.fillMaxWidth().height(760.dp)
-            )
-            return
         }
     }
 
@@ -364,6 +364,42 @@ fun MilestonesTab(
         // points pill moved to the shared library header — no
         // in-page title block here anymore. The breakdown stays in
         // the overall card below.
+        if (detail != null && dualActive) {
+            // Dual game view: hero, name, percentage and milestones left on the main
+            // screen (the scene puts this game's milestones on the secondary screen).
+            // LB / RB cycle games; B returns to the list and the milestone map.
+            val cycleOrder = msSortedSummaries(summaries, sort)
+            val cycleTo: (Int) -> Unit = { step ->
+                if (cycleOrder.size > 1) {
+                    val i = cycleOrder.indexOfFirst { it.game.id == detailId }.coerceAtLeast(0)
+                    val n = cycleOrder.size
+                    detailId = cycleOrder[(i + step + n) % n].game.id
+                }
+            }
+            val latestCycle by androidx.compose.runtime.rememberUpdatedState(cycleTo)
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                val bus = com.overclocked.launcher.data.DualScreenBus
+                val handler: (Int) -> Unit = { step -> latestCycle(step) }
+                bus.cycleGame = handler
+                bus.setGameCycling(true)
+                onDispose {
+                    if (bus.cycleGame === handler) bus.cycleGame = null
+                    bus.setGameCycling(false)
+                }
+            }
+            com.overclocked.launcher.ui.dual.DualGameCycleFrame(Modifier.fillMaxWidth()) {
+                com.overclocked.launcher.ui.dual.DualMilestoneGameTop(
+                    com.overclocked.launcher.data.DualScene.MilestoneGame(
+                        gameTitle = detail.game.title,
+                        states = detail.states,
+                        heroArtPath = gameHeroArtwork[detail.game.id],
+                        boxArtPath = gameArtwork[detail.game.id],
+                    ),
+                    Modifier.fillMaxWidth().height(640.dp),
+                )
+            }
+            return@Column
+        }
         if (detail != null) {
             MsGameDetail(
                 summary = detail,
@@ -1582,4 +1618,18 @@ private fun MsTierIcon(state: Milestones.State, sizeDp: Int) {
             }
         }
     }
+}
+
+/** The cover grid order for the current sort (shared by the grid and LB / RB game cycling). */
+private fun msSortedSummaries(summaries: List<MsGameSummary>, sort: MsSort): List<MsGameSummary> = when (sort) {
+    MsSort.RECENT -> summaries.sortedWith(
+        compareByDescending<MsGameSummary> { it.lastPlayedEpochMs }
+            .thenBy { it.game.title.lowercase(Locale.US) }
+    )
+    MsSort.CLOSEST -> summaries.sortedWith(
+        compareBy<MsGameSummary> { it.next == null }
+            .thenByDescending { it.next?.progressFraction ?: 0f }
+            .thenBy { it.game.title.lowercase(Locale.US) }
+    )
+    MsSort.AZ -> summaries.sortedBy { it.game.title.lowercase(Locale.US) }
 }

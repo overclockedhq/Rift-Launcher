@@ -335,10 +335,14 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
+                // Dual game view: RB cycles to the next game instead of switching tabs.
+                if (com.overclocked.launcher.data.DualScreenBus.handleCycleKey(1)) return true
                 nextTabRequests.value += 1
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L1 -> {
+                // Dual game view: LB cycles to the previous game instead of switching tabs.
+                if (com.overclocked.launcher.data.DualScreenBus.handleCycleKey(-1)) return true
                 prevTabRequests.value += 1
                 return true
             }
