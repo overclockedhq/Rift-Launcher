@@ -106,13 +106,38 @@ internal fun RedoFoldContainer(content: @Composable () -> Unit) {
 }
 
 /** One labeled sub-row inside an expansion: title + description on
- *  the left, its control on the right (Menu bar sub-row shape). */
+ *  the left, its control on the right (Menu bar sub-row shape).
+ *
+ *  [stacked] puts the label above the control instead (Dec 16
+ *  label-strip fix): the two wide pills — Outline shape (4 long
+ *  options) and UI size (6 stops) — measured ~350dp unweighted
+ *  and starved the weighted label to a ~40dp vertical strip at
+ *  the Odin's real pane width, worse at 133% UI scale. Stacked,
+ *  the label always reads horizontally and the pill gets the
+ *  full row width at every scale. */
 @Composable
 internal fun RedoSubRow(
     title: String,
     description: String,
+    stacked: Boolean = false,
     trailing: @Composable RowScope.() -> Unit
 ) {
+    if (stacked) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp)
+                .padding(vertical = 6.dp)
+        ) {
+            Text(title, style = sans(12.5f, 700, OverclockedColors.TextPrimary))
+            if (description.isNotEmpty()) {
+                Text(description, style = sans(11.5f, 500, OverclockedColors.TextMuted))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) { trailing() }
+        }
+        return
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -302,7 +327,7 @@ internal fun FocusOutlineFold(
             )
         }
         SettingsHairline()
-        RedoSubRow("Outline shape", "How the ring wraps the focused tile") {
+        RedoSubRow("Outline shape", "How the ring wraps the focused tile", stacked = true) {
             SegmentedPill(
                 options = listOf(
                     FocusOutlineStyle.FULL,
@@ -353,7 +378,7 @@ internal fun UiSizeFold(
     val accent = LocalAccentColor.current
     val percent = uiDisplayPercent(uiScale)
     RedoFoldContainer {
-        RedoSubRow("Size", "Quick stops — 100% is the stock scale") {
+        RedoSubRow("Size", "Quick stops — 100% is the stock scale", stacked = true) {
             SegmentedPill(
                 options = UI_SIZE_QUICK_STOPS.map { "$it%" },
                 selected = if (percent in UI_SIZE_QUICK_STOPS) "$percent%" else "",

@@ -110,6 +110,7 @@ private fun accentFor(kind: RiftToastKind): ToastAccent = when (kind) {
     RiftToastKind.DRIVER_UPDATE -> ToastAccent(Color(0xFFE06BB4), Color(0xFF9D3F7F))
     RiftToastKind.EMULATOR_UPDATE -> ToastAccent(Color(0xFF38BDF8), Color(0xFF0369A1))
     RiftToastKind.APP_UPDATE -> ToastAccent(Color(0xFFFF8FC7), Color(0xFFC258A0))
+    RiftToastKind.TESTER_REPORT -> ToastAccent(Color(0xFF34D399), Color(0xFF0F766E))
 }
 
 /** The blade parallelogram: 26 dp slant, top edge shifted right. */
@@ -312,8 +313,12 @@ private fun BladeToast(
     val displayBody = event.points?.let { pts ->
         if (event.body.isBlank()) "+$pts Rift points" else "${event.body} · +$pts Rift points"
     } ?: event.body
-    val actionLabel = when (event.kind) {
-        RiftToastKind.DISCORD, RiftToastKind.RA_UNLOCK, RiftToastKind.MILESTONE -> "View"
+    val actionLabel = when {
+        // Blade-first: A installs the finished emulator APK.
+        event.target is RiftToastTarget.InstallApk -> "Install"
+        event.kind == RiftToastKind.TESTER_REPORT -> "Discord"
+        event.kind == RiftToastKind.DISCORD || event.kind == RiftToastKind.RA_UNLOCK ||
+            event.kind == RiftToastKind.MILESTONE -> "View"
         else -> "Open"
     }
 
@@ -532,6 +537,41 @@ private fun ToastTypeIcon(event: RiftToastEvent) {
         // C Upgrade spark (Chris's pick): a sharp four-point spark
         // with a small diamond off its shoulder.
         RiftToastKind.APP_UPDATE -> UpgradeSparkGlyph(Modifier.size(30.dp))
+        // Tester report: clipboard glyph (report copied, paste-ready).
+        RiftToastKind.TESTER_REPORT -> TesterReportGlyph(Modifier.size(25.dp))
+    }
+}
+
+/** Clipboard with a check — the tester report landed on the clipboard. */
+@Composable
+private fun TesterReportGlyph(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 2.2.dp.toPx()
+        // Clipboard board.
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.24f, h * 0.14f),
+            size = Size(w * 0.52f, h * 0.74f),
+            cornerRadius = CornerRadius(w * 0.08f, w * 0.08f),
+            style = Stroke(width = stroke),
+        )
+        // Clip tab.
+        drawRoundRect(
+            color = Color.White,
+            topLeft = Offset(w * 0.38f, h * 0.06f),
+            size = Size(w * 0.24f, h * 0.14f),
+            cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+            style = Stroke(width = stroke),
+        )
+        // Check mark.
+        val check = Path().apply {
+            moveTo(w * 0.36f, h * 0.52f)
+            lineTo(w * 0.47f, h * 0.64f)
+            lineTo(w * 0.66f, h * 0.38f)
+        }
+        drawPath(check, Color.White, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 

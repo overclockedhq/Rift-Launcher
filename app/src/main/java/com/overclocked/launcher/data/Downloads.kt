@@ -1239,13 +1239,17 @@ object DownloadsHub {
         }
         val committed = RiftStorage.commit(context, RiftStorage.Folder.EMULATORS, name, staged)
         if (committed != null) {
-            // 0.5.6: the signature toast's download-complete source.
+            // Blade-first completion (Chris, Dec 16): the Blade
+            // is the install prompt. A opens the system installer
+            // for this APK; nothing auto-opens it, and the DONE
+            // task keeps "Install" one tap away in Downloads if
+            // the Blade is ignored.
             RiftToastBus.enqueue(
                 kind = RiftToastKind.DOWNLOAD,
                 kicker = "DOWNLOAD COMPLETE",
                 title = entry.name,
-                body = "Version ${state.tag} downloaded — ready to install",
-                target = RiftToastTarget.Downloads,
+                body = "Version ${state.tag} — Press A to install",
+                target = RiftToastTarget.InstallApk(DownloadManager.emulatorTaskId(entry.id), committed),
                 dedupeKey = "download:emu:${entry.id}:${state.tag}",
             )
         }

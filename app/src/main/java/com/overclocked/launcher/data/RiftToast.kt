@@ -27,6 +27,8 @@ enum class RiftToastKind {
     DRIVER_UPDATE,
     EMULATOR_UPDATE,
     APP_UPDATE,
+    /** Thor tester report copied (0.5.8): A opens Discord to paste it. */
+    TESTER_REPORT,
 }
 
 /** Where A (or a tap) takes the user for a toast. */
@@ -35,6 +37,16 @@ sealed interface RiftToastTarget {
     data class RaGame(val gameId: String) : RiftToastTarget
     data object Milestones : RiftToastTarget
     data object Downloads : RiftToastTarget
+    /**
+     * Blade-first download completion (Chris, Dec 16): A opens
+     * the system installer for the finished emulator APK. The
+     * Blade is the only prompt — completion never auto-opens the
+     * installer, and ignoring the Blade leaves the install one
+     * tap away in Downloads.
+     */
+    data class InstallApk(val taskId: String, val location: String) : RiftToastTarget
+    /** Opens the Discord app (tester-report paste); no-op when absent. */
+    data object DiscordApp : RiftToastTarget
     data object AppUpdate : RiftToastTarget
     data object None : RiftToastTarget
 }

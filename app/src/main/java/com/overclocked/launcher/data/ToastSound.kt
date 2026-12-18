@@ -2,6 +2,8 @@ package com.overclocked.launcher.data
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.SoundPool
 import android.util.Log
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -12,6 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -55,10 +60,21 @@ object ToastSoundLogic {
  * Settings → Overlays & panels → Sounds, with a Preview row.
  *
  * Deliberately simple playback (Chris's call to revisit): no
- * audio-focus request and no ducking — the shink is ~1 s of
- * sonification (USAGE_ASSISTANCE_SONIFICATION) that plays at the
- * user's volume alongside Rift Radio or game audio. Whether a
- * toast should duck the Radio is still Chris's open question.
+ * audio-focus request and no ducking — the shink is ~1 s that
+ * plays at the user's volume alongside Rift Radio or game audio.
+ * Whether a toast should duck the Radio is still Chris's open
+ * question.
+ *
+ * 0.5.8 diagnostics-led fix (Dec 16 silent-shink diagnosis;
+ * Chris's Gears test cleared the volume-stream and Radio-duck
+ * suspects — silent at max volume with Radio off — so the play
+ * path itself is instrumented): the pool now uses USAGE_GAME
+ * (STREAM_MUSIC, the stream Radio already proves audible on the
+ * Odin), load-complete and every play() return are logged and
+ * surfaced in [diagnostics], a failed sample load retries once,
+ * and a MediaPlayer fallback covers a pool that still cannot
+ * play. Nothing here is "fixed" until Chris hears the Preview
+ * and an in-game milestone shink on his Odin.
  */
 object ToastSound {
 
@@ -89,12 +105,38 @@ object ToastSound {
     @Volatile private var cachedEnabled = ToastSoundLogic.DEFAULT_ENABLED
     @Volatile private var cachedVolume = ToastSoundLogic.DEFAULT_VOLUME
     @Volatile private var sampleLoaded = false
+    @Volatile private var loadFailed = false
+    @Volatile private var loadRetried = false
     @Volatile private var pendingPlayAtMs = 0L
 
     private var pool: SoundPool? = null
     private var sampleId = 0
     private var lastStreamId = 0
     private var lastPlayedEventId = 0L
+    private var fallbackPlayer: MediaPlayer? = null
+    private var appContextRef: Context? = null
+
+    private val _diagnostics = MutableStateFlow("toast sound: not initialized yet")
+    /**
+     * One-line readout for Settings → Sounds (Radio diagnostics
+     * precedent): sample load state, last play() result, and the
+     * music-stream volume at play time — so a silent shink names
+     * its cause on screen instead of being guessed at.
+     */
+    val diagnostics: StateFlow<String> = _diagnostics.asStateFlow()
+
+    private fun setDiagnostics(line: String) {
+        _diagnostics.value = line
+        Log.i("RiftToastSound", line)
+    }
+
+    private fun musicStreamVolume(): String {
+        val am = appContextRef?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return "stream volume unknown"
+        return runCatching {
+            "music stream ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}/${am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)}"
+        }.getOrDefault("stream volume unknown")
+    }
 
     /**
      * Builds the pool and starts mirroring the prefs into the
@@ -107,17 +149,35 @@ object ToastSound {
         if (initialized) return
         initialized = true
         val appContext = context.applicationContext
+        appContextRef = appContext
         val soundPool = SoundPool.Builder()
             .setMaxStreams(1)
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                    // USAGE_GAME lands on STREAM_MUSIC — the
+                    // stream the volume rocker controls and Radio
+                    // already proves audible. The old
+                    // USAGE_ASSISTANCE_SONIFICATION mapped to
+                    // STREAM_SYSTEM, which the Toast slider
+                    // cannot lift (Dec 16 diagnosis).
+                    .setUsage(AudioAttributes.USAGE_GAME)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .build()
             )
             .build()
-        soundPool.setOnLoadCompleteListener { _, _, status ->
+        soundPool.setOnLoadCompleteListener { poolRef, loadedSampleId, status ->
             sampleLoaded = status == 0
+            loadFailed = status != 0
+            setDiagnostics(
+                "sample load status=$status sampleId=$loadedSampleId loaded=$sampleLoaded · ${musicStreamVolume()}"
+            )
+            if (loadFailed && !loadRetried) {
+                // Guaranteed-load retry: one re-load before the
+                // MediaPlayer fallback becomes the play path.
+                loadRetried = true
+                sampleId = poolRef.load(appContext, R.raw.blade_shink, 1)
+                setDiagnostics("sample load failed (status=$status) — retrying load, new sampleId=$sampleId")
+            }
             if (sampleLoaded && pendingPlayAtMs > 0L) {
                 val fresh = System.currentTimeMillis() - pendingPlayAtMs < PENDING_WINDOW_MS
                 pendingPlayAtMs = 0L
@@ -126,6 +186,7 @@ object ToastSound {
         }
         sampleId = soundPool.load(appContext, R.raw.blade_shink, 1)
         pool = soundPool
+        setDiagnostics("pool built (USAGE_GAME), sampleId=$sampleId load started · ${musicStreamVolume()}")
         scope.launch { enabledFlow(appContext).collect { cachedEnabled = it } }
         scope.launch { volumeFlow(appContext).collect { cachedVolume = it } }
     }
@@ -146,19 +207,71 @@ object ToastSound {
 
     private fun playNow() {
         val volume = ToastSoundLogic.effectiveVolume(cachedEnabled, cachedVolume)
-        if (volume <= 0f) return
-        val soundPool = pool ?: return
+        if (volume <= 0f) {
+            setDiagnostics("play skipped: effective volume 0 (enabled=$cachedEnabled slider=$cachedVolume)")
+            return
+        }
+        val soundPool = pool ?: run {
+            setDiagnostics("play skipped: pool not built")
+            return
+        }
         if (!sampleLoaded) {
+            if (loadFailed && loadRetried) {
+                // The pool could not load the sample even after
+                // the retry: the fallback player is the path.
+                playFallback(volume)
+                return
+            }
             // Cold start raced the sample load: remember one play
             // and fire it the moment the sample lands (if fresh).
             pendingPlayAtMs = System.currentTimeMillis()
+            setDiagnostics("play parked: sample not loaded yet (loadFailed=$loadFailed)")
             return
         }
         // Restart semantics: a new toast cuts the old shink off
         // instead of layering two swipes.
         if (lastStreamId != 0) soundPool.stop(lastStreamId)
         lastStreamId = soundPool.play(sampleId, volume, volume, 1, 0, 1f)
-        Log.i("RiftToastSound", "shink volume=$volume stream=$lastStreamId")
+        setDiagnostics(
+            "shink play() stream=$lastStreamId volume=$volume sampleId=$sampleId · ${musicStreamVolume()}" +
+                if (lastStreamId == 0) " · play() returned 0 — trying fallback" else ""
+        )
+        if (lastStreamId == 0) playFallback(volume)
+    }
+
+    /**
+     * MediaPlayer fallback (0.5.8): same raw sample, same
+     * USAGE_GAME routing, used only when the SoundPool path
+     * reports failure (load failed after retry, or play()
+     * returned 0). Restart semantics match the pool's.
+     */
+    private fun playFallback(volume: Float) {
+        val ctx = appContextRef ?: return
+        runCatching {
+            fallbackPlayer?.let { runCatching { it.stop() }; it.release() }
+            // Built by hand (not MediaPlayer.create) so the
+            // USAGE_GAME attributes land before prepare().
+            val player = MediaPlayer()
+            player.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            ctx.resources.openRawResourceFd(R.raw.blade_shink)?.use { afd ->
+                player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+            } ?: run {
+                player.release()
+                setDiagnostics("fallback: raw resource fd unavailable")
+                return
+            }
+            player.setVolume(volume, volume)
+            player.setOnCompletionListener { it.release(); if (fallbackPlayer === it) fallbackPlayer = null }
+            player.prepare()
+            fallbackPlayer = player
+            player.start()
+            setDiagnostics("fallback shink playing via MediaPlayer volume=$volume · ${musicStreamVolume()}")
+        }.onFailure { setDiagnostics("fallback failed: ${it.message}") }
     }
 
     private const val PENDING_WINDOW_MS = 2_000L
