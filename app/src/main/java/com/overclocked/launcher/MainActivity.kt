@@ -124,6 +124,8 @@ import com.overclocked.launcher.data.EnhancedAccess
 import com.overclocked.launcher.data.ResumeDiagnostics
 import com.overclocked.launcher.data.AppCategory
 import com.overclocked.launcher.data.AppUpdate
+import com.overclocked.launcher.data.DownloadManager
+import com.overclocked.launcher.data.DownloadsHub
 import com.overclocked.launcher.data.isGame
 import com.overclocked.launcher.data.AppLanguages
 import com.overclocked.launcher.data.ArtworkFit
@@ -1616,6 +1618,34 @@ fun LauncherApp(
                 settingsInitialPage = "DOWNLOADS"
                 updatePageRequest += 1
                 screen = Screen.SETTINGS
+            }
+            is RiftToastTarget.InstallApk -> {
+                // Blade-first: A on the download-complete Blade
+                // opens the system installer. A started install
+                // dismisses the task (the Downloads row returns
+                // to its version tag); permission/failure paths
+                // keep the DONE task so Install stays one tap
+                // away — same contract as the Downloads row tap.
+                when (DownloadsHub.installApk(context, target.location)) {
+                    AppUpdate.InstallResult.Started ->
+                        DownloadManager.dismiss(target.taskId)
+                    AppUpdate.InstallResult.NeedsUnknownSources ->
+                        Toast.makeText(context, "Allow Rift to install apps (system Settings), then tap Install in Downloads", Toast.LENGTH_LONG).show()
+                    AppUpdate.InstallResult.Failed ->
+                        Toast.makeText(context, "Couldn't open the installer — Install is in Downloads", Toast.LENGTH_LONG).show()
+                }
+            }
+            RiftToastTarget.DiscordApp -> {
+                // Tester-report Blade: jump to Discord to paste.
+                // Absent Discord degrades to nothing — the copy
+                // already landed on the clipboard.
+                runCatching {
+                    val launch = context.packageManager.getLaunchIntentForPackage("com.discord")
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launch)
+                    }
+                }
             }
             RiftToastTarget.AppUpdate -> {
                 // A on the heads-up reopens the full-screen prompt

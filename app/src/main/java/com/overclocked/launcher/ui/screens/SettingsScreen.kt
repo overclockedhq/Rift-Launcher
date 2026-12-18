@@ -1547,7 +1547,15 @@ private fun SettingsTabPane(
             entries.forEachIndexed { index, entry ->
                 if (index > 0) SettingsHairline()
                 if (entry.id == focusRestoreEntryId) {
-                    Box(Modifier.focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })) {
+                    // Column, not Box (Dec 16 fold-overlap fix):
+                    // entryContent emits the header row AND the
+                    // fold body as siblings. A Box stacks both at
+                    // the same origin, drawing the body's first
+                    // element over the header; a Column lays them
+                    // out in sequence. The focusRequester still
+                    // targets the entry subtree, so #131's focus
+                    // restore is unchanged.
+                    Column(Modifier.focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })) {
                         entryContent(entry, false)
                     }
                 } else {
@@ -1770,7 +1778,13 @@ internal fun SettingsSegmented(options: List<String>, selected: String, onSelect
                 option,
                 style = com.overclocked.launcher.controlcenter.sans(11.5f, 700, if (on) Color.White else OverclockedColors.TextMuted),
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
+                    // Same shrink guard as SegmentedPill: a future
+                    // wide option set compresses instead of
+                    // starving its row label (Dec 16 strip fix).
+                    .weight(1f, fill = false)
                     .heightIn(min = 30.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (on) accent else Color.Transparent, RoundedCornerShape(999.dp))
@@ -3433,10 +3447,23 @@ private fun SettingsEntryContent(
         "toasts_over_apps" -> row { SettingsToggle(toastOverlayEnabled, onToastOverlayChanged) }
         "toast_sound" -> row { ToastSoundEnabledTrailing(context) }
         "toast_volume" -> row(enabled = toastSoundEnabledForRows) { RadioDimmed(toastSoundEnabledForRows) { ToastSoundVolumeTrailing(context) } }
-        "toast_sound_preview" -> row(
-            onClick = { com.overclocked.launcher.data.ToastSound.preview(context) },
-            enabled = toastSoundEnabledForRows
-        ) { RadioDimmed(toastSoundEnabledForRows) { SettingsValueTrailing("Play") } }
+        "toast_sound_preview" -> {
+            row(
+                onClick = { com.overclocked.launcher.data.ToastSound.preview(context) },
+                enabled = toastSoundEnabledForRows
+            ) { RadioDimmed(toastSoundEnabledForRows) { SettingsValueTrailing("Play") } }
+            if (!inSearch) {
+                // 0.5.8 diagnostics readout: sample load state +
+                // last play() result, so a silent shink names its
+                // cause here instead of being guessed at.
+                val toastDiag by com.overclocked.launcher.data.ToastSound.diagnostics.collectAsState()
+                Text(
+                    toastDiag,
+                    style = com.overclocked.launcher.controlcenter.mono(10f, 600, OverclockedColors.TextMuted),
+                    modifier = Modifier.padding(start = 34.dp, end = 14.dp, top = 2.dp, bottom = 8.dp)
+                )
+            }
+        }
         "cc_in_games" -> { if (!inSearch) CcBetaNotice(ccActions); row { SettingsToggle(ccCfg.controllerShortcut && ccPerms.accessibility) { ccActions.controllerShortcut(it) } } }
         "cc_edge_handle" -> row { SettingsToggle(ccCfg.edgeHandle && ccPerms.overlay) { ccActions.edgeHandle(it) } }
         "panel_appearance" -> {
@@ -3528,7 +3555,11 @@ private fun SettingsEntryContent(
             row({ if (inSearch) onJump(entry) else onAboutExpandedChange(!aboutExpanded) }) { SettingsFoldTrailing(aboutExpanded, "About") }
             if (!inSearch && aboutExpanded) {
                 Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)).padding(start = 34.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)) {
-                    com.overclocked.launcher.ui.components.AboutCard()
+                    com.overclocked.launcher.ui.components.AboutCard(
+                        uiScale = uiScale,
+                        focusOutlineLabel = focusOutlineStyle.label,
+                        repository = repository,
+                    )
                 }
             }
         }
@@ -3669,11 +3700,14 @@ private fun DownloadsEntryContent(
         }
     }
 
-    // Per-download completion handling: each finished emulator
-    // download opens its installer (or failure toast) exactly once,
-    // in finish order, however many ran side by side. Gated to the
-    // emulators entry instance — this content composes once per
-    // Downloads entry, and only that instance may handle finishes.
+    // Per-download completion handling, Blade-first (Chris,
+    // Dec 16): a finished emulator download NEVER auto-opens
+    // the system installer. The Blade toast enqueued at commit
+    // time is the prompt (A installs); the DONE row's "Install"
+    // tap stays the fallback. Failures keep their one-time
+    // toast here. Gated to the emulators entry instance — this
+    // content composes once per Downloads entry, and only that
+    // instance may handle finishes.
     LaunchedEffect(downloadTasks) {
         if (entry.id != "emulators") return@LaunchedEffect
         downloadTasks.values
@@ -3686,9 +3720,9 @@ private fun DownloadsEntryContent(
                     handledDownloads[task.id] = task.finishedAtMs
                     if (task.status == DownloadManager.Status.FAILED) {
                         Toast.makeText(context, "Couldn't download ${task.label} — check the connection and try again", Toast.LENGTH_LONG).show()
-                    } else {
-                        task.resultLocation?.let { installDownloaded(task.id, task.label, it) }
                     }
+                    // DONE: no installer hijack — the Blade (and
+                    // this row's Install tap) own the prompt.
                 }
             }
     }
@@ -5947,6 +5981,11 @@ internal fun SegmentedPill(
             val isSelected = option == selected
             Box(
                 modifier = Modifier
+                    // Shrinkable (Dec 16 label-strip fix): options
+                    // share the pill's width instead of forcing
+                    // intrinsic width, so a wide pill compresses
+                    // instead of starving its row label.
+                    .weight(1f, fill = false)
                     .then(if (isSelected) Modifier.glow(accent.copy(alpha = 0.45f), 12.dp, RoundedCornerShape(999.dp)) else Modifier)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (isSelected) accent else Color.Transparent)
@@ -5960,7 +5999,10 @@ internal fun SegmentedPill(
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                     ),
-                    color = if (isSelected) accent.readableOn() else OverclockedColors.TextMuted
+                    color = if (isSelected) accent.readableOn() else OverclockedColors.TextMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

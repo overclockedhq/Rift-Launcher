@@ -82,6 +82,10 @@ import com.overclocked.launcher.services.LauncherNotificationListener
 import com.overclocked.launcher.services.PostedNotification
 import com.overclocked.launcher.services.ScrapeProgressCenter
 import com.overclocked.launcher.data.UpdateAlerts
+import com.overclocked.launcher.data.AppUpdate
+import com.overclocked.launcher.data.DownloadManager
+import com.overclocked.launcher.data.DownloadsHub
+import android.widget.Toast
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -144,6 +148,18 @@ fun NotificationsPanel(
     // system notifications): they render above the posted list
     // and show even without notification access.
     val updateAlerts by UpdateAlerts.entries(context).collectAsState(initial = emptyList())
+    // Blade-first downloads (Chris, Dec 16): live download
+    // progress rides in the notification center too — active
+    // tasks with their %, finished emulator APKs one A-press
+    // from the installer. Same internal-entry treatment as the
+    // update alerts (shows without notification access).
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val downloadRows = downloadTasks.values
+        .filter { it.status != DownloadManager.Status.CANCELLED }
+        .sortedWith(
+            compareByDescending<DownloadManager.TaskState> { it.isActive }
+                .thenByDescending { it.finishedAtMs }
+        )
     val panelScope = androidx.compose.runtime.rememberCoroutineScope()
     var granted by remember { mutableStateOf(if (preview != null) previewGranted else LauncherNotificationListener.isEnabled(context)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -169,6 +185,7 @@ fun NotificationsPanel(
     val firstRowFocus = remember { FocusRequester() }
     val grantFocus = remember { FocusRequester() }
     val progressFocus = remember { FocusRequester() }
+    val downloadsFocus = remember { FocusRequester() }
     val alertFocus = remember { FocusRequester() }
     // Whether focus is anywhere inside the panel (container or a
     // descendant), and whether it sits on the container itself.
@@ -181,6 +198,7 @@ fun NotificationsPanel(
         // update-alert entries come next (they are Rift's own and
         // actionable without notification access).
         scrapeItem != null -> progressFocus
+        downloadRows.isNotEmpty() -> downloadsFocus
         updateAlerts.isNotEmpty() -> alertFocus
         !granted -> grantFocus
         notes.isNotEmpty() -> firstRowFocus
@@ -427,6 +445,33 @@ fun NotificationsPanel(
                         }
                     }
                 }
+                if (downloadRows.isNotEmpty()) {
+                    item(key = "downloads-head") { Kicker("Downloads", accent) }
+                    items(downloadRows, key = { "dl-${it.id}" }) { task ->
+                        DownloadRow(
+                            task = task,
+                            accent = accent,
+                            modifier = if (task.id == downloadRows.first().id) Modifier.focusRequester(downloadsFocus) else Modifier,
+                            onInstall = { location ->
+                                when (DownloadsHub.installApk(context, location)) {
+                                    AppUpdate.InstallResult.Started -> {
+                                        DownloadManager.dismiss(task.id)
+                                        onClose()
+                                    }
+                                    AppUpdate.InstallResult.NeedsUnknownSources ->
+                                        Toast.makeText(context, "Allow Rift to install apps (system Settings), then tap Install again", Toast.LENGTH_LONG).show()
+                                    AppUpdate.InstallResult.Failed ->
+                                        Toast.makeText(context, "Couldn't open the installer for ${task.label}", Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            onOpenDownloads = { onOpenDownloads(); onClose() },
+                            onCancelOrDismiss = {
+                                if (task.isActive) DownloadManager.cancel(task.id)
+                                else DownloadManager.dismiss(task.id)
+                            },
+                        )
+                    }
+                }
                 if (updateAlerts.isNotEmpty()) {
                     item(key = "alerts-head") { Kicker("Downloads updates", accent) }
                     items(updateAlerts, key = { "alert-${it.id}" }) { alert ->
@@ -448,9 +493,10 @@ fun NotificationsPanel(
                         }
                     }
                 } else if (notes.isEmpty()) {
-                    // With update alerts above, there is no "caught
-                    // up" state to show — the alerts ARE the content.
-                    if (updateAlerts.isEmpty()) {
+                    // With downloads or update alerts above, there
+                    // is no "caught up" state to show — they ARE
+                    // the content.
+                    if (updateAlerts.isEmpty() && downloadRows.isEmpty()) {
                         item(key = "empty") {
                             Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -748,6 +794,109 @@ private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, mo
             else "${item.done} of ${item.total}",
             style = mono(11f, 600, Cc.Muted)
         )
+    }
+}
+
+/**
+ * Blade-first download row (Chris, Dec 16): live % while a
+ * download runs; A on a finished emulator APK opens the
+ * installer, A on anything else opens Downloads; X cancels an
+ * active download or dismisses a finished one. Mirrors
+ * [ScrapeProgressRow]'s shape so progress reads the same way.
+ */
+@Composable
+private fun DownloadRow(
+    task: DownloadManager.TaskState,
+    accent: Color,
+    modifier: Modifier,
+    onInstall: (String) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onCancelOrDismiss: () -> Unit,
+) {
+    val sh = RoundedCornerShape(14.dp)
+    val downloading = task.status == DownloadManager.Status.DOWNLOADING
+    val queued = task.status == DownloadManager.Status.QUEUED
+    val done = task.status == DownloadManager.Status.DONE
+    val failed = task.status == DownloadManager.Status.FAILED
+    val installable = done && task.kind == DownloadManager.Kind.EMULATOR &&
+        task.resultLocation != null
+    val barColor = when {
+        failed -> Cc.Bad
+        done -> Cc.Ok
+        else -> accent
+    }
+    val percent = if (task.progress < 0f) null else (task.progress * 100).toInt()
+    fun primary() {
+        if (installable) onInstall(task.resultLocation!!) else onOpenDownloads()
+    }
+    Column(
+        modifier.fillMaxWidth()
+            .background(Cc.Card2.copy(alpha = 0.55f), sh)
+            .border(1.dp, barColor.copy(alpha = 0.45f), sh)
+            .onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.ButtonA, Key.Enter, Key.NumPadEnter, Key.DirectionCenter -> { primary(); true }
+                    Key.ButtonX -> { onCancelOrDismiss(); true }
+                    else -> false
+                }
+            }
+            .ccClick(14.dp, onClick = { primary() })
+            .padding(horizontal = 11.dp, vertical = 7.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(26.dp).background(Cc.Card2, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                CcIcon(CcIcons.Bell, barColor, 13.dp)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(task.label, style = sans(15.5f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    when {
+                        downloading -> "Downloading…"
+                        queued -> "Queued"
+                        installable -> "Ready to install — press ${controllerKeyName("A", LocalControllerType.current)} to install"
+                        done -> "Saved — open Downloads to import it"
+                        else -> "Download failed — open Downloads to retry"
+                    },
+                    style = sans(12.5f, 400, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                when {
+                    downloading && percent != null -> "$percent%"
+                    downloading -> "…"
+                    done -> "Done"
+                    failed -> "Failed"
+                    else -> ""
+                },
+                style = mono(13f, 700, barColor)
+            )
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(24.dp).background(Cc.OrbOff, CircleShape).focusProperties { canFocus = false }
+                    .ccClick(onClick = onCancelOrDismiss),
+                contentAlignment = Alignment.Center,
+            ) { Text("×", style = sans(12f, 800, Cc.Muted)) }
+        }
+        if (task.isActive) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                Modifier.fillMaxWidth().height(6.dp)
+                    .background(Cc.OrbOff, RoundedCornerShape(3.dp))
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(if (task.progress < 0f) 0f else task.progress).height(6.dp)
+                        .background(barColor, RoundedCornerShape(3.dp))
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "press ${controllerKeyName("X", LocalControllerType.current)} to cancel · ${controllerKeyName("A", LocalControllerType.current)} opens Downloads",
+                style = mono(11f, 600, Cc.Muted)
+            )
+        }
     }
 }
 
