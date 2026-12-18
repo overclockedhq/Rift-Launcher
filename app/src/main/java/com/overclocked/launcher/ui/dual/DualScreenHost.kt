@@ -58,6 +58,12 @@ fun DualScreenHost(accent: Color) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() } ?: return
     LaunchedEffect(Unit) { DualScreenPrefs.init(context) }
+    // 0.5.8 gate: dual-screen is merged but not shipped. Bail
+    // before the DisplayListener registers; DualScreenPrefs also
+    // forces enabled/preview off, so this is belt-and-braces that
+    // keeps the gate auditable in one glance. The flag is a const,
+    // so the early return is stable across recompositions.
+    if (!DualScreenPrefs.DUAL_SCREEN_SHIPPED) return
     val enabled by DualScreenPrefs.enabled.collectAsState()
     var display by remember { mutableStateOf<Display?>(null) }
     DisposableEffect(activity) {

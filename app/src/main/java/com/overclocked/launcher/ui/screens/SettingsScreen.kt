@@ -310,6 +310,11 @@ private fun parentFoldName(id: String?): String = when (id) {
     else -> ""
 }
 
+// 0.5.8 gate: the six Displays entries (ids "dual_screen*") are
+// filtered out while DualScreenPrefs.DUAL_SCREEN_SHIPPED is false,
+// so neither the System page nor search can reach dual-screen.
+// The entries and their row handlers stay in the file untouched;
+// flipping the flag in 0.6.0 brings the whole group back.
 private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("profile_name", SettingsPage.APPEARANCE, "You & theme", name = "Profile name", description = "Your name for the home greeting"),
     SettingEntry("device_visual", SettingsPage.APPEARANCE, "You & theme", name = "Device visual", description = "The device shown on the home screen"),
@@ -398,7 +403,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("permissions_setup", SettingsPage.SYSTEM, "Data & setup", name = "Permissions & setup", description = "Re-run the setup wizard", keywords = "open wizard"),
     SettingEntry("data_folder", SettingsPage.SYSTEM, "Data & setup", name = "Launcher data folder", description = "Where scraped images and files live", keywords = "internal storage folder"),
     SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift 0.5.7", description = "Version & info · update checks live in Downloads & updates", keywords = "about version")
-)
+).filter { com.overclocked.launcher.data.DualScreenPrefs.DUAL_SCREEN_SHIPPED || !it.id.startsWith("dual_screen") }
 
 private fun settingEntry(id: String): SettingEntry = SETTING_ENTRIES.first { it.id == id }
 
@@ -1509,7 +1514,7 @@ private fun SettingsRail(
                 .padding(10.dp)
         ) {
             Text("Rift $versionName", style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextPrimary))
-            Text("Dual screen in 0.6.0", style = com.overclocked.launcher.controlcenter.sans(10.5f, 600, OverclockedColors.TextMuted))
+            Text("Dual screen coming in 0.6.0", style = com.overclocked.launcher.controlcenter.sans(10.5f, 600, OverclockedColors.TextMuted))
         }
     }
 }

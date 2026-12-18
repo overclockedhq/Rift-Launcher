@@ -11,6 +11,16 @@ import kotlinx.coroutines.flow.asStateFlow
  * Off by default, so single-screen devices behave exactly as before.
  */
 object DualScreenPrefs {
+    /**
+     * Ship gate (0.5.8 split, Chris Dec 17): dual-screen code stays
+     * merged but unreachable until Thor testers polish it. While
+     * false, [init] forces the Dual screen + preview toggles off
+     * (persisted test-build values included), [set]/[setPreview]
+     * no-op, and Settings hides the Displays entries. 0.6.0 ships
+     * dual-screen by flipping this one flag.
+     */
+    const val DUAL_SCREEN_SHIPPED = false
+
     private const val PREFS = "rift_dual_screen"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_SWAPPED = "swapped"
@@ -47,15 +57,25 @@ object DualScreenPrefs {
     fun init(context: Context) {
         if (loaded) return
         loaded = true
-        _enabled.value = context.applicationContext
-            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, false)
+        if (DUAL_SCREEN_SHIPPED) {
+            _enabled.value = context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_ENABLED, false)
+            _preview.value = context.applicationContext
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean(KEY_PREVIEW, false)
+        } else {
+            // Gated (0.5.8): never resurrect dual-screen from a
+            // test build's persisted toggles. The stored values
+            // stay untouched, so flipping the flag in 0.6.0
+            // restores the tester's choices.
+            _enabled.value = false
+            _preview.value = false
+            _previewBottom.value = false
+        }
         _swapped.value = context.applicationContext
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_SWAPPED, false)
-        _preview.value = context.applicationContext
-            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getBoolean(KEY_PREVIEW, false)
         val sp = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _bottomMode.value = sp.getString(KEY_BOTTOM, null)
             ?.let { n -> DualBottomMode.entries.firstOrNull { it.name == n } } ?: DualBottomMode.CONTROL
@@ -92,6 +112,7 @@ object DualScreenPrefs {
     }
 
     fun setPreview(context: Context, on: Boolean) {
+        if (!DUAL_SCREEN_SHIPPED) return
         init(context)
         _preview.value = on
         _previewBottom.value = false
@@ -100,9 +121,10 @@ object DualScreenPrefs {
     }
 
     /** Preview: flip between the simulated top and bottom views. */
-    fun flipPreview() { _previewBottom.value = !_previewBottom.value }
+    fun flipPreview() { if (DUAL_SCREEN_SHIPPED) _previewBottom.value = !_previewBottom.value }
 
     fun set(context: Context, on: Boolean) {
+        if (!DUAL_SCREEN_SHIPPED) return
         loaded = true
         _enabled.value = on
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
