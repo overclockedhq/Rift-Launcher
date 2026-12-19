@@ -1,7 +1,13 @@
 package com.overclocked.launcher.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -15,11 +21,13 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,6 +45,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
@@ -73,12 +83,17 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.GameFanMode
 import com.overclocked.launcher.data.GameMetadata
+import com.overclocked.launcher.data.Milestones
+import com.overclocked.launcher.data.Playlist
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.SpineArt
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -167,6 +182,22 @@ fun CoverFlowLibrary(
     onFetchMetadata: (GameEntry) -> Unit,
     modifier: Modifier = Modifier,
     onYPressGame: (GameEntry) -> Unit = {},
+    /** Dec 19 Y menu: the detail's own manage layer data + actions (existing app actions, wired through). */
+    beatenGameIds: Set<String> = emptySet(),
+    playlists: List<Playlist> = emptyList(),
+    gameDriveModes: Map<String, ClusterTune.DriveMode> = emptyMap(),
+    gameFanModes: Map<String, GameFanMode> = emptyMap(),
+    onToggleBeaten: (GameEntry) -> Unit = {},
+    onAddToPlaylist: (String, GameEntry) -> Unit = { _, _ -> },
+    onCreatePlaylist: (String, GameEntry) -> Unit = { _, _ -> },
+    onDriveModeSelected: (GameEntry, ClusterTune.DriveMode?) -> Unit = { _, _ -> },
+    onFanModeSelected: (GameEntry, GameFanMode?) -> Unit = { _, _ -> },
+    onChangeEmulator: (GameEntry) -> Unit = {},
+    onPinGame: (GameEntry) -> Unit = {},
+    onHideGame: (GameEntry) -> Unit = {},
+    onChangeArtwork: (GameEntry) -> Unit = {},
+    onScrapeArtwork: (GameEntry) -> Unit = {},
+    onBrowseArtwork: (GameEntry) -> Unit = {},
     /** Dec 12 takeover: reports when a game's detail is open so the library header can hide. */
     onDetailOpenChanged: (Boolean) -> Unit = {},
     /** Render-test hooks. */
@@ -190,6 +221,16 @@ fun CoverFlowLibrary(
     var target by remember { mutableIntStateOf(start) }
     var selected by remember { mutableStateOf<Int?>(if (initiallySelected) start else null) }
     val open = remember { Animatable(if (initiallySelected) 1f else 0f) }
+    // Dec 19 Y menu: the detail morphs in place into the manage
+    // layer over the same art (.55s mockup morph); B morphs back.
+    var detailMenuOpen by remember { mutableStateOf(false) }
+    val menuAnim = remember { Animatable(0f) }
+    LaunchedEffect(detailMenuOpen) {
+        menuAnim.animateTo(
+            if (detailMenuOpen) 1f else 0f,
+            tween(550, easing = CubicBezierEasing(0.22f, 0.9f, 0.28f, 1f))
+        )
+    }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
     val carouselFocus = remember { FocusRequester() }
     var carouselFocused by remember { mutableStateOf(false) }
@@ -218,19 +259,37 @@ fun CoverFlowLibrary(
                 target = index
                 position.animateTo(index.toFloat(), spring(dampingRatio = 0.9f, stiffness = 600f))
             }
+            detailMenuOpen = false
             selected = index
             open.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
         }
     }
     fun closeDetail() {
+        detailMenuOpen = false
         scope.launch {
             open.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
             selected = null
+            menuAnim.snapTo(0f)
             kotlinx.coroutines.delay(30)
             runCatching { carouselFocus.requestFocus() }
         }
     }
-    BackHandler(enabled = selected != null) { closeDetail() }
+    // Hide removes the game from the library list, so the detail
+    // must close instantly (no animation against a shifting index).
+    fun hideGame(game: GameEntry) {
+        detailMenuOpen = false
+        selected = null
+        scope.launch {
+            open.snapTo(0f)
+            menuAnim.snapTo(0f)
+            kotlinx.coroutines.delay(30)
+            runCatching { carouselFocus.requestFocus() }
+        }
+        onHideGame(game)
+    }
+    BackHandler(enabled = selected != null) {
+        if (detailMenuOpen) detailMenuOpen = false else closeDetail()
+    }
     // Fix round (Chris's Odin test, Dec 19, 2026): the detail's
     // full-bleed math used to assume LibraryScreen's 56dp/12dp
     // padding was the whole inset story, but the app scaffold
@@ -482,6 +541,7 @@ fun CoverFlowLibrary(
             CoverFlowDetailArt(
                 artworkPath = gameArtwork[game.id],
                 progress = p,
+                menuProgress = menuAnim.value,
                 modifier = Modifier
                     .offset { IntOffset(left.roundToInt(), topY.roundToInt()) }
                     .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
@@ -505,10 +565,28 @@ fun CoverFlowLibrary(
                 emulatorLabel = emulatorLabelFor(game),
                 playtimeMinutes = playtime["game:${game.id}"]?.totalMinutes ?: 0,
                 favorite = isFavorite(game),
+                beaten = game.id in beatenGameIds,
+                playlists = playlists,
+                playtimeEntry = playtime["game:${game.id}"],
+                driveMode = gameDriveModes[game.id],
+                fanMode = gameFanModes[game.id],
+                menuOpen = detailMenuOpen,
+                menuProgress = menuAnim.value,
+                onMenuOpenChange = { detailMenuOpen = it },
                 onLaunch = { onLaunchGame(game) },
                 onToggleFavorite = { onToggleFavorite(game) },
+                onToggleBeaten = { onToggleBeaten(game) },
+                onAddToPlaylist = { playlistId -> onAddToPlaylist(playlistId, game) },
+                onCreatePlaylist = { name -> onCreatePlaylist(name, game) },
+                onDriveModeSelected = { mode -> onDriveModeSelected(game, mode) },
+                onFanModeSelected = { mode -> onFanModeSelected(game, mode) },
+                onChangeEmulator = { onChangeEmulator(game) },
+                onPinGame = { onPinGame(game) },
+                onHideGame = { hideGame(game) },
+                onChangeArtwork = { onChangeArtwork(game) },
+                onScrapeArtwork = { onScrapeArtwork(game) },
+                onBrowseArtwork = { onBrowseArtwork(game) },
                 onFetchMetadata = { onFetchMetadata(game) },
-                onOptions = { onYPressGame(game) },
                 onBack = { closeDetail() },
                 modifier = Modifier
                     .offset { IntOffset(0, panelTopPx.roundToInt()) }
@@ -730,7 +808,7 @@ internal fun CoverSpine(art: ImageBitmap?, spine: ImageBitmap?, title: String, f
 
 /** The full-bleed box art on the left of the detail view (decoded larger than the carousel's). */
 @Composable
-private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, modifier: Modifier = Modifier) {
+private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgress: Float = 0f, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val small = rememberArtworkLoad(context, artworkPath, 512).bitmap
     val large = rememberArtworkLoad(context, artworkPath, 1200).bitmap
@@ -749,7 +827,15 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, modifier: 
             // whole box.
             contentScale = ContentScale.Crop,
             alignment = BiasAlignment(0f, -0.56f),
-            modifier = Modifier.fillMaxSize()
+            // Y-menu morph (mockup): the art pushes in slightly
+            // and desaturates under the manage layer.
+            colorFilter = ColorFilter.colorMatrix(
+                ColorMatrix().apply { setToSaturation(1f - 0.18f * menuProgress) }
+            ),
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val s = 1f + 0.06f * menuProgress
+                scaleX = s; scaleY = s
+            }
         )
         // The art dissolves into the background on its right
         // side so the metadata floats over the fade with no
@@ -775,17 +861,26 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, modifier: 
                 )
             )
         )
+        // Extra dim while the Y menu is up (mockup brightness .52).
+        if (menuProgress > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f * menuProgress)))
+        }
     }
 }
 
 /**
  * The floating metadata column of the detail view (approved
- * Dec 19, 2026 mockup): eyebrow, title, meta line, Launch /
- * Favorite, the gameplay video card, a scrollable About, and
- * the A / B / Y hints — no card behind it; the art fades out
- * underneath. The Dec 19 scroll fix is preserved: D-pad focus
- * travels between controls first, then up/down (and the right
- * stick's wheel scrolls) move the About text, with no line cap.
+ * Dec 19, 2026 mockups): eyebrow, title, meta line, the
+ * four-pill row (Launch / Favorite / Beaten / Playlist), then
+ * one scroll column — gameplay video, About, Milestones —
+ * and the A / B / Y hints. No card behind it; the art fades
+ * out underneath. Pressing Y morphs the column in place over
+ * the same art into the manage layer (performance chips +
+ * manage grid) and B morphs back — the old Y sheet never
+ * opens from here. The Dec 19 scroll semantics are
+ * preserved: D-pad focus travels between controls first,
+ * then up/down (and the right stick's wheel scrolls) move
+ * the active scroll column, with no line caps.
  */
 @Composable
 internal fun CoverFlowDetailPanel(
@@ -794,27 +889,64 @@ internal fun CoverFlowDetailPanel(
     emulatorLabel: String,
     playtimeMinutes: Int = 0,
     favorite: Boolean,
+    beaten: Boolean = false,
+    playlists: List<Playlist> = emptyList(),
+    playtimeEntry: PlaytimeEntry? = null,
+    driveMode: ClusterTune.DriveMode? = null,
+    fanMode: GameFanMode? = null,
+    menuOpen: Boolean = false,
+    menuProgress: Float = 0f,
+    onMenuOpenChange: (Boolean) -> Unit = {},
     onLaunch: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleBeaten: () -> Unit = {},
+    onAddToPlaylist: (String) -> Unit = {},
+    onCreatePlaylist: (String) -> Unit = {},
+    onDriveModeSelected: (ClusterTune.DriveMode?) -> Unit = {},
+    onFanModeSelected: (GameFanMode?) -> Unit = {},
+    onChangeEmulator: () -> Unit = {},
+    onPinGame: () -> Unit = {},
+    onHideGame: () -> Unit = {},
+    onChangeArtwork: () -> Unit = {},
+    onScrapeArtwork: () -> Unit = {},
+    onBrowseArtwork: () -> Unit = {},
     onFetchMetadata: () -> Unit,
-    onOptions: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
-        val launchFocus = remember { FocusRequester() }
+    val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
+    val launchFocus = remember { FocusRequester() }
+    val firstChipFocus = remember { FocusRequester() }
     // Scroll fix: the About text scrolls, so D-pad up/down and the right stick reach the full description.
     val scrollState = rememberScrollState()
+    val menuScrollState = rememberScrollState()
     val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
-    var aboutViewportPx by remember { mutableIntStateOf(0) }
+    var viewportPx by remember { mutableIntStateOf(0) }
+    var playlistOpen by remember(game.id) { mutableStateOf(false) }
+    var newPlaylistOpen by remember(game.id) { mutableStateOf(false) }
+    var newPlaylistName by remember(game.id) { mutableStateOf("") }
+    // No pinned-state hook reaches this screen yet (the pin
+    // action adds a home widget); the pill reflects this
+    // session's tap. See the PR deviation list.
+    var pinnedLocal by remember(game.id) { mutableStateOf(false) }
+    val menuOpenState = androidx.compose.runtime.rememberUpdatedState(menuOpen)
+    val m = menuProgress
 
     LaunchedEffect(game.id) {
         // Metadata comes from the existing aggregator (ScreenScraper first); fetch once when missing.
         if (metadata == null) onFetchMetadata()
         kotlinx.coroutines.delay(120)
         runCatching { launchFocus.requestFocus() }
+    }
+    LaunchedEffect(menuOpen) {
+        // Land focus inside whichever layer is arriving: the
+        // first performance chip in the Y menu, Launch back
+        // in the detail.
+        kotlinx.coroutines.delay(90)
+        runCatching { if (menuOpen) firstChipFocus.requestFocus() else launchFocus.requestFocus() }
     }
     Column(
         modifier
@@ -825,11 +957,11 @@ internal fun CoverFlowDetailPanel(
             // present they landed on the video and the About
             // text stopped scrolling. Catch wheel events here,
             // on the panel itself (initial pass, before the
-            // hit target sees them), and scroll the About text
-            // directly. Every wheel event is consumed while
-            // the detail is open so none can fall through to
-            // the carousel behind it.
-            .pointerInput(scrollState) {
+            // hit target sees them), and scroll the active
+            // column directly. Every wheel event is consumed
+            // while the detail is open so none can fall
+            // through to the carousel behind it.
+            .pointerInput(scrollState, menuScrollState) {
                 awaitPointerEventScope {
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
@@ -837,20 +969,35 @@ internal fun CoverFlowDetailPanel(
                             val dy = ev.changes.firstOrNull()?.scrollDelta?.y ?: 0f
                             if (dy != 0f) {
                                 ev.changes.forEach { it.consume() }
-                                scrollScope.launch { scrollState.scrollBy(dy * 120f) }
+                                val active = if (menuOpenState.value) menuScrollState else scrollState
+                                scrollScope.launch { active.scrollBy(dy * 120f) }
                             }
                         }
                     }
                 }
             }
-                        .onPreviewKeyEvent { e ->
-                    val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
-                    val key = e.key
-                    if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
+            .onPreviewKeyEvent { e ->
+                val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                val key = e.key
+                when {
+                    down && key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
+                        onMenuOpenChange(!menuOpen); true
+                    }
+                    down && key == Key.ButtonB -> {
+                        when {
+                            playlistOpen -> playlistOpen = false
+                            menuOpen -> onMenuOpenChange(false)
+                            else -> onBack()
+                        }
+                        true
+                    }
+                    key == androidx.compose.ui.input.key.Key.DirectionDown ||
+                        key == androidx.compose.ui.input.key.Key.DirectionUp -> {
                         val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
-                        val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
+                        val active = if (menuOpen) menuScrollState else scrollState
+                        val canScroll = if (forward) active.canScrollForward else active.canScrollBackward
                         // Let D-pad focus travel between controls first; only once focus has
-                        // nowhere left to go in that direction does up/down scroll the text.
+                        // nowhere left to go in that direction does up/down scroll the column.
                         val moved = down && focusManager.moveFocus(
                             if (forward) androidx.compose.ui.focus.FocusDirection.Down
                             else androidx.compose.ui.focus.FocusDirection.Up
@@ -858,163 +1005,245 @@ internal fun CoverFlowDetailPanel(
                         if (moved) true
                         else if (canScroll) {
                             if (down) scrollScope.launch {
-                                scrollState.animateScrollBy(if (forward) scrollStep else -scrollStep)
+                                active.animateScrollBy(if (forward) scrollStep else -scrollStep)
                             }
                             true
                         } else false
-                    } else if (down && key == Key.ButtonY) {
-                        onOptions(); true
-                    } else (e.type == KeyEventType.KeyDown && key == Key.ButtonB && run { onBack(); true })
+                    }
+                    else -> false
                 }
+            }
     ) {
         Text(
-            "${game.system.label.uppercase()}  ·  ${emulatorLabel.uppercase()}",
+            if (m > 0.5f) "OPTIONS  ·  ${game.system.label.uppercase()}"
+            else "${game.system.label.uppercase()}  ·  ${emulatorLabel.uppercase()}",
             style = mono(11f, 600, accent, spacingEm = 0.18f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(5.dp))
-        Text(game.title, style = riftTitle(30f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        // Meta line: year and playtime bold, the rest muted
-        // (mockup: "2010 · Microsoft · Adventure / Survival
-        // Horror · 1" / "2002 · Retro Studios · 11h played").
-        val year = metadata?.releaseYear?.toString() ?: metadata?.releaseDate?.take(4)
-        val playedLabel = when {
-            playtimeMinutes >= 60 -> "${playtimeMinutes / 60}h played"
-            playtimeMinutes > 0 -> "${playtimeMinutes}m played"
-            else -> null
-        }
-        val metaParts = listOfNotNull(
-            year?.let { it to true },
-            metadata?.developer?.let { it to false },
-            (metadata?.genres?.takeIf { it.isNotEmpty() }?.take(2)?.joinToString(", ") ?: metadata?.genre)?.let { it to false },
-            metadata?.players?.let { it to false },
-            playedLabel?.let { it to true }
+        Text(
+            game.title,
+            style = riftTitle(30f - 5.8f * m, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
+            maxLines = 2, overflow = TextOverflow.Ellipsis
         )
-        if (metaParts.isNotEmpty()) {
-            Spacer(Modifier.height(7.dp))
-            Text(
-                buildAnnotatedString {
-                    metaParts.forEachIndexed { i, (part, bold) ->
-                        if (i > 0) withStyle(SpanStyle(color = OverclockedColors.TextMuted)) { append("  ·  ") }
-                        if (bold) withStyle(SpanStyle(color = OverclockedColors.TextPrimary, fontWeight = FontWeight.W800)) { append(part) }
-                        else append(part)
-                    }
-                },
-                style = sans(13f, 600, OverclockedColors.TextMuted), maxLines = 2, overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier
-                    .focusRequester(launchFocus)
-                    .glow(accent.copy(alpha = 0.40f), 14.dp, RoundedCornerShape(999.dp))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accent)
-                    .clickable(onClick = onLaunch)
-                    .focusOutline()
-                    .padding(horizontal = 22.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Launch", style = sans(14f, 800, Color.White))
-            }
-            Row(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .border(1.dp, if (favorite) accent else Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
-                    .clickable(onClick = onToggleFavorite)
-                    .focusOutline()
-                    .padding(horizontal = 18.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.Star, contentDescription = null,
-                    tint = if (favorite) accent else OverclockedColors.TextMuted, modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(if (favorite) "Favorited" else "Favorite", style = sans(14f, 800, OverclockedColors.TextPrimary))
-            }
-        }
-        // Gameplay video card (ScreenScraper mp4 snap), muted
-        // and looping, carried over from the old mockup. YouTube
-        // links (IGDB) are not inline. The card only exists
-        // when a real video does — no fake placeholder.
-        val video = metadata?.videoUrl?.takeIf { !it.contains("youtube.com") && !it.contains("youtu.be") }
-        val description = metadata?.description
-        val aboutText = when {
-            description != null -> description
-            metadata == null -> "Fetching details from ScreenScraper..."
-            else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
-        }
-        Spacer(Modifier.height(18.dp))
-        // Fix round (Chris's Odin test, Dec 19, 2026): the
-        // video card used to size itself 16:9 at full column
-        // width with no height budget, so on the Odin it
-        // overflowed the column, overlapped the Launch /
-        // Favorite row, and squeezed the About viewport away.
-        // The card and the About text now share the space
-        // below the buttons: the card takes at most 52% of it
-        // (the player's zoom crop fills the shorter frame,
-        // closer to the mockup's banner), and the About
-        // scroll always keeps the rest.
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val videoH = if (video != null) (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.52f) else 0.dp
-            Column(Modifier.fillMaxSize()) {
-                if (video != null) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(videoH)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black)
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-                    ) {
-                GamePreviewVideo(
-                    url = video,
-                    gameId = game.id,
-                    modifier = Modifier.fillMaxSize()
-                )
-                // Bottom shade + label, as mocked. No play
-                // glyph: the preview autoplays muted on a loop,
-                // so a play button would promise a tap target
-                // that does not exist.
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0.55f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = 0.72f)
-                        )
-                    )
-                )
-                Text(
-                    "GAMEPLAY VIDEO",
-                    style = mono(10f, 600, Color.White.copy(alpha = 0.85f), spacingEm = 0.2f),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
-                )
-            }
-                    Spacer(Modifier.height(18.dp))
+        // Meta line + button row collapse away as the Y menu
+        // morphs in (mockup: meta fades, the row folds up).
+        AnimatedVisibility(
+            visible = !menuOpen,
+            enter = fadeIn(tween(450, easing = FastOutSlowInEasing)) +
+                expandVertically(tween(550, easing = CfMorphEasing)),
+            exit = fadeOut(tween(400, easing = FastOutSlowInEasing)) +
+                shrinkVertically(tween(550, easing = CfMorphEasing))
+        ) {
+            Column {
+                // Meta line: year and playtime bold, the rest muted
+                // (mockup: "2010 · Microsoft · Adventure / Survival
+                // Horror · 1" / "2002 · Retro Studios · 11h played").
+                val year = metadata?.releaseYear?.toString() ?: metadata?.releaseDate?.take(4)
+                val playedLabel = when {
+                    playtimeMinutes >= 60 -> "${playtimeMinutes / 60}h played"
+                    playtimeMinutes > 0 -> "${playtimeMinutes}m played"
+                    else -> null
                 }
-                Text("ABOUT", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
-        Spacer(Modifier.height(7.dp))
-        // About scrolls in place (Dec 19 scroll fix), with the
-        // mockup's bottom fade and a thin accent scrollbar.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .onSizeChanged { aboutViewportPx = it.height }
-                    .verticalScroll(scrollState)
-                    .padding(end = 14.dp)
-            ) {
-                Text(
-                    aboutText,
-                    style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.92f), lineHeight = 1.6f),
+                val metaParts = listOfNotNull(
+                    year?.let { it to true },
+                    metadata?.developer?.let { it to false },
+                    (metadata?.genres?.takeIf { it.isNotEmpty() }?.take(2)?.joinToString(", ") ?: metadata?.genre)?.let { it to false },
+                    metadata?.players?.let { it to false },
+                    playedLabel?.let { it to true }
                 )
-                Spacer(Modifier.height(28.dp))
+                if (metaParts.isNotEmpty()) {
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        buildAnnotatedString {
+                            metaParts.forEachIndexed { i, (part, bold) ->
+                                if (i > 0) withStyle(SpanStyle(color = OverclockedColors.TextMuted)) { append("  ·  ") }
+                                if (bold) withStyle(SpanStyle(color = OverclockedColors.TextPrimary, fontWeight = FontWeight.W800)) { append(part) }
+                                else append(part)
+                            }
+                        },
+                        style = sans(13f, 600, OverclockedColors.TextMuted), maxLines = 2, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                val inAnyPlaylist = playlists.any { game.id in it.gameIds }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier
+                            .focusRequester(launchFocus)
+                            .glow(accent.copy(alpha = 0.40f), 14.dp, RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent)
+                            .clickable(onClick = onLaunch)
+                            .focusOutline()
+                            .padding(horizontal = 22.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Launch", style = sans(14f, 800, Color.White))
+                    }
+                    DetailPill(
+                        label = if (favorite) "Favorited" else "Favorite",
+                        icon = { tint -> Icon(Icons.Filled.Star, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)) },
+                        pressed = favorite,
+                        onClick = onToggleFavorite
+                    )
+                    DetailPill(
+                        label = "Beaten",
+                        icon = { tint -> Icon(CcIcons.Check, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)) },
+                        pressed = beaten,
+                        onClick = onToggleBeaten
+                    )
+                    DetailPill(
+                        label = "Playlist",
+                        icon = { tint -> Icon(CcIcons.ListIcon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp)) },
+                        pressed = inAnyPlaylist,
+                        onClick = { playlistOpen = !playlistOpen }
+                    )
+                }
+                // Playlist picker (the pill's real action: Rift
+                // playlists are a list, so the pill opens the
+                // picker instead of toggling one list).
+                AnimatedVisibility(
+                    visible = playlistOpen,
+                    enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                        expandVertically(tween(280, easing = CfMorphEasing)),
+                    exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+                        shrinkVertically(tween(240, easing = CfMorphEasing))
+                ) {
+                    Column(
+                        Modifier
+                            .padding(top = 10.dp)
+                            .fillMaxWidth()
+                            .background(Color(0xFF14141C).copy(alpha = 0.78f), RoundedCornerShape(12.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(12.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text("ADD TO PLAYLIST", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
+                        Spacer(Modifier.height(6.dp))
+                        playlists.forEach { playlist ->
+                            val inPlaylist = game.id in playlist.gameIds
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        if (!inPlaylist) onAddToPlaylist(playlist.id)
+                                        playlistOpen = false
+                                    }
+                                    .focusOutline()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    playlist.name,
+                                    style = sans(13.5f, 700, OverclockedColors.TextPrimary),
+                                    modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                if (inPlaylist) Icon(CcIcons.Check, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        if (newPlaylistOpen) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    StableTextField(
+                                        value = newPlaylistName,
+                                        onValueChange = { newPlaylistName = it },
+                                        label = "Playlist name"
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (newPlaylistName.isNotBlank()) accent else Color.White.copy(alpha = 0.08f))
+                                        .clickable {
+                                            if (newPlaylistName.isNotBlank()) {
+                                                onCreatePlaylist(newPlaylistName.trim())
+                                                newPlaylistName = ""
+                                                newPlaylistOpen = false
+                                                playlistOpen = false
+                                            }
+                                        }
+                                        .focusOutline()
+                                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                                ) {
+                                    Text("Create", style = sans(13f, 800, Color.White))
+                                }
+                            }
+                        } else {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable { newPlaylistOpen = true }
+                                    .focusOutline()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(CcIcons.Plus, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(7.dp))
+                                Text("New playlist…", style = sans(13.5f, 700, accent))
+                            }
+                        }
+                    }
+                }
             }
-            if (scrollState.canScrollForward) {
+        }
+        Spacer(Modifier.height(18.dp))
+        // The swappable body: detail scroll (video -> About ->
+        // Milestones) cross-slides with the Y menu over the
+        // same art (mockup morph, .55s cubic-bezier).
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (m < 1f) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = 1f - m
+                        translationX = -28.dp.toPx() * m
+                        scaleX = 1f - 0.015f * m
+                        scaleY = 1f - 0.015f * m
+                    }
+                ) {
+                    DetailScrollBody(
+                        game = game,
+                        metadata = metadata,
+                        playtimeEntry = playtimeEntry,
+                        playtimeMinutes = playtimeMinutes,
+                        scrollState = scrollState,
+                        onViewport = { viewportPx = it }
+                    )
+                }
+            }
+            if (m > 0f) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = m
+                        translationX = 48.dp.toPx() * (1f - m)
+                    }
+                ) {
+                    DetailYMenu(
+                        emulatorLabel = emulatorLabel,
+                        driveMode = driveMode,
+                        fanMode = fanMode,
+                        pinned = pinnedLocal,
+                        menuProgress = m,
+                        firstChipFocus = firstChipFocus,
+                        scrollState = menuScrollState,
+                        onDriveModeSelected = onDriveModeSelected,
+                        onFanModeSelected = onFanModeSelected,
+                        onChangeEmulator = onChangeEmulator,
+                        onPinGame = { pinnedLocal = true; onPinGame() },
+                        onHideGame = onHideGame,
+                        onChangeArtwork = onChangeArtwork,
+                        onScrapeArtwork = onScrapeArtwork,
+                        onBrowseArtwork = onBrowseArtwork
+                    )
+                }
+            }
+            // Scrollbar + bottom fade for whichever column is
+            // active (mockup: thin accent thumb, soft fade).
+            val activeState = if (menuOpen) menuScrollState else scrollState
+            if (activeState.canScrollForward) {
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -1027,12 +1256,12 @@ internal fun CoverFlowDetailPanel(
                         )
                 )
             }
-            if (scrollState.maxValue > 0 && aboutViewportPx > 0) {
+            if (activeState.maxValue > 0 && viewportPx > 0) {
                 val density = LocalDensity.current
-                val viewportDp = with(density) { aboutViewportPx.toDp() }
-                val thumbFraction = aboutViewportPx.toFloat() / (aboutViewportPx + scrollState.maxValue)
+                val viewportDp = with(density) { viewportPx.toDp() }
+                val thumbFraction = viewportPx.toFloat() / (viewportPx + activeState.maxValue)
                 val thumbHeight = (viewportDp * thumbFraction).coerceAtLeast(24.dp)
-                val thumbOffset = (viewportDp - thumbHeight) * (scrollState.value.toFloat() / scrollState.maxValue)
+                val thumbOffset = (viewportDp - thumbHeight) * (activeState.value.toFloat() / activeState.maxValue)
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
@@ -1042,16 +1271,502 @@ internal fun CoverFlowDetailPanel(
                         .background(accent.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
                 )
             }
-                }
-            }
         }
         ModalHints(
-            listOf(
+            if (menuOpen) listOf(
+                ControllerHint("A", "Select", MenuSheetColors.Green),
+                ControllerHint("B", "Back to detail", OverclockedColors.Bad),
+                ControllerHint("Y", "Close options", Color(0xFFF2D38A))
+            ) else listOf(
                 ControllerHint("A", "Launch", MenuSheetColors.Green),
                 ControllerHint("B", "Back to Cover Flow", OverclockedColors.Bad),
                 ControllerHint("Y", "Options", Color(0xFFF2D38A))
             ),
             Modifier.padding(top = 8.dp)
         )
+    }
+}
+
+/** The mockup's morph easing: cubic-bezier(.22, .9, .28, 1). */
+private val CfMorphEasing = CubicBezierEasing(0.22f, 0.9f, 0.28f, 1f)
+
+/** One glass pill of the detail button row (Favorite's exact styling; pressed = accent-tinted). */
+@Composable
+private fun DetailPill(
+    label: String,
+    icon: @Composable (Color) -> Unit,
+    pressed: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .graphicsLayer {
+                val s = if (focused) 1.045f else 1f
+                scaleX = s; scaleY = s
+            }
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (pressed) accent.copy(alpha = 0.22f) else Color(0xFF14141C).copy(alpha = 0.55f))
+            .border(
+                1.dp,
+                when {
+                    focused -> Color.White
+                    pressed -> accent.copy(alpha = 0.85f)
+                    else -> Color.White.copy(alpha = 0.28f)
+                },
+                RoundedCornerShape(999.dp)
+            )
+            .clickable(onClick = onClick)
+            .onFocusChanged { focused = it.isFocused }
+            .focusOutline()
+            .padding(horizontal = 18.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        icon(if (pressed) lightAccent else OverclockedColors.TextMuted)
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = sans(14f, 800, if (pressed) lightAccent else OverclockedColors.TextPrimary))
+    }
+}
+
+/** The detail scroll column: gameplay video, About, then Milestones in the same scroll. */
+@Composable
+private fun DetailScrollBody(
+    game: GameEntry,
+    metadata: GameMetadata?,
+    playtimeEntry: PlaytimeEntry?,
+    playtimeMinutes: Int,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onViewport: (Int) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
+    // Gameplay video card (ScreenScraper mp4 snap), muted
+    // and looping, carried over from the old mockup. YouTube
+    // links (IGDB) are not inline. The card only exists
+    // when a real video does — no fake placeholder.
+    val video = metadata?.videoUrl?.takeIf { !it.contains("youtube.com") && !it.contains("youtu.be") }
+    val description = metadata?.description
+    val aboutText = when {
+        description != null -> description
+        metadata == null -> "Fetching details from ScreenScraper..."
+        else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
+    }
+    val milestones = remember(game.id, playtimeEntry) { Milestones.forGame(playtimeEntry, game.title) }
+    val next = milestones.firstOrNull { !it.unlocked }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Fix round (Chris's Odin test, Dec 19, 2026): the
+        // video card is capped so it can never crowd out the
+        // text below it; it now scrolls with the column.
+        val videoH = if (video != null) (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.52f) else 0.dp
+        Column(
+            Modifier
+                .fillMaxSize()
+                .onSizeChanged { onViewport(it.height) }
+                .verticalScroll(scrollState)
+                .padding(end = 14.dp)
+        ) {
+            if (video != null) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(videoH)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.Black)
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                ) {
+                    GamePreviewVideo(
+                        url = video,
+                        gameId = game.id,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    // Bottom shade + label, as mocked. No play
+                    // glyph: the preview autoplays muted on a
+                    // loop, so a play button would promise a
+                    // tap target that does not exist.
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(
+                                0.55f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.72f)
+                            )
+                        )
+                    )
+                    Text(
+                        "GAMEPLAY VIDEO",
+                        style = mono(10f, 600, Color.White.copy(alpha = 0.85f), spacingEm = 0.2f),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+            Text("ABOUT", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
+            Spacer(Modifier.height(7.dp))
+            Text(
+                aboutText,
+                style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.92f), lineHeight = 1.6f),
+            )
+            // Milestones live in the same scroll, below About
+            // (Chris, Dec 19): scroll past About to reach them.
+            Spacer(Modifier.height(22.dp))
+            Text(
+                buildAnnotatedString {
+                    append("MILESTONES")
+                    next?.let {
+                        withStyle(SpanStyle(color = accent)) { append("  ·  NEXT AT ${milestoneNextLabel(it)}") }
+                    }
+                },
+                style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f)
+            )
+            Spacer(Modifier.height(8.dp))
+            // Summary card: playtime + progress to next.
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF14141C).copy(alpha = 0.60f), RoundedCornerShape(12.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        when {
+                            playtimeMinutes >= 60 -> "${playtimeMinutes / 60}h"
+                            playtimeMinutes > 0 -> "${playtimeMinutes}m"
+                            else -> "0h"
+                        },
+                        style = sans(22f, 800, OverclockedColors.TextPrimary)
+                    )
+                    Text("played", style = sans(11f, 600, OverclockedColors.TextMuted))
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (next != null) "Progress to next milestone" else "All milestones unlocked",
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted)
+                        )
+                        Text(
+                            "${((next?.progressFraction ?: 1f) * 100).roundToInt()}%",
+                            style = sans(12f, 800, lightAccent)
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.13f))
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth((next?.progressFraction ?: 1f).coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(
+                                    Brush.horizontalGradient(listOf(accent.copy(alpha = 0.72f), accent)),
+                                    RoundedCornerShape(999.dp)
+                                )
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(9.dp))
+            milestones.forEach { state ->
+                val isNext = state == next
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (isNext) accent.copy(alpha = 0.10f) else Color(0xFF14141C).copy(alpha = 0.45f),
+                            RoundedCornerShape(11.dp)
+                        )
+                        .border(
+                            1.dp,
+                            if (isNext) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.09f),
+                            RoundedCornerShape(11.dp)
+                        )
+                        .padding(horizontal = 13.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(24.dp)
+                            .background(
+                                if (state.unlocked || isNext) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.05f),
+                                RoundedCornerShape(999.dp)
+                            )
+                            .border(
+                                1.dp,
+                                if (state.unlocked || isNext) accent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.14f),
+                                RoundedCornerShape(999.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            when {
+                                state.unlocked -> CcIcons.Check
+                                isNext -> CcIcons.Star
+                                else -> CcIcons.Lock
+                            },
+                            contentDescription = null,
+                            tint = if (state.unlocked || isNext) lightAccent else OverclockedColors.TextMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Text(
+                        state.def.title,
+                        style = sans(
+                            13.5f, 700,
+                            if (state.unlocked || isNext) OverclockedColors.TextPrimary else OverclockedColors.TextMuted
+                        ),
+                        modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when {
+                            state.unlocked -> "Unlocked"
+                            isNext -> state.remainingText.ifBlank { "Next" }
+                            else -> "Locked"
+                        },
+                        style = sans(12f, 600, if (isNext) lightAccent else OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.height(22.dp))
+        }
+    }
+}
+
+/** "NEXT AT" label for the next per-game milestone, in its own unit. */
+private fun milestoneNextLabel(state: Milestones.State): String = when (state.def.kind) {
+    Milestones.Kind.MINUTES_ONE_GAME, Milestones.Kind.LONGEST_SESSION_ONE_GAME -> {
+        val hours = state.def.threshold / 60f
+        if (hours % 1f == 0f) "${hours.toInt()}H" else "${(hours * 10).roundToInt() / 10f}H"
+    }
+    Milestones.Kind.SESSIONS_ONE_GAME -> "${state.def.threshold} SESSIONS"
+    else -> state.remainingText.uppercase().ifBlank { state.def.title.uppercase() }
+}
+
+/** The Y manage layer: performance chips + manage grid over the same art. */
+@Composable
+private fun DetailYMenu(
+    emulatorLabel: String,
+    driveMode: ClusterTune.DriveMode?,
+    fanMode: GameFanMode?,
+    pinned: Boolean,
+    menuProgress: Float,
+    firstChipFocus: FocusRequester,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onDriveModeSelected: (ClusterTune.DriveMode?) -> Unit,
+    onFanModeSelected: (GameFanMode?) -> Unit,
+    onChangeEmulator: () -> Unit,
+    onPinGame: () -> Unit,
+    onHideGame: () -> Unit,
+    onChangeArtwork: () -> Unit,
+    onScrapeArtwork: () -> Unit,
+    onBrowseArtwork: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val group2 = ((menuProgress - 0.15f) / 0.85f).coerceIn(0f, 1f)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(end = 14.dp)
+    ) {
+        Text(
+            buildAnnotatedString {
+                append("PERFORMANCE  ·  ")
+                withStyle(SpanStyle(color = accent)) { append("PROFILE") }
+            },
+            style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f)
+        )
+        Spacer(Modifier.height(7.dp))
+        PerfChipRow(
+            label = "Drive mode",
+            sub = "CPU / GPU profile",
+            options = listOf("Default" to null) + ClusterTune.DriveMode.entries.map { it.label to it },
+            selected = driveMode,
+            firstFocus = firstChipFocus,
+            onSelect = onDriveModeSelected
+        )
+        Spacer(Modifier.height(7.dp))
+        PerfChipRow(
+            label = "Fan mode",
+            sub = "Cooling profile",
+            options = listOf("Global" to null) + GameFanMode.entries.map { it.label to it },
+            selected = fanMode,
+            firstFocus = null,
+            onSelect = onFanModeSelected
+        )
+        Spacer(Modifier.height(14.dp))
+        Column(
+            Modifier.graphicsLayer {
+                alpha = group2
+                translationX = 26.dp.toPx() * (1f - group2)
+            }
+        ) {
+            Text("MANAGE", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
+            Spacer(Modifier.height(7.dp))
+            val rows = listOf(
+                ManageRowData(CcIcons.Hz, "Change emulator", emulatorLabel, false, onChangeEmulator),
+                ManageRowData(CcIcons.Pin, "Pin to home", if (pinned) "Pinned" else "Off", false, onPinGame),
+                ManageRowData(CcIcons.ImageIcon, "Change artwork", null, false, onChangeArtwork),
+                ManageRowData(Icons.Filled.Search, "Scrape artwork", null, false, onScrapeArtwork),
+                ManageRowData(CcIcons.GridIcon, "Browse artwork", null, false, onBrowseArtwork),
+                ManageRowData(CcIcons.EyeOff, "Hide", null, true, onHideGame)
+            )
+            rows.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    pair.forEach { row ->
+                        ManageRow(row, Modifier.weight(1f))
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(7.dp))
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+private class ManageRowData(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val label: String,
+    val value: String?,
+    val danger: Boolean,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun ManageRow(data: ManageRowData, modifier: Modifier = Modifier) {
+    val accent = LocalAccentColor.current
+    val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
+    var focused by remember { mutableStateOf(false) }
+    val dangerColor = Color(0xFFF0A49C)
+    Row(
+        modifier
+            .graphicsLayer { translationX = if (focused) 5.dp.toPx() else 0f }
+            .background(
+                if (focused) accent.copy(alpha = 0.13f) else Color(0xFF14141C).copy(alpha = 0.62f),
+                RoundedCornerShape(12.dp)
+            )
+            .border(
+                1.dp,
+                if (focused) accent.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.11f),
+                RoundedCornerShape(12.dp)
+            )
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = data.onClick)
+            .onFocusChanged { focused = it.isFocused }
+            .focusOutline()
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            data.icon, contentDescription = null,
+            tint = if (data.danger) dangerColor else OverclockedColors.TextMuted,
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(Modifier.width(9.dp))
+        Text(
+            data.label,
+            style = sans(13.5f, 700, if (data.danger) dangerColor else OverclockedColors.TextPrimary),
+            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+        )
+        if (data.value != null) {
+            Box(
+                Modifier
+                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(data.value, style = sans(11f, 700, lightAccent), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Icon(CcIcons.ChevRight, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(15.dp))
+        }
+    }
+}
+
+/** One performance row: label + right-aligned option chips (mockup chip language). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> PerfChipRow(
+    label: String,
+    sub: String,
+    options: List<Pair<String, T?>>,
+    selected: T?,
+    firstFocus: FocusRequester?,
+    onSelect: (T?) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF14141C).copy(alpha = 0.62f), RoundedCornerShape(12.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 13.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column {
+            Text(label, style = sans(14f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+            Text(sub, style = sans(11f, 600, OverclockedColors.TextMuted), maxLines = 1)
+        }
+        Spacer(Modifier.width(12.dp))
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.End,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            options.forEachIndexed { index, (text, value) ->
+                val isSelected = value == selected
+                var focused by remember { mutableStateOf(false) }
+                Box(
+                    Modifier
+                        .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                        .graphicsLayer {
+                            val s = if (focused) 1.06f else 1f
+                            scaleX = s; scaleY = s
+                        }
+                        .then(if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), 10.dp, RoundedCornerShape(999.dp)) else Modifier)
+                        .background(
+                            if (isSelected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+                            RoundedCornerShape(999.dp)
+                        )
+                        .border(
+                            1.dp,
+                            when {
+                                focused -> Color.White
+                                isSelected -> accent.copy(alpha = 0.85f)
+                                else -> Color.White.copy(alpha = 0.16f)
+                            },
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { onSelect(value) }
+                        .onFocusChanged { focused = it.isFocused }
+                        .focusOutline()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text,
+                        style = sans(12f, 700, if (isSelected) lightAccent else OverclockedColors.TextPrimary.copy(alpha = 0.85f)),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+        }
     }
 }
