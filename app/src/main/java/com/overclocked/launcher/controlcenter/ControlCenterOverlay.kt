@@ -71,6 +71,12 @@ object ControlCenterOverlay {
 
     val isOpen: Boolean get() = holder != null
 
+    /** True while the overlay window itself holds input focus (edit or curve views). */
+    val windowFocusable: Boolean get() = runCatching { holder?.windowFocusable() ?: false }.getOrDefault(false)
+
+    /** Key routed in from outside the overlay window (accessibility filter or MainActivity). */
+    fun dispatchExternalKey(event: KeyEvent): Boolean = handleKey(event)
+
     private const val TAG = "RiftOverlay"
     private const val PREFS = "rift_overlay_guard"
 
@@ -207,8 +213,9 @@ object ControlCenterOverlay {
             compose = cv
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, type,
-                // Focusable from the start so the control center takes button focus and keys
-                // (Y, D-pad) no longer land on the screen behind it.
+                // NOT_FOCUSABLE is the point: the game keeps window focus and stays resumed.
+                // Keys reach the panel through the accessibility key filter or MainActivity.
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -295,6 +302,20 @@ object ControlCenterOverlay {
                     CcScrollFollow.focused = top
                 }
             }
+            // Viewing the panel keeps the game focused (NOT_FOCUSABLE). Edit and curve views take
+            // focus for the d-pad, and give it back when returning to the open view.
+            LaunchedEffect(ui.view) {
+                val l = lp ?: return@LaunchedEffect
+                val v = view ?: return@LaunchedEffect
+                if (closing) return@LaunchedEffect
+                val wantFocus = ui.view != CcView.OPEN
+                runCatching {
+                    l.flags = if (wantFocus) l.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                    else l.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    wm.updateViewLayout(v, l)
+                    if (wantFocus) v.requestFocus()
+                }
+            }
             LaunchedEffect(Unit) {
                 if (Build.VERSION.SDK_INT >= 31) {
                     androidx.compose.runtime.snapshotFlow { slide.value }.collect { p ->
@@ -349,6 +370,9 @@ object ControlCenterOverlay {
             }
             return false
         }
+
+        fun windowFocusable(): Boolean =
+            ::controller.isInitialized && !closing && controller.ui.view != CcView.OPEN
 
         fun handleKey(event: KeyEvent): Boolean {
             // Odin fix: after a D-pad move, scroll the focused control or edit cursor into view.

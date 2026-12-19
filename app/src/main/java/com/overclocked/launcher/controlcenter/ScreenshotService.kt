@@ -50,9 +50,10 @@ class ScreenshotService : AccessibilityService() {
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) { selectDown = event.action == KeyEvent.ACTION_DOWN; return false }
-            // The overlay window is focusable now, so its own dispatchKeyEvent handles
-            // every other key once. Do not forward them here or they would fire twice.
-            return false
+            // Open view: the window is NOT_FOCUSABLE so the game keeps running; route keys here.
+            // Edit and curve views are focusable and get their own keys, so do not forward twice.
+            if (ControlCenterOverlay.windowFocusable) return false
+            return ControlCenterOverlay.dispatchExternalKey(event)
         }
         if (!shortcutOn) return false
         when (event.keyCode) {
