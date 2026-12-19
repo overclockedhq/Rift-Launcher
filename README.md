@@ -64,6 +64,10 @@
   <img src="docs/readme/game-detail.jpg" width="49%" alt="Game detail sheet with metadata, play stats and milestones">
 </p>
 <p align="center">
+  <img src="docs/readme/milestones.jpg" width="49%" alt="Milestones overview — unlocked count, play streak and next closest milestone">
+  <img src="docs/readme/achievements.jpg" width="49%" alt="Achievements library progress with per-game completion">
+</p>
+<p align="center">
   <img src="docs/readme/jump-back-in.jpg" width="98%" alt="The Jump Back In widget pointing at a still-running game">
 </p>
 <p align="center">
@@ -80,7 +84,7 @@
 </p>
 <p align="center">
   <img src="docs/readme/emulators.jpg" width="49%" alt="Emulator list with update badges">
-  <img src="docs/readme/steam-library.jpg" width="49%" alt="Steam and PC games in the library">
+  <img src="docs/readme/steam-library.jpg" width="49%" alt="Steam and PC games sheet with Grid, List and Cover Flow views and a recommended driver">
 </p>
 <p align="center">
   <img src="docs/readme/friends.jpg" width="49%" alt="Friends panel with Discord presence">
@@ -177,7 +181,15 @@ Rift tracks the way you actually play: playtime, sessions, beaten games, and per
 Link RetroAchievements and unlocks earn Rift points (5 / 10 / 25 / 50 by achievement value, once each), with a combined Milestones · Achievements total on your profile pill.
 
 <p align="center">
-  <img src="docs/releases/0.5.6/milestones-cover-grid.png" width="620" alt="Milestones and achievements">
+  <img src="docs/readme/milestones.jpg" width="49%" alt="Milestones overview — 16 of 62 unlocked, current streak and next closest">
+  <img src="docs/readme/achievements.jpg" width="49%" alt="RetroAchievements library progress across tracked games">
+</p>
+
+Per game, Rift breaks it down further — milestone cards with progress toward each target, and achievement lists with points, rarity and unlock dates:
+
+<p align="center">
+  <img src="docs/readme/milestones-detail.jpg" width="49%" alt="Per-game milestones with earned and locked cards">
+  <img src="docs/readme/achievements-detail.jpg" width="49%" alt="Per-game achievements with points remaining and latest unlock">
 </p>
 
 Every game's detail sheet carries its own milestone progress, playtime and session stats:
