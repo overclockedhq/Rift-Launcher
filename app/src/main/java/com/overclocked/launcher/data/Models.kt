@@ -793,7 +793,17 @@ data class PlaySession(
      */
     val taskId: Int = -1,
     /** Rift Resume Tier 1: top activity class of [taskId] at bind time. */
-    val taskTopClass: String? = null
+    val taskTopClass: String? = null,
+    /**
+     * Rift Resume: this target's [PlaytimeEntry.lastPlayedEpochMs]
+     * as it stood BEFORE this session stamped recency at launch
+     * (0 = never played, or a session recorded before this field
+     * existed). The fold hands it back to milestone gap
+     * detection (Comeback Kid, Long Return), which must measure
+     * from the previous session's end, not from this session's
+     * launch stamp.
+     */
+    val prevLastPlayedEpochMs: Long = 0
 )
 
 /**

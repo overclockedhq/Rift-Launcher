@@ -20,4 +20,49 @@ class JumpBackInTest {
         assertEquals("Okami", JumpBackIn.resolve(pt, listOf(rom), emptyList())?.title)
         assertNull(JumpBackIn.resolve(emptyMap(), listOf(rom), emptyList()))
     }
+
+    @Test fun liveSessionBeatsNewerFoldStamp() {
+        // The 0.5.8 widget bug: the previous game folded most
+        // recently (newest stamp) while the running game's
+        // session is still open, so stamp ranking picked the
+        // folded game. The tracked session must win.
+        val pt = mapOf("game:PS2:1" to PlaytimeEntry(10, 1_000), "game:PC:dd:steam:504230" to PlaytimeEntry(5, 9_000))
+        val session = PlaySession("game:PS2:1", 5_000, suspendedAtEpochMs = 6_000)
+        assertEquals(
+            "Okami",
+            JumpBackIn.resolve(pt, listOf(rom, pc), listOf(app), activeSession = session, activeState = RunningState.ALIVE)?.title
+        )
+        // UNKNOWN (death unproven) keeps the live game too.
+        assertEquals(
+            "Okami",
+            JumpBackIn.resolve(pt, listOf(rom, pc), listOf(app), activeSession = session, activeState = RunningState.UNKNOWN)?.title
+        )
+    }
+
+    @Test fun deadSessionFallsBackToStamps() {
+        val pt = mapOf("game:PS2:1" to PlaytimeEntry(10, 1_000), "game:PC:dd:steam:504230" to PlaytimeEntry(5, 9_000))
+        val session = PlaySession("game:PS2:1", 5_000, suspendedAtEpochMs = 6_000)
+        assertEquals(
+            "Celeste",
+            JumpBackIn.resolve(pt, listOf(rom, pc), listOf(app), activeSession = session, activeState = RunningState.DEAD)?.title
+        )
+    }
+
+    @Test fun sessionForRemovedGameFallsBackToStamps() {
+        val pt = mapOf("game:PS2:1" to PlaytimeEntry(10, 1_000))
+        val session = PlaySession("game:gone", 5_000, suspendedAtEpochMs = 6_000)
+        assertEquals(
+            "Okami",
+            JumpBackIn.resolve(pt, listOf(rom), emptyList(), activeSession = session, activeState = RunningState.ALIVE)?.title
+        )
+    }
+
+    @Test fun liveAppSessionWins() {
+        val pt = mapOf("game:PS2:1" to PlaytimeEntry(10, 9_000))
+        val session = PlaySession("app:com.mihoyo.genshin", 5_000, "com.mihoyo.genshin", suspendedAtEpochMs = 6_000)
+        assertEquals(
+            "app:com.mihoyo.genshin",
+            JumpBackIn.resolve(pt, listOf(rom), listOf(app), activeSession = session, activeState = RunningState.ALIVE)?.id
+        )
+    }
 }

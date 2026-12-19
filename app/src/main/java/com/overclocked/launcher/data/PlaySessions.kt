@@ -96,6 +96,22 @@ object PlaySessions {
     }
 
     /**
+     * Rift Resume: stamp recency for a session that is still
+     * running, without folding it. [apply] writes
+     * [PlaytimeEntry.lastPlayedEpochMs] only when a session
+     * ends, so a kept-alive session ranked by its previous
+     * session's stamp in every recency consumer (Jump back in,
+     * recently-played sorts) until it folded. Touch moves only
+     * the stamp, and only forward: minutes, sessions, played
+     * days and day buckets are untouched, so the eventual fold
+     * still counts the session exactly once.
+     */
+    fun touch(previous: PlaytimeEntry?, atMs: Long): PlaytimeEntry {
+        val prev = previous ?: PlaytimeEntry()
+        return if (atMs > prev.lastPlayedEpochMs) prev.copy(lastPlayedEpochMs = atMs) else prev
+    }
+
+    /**
      * Wall-clock length of a session, capped, never negative.
      * Rift Resume: time spent suspended in Rift (game running in
      * the background between resumes) is excluded, so the

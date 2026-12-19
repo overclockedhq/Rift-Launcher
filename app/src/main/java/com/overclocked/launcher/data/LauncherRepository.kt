@@ -3454,10 +3454,34 @@ class LauncherRepository(private val context: Context) {
         // from the lock screen or the Y menu without returning home first)
         // closes the old one first instead of silently overwriting it.
         endPlaySession()
+        val now = System.currentTimeMillis()
+        // Rift Resume: stamp recency at launch. A kept-alive
+        // session otherwise ranks by its previous session's
+        // stamp until it folds, so Jump back in showed the
+        // previous game while this one was running. The
+        // pre-stamp value rides on the session so milestone
+        // gap detection at fold still measures from the
+        // previous session's end.
+        val prevStamp = playtime.first()[targetKey]?.lastPlayedEpochMs ?: 0L
         context.launcherDataStore.edit {
             it[activeSessionKey] = json.encodeToString(
-                PlaySession(targetKey, System.currentTimeMillis(), packageName)
+                PlaySession(targetKey, now, packageName, prevLastPlayedEpochMs = prevStamp)
             )
+        }
+        touchLastPlayed(targetKey, now)
+    }
+
+    /**
+     * Rift Resume: move [targetKey]'s recency stamp forward to
+     * [atMs] without folding anything (see [PlaySessions.touch]).
+     * No write when the stamp would not advance.
+     */
+    suspend fun touchLastPlayed(targetKey: String, atMs: Long) {
+        val current = playtime.first()
+        val touched = PlaySessions.touch(current[targetKey], atMs)
+        if (touched == current[targetKey]) return
+        context.launcherDataStore.edit {
+            it[playtimeKey] = json.encodeToString(current + (targetKey to touched))
         }
     }
 
@@ -3529,9 +3553,15 @@ class LauncherRepository(private val context: Context) {
 
     /** Rift Resume: the user is back in Rift with the game still running. */
     suspend fun markSessionSuspended(nowMs: Long = System.currentTimeMillis()) {
+        val session = activePlaySession() ?: return
         updateActiveSession { s ->
             if (s.suspendedAtEpochMs > 0) s else s.copy(suspendedAtEpochMs = nowMs)
         }
+        // Keep recency honest while the session stays open:
+        // stamp from the session's start (never past it), so
+        // recency consumers rank the running game first
+        // without claiming play after the suspend.
+        touchLastPlayed(session.targetKey, session.startedEpochMs)
     }
 
     /** Rift Resume: a resume attempt is sending the user back into the game. */
@@ -3797,7 +3827,16 @@ class LauncherRepository(private val context: Context) {
         // pre-fold map), so they are computed before the fold is
         // treated as history.
         if (session.targetKey.startsWith("game:")) {
-            recordMilestoneSession(session, prevEntry, current, folded, now)
+            // The launch stamp moved this entry's
+            // lastPlayedEpochMs to the session start; milestone
+            // gap detection must measure from the previous
+            // session's end, so hand it the pre-stamp value the
+            // session carried. Sessions recorded before the
+            // stamp existed carry 0 and keep the stored entry.
+            val milestonePrev = if (session.prevLastPlayedEpochMs > 0) {
+                prevEntry?.copy(lastPlayedEpochMs = session.prevLastPlayedEpochMs)
+            } else prevEntry
+            recordMilestoneSession(session, milestonePrev, current, folded, now)
         }
     }
 
