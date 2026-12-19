@@ -584,13 +584,13 @@ fun LibraryScreen(
                                 color = OverclockedColors.TextMuted
                             )
                         }
-                        TextButton(onClick = onPickParentFolder) {
-                            Text(
-                                "Link your ROM folder",
-                                style = OverclockedTypography.labelMedium,
-                                color = accent
-                            )
-                        }
+                        DriveModeChip(
+                            label = "Link your ROM folder",
+                            selected = false,
+                            leadingIcon = com.overclocked.launcher.controlcenter.CcIcons.Disk,
+                            leadingIconTint = accent,
+                            onClick = onPickParentFolder
+                        )
                     }
                 }
             }
@@ -1626,9 +1626,16 @@ internal fun ConsoleGamesMenu(
                     // collections pass onPickFolder = null and the
                     // button disappears entirely.
                     if (onPickFolder != null && system != null) {
-                        TextButton(onClick = onPickFolder) {
-                            Text(if (system.isRomSystem) "Add folder" else "+ Add PC game", style = OverclockedTypography.labelMedium, color = accent)
-                        }
+                        // QoL (Dec 19, 2026): a real chip button like
+                        // its neighbors in this row (Size / Art /
+                        // driver chips), not bare accent text.
+                        DriveModeChip(
+                            label = if (system.isRomSystem) "Add folder" else "Add PC game",
+                            selected = false,
+                            leadingIcon = com.overclocked.launcher.controlcenter.CcIcons.Plus,
+                            leadingIconTint = accent,
+                            onClick = onPickFolder
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(12.dp))
@@ -2145,13 +2152,13 @@ fun RomFolderList(
                                 color = OverclockedColors.TextMuted
                             )
                         }
-                        TextButton(onClick = { onPickFolder(system) }) {
-                            Text(
-                                if (linked.isNotEmpty()) "Add folder" else "Link folder",
-                                style = OverclockedTypography.labelMedium,
-                                color = accent
-                            )
-                        }
+                        DriveModeChip(
+                            label = if (linked.isNotEmpty()) "Add folder" else "Link folder",
+                            selected = false,
+                            leadingIcon = com.overclocked.launcher.controlcenter.CcIcons.Plus,
+                            leadingIconTint = accent,
+                            onClick = { onPickFolder(system) }
+                        )
                     }
                     linked.forEach { folderUri ->
                         Row(
@@ -2159,9 +2166,11 @@ fun RomFolderList(
                             horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = { onUnlinkFolder(system, folderUri) }) {
-                                Text("Unlink ${RomScanner.folderDisplayName(folderUri)}", style = OverclockedTypography.labelMedium, color = accent)
-                            }
+                            DriveModeChip(
+                                label = "Unlink ${RomScanner.folderDisplayName(folderUri)}",
+                                selected = false,
+                                onClick = { onUnlinkFolder(system, folderUri) }
+                            )
                         }
                     }
                 }
@@ -2850,13 +2859,17 @@ private fun DriveModeChip(
                 Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = label,
-                    style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
+                    style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         } else {
             Text(
                 text = label,
-                style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
+                style = com.overclocked.launcher.controlcenter.sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

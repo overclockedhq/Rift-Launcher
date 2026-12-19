@@ -227,7 +227,17 @@ fun SheetSection(
             )
             value?.let {
                 Spacer(Modifier.width(12.dp))
-                Text(it, style = mono(11.5f, 600, accent), maxLines = 1)
+                // QoL (Dec 19, 2026): the current value reads as a
+                // status chip, not bare text — accent-tinted pill so
+                // it pops next to the section title on every sheet.
+                Box(
+                    modifier = Modifier
+                        .background(accent.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                        .border(1.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(it, style = mono(12f, 700, accent), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         note?.let {
