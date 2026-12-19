@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -1164,6 +1165,7 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgre
  * then up/down (and the right stick's wheel scrolls) move
  * the active scroll column, with no line caps.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun CoverFlowDetailPanel(
     game: GameEntry,
