@@ -1370,6 +1370,11 @@ fun LauncherApp(
     LaunchedEffect(socialPanelOpen) { if (socialPanelOpen) socialPanelShown = true }
     var socialTab by remember { mutableStateOf(com.overclocked.launcher.ui.components.SocialTab.STEAM) }
     val statusPillAnchor = remember { com.overclocked.launcher.ui.components.StatusPillAnchor() }
+    // Dec 19 bottom-gap fix: the Cover Flow detail backdrop
+    // renders at the window root (host below, next to the home
+    // background) so no intermediate container can clip it
+    // short of the bottom edge; Cover Flow drives this state.
+    val coverDetailBackdrop = remember { com.overclocked.launcher.ui.components.CoverDetailBackdropState() }
     // SteamGridDB scraping state (v0.1.5, item 19; outcomes and
     // progress per game/console in v0.1.6).
     var scrapingArtwork by remember { mutableStateOf(false) }
@@ -1439,6 +1444,19 @@ fun LauncherApp(
     // by LibraryScreen so the top bar title swaps with the tab.
     var librarySubTab by remember { mutableStateOf(com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES) }
     var libraryPlaylistsView by remember { mutableStateOf(false) }
+    // Dec 19: while a Cover Flow detail owns the screen, the top
+    // bar's "Game Library" title hides (the detail is its own
+    // screen; only the status pill and dock stay over it).
+    var libraryCoverDetailOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(screen) {
+        if (screen != Screen.LIBRARY) {
+            libraryCoverDetailOpen = false
+            // Cover Flow unmounts on a tab switch, so its own
+            // frame-clearing effect never runs; drop the root
+            // backdrop here so no art lingers over other tabs.
+            coverDetailBackdrop.frame = null
+        }
+    }
     val raUsername by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
     var librarySubTabRequest by remember {
         mutableStateOf<com.overclocked.launcher.ui.screens.LibrarySubTab?>(null)
@@ -4899,6 +4917,15 @@ fun LauncherApp(
         animationSpec = tween(300, easing = FastOutSlowInEasing),
         label = "dock-clearance"
     )
+    // Dec 19: the Cover Flow detail's hints row sits this far
+    // above the screen's bottom edge. A centered dock shares
+    // the hints' horizontal band, so the hints stay above it
+    // (dock clearance minus its list-scroll gap, animated with
+    // the dock); a corner dock never meets the hints, so they
+    // take a small margin and the scroll viewport gets the
+    // reclaimed strip.
+    val detailBottomClearance = if (dockPosition == DockPosition.CENTER)
+        (dockClearance - 18.dp).coerceAtLeast(26.dp) else 26.dp
 
     // Press feedback (v0.1.3, item 14): the ripple follows the user's
     // accent color — magenta by default, a lighter shade of whatever
@@ -4945,6 +4972,7 @@ fun LauncherApp(
         com.overclocked.launcher.ui.components.LocalFavoriteGameIds provides favoriteGameIds,
         com.overclocked.launcher.ui.components.LocalFavoriteAppPackages provides favoriteAppPackages,
         com.overclocked.launcher.ui.components.LocalStatusPillAnchor provides statusPillAnchor,
+        com.overclocked.launcher.ui.components.LocalCoverDetailBackdrop provides coverDetailBackdrop,
         LocalResumeUi provides resumeUi
     ) {
         MaterialTheme(colorScheme = overclockedColorScheme(accent), typography = OverclockedTypography) {
@@ -5172,6 +5200,15 @@ fun LauncherApp(
                     // dark base washed with the chosen accent, not the home wallpaper.
                     com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
                 }
+                // Dec 19 bottom-gap fix: the Cover Flow detail
+                // backdrop (scrim + full-height art) renders here
+                // at the window root — above the home background,
+                // below the tab content, dock and status bar — so
+                // it reaches the physical bottom edge behind the
+                // dock instead of stopping short inside the tab
+                // subtree. Inert (no frame) whenever no detail is
+                // open.
+                com.overclocked.launcher.ui.components.CoverDetailBackdropHost(coverDetailBackdrop)
                 // Tab switches (v0.1.3, item 13): a smooth horizontal
                 // slide + fade — new tab slides in from the side, old
                 // one out the other way — never the drawer's roll-up.
@@ -5527,6 +5564,8 @@ fun LauncherApp(
                             onRequestedSubTabConsumed = { librarySubTabRequest = null },
                             onSubTabChanged = { librarySubTab = it },
                             onPlaylistsViewChanged = { libraryPlaylistsView = it },
+                            detailBottomClearance = detailBottomClearance,
+                            onCoverDetailOpenChanged = { libraryCoverDetailOpen = it },
                             achievementsFocusGameId = achievementsFocusGameId,
                             onAchievementsFocusConsumed = { achievementsFocusGameId = null },
                             consoleGamesArtSize = consoleGamesArtSize,
@@ -6156,6 +6195,10 @@ fun LauncherApp(
                                 if (raUsername == null) "RetroAchievements" else "RetroAchievements · $raUsername"
                         } else null,
                         showStatusPill = !dualHideTopStatus,
+                        // Dec 19: the detail is its own screen —
+                        // the "Game Library" title fades out while
+                        // it is open; the status pill stays.
+                        titleVisible = !libraryCoverDetailOpen,
                     )
                 }
 
