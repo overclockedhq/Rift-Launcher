@@ -468,6 +468,24 @@ fun LibraryScreen(
                 onToggleFavorite = onToggleFavorite,
                 onFetchMetadata = onFetchGameMetadata,
                 onYPressGame = { detailGame = it },
+                // Dec 19: Cover Flow detail carries its own Y
+                // manage layer, wired to the same actions as the
+                // old Y sheet (which browsing Y still opens).
+                beatenGameIds = beatenGameIds,
+                playlists = playlists,
+                gameDriveModes = gameDriveModes,
+                gameFanModes = gameFanModes,
+                onToggleBeaten = onToggleGameBeaten,
+                onAddToPlaylist = onAddGameToPlaylist,
+                onCreatePlaylist = onCreatePlaylistWithGame,
+                onDriveModeSelected = onGameDriveModeSelected,
+                onFanModeSelected = onGameFanModeSelected,
+                onChangeEmulator = onChangeEmulator,
+                onPinGame = onPinGame,
+                onHideGame = onHideGame,
+                onChangeArtwork = onChangeGameArtwork,
+                onScrapeArtwork = onScrapeGameArtwork,
+                onBrowseArtwork = onBrowseGameArtwork,
                 onDetailOpenChanged = { coverDetailOpen = it },
                 // B77: Cover Flow reaches down to just above the dock. bottomClearance
                 // carries a 24dp scroll gap meant for lists; the caption only needs a
