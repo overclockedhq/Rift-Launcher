@@ -29,6 +29,8 @@ enum class RiftToastKind {
     APP_UPDATE,
     /** Thor tester report copied (0.5.8): A opens Discord to paste it. */
     TESTER_REPORT,
+    /** Rift Radio (0.5.9): track rated, new pack dropped, My Pack notices. */
+    RADIO,
 }
 
 /** Where A (or a tap) takes the user for a toast. */

@@ -344,8 +344,10 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("radio_volume", SettingsPage.RADIO, "Playback", name = "Volume", description = "Radio only — games keep their own volume", keywords = "radio volume loud"),
     SettingEntry("radio_lofi", SettingsPage.RADIO, "Playback", name = "Lo-fi", description = "Trims lows and highs for a radio sound — more is more muffled", keywords = "lofi lo-fi radio muffled lowpass filter"),
     SettingEntry("radio_shuffle", SettingsPage.RADIO, "Playback", name = "Shuffle", description = "Mix up the order every session", keywords = "radio shuffle order"),
-    SettingEntry("radio_tracks", SettingsPage.RADIO, "Tracks", name = "Tracks", description = "Tap to play · delete frees the track's files", keywords = "radio tracks songs delete"),
-    SettingEntry("radio_pack", SettingsPage.RADIO, "Storage", name = "Radio Pack v1", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage delete repair"),
+    SettingEntry("radio_packs", SettingsPage.RADIO, "Packs", name = "Packs", description = "Pack 1, Pack 2 and your own My Pack — rate tracks to tune your rotation", keywords = "radio packs tracks songs stars rate my pack download delete"),
+    SettingEntry("radio_use_stars", SettingsPage.RADIO, "Rotation", name = "Use my stars", description = "Your ratings set how often tracks play. Off returns rotation to Rios's tiers — your ratings are kept, not deleted.", keywords = "radio stars ratings rotation tiers"),
+    SettingEntry("radio_rated", SettingsPage.RADIO, "Rotation", name = "Rated tracks", description = "Ratings live on this device only", keywords = "radio stars ratings reset"),
+    SettingEntry("radio_pack", SettingsPage.RADIO, "Storage", name = "Pack storage", description = "Tracks live in Rift Launcher/Radio — tap to download or repair", keywords = "radio download pack storage delete repair"),
     SettingEntry("radio_diagnostics", SettingsPage.RADIO, "Diagnostics", name = "Radio diagnostics", description = "Last lock/unlock events: pause reason, unlock triggers, focus result, player state", keywords = "radio diagnostics debug log unlock lock resume"),
     SettingEntry("rom_folders", SettingsPage.LIBRARY, "Folders", name = "ROM folders", description = "Link your ROM folder once, detect consoles", keywords = "folder linked systems"),
     SettingEntry("droiddeck_folder", SettingsPage.LIBRARY, "Folders", name = "DroidDeck games folder", description = "Import DroidDeck's .steam files into Steam / PC", keywords = "steam folder"),
@@ -775,8 +777,8 @@ fun SettingsScreen(
             is com.overclocked.launcher.data.RiftRadio.State.Downloading -> "Downloading · ${rs.percent}%"
             is com.overclocked.launcher.data.RiftRadio.State.Failed -> "Download failed"
             is com.overclocked.launcher.data.RiftRadio.State.Ready -> when {
-                rs.playing && rs.current != null -> "Playing · ${rs.current.title}"
-                rs.current != null -> "Paused · ${rs.current.title}"
+                rs.playing && rs.current != null -> "Playing · ${com.overclocked.launcher.data.RadioDisplay.title(rs.current)}"
+                rs.current != null -> "Paused · ${com.overclocked.launcher.data.RadioDisplay.title(rs.current)}"
                 rs.downloadedIds.isEmpty() -> "No tracks"
                 else -> "Paused"
             }
@@ -2211,6 +2213,10 @@ private object RadioSettingsUiState {
     var tracksExpanded by mutableStateOf(false)
     var deleteArmedTrackId by mutableStateOf<String?>(null)
     var deleteAllArmed by mutableStateOf(false)
+    /** Pack whose detail is open in the Packs section (null = browser). */
+    var openPackId by mutableStateOf<String?>(null)
+    /** True while the My Pack builder replaces the browser. */
+    var showMyPack by mutableStateOf(false)
 }
 
 
@@ -2240,16 +2246,19 @@ private fun RadioNowPlayingCard() {
         else -> "NOW PLAYING"
     }
     val title = when {
-        noTracks -> "Radio Pack v1"
-        current != null -> current.title
+        noTracks -> "Rift Radio"
+        current != null -> com.overclocked.launcher.data.RadioDisplay.title(current)
         off -> "Rift Radio"
         else -> "Rift Radio"
     }
+    val currentPackName = current?.let { track ->
+        com.overclocked.launcher.data.radioPackById(track.packId)?.name
+    }
     val subtitle = when {
-        noTracks -> "Download the pack to bring the music back"
-        current != null -> "${current.artist} · Radio Pack v1"
-        off -> "Rios · Radio Pack v1"
-        else -> "Rios · Radio Pack v1"
+        noTracks -> "Download a pack to bring the music back"
+        current != null -> "${com.overclocked.launcher.data.RadioDisplay.artist(current)} · ${currentPackName ?: "Rift Radio"}"
+        off -> "Rios · Rift Radio"
+        else -> "Rios · Rift Radio"
     }
     val marquee = com.overclocked.launcher.data.RadioText.pillLine(state).ifEmpty { "Rift Radio · Off" }
     val cardContext = androidx.compose.ui.platform.LocalContext.current
@@ -2471,56 +2480,175 @@ private fun RadioPackTrailing(context: android.content.Context) {
     }
 }
 
+/**
+ * Packs section body (approved mockup rift-radio-packs-mockup-v2):
+ * Screen 1's source chips + pack cards, Screen 2's pack detail
+ * and Screen 3's My Pack builder, swapped in place.
+ */
 @Composable
-private fun RadioTracksList(context: android.content.Context) {
+private fun RadioPacksContent(context: android.content.Context) {
     val state by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
     val ready = state as? com.overclocked.launcher.data.RiftRadio.State.Ready
-    val tracks = com.overclocked.launcher.data.RiftRadio.manifestTracks()
-    val downloadedCount = ready?.downloadedIds?.size ?: 0
-    if (tracks.isEmpty() || downloadedCount == 0) {
-        // Empty state (approved mockup): pack downloads on first use.
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text("No tracks on device", style = com.overclocked.launcher.controlcenter.sans(14f, 600, OverclockedColors.TextPrimary))
-            Text(
-                "Radio Pack v1 downloads on first use — the APK stays lean.",
-                style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted),
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
-            )
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xFFE5483F), RoundedCornerShape(999.dp))
-                    .clickable { com.overclocked.launcher.data.RiftRadio.downloadMissing() }
-                    .focusOutline()
-                    .padding(horizontal = 18.dp, vertical = 9.dp)
-            ) {
-                Text("Download Radio Pack v1", style = com.overclocked.launcher.controlcenter.sans(12.5f, 600, Color.White))
+    val packStates by com.overclocked.launcher.data.RiftRadio.packStates.collectAsState()
+    val source by com.overclocked.launcher.data.RiftRadio.sourceFlow(context)
+        .collectAsState(initial = com.overclocked.launcher.data.RadioSource.ALL)
+    val ratings by com.overclocked.launcher.data.RiftRadio.ratingsFlow(context)
+        .collectAsState(initial = emptyMap())
+    val useMyStars by com.overclocked.launcher.data.RiftRadio.useMyStarsFlow(context)
+        .collectAsState(initial = true)
+    val myPackIds by com.overclocked.launcher.data.RiftRadio.myPackFlow(context)
+        .collectAsState(initial = emptyList())
+    val scope = rememberCoroutineScope()
+    val downloadedIds = ready?.downloadedIds ?: emptySet()
+    val currentTrackId = ready?.current?.id
+    val isPlaying = ready?.playing == true
+
+    fun deleteTap(trackId: String) {
+        if (RadioSettingsUiState.deleteArmedTrackId == trackId) {
+            com.overclocked.launcher.data.RiftRadio.deleteTrack(trackId)
+            RadioSettingsUiState.deleteArmedTrackId = null
+        } else {
+            RadioSettingsUiState.deleteArmedTrackId = trackId
+        }
+    }
+
+    Column(Modifier.fillMaxWidth()) {
+        val openPack = RadioSettingsUiState.openPackId?.let {
+            com.overclocked.launcher.data.radioPackById(it)
+        }
+        when {
+            RadioSettingsUiState.showMyPack -> {
+                RadioPacksBackRow("My Pack") { RadioSettingsUiState.showMyPack = false }
+                Spacer(Modifier.height(8.dp))
+                val myTracks = com.overclocked.launcher.data.RadioSourceLogic.pool(
+                    com.overclocked.launcher.data.RadioSource.MY_PACK,
+                    com.overclocked.launcher.data.RiftRadio.allTracks(),
+                    myPackIds,
+                )
+                com.overclocked.launcher.ui.components.RadioMyPackBuilder(
+                    tracks = myTracks,
+                    downloadedIds = downloadedIds,
+                    currentTrackId = currentTrackId,
+                    isPlaying = isPlaying,
+                    ratings = ratings,
+                    useMyStars = useMyStars,
+                    deleteArmedTrackId = RadioSettingsUiState.deleteArmedTrackId,
+                    onPlayMyPack = { com.overclocked.launcher.data.RiftRadio.playMyPack() },
+                    onPlayTrack = { com.overclocked.launcher.data.RiftRadio.playTrackById(it) },
+                    onRate = { id, stars -> scope.launch { com.overclocked.launcher.data.RiftRadio.setRating(context, id, stars) } },
+                    onToggleMyPack = { id -> scope.launch { com.overclocked.launcher.data.RiftRadio.toggleMyPack(context, id) } },
+                    onDeleteTap = { deleteTap(it) },
+                )
+            }
+            openPack != null -> {
+                RadioPacksBackRow(openPack.name) { RadioSettingsUiState.openPackId = null }
+                Spacer(Modifier.height(8.dp))
+                com.overclocked.launcher.ui.components.RadioPackDetail(
+                    pack = openPack,
+                    tracks = com.overclocked.launcher.data.RiftRadio.packTracks(openPack.id),
+                    downloadedIds = downloadedIds,
+                    currentTrackId = currentTrackId,
+                    isPlaying = isPlaying,
+                    ratings = ratings,
+                    useMyStars = useMyStars,
+                    myPackIds = myPackIds,
+                    deleteArmedTrackId = RadioSettingsUiState.deleteArmedTrackId,
+                    onPlayPack = { com.overclocked.launcher.data.RiftRadio.playPack(openPack.id) },
+                    onPlayTrack = { com.overclocked.launcher.data.RiftRadio.playTrackById(it) },
+                    onRate = { id, stars -> scope.launch { com.overclocked.launcher.data.RiftRadio.setRating(context, id, stars) } },
+                    onToggleMyPack = { id -> scope.launch { com.overclocked.launcher.data.RiftRadio.toggleMyPack(context, id) } },
+                    onDeleteTap = { deleteTap(it) },
+                )
+            }
+            else -> {
+                com.overclocked.launcher.ui.components.RadioSourceChips(
+                    selected = source,
+                    onSelect = { picked -> scope.launch { com.overclocked.launcher.data.RiftRadio.setSource(context, picked) } },
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    "PACKS",
+                    style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, LocalAccentColor.current),
+                    modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    com.overclocked.launcher.data.RADIO_PACKS.forEach { pack ->
+                        com.overclocked.launcher.ui.components.RadioPackCard(
+                            pack = pack,
+                            packState = packStates[pack.id]
+                                ?: com.overclocked.launcher.data.RiftRadio.PackState(
+                                    com.overclocked.launcher.data.RiftRadio.PackStatus.NOT_DOWNLOADED
+                                ),
+                            onOpen = { RadioSettingsUiState.openPackId = pack.id },
+                            onDownload = { com.overclocked.launcher.data.RiftRadio.downloadPack(pack.id) },
+                        )
+                    }
+                    com.overclocked.launcher.ui.components.RadioMyPackCard(
+                        trackCount = myPackIds.size,
+                        useMyStars = useMyStars,
+                        onBuild = { RadioSettingsUiState.showMyPack = true },
+                    )
+                }
+                Spacer(Modifier.height(9.dp))
+                Text(
+                    "Packs download track-by-track on first play, same as today — nothing bulk-downloads without asking. New packs appear here when they drop; a Blade toast announces them.",
+                    style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, Color(0xFFB9A5A1)),
+                )
             }
         }
-        return
     }
-    val downloadedOrder = tracks.filter { ready?.downloadedIds?.contains(it.id) == true }.map { it.id }
-    tracks.forEachIndexed { i, track ->
-        com.overclocked.launcher.ui.components.RadioTrackSettingsRow(
-            track = track,
-            downloaded = ready?.downloadedIds?.contains(track.id) == true,
-            isCurrent = ready?.current?.id == track.id,
-            isPlaying = ready?.playing == true && ready.current?.id == track.id,
-            deleteArmed = RadioSettingsUiState.deleteArmedTrackId == track.id,
-            onPlay = { com.overclocked.launcher.data.RiftRadio.playTrackById(track.id) },
-            onDeleteTap = {
-                if (RadioSettingsUiState.deleteArmedTrackId == track.id) {
-                    com.overclocked.launcher.data.RiftRadio.deleteTrack(track.id)
-                    RadioSettingsUiState.deleteArmedTrackId = null
-                } else {
-                    RadioSettingsUiState.deleteArmedTrackId = track.id
-                }
-            },
-            index = downloadedOrder.indexOf(track.id) + 1
-        )
+}
+
+/** Back row for the pack detail / My Pack sub-views. */
+@Composable
+private fun RadioPacksBackRow(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+                .clickable { onBack() }
+                .focusOutline()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text("‹ Packs", style = com.overclocked.launcher.controlcenter.sans(12f, 700, OverclockedColors.TextPrimary), maxLines = 1)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = com.overclocked.launcher.controlcenter.sans(13f, 700, OverclockedColors.TextPrimary), maxLines = 1)
+    }
+}
+
+/** "Use my stars" switch (mockup Screen 4, ROTATION). */
+@Composable
+private fun RadioUseStarsTrailing(context: android.content.Context) {
+    val useMyStars by com.overclocked.launcher.data.RiftRadio.useMyStarsFlow(context)
+        .collectAsState(initial = true)
+    val scope = rememberCoroutineScope()
+    SettingsToggle(useMyStars) { on ->
+        scope.launch { com.overclocked.launcher.data.RiftRadio.setUseMyStars(context, on) }
+    }
+}
+
+/** Rated-tracks count + reset (mockup Screen 4, ROTATION). */
+@Composable
+private fun RadioRatedTrailing(context: android.content.Context) {
+    val ratings by com.overclocked.launcher.data.RiftRadio.ratingsFlow(context)
+        .collectAsState(initial = emptyMap())
+    val total = com.overclocked.launcher.data.RiftRadio.allTracks().size
+    val scope = rememberCoroutineScope()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        SettingsValueTrailing("${ratings.size} of $total tracks rated")
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+                .clickable { scope.launch { com.overclocked.launcher.data.RiftRadio.resetRatings(context) } }
+                .focusOutline()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text("Reset my ratings", style = com.overclocked.launcher.controlcenter.sans(12f, 600, OverclockedColors.TextPrimary), maxLines = 1)
+        }
     }
 }
 
@@ -2537,11 +2665,11 @@ private fun RadioStorageContent(context: android.content.Context) {
     val downloaded = ready?.downloadedIds?.size ?: 0
     val downloading = state as? com.overclocked.launcher.data.RiftRadio.State.Downloading
     val label = when {
-        total == 0 -> "Radio Pack v1 · not downloaded"
-        downloaded >= total -> "Radio Pack v1 · $total tracks · downloaded"
-        downloaded == 1 -> "Radio Pack v1 · 1 track · downloaded"
-        downloaded > 0 -> "Radio Pack v1 · $downloaded of $total tracks · downloaded"
-        else -> "Radio Pack v1 · not downloaded"
+        total == 0 -> "Radio packs · not downloaded"
+        downloaded >= total -> "Radio packs · $total tracks · downloaded"
+        downloaded == 1 -> "Radio packs · 1 track · downloaded"
+        downloaded > 0 -> "Radio packs · $downloaded of $total tracks · downloaded"
+        else -> "Radio packs · not downloaded"
     }
     val status = when {
         downloading != null -> "DOWNLOADING · ${downloading.percent}%"
@@ -2577,7 +2705,7 @@ private fun RadioStorageContent(context: android.content.Context) {
                     .focusOutline()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                Text(if (downloading != null) "Checking pack…" else "Repair pack", style = com.overclocked.launcher.controlcenter.sans(12f, 600, Color(0xFFECE4E4)))
+                Text(if (downloading != null) "Checking packs…" else "Repair packs", style = com.overclocked.launcher.controlcenter.sans(12f, 600, Color(0xFFECE4E4)))
             }
             Spacer(Modifier.width(8.dp))
             Box(
@@ -3587,19 +3715,21 @@ private fun SettingsEntryContent(
                 RadioStorageContent(context)
             }
         }
-        "radio_tracks" -> {
-            // Radio tab: the track list is the section body, always
-            // expanded (approved mockup). In search, tapping jumps
-            // to the Radio tab like every other fold row.
+        "radio_packs" -> {
+            // Radio tab: the packs browser is the section body,
+            // always expanded (approved mockup). In search,
+            // tapping jumps to the Radio tab like every fold row.
             row({ if (inSearch) onJump(entry) }) {
                 SettingsValueTrailing(RadioPackSummary())
             }
             if (!inSearch) {
                 Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)) {
-                    RadioTracksList(context)
+                    RadioPacksContent(context)
                 }
             }
         }
+        "radio_use_stars" -> row { RadioUseStarsTrailing(context) }
+        "radio_rated" -> row { RadioRatedTrailing(context) }
         else -> row { SettingsValueTrailing("") }
     }
 }

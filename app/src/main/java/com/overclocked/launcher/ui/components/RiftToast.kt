@@ -111,6 +111,8 @@ private fun accentFor(kind: RiftToastKind): ToastAccent = when (kind) {
     RiftToastKind.EMULATOR_UPDATE -> ToastAccent(Color(0xFF38BDF8), Color(0xFF0369A1))
     RiftToastKind.APP_UPDATE -> ToastAccent(Color(0xFFFF8FC7), Color(0xFFC258A0))
     RiftToastKind.TESTER_REPORT -> ToastAccent(Color(0xFF34D399), Color(0xFF0F766E))
+    // Radio: coral blade, green-star language (packs mockup).
+    RiftToastKind.RADIO -> ToastAccent(Color(0xFFE05A4E), Color(0xFF8A3B46))
 }
 
 /** The blade parallelogram: 26 dp slant, top edge shifted right. */
@@ -539,6 +541,26 @@ private fun ToastTypeIcon(event: RiftToastEvent) {
         RiftToastKind.APP_UPDATE -> UpgradeSparkGlyph(Modifier.size(30.dp))
         // Tester report: clipboard glyph (report copied, paste-ready).
         RiftToastKind.TESTER_REPORT -> TesterReportGlyph(Modifier.size(25.dp))
+        // Radio: equalizer bars, same glyph family as the pill segment.
+        RiftToastKind.RADIO -> RadioToastGlyph(Modifier.size(25.dp))
+    }
+}
+
+/** Four equalizer bars — the Radio pill's glyph, for rating and pack toasts. */
+@Composable
+private fun RadioToastGlyph(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val barWidth = size.width / 7f
+        val heights = listOf(0.45f, 0.9f, 0.65f, 1f)
+        heights.forEachIndexed { index, fraction ->
+            val barHeight = size.height * fraction
+            drawRoundRect(
+                color = Color(0xFF7DD87D),
+                topLeft = Offset(x = index * barWidth * 2f, y = size.height - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+            )
+        }
     }
 }
 

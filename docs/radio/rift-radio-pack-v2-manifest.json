@@ -1,0 +1,177 @@
+{
+  "pack": "rift-radio-pack",
+  "version": 2,
+  "name": "Pack 2",
+  "tracks": [
+    {
+      "id": "2nd-chance",
+      "title": "2nd Chance",
+      "artist": "Rios",
+      "bpm": 160,
+      "tier": 5,
+      "full": {
+        "file": "2nd-chance.ogg",
+        "bytes": 3261982,
+        "sha256": "5fe76a15654276836f1006ae1757ef43d6d366d971bfc57b648fd0f91360ab63"
+      },
+      "bed": {
+        "file": "2nd-chance-bed.ogg",
+        "bytes": 3056709,
+        "sha256": "2f383b9e01f751c595deecb82a42a8d4385345c21d839d79a0fff0cda2496e20"
+      },
+      "key": "D# minor",
+      "tagged": true
+    },
+    {
+      "id": "beaches",
+      "title": "Beaches",
+      "artist": "Rios",
+      "bpm": 140,
+      "tier": 3,
+      "full": {
+        "file": "beaches.ogg",
+        "bytes": 2602728,
+        "sha256": "597ff9a0e0c0db783deaeb494b8839bea61c9f75531453c5cb096f6865c7f927"
+      },
+      "bed": {
+        "file": "beaches-bed.ogg",
+        "bytes": 2450612,
+        "sha256": "e1b918ee474705029dac2d05114c2cdc1ef589354b0f57de271b18cb1a1dea99"
+      },
+      "key": "D# minor",
+      "tagged": true
+    },
+    {
+      "id": "everyday",
+      "title": "Everyday",
+      "artist": "Rios",
+      "bpm": 150,
+      "tier": 5,
+      "full": {
+        "file": "everyday.ogg",
+        "bytes": 2017474,
+        "sha256": "2eec460ba7d2db2d1c2e0e9635f35e28ec5adaf5df4a1adf8c0ee7dbe387119a"
+      },
+      "bed": {
+        "file": "everyday-bed.ogg",
+        "bytes": 1948547,
+        "sha256": "07486149b074946219189b3d83253ea46b1840ba2903d1f4bfa7318195982087"
+      },
+      "key": "D# minor",
+      "tagged": false
+    },
+    {
+      "id": "global",
+      "title": "Global",
+      "artist": "Rios",
+      "bpm": 155,
+      "tier": 3,
+      "full": {
+        "file": "global.ogg",
+        "bytes": 2465198,
+        "sha256": "37059199f51905ec170edfe6da306f6390ad571fb7ed032324a8d26b4be511f4"
+      },
+      "bed": {
+        "file": "global-bed.ogg",
+        "bytes": 2358606,
+        "sha256": "1ca4dd1d1fb24c3dc77bdadd832805c519d288df4c2d80e4817a4a78a9381180"
+      },
+      "key": "C major",
+      "tagged": true
+    },
+    {
+      "id": "humble",
+      "title": "Humble",
+      "artist": "Rios",
+      "bpm": 150,
+      "tier": 3,
+      "full": {
+        "file": "humble.ogg",
+        "bytes": 2608893,
+        "sha256": "4919bbde47325ee4ca746a13447b8e72f2a7d000bfc6767cab28daec5e1f2877"
+      },
+      "bed": {
+        "file": "humble-bed.ogg",
+        "bytes": 2427519,
+        "sha256": "8c4b408e3c0ecfccdac5fad0cb532535aee14512260be822bf12eb8a83738a53"
+      },
+      "key": "D# minor",
+      "tagged": false
+    },
+    {
+      "id": "life",
+      "title": "Life",
+      "artist": "Rios",
+      "bpm": 150,
+      "tier": 4,
+      "full": {
+        "file": "life.ogg",
+        "bytes": 2085790,
+        "sha256": "cba28e0bbb0f46e27a31407ec22edb89de67b4f7ef1712beb467aa1cd450c726"
+      },
+      "bed": {
+        "file": "life-bed.ogg",
+        "bytes": 1964774,
+        "sha256": "248b042aff0e24f2511df6060b735e075d952e0b625dbc20d1a61a3fbdd2010e"
+      },
+      "key": "C minor",
+      "tagged": false
+    },
+    {
+      "id": "one-of-a-kind",
+      "title": "One of a Kind",
+      "artist": "Rios",
+      "bpm": 160,
+      "tier": 5,
+      "full": {
+        "file": "one-of-a-kind.ogg",
+        "bytes": 2401067,
+        "sha256": "30dfd4b6876c2ee11ee30f5fca6d866318dcde7e8a531ea493dee9b356b9d3de"
+      },
+      "bed": {
+        "file": "one-of-a-kind-bed.ogg",
+        "bytes": 2275380,
+        "sha256": "a31cd3e826505082537e9afdcd1010cf5ede5788c1fae40d884dcee7c9420e03"
+      },
+      "key": "E major",
+      "tagged": false
+    },
+    {
+      "id": "style",
+      "title": "Style",
+      "artist": "Rios",
+      "bpm": 170,
+      "tier": 4,
+      "full": {
+        "file": "style.ogg",
+        "bytes": 2173362,
+        "sha256": "6b80379f2c0f94dee0f1102da5e3c415061d8593942f1aaabc2aec6c9ade132f"
+      },
+      "bed": {
+        "file": "style-bed.ogg",
+        "bytes": 2042130,
+        "sha256": "758d344a97858b4531271dc577e811305a82984b040a7ccfb7902e539acefc13"
+      },
+      "key": "C minor",
+      "tagged": true
+    },
+    {
+      "id": "with-the-wind",
+      "title": "With the Wind",
+      "artist": "Rios",
+      "bpm": 166,
+      "tier": 4,
+      "full": {
+        "file": "with-the-wind.ogg",
+        "bytes": 2018928,
+        "sha256": "a05286e6d38ef3db2f03b1da138b02504a98775c5ed949250832ebe0da3c03a3"
+      },
+      "bed": {
+        "file": "with-the-wind-bed.ogg",
+        "bytes": 1935580,
+        "sha256": "887ccfe60f6b6e6bff526c8fdc402c88ad3a67dfb04215728af0686244d10d75"
+      },
+      "tagged": true
+    }
+  ]
+}

@@ -70,6 +70,8 @@ import kotlinx.serialization.json.Json
 data class RadioManifest(
     val pack: String = "",
     val version: Int = 0,
+    /** Display name from the manifest ("Pack 2"); blank on the v1 manifest. */
+    val name: String = "",
     val tracks: List<RadioTrack> = emptyList(),
 )
 
@@ -82,8 +84,20 @@ data class RadioTrack(
     val key: String? = null,
     /** Home-screen suitability, 5 = calmest. Drives shuffle order. */
     val tier: Int = 3,
+    /**
+     * True when the audio carries a baked-in producer tag
+     * (Chris, Dec 19: tags stay as-is — "some may have it, some
+     * may not"). Manifest-level flag only: flipping a track to a
+     * clean take is an asset + manifest swap, never a code change.
+     * Display text never shows tag wording either way (see
+     * [RadioDisplay]).
+     */
+    val tagged: Boolean = true,
     val full: RadioFile,
     val bed: RadioFile,
+    /** Which pack this track belongs to; set when manifests load, never serialized. */
+    @kotlinx.serialization.Transient
+    val packId: String = "",
 )
 
 @Serializable
@@ -126,10 +140,25 @@ object RadioQueue {
      * each tier with [random]. [avoidFirstId] (the track that just
      * finished) is never placed first when another track exists.
      */
-    fun order(tracks: List<RadioTrack>, shuffle: Boolean, random: Random, avoidFirstId: String? = null): List<RadioTrack> {
+    fun order(tracks: List<RadioTrack>, shuffle: Boolean, random: Random, avoidFirstId: String? = null): List<RadioTrack> =
+        order(tracks, shuffle, random, avoidFirstId) { it.tier }
+
+    /**
+     * [order] with a caller-supplied effective tier per track —
+     * the user-stars path passes [RadioStarsLogic.effectiveTier]
+     * so a rated track rides the user's stars instead of Rios's
+     * tier while "Use my stars" is on.
+     */
+    fun order(
+        tracks: List<RadioTrack>,
+        shuffle: Boolean,
+        random: Random,
+        avoidFirstId: String? = null,
+        tierOf: (RadioTrack) -> Int,
+    ): List<RadioTrack> {
         if (tracks.isEmpty()) return emptyList()
         val ordered = if (!shuffle) tracks
-        else tracks.groupBy { it.tier }
+        else tracks.groupBy { tierOf(it) }
             .entries.sortedByDescending { it.key }
             .flatMap { (_, tierTracks) -> tierTracks.shuffled(random) }
         if (avoidFirstId != null && ordered.size > 1 && ordered.first().id == avoidFirstId) {
@@ -144,6 +173,182 @@ object RadioQueue {
         val index = order.indexOfFirst { it.id == currentId }
         return if (index < 0) order.first() else order[(index + 1) % order.size]
     }
+}
+
+
+// ---- Packs, sources, user stars, My Pack (pure; unit-tested) ----
+
+/**
+ * One downloadable radio pack. Packs ship as GitHub release
+ * assets under [releaseTag] (per-track OGGs + manifest.json),
+ * exactly like Pack 1's `rift-radio-pack-v1`. A [comingSoon]
+ * pack has no release yet and renders as an announced card.
+ */
+data class RadioPackDef(
+    val id: String,
+    val name: String,
+    val tagline: String,
+    val coverLabel: String,
+    val releaseTag: String,
+    val comingSoon: Boolean = false,
+)
+
+/** Every pack Rift knows about, in browser order. */
+val RADIO_PACKS: List<RadioPackDef> = listOf(
+    RadioPackDef(
+        id = "pack1",
+        name = "Pack 1",
+        tagline = "13 tracks · Tricks, Late, Intermission…",
+        coverLabel = "P1",
+        releaseTag = "rift-radio-pack-v1",
+    ),
+    RadioPackDef(
+        id = "pack2",
+        name = "Pack 2",
+        tagline = "9 tracks · 2nd Chance, Everyday, One of a Kind…",
+        coverLabel = "P2",
+        releaseTag = "rift-radio-pack-v2",
+    ),
+    RadioPackDef(
+        id = "pack3",
+        name = "Pack 3",
+        tagline = "Slow textures for late-night home screens · in production",
+        coverLabel = "P3",
+        releaseTag = "",
+        comingSoon = true,
+    ),
+)
+
+fun radioPackById(packId: String): RadioPackDef? = RADIO_PACKS.firstOrNull { it.id == packId }
+
+/** What the station plays from (mockup Screen 1 source chips). */
+enum class RadioSource(val label: String, val packId: String?) {
+    ALL("All packs", null),
+    PACK1("Pack 1", "pack1"),
+    PACK2("Pack 2", "pack2"),
+    MY_PACK("My Pack", null),
+}
+
+object RadioSourceLogic {
+    /** Tracks in [source]'s pool (manifest order; download state is the caller's filter). */
+    fun pool(source: RadioSource, tracks: List<RadioTrack>, myPackIds: List<String>): List<RadioTrack> =
+        when (source) {
+            RadioSource.ALL -> tracks
+            RadioSource.PACK1, RadioSource.PACK2 -> tracks.filter { it.packId == source.packId }
+            RadioSource.MY_PACK -> {
+                val byId = tracks.associateBy { it.id }
+                myPackIds.mapNotNull { byId[it] }
+            }
+        }
+
+    /** The source a pack's "Play pack" selects. */
+    fun forPack(packId: String): RadioSource =
+        RadioSource.entries.firstOrNull { it.packId == packId } ?: RadioSource.ALL
+}
+
+/**
+ * User star ratings (mockup Screens 2–4): optional 1–5 stars
+ * per track, stored on this device only. While "Use my stars"
+ * is on, a rated track's effective tier is the user's rating;
+ * unrated tracks keep Rios's tier. Turning the switch off hands
+ * rotation back to Rios's tiers without deleting ratings.
+ */
+object RadioStarsLogic {
+    /** Effective shuffle tier: the user's stars when enabled and rated, else Rios's tier. */
+    fun effectiveTier(track: RadioTrack, ratings: Map<String, Int>, useMyStars: Boolean): Int {
+        if (!useMyStars) return track.tier
+        val rating = ratings[track.id] ?: 0
+        return if (rating in 1..5) rating else track.tier
+    }
+
+    /** Tap semantics: tapping star [tapped] sets it; tapping the same star again clears to 0. */
+    fun ratingAfterTap(current: Int, tapped: Int): Int =
+        if (tapped !in 1..5) current else if (current == tapped) 0 else tapped
+
+    /** Y-button semantics: each press steps 0→1→…→5→0. */
+    fun ratingAfterStep(current: Int): Int = if (current in 0..4) current + 1 else 0
+
+    fun serialize(ratings: Map<String, Int>): String =
+        ratings.entries.filter { it.value in 1..5 }.joinToString(",") { "${it.key}:${it.value}" }
+
+    fun parse(raw: String?): Map<String, Int> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return raw.split(',').mapNotNull { part ->
+            val pieces = part.split(':')
+            if (pieces.size != 2) return@mapNotNull null
+            val stars = pieces[1].toIntOrNull() ?: return@mapNotNull null
+            if (stars !in 1..5 || pieces[0].isBlank()) null else pieces[0] to stars
+        }.toMap()
+    }
+}
+
+/**
+ * My Pack (mockup Screen 3): the user's own picks across
+ * packs. Radio plays only these tracks while My Pack is the
+ * source. Removing a track never deletes its file.
+ */
+object RadioMyPackLogic {
+    const val MIN_TRACKS = 5
+    const val MAX_TRACKS = 15
+
+    enum class ToggleResult { ADDED, REMOVED, FULL }
+
+    /** Add [trackId] (order preserved) or remove it; a full pack refuses the add. */
+    fun toggle(ids: List<String>, trackId: String): Pair<List<String>, ToggleResult> =
+        when {
+            trackId in ids -> (ids - trackId) to ToggleResult.REMOVED
+            ids.size >= MAX_TRACKS -> ids to ToggleResult.FULL
+            else -> (ids + trackId) to ToggleResult.ADDED
+        }
+
+    /** My Pack can play once it holds at least [MIN_TRACKS] picks. */
+    fun canPlay(ids: List<String>): Boolean = ids.size >= MIN_TRACKS
+
+    fun serialize(ids: List<String>): String = ids.joinToString(",")
+
+    fun parse(raw: String?): List<String> =
+        raw?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+}
+
+/**
+ * Display names (Chris, Dec 19): Pack 2 shows exactly like
+ * Pack 1 — the artist is just "Rios" and no "Prod." or tag
+ * wording ever reaches the screen, whatever the source file
+ * was called. The audio (tags included) is untouched.
+ */
+object RadioDisplay {
+    private val TAG_SUFFIXES = listOf(
+        "(tagged)", "[tagged]", "(tag)", "prod.rios", "prod. rios", "prod rios",
+        "(prod. rios)", "(prod.rios)", "- prod. rios", "· prod. rios",
+    )
+
+    fun title(track: RadioTrack): String {
+        var cleaned = track.title.trim()
+        var changed = true
+        while (changed) {
+            changed = false
+            for (suffix in TAG_SUFFIXES) {
+                if (cleaned.lowercase().endsWith(suffix)) {
+                    cleaned = cleaned.dropLast(suffix.length).trim().trimEnd('-', '·', '(', '[').trim()
+                    changed = true
+                }
+            }
+        }
+        return cleaned.ifBlank { track.title.trim() }
+    }
+
+    fun artist(track: RadioTrack): String {
+        var cleaned = track.artist.trim()
+        for (prefix in listOf("prod.", "prod ", "producer ")) {
+            if (cleaned.lowercase().startsWith(prefix)) {
+                cleaned = cleaned.drop(prefix.length).trim()
+            }
+        }
+        return cleaned.ifBlank { "Rios" }
+    }
+
+    /** "<Title> — <Artist>", the one line every surface shows. */
+    fun line(track: RadioTrack): String = "${title(track)} — ${artist(track)}"
 }
 
 // ---- Pause reasons, playback memory, Lo-fi shaping (pure; unit-tested) ----
@@ -426,7 +631,7 @@ object RadioText {
         is RiftRadio.State.Downloading -> "Rift Radio · Downloading… ${state.percent}%"
         is RiftRadio.State.Failed -> "Rift Radio · Download failed — tap to retry"
         is RiftRadio.State.Ready -> when {
-            state.playing && state.current != null -> "Rift Radio · ${state.current.title} — ${state.current.artist}"
+            state.playing && state.current != null -> "Rift Radio · ${RadioDisplay.line(state.current)}"
             state.current != null -> "Rift Radio · Paused"
             else -> "Rift Radio"
         }
@@ -458,10 +663,13 @@ object RadioDownloadMachine {
 
 object RiftRadio {
     private const val TAG = "RiftRadio"
-    private const val RELEASE_BASE =
-        "https://github.com/overclockedhq/Rift-Launcher/releases/download/rift-radio-pack-v1"
-    private const val MANIFEST_URL = "$RELEASE_BASE/manifest.json"
-    private const val MANIFEST_LOCAL = "manifest.json"
+    /** Release-asset base for [pack] — Pack 1's proven pattern, one release per pack. */
+    private fun releaseBase(pack: RadioPackDef): String =
+        "https://github.com/overclockedhq/Rift-Launcher/releases/download/${pack.releaseTag}"
+
+    /** Local manifest copy next to the tracks (Pack 1 keeps its original name). */
+    private fun manifestLocalName(pack: RadioPackDef): String =
+        if (pack.id == "pack1") "manifest.json" else "manifest-${pack.id}.json"
 
     private val ENABLED_KEY = booleanPreferencesKey("radio_enabled")
     private val MIX_KEY = stringPreferencesKey("radio_mix")
@@ -469,6 +677,13 @@ object RiftRadio {
     private val SHUFFLE_KEY = booleanPreferencesKey("radio_shuffle")
     private val LOFI_KEY = floatPreferencesKey("radio_lofi")
     private val MANIFEST_CACHE_KEY = stringPreferencesKey("radio_manifest_cache")
+    private fun manifestCacheKey(packId: String) =
+        if (packId == "pack1") MANIFEST_CACHE_KEY else stringPreferencesKey("radio_manifest_cache_$packId")
+    private val SOURCE_KEY = stringPreferencesKey("radio_source")
+    private val STARS_KEY = stringPreferencesKey("radio_user_stars")
+    private val USE_STARS_KEY = booleanPreferencesKey("radio_use_my_stars")
+    private val MY_PACK_KEY = stringPreferencesKey("radio_my_pack")
+    private val PACK_ANNOUNCED_KEY = stringPreferencesKey("radio_pack_announced")
 
     // Playback memory (0.5.8): where the radio left off, so a
     // restart resumes there instead of at the first track. The
@@ -502,6 +717,21 @@ object RiftRadio {
     private val _state = MutableStateFlow<State>(State.Off)
     val state: StateFlow<State> = _state
 
+    /** Per-pack download lifecycle for the pack browser. */
+    enum class PackStatus { NOT_DOWNLOADED, DOWNLOADING, INSTALLED, FAILED }
+
+    data class PackState(val status: PackStatus, val percent: Int = 0)
+
+    private val _packStates = MutableStateFlow<Map<String, PackState>>(emptyMap())
+    val packStates: StateFlow<Map<String, PackState>> = _packStates
+
+    fun packState(packId: String): PackState =
+        _packStates.value[packId] ?: PackState(PackStatus.NOT_DOWNLOADED)
+
+    private fun setPackState(packId: String, state: PackState) {
+        _packStates.value = _packStates.value + (packId to state)
+    }
+
     private val _sheetOpen = MutableStateFlow(false)
     val sheetOpen: StateFlow<Boolean> = _sheetOpen
 
@@ -509,8 +739,20 @@ object RiftRadio {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Volatile private var appContext: Context? = null
-    private var manifest: RadioManifest? = null
+    /** Loaded manifests by pack id (Pack 1 under "pack1"). */
+    private var manifests: Map<String, RadioManifest> = emptyMap()
     private var downloadedIds: Set<String> = emptySet()
+
+    // In-memory mirrors of the persisted packs state, loaded in
+    // init and kept current by the setters, so order building
+    // never waits on a DataStore read.
+    private var sourceCache: RadioSource = RadioSource.ALL
+    private var ratingsCache: Map<String, Int> = emptyMap()
+    private var useMyStarsCache: Boolean = true
+    private var myPackCache: List<String> = emptyList()
+
+    /** Track to start once its pack finishes downloading. */
+    private var pendingPlayTrackId: String? = null
     private var order: List<RadioTrack> = emptyList()
     private var current: RadioTrack? = null
     private var player: MediaPlayer? = null
@@ -575,6 +817,164 @@ object RiftRadio {
     fun loFiFlow(context: Context): Flow<Float> =
         context.downloadsDataStore.data.map { (it[LOFI_KEY] ?: DEFAULT_LOFI).coerceIn(0f, 1f) }
 
+    // ---- Packs state flows ----
+
+    fun sourceFlow(context: Context): Flow<RadioSource> =
+        context.downloadsDataStore.data.map { prefs ->
+            runCatching { RadioSource.valueOf(prefs[SOURCE_KEY] ?: "") }.getOrDefault(RadioSource.ALL)
+        }
+
+    fun ratingsFlow(context: Context): Flow<Map<String, Int>> =
+        context.downloadsDataStore.data.map { RadioStarsLogic.parse(it[STARS_KEY]) }
+
+    fun useMyStarsFlow(context: Context): Flow<Boolean> =
+        context.downloadsDataStore.data.map { it[USE_STARS_KEY] ?: true }
+
+    fun myPackFlow(context: Context): Flow<List<String>> =
+        context.downloadsDataStore.data.map { RadioMyPackLogic.parse(it[MY_PACK_KEY]) }
+
+    /** Switch the now-playing source; the queue rebuilds from the new pool. */
+    suspend fun setSource(context: Context, source: RadioSource) {
+        context.downloadsDataStore.edit { it[SOURCE_KEY] = source.name }
+        sourceCache = source
+        rebuildOrder(avoidFirstId = current?.id)
+    }
+
+    /**
+     * Rate [trackId] 1–5 stars (0 clears). A fresh rating pops
+     * the Blade confirmation from the mockup ("Style rated —
+     * your rotation updated"); clearing stays silent.
+     */
+    suspend fun setRating(context: Context, trackId: String, stars: Int) {
+        val clamped = stars.coerceIn(0, 5)
+        val updated = if (clamped == 0) ratingsCache - trackId else ratingsCache + (trackId to clamped)
+        ratingsCache = updated
+        context.downloadsDataStore.edit { it[STARS_KEY] = RadioStarsLogic.serialize(updated) }
+        rebuildOrder(avoidFirstId = current?.id)
+        if (clamped > 0) {
+            val track = trackById(trackId)
+            if (track != null) {
+                RiftToastBus.enqueue(
+                    kind = RiftToastKind.RADIO,
+                    kicker = "RIFT RADIO",
+                    title = "${RadioDisplay.title(track)} rated",
+                    body = "${"★".repeat(clamped)}${"☆".repeat(5 - clamped)} · Your rotation updated — plays more often",
+                    dedupeKey = "radio-rated-$trackId",
+                )
+            }
+        }
+    }
+
+    /** "Use my stars" switch: off returns rotation to Rios's tiers; ratings are kept. */
+    suspend fun setUseMyStars(context: Context, on: Boolean) {
+        context.downloadsDataStore.edit { it[USE_STARS_KEY] = on }
+        useMyStarsCache = on
+        rebuildOrder(avoidFirstId = current?.id)
+    }
+
+    /** Clear every user rating (My Pack membership and files are untouched). */
+    suspend fun resetRatings(context: Context) {
+        ratingsCache = emptyMap()
+        context.downloadsDataStore.edit { it[STARS_KEY] = "" }
+        rebuildOrder(avoidFirstId = current?.id)
+    }
+
+    /**
+     * Add/remove [trackId] in My Pack. A full pack (15) refuses
+     * the add with a Blade heads-up. Removing never deletes the
+     * track's file.
+     */
+    suspend fun toggleMyPack(context: Context, trackId: String): RadioMyPackLogic.ToggleResult {
+        val (updated, result) = RadioMyPackLogic.toggle(myPackCache, trackId)
+        if (result == RadioMyPackLogic.ToggleResult.FULL) {
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.RADIO,
+                kicker = "MY PACK",
+                title = "My Pack is full",
+                body = "${RadioMyPackLogic.MAX_TRACKS} tracks max — remove one to add another.",
+                dedupeKey = "radio-mypack-full",
+            )
+            return result
+        }
+        myPackCache = updated
+        context.downloadsDataStore.edit { it[MY_PACK_KEY] = RadioMyPackLogic.serialize(updated) }
+        if (sourceCache == RadioSource.MY_PACK) rebuildOrder(avoidFirstId = current?.id)
+        return result
+    }
+
+    /** Play [packId] as the source (mockup "▶ Play pack"); downloads first when needed. */
+    fun playPack(packId: String) {
+        val context = appContext ?: return
+        scope.launch {
+            setSource(context, RadioSourceLogic.forPack(packId))
+            if (!enabledFlow(context).first()) {
+                setEnabled(context, true)
+                return@launch
+            }
+            val pool = downloadedPool()
+            if (pool.isEmpty()) {
+                downloadPack(packId)
+            } else if ((_state.value as? State.Ready)?.playing != true) {
+                val first = RadioQueue.order(pool, shuffleFlow(context).first(), Random.Default, tierOf = ::effectiveTier).first()
+                pauseReason = RadioPauseReason.NONE
+                persistUserPaused(false)
+                playTrack(first, currentMix())
+            }
+        }
+    }
+
+    /** Play My Pack (mockup "▶ Play My Pack"); below the minimum it explains itself instead. */
+    fun playMyPack() {
+        val context = appContext ?: return
+        scope.launch {
+            if (!RadioMyPackLogic.canPlay(myPackCache)) {
+                RiftToastBus.enqueue(
+                    kind = RiftToastKind.RADIO,
+                    kicker = "MY PACK",
+                    title = "My Pack needs ${RadioMyPackLogic.MIN_TRACKS} tracks",
+                    body = "Tap + on tracks in any pack to build yours.",
+                    dedupeKey = "radio-mypack-min",
+                )
+                return@launch
+            }
+            setSource(context, RadioSource.MY_PACK)
+            if (!enabledFlow(context).first()) {
+                setEnabled(context, true)
+                return@launch
+            }
+            val pool = downloadedPool()
+            if (pool.isEmpty()) {
+                // Nothing downloaded yet: fetch the packs My Pack draws from.
+                myPackCache.mapNotNull { trackById(it)?.packId }.distinct().forEach { downloadPack(it) }
+            } else if ((_state.value as? State.Ready)?.playing != true) {
+                val first = RadioQueue.order(pool, shuffleFlow(context).first(), Random.Default, tierOf = ::effectiveTier).first()
+                pauseReason = RadioPauseReason.NONE
+                persistUserPaused(false)
+                playTrack(first, currentMix())
+            }
+        }
+    }
+
+    private fun effectiveTier(track: RadioTrack): Int =
+        RadioStarsLogic.effectiveTier(track, ratingsCache, useMyStarsCache)
+
+    /** Downloaded tracks in the current source pool — what playback can actually start. */
+    private fun downloadedPool(): List<RadioTrack> =
+        RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache).filter { it.id in downloadedIds }
+
+    /** Every known track across packs, pack order then manifest order. */
+    fun allTracks(): List<RadioTrack> =
+        RADIO_PACKS.flatMap { pack -> manifests[pack.id]?.tracks ?: emptyList() }
+
+    fun packTracks(packId: String): List<RadioTrack> = manifests[packId]?.tracks ?: emptyList()
+
+    fun trackById(trackId: String): RadioTrack? = allTracks().firstOrNull { it.id == trackId }
+
+    /** Tracks in the current source pool (downloaded or not) — the sheet's station list. */
+    fun sourceTracks(): List<RadioTrack> = RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache)
+
+    fun currentSource(): RadioSource = sourceCache
+
     suspend fun setEnabled(context: Context, on: Boolean) {
         context.downloadsDataStore.edit { it[ENABLED_KEY] = on }
         // Toggling the radio on is a user play intent: it clears a
@@ -620,14 +1020,68 @@ object RiftRadio {
     fun init(context: Context) {
         appContext = context.applicationContext
         scope.launch {
-            val cached = context.downloadsDataStore.data.first()[MANIFEST_CACHE_KEY]
-            if (cached != null) {
-                manifest = runCatching { json.decodeFromString(RadioManifest.serializer(), cached) }.getOrNull()
+            val prefs = context.downloadsDataStore.data.first()
+            val loaded = mutableMapOf<String, RadioManifest>()
+            for (pack in RADIO_PACKS) {
+                if (pack.comingSoon) continue
+                val cached = prefs[manifestCacheKey(pack.id)] ?: continue
+                val parsed = runCatching {
+                    json.decodeFromString(RadioManifest.serializer(), cached)
+                }.getOrNull() ?: continue
+                loaded[pack.id] = parsed.withPackId(pack.id)
             }
+            manifests = loaded
+            sourceCache = runCatching { RadioSource.valueOf(prefs[SOURCE_KEY] ?: "") }
+                .getOrDefault(RadioSource.ALL)
+            ratingsCache = RadioStarsLogic.parse(prefs[STARS_KEY])
+            useMyStarsCache = prefs[USE_STARS_KEY] ?: true
+            myPackCache = RadioMyPackLogic.parse(prefs[MY_PACK_KEY])
             refreshDownloaded()
             // A relaunch is not a user play intent: a persisted
             // user pause restores paused (see becomeReady).
             if (enabledFlow(context).first()) enable(userInitiated = false)
+            // Learn about packs whose manifest we have never seen
+            // (Pack 2's first drop) so the browser can list their
+            // tracks and the Blade can announce them. Best-effort:
+            // an unpublished release just stays unknown until the
+            // user taps Download.
+            for (pack in RADIO_PACKS) {
+                if (pack.comingSoon || manifests.containsKey(pack.id)) continue
+                withContext(Dispatchers.IO) { fetchManifest(context, pack) }?.let { fetched ->
+                    manifests = manifests + (pack.id to fetched)
+                    refreshDownloaded()
+                    announcePackIfNew(context, pack, fetched)
+                }
+            }
+        }
+    }
+
+    /** Stamp every track with its pack id (manifests don't carry it). */
+    private fun RadioManifest.withPackId(packId: String): RadioManifest =
+        copy(tracks = tracks.map { it.copy(packId = packId) })
+
+    /**
+     * Blade announcement for a pack whose manifest just became
+     * known (mockup Screen 1: "a Blade toast announces them").
+     * Fires once per pack, and only while it still needs a
+     * download — an installed pack needs no announcement.
+     */
+    private suspend fun announcePackIfNew(context: Context, pack: RadioPackDef, fetched: RadioManifest) {
+        val announced = context.downloadsDataStore.data.first()[PACK_ANNOUNCED_KEY]
+            ?.split(',')?.toSet() ?: emptySet()
+        if (pack.id in announced) return
+        val allDownloaded = fetched.tracks.all { it.id in downloadedIds }
+        if (!allDownloaded) {
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.RADIO,
+                kicker = "NEW PACK",
+                title = "${pack.name} is here",
+                body = "${fetched.tracks.size} tracks by Rios — open Settings → Radio to download.",
+                dedupeKey = "radio-pack-new-${pack.id}",
+            )
+        }
+        context.downloadsDataStore.edit {
+            it[PACK_ANNOUNCED_KEY] = (announced + pack.id).joinToString(",")
         }
     }
 
@@ -813,8 +1267,8 @@ object RiftRadio {
     fun openSheet() { _sheetOpen.value = true }
     fun closeSheet() { _sheetOpen.value = false }
 
-    /** The station's tracks in manifest order (empty until the manifest is known). */
-    fun manifestTracks(): List<RadioTrack> = manifest?.tracks ?: emptyList()
+    /** The station's tracks across packs (empty until a manifest is known). */
+    fun manifestTracks(): List<RadioTrack> = allTracks()
 
     // ---- Enable / disable ----
 
@@ -838,10 +1292,9 @@ object RiftRadio {
                     context.downloadsDataStore.edit { it[USER_PAUSED_KEY] = false }
                 }
             }
-            val tracks = manifest?.tracks
-            if (tracks == null || downloadedIds.size < tracks.size) {
-                // First enable (or a partial pack): download what's
-                // missing; completion starts playback.
+            if (downloadedPool().isEmpty()) {
+                // First enable (or an empty source pool): download
+                // what's missing; completion starts playback.
                 startDownload()
             } else {
                 becomeReady(autoplay = true)
@@ -852,6 +1305,8 @@ object RiftRadio {
     private fun disable() {
         downloadJob?.cancel()
         downloadJob = null
+        packDownloads.values.forEach { it.cancel() }
+        packDownloads.clear()
         autoResumeRetryJob?.cancel()
         autoResumeRetryJob = null
         guardRecheckJob?.cancel()
@@ -887,7 +1342,7 @@ object RiftRadio {
             // track (or first-ever start) falls back to a shuffle
             // pick — never the deterministic first track.
             val choice = RadioMemoryLogic.chooseStartTrack(
-                manifest?.tracks ?: emptyList(), downloadedIds,
+                RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache), downloadedIds,
                 memory.trackId, memory.positionMs, Random.Default,
             )
             if (choice == null) {
@@ -1021,7 +1476,8 @@ object RiftRadio {
      * otherwise a fresh [RadioQueue.order].
      */
     private suspend fun restoreOrder(memory: MemorySnapshot) {
-        val tracks = manifest?.tracks ?: return
+        val tracks = downloadedPool()
+        if (tracks.isEmpty()) return
         val context = appContext ?: return
         val shuffle = shuffleFlow(context).first()
         order = if (shuffle && memory.orderIds.isNotEmpty()) {
@@ -1029,9 +1485,9 @@ object RiftRadio {
             val savedIds = memory.orderIds.toSet()
             val restored = memory.orderIds.mapNotNull { byId[it] }
             val missing = tracks.filter { it.id !in savedIds }
-            restored + RadioQueue.order(missing, shuffle = true, Random.Default)
+            restored + RadioQueue.order(missing, shuffle = true, Random.Default, tierOf = ::effectiveTier)
         } else {
-            RadioQueue.order(tracks, shuffle, Random.Default, avoidFirstId = null)
+            RadioQueue.order(tracks, shuffle, Random.Default, avoidFirstId = null, tierOf = ::effectiveTier)
         }
     }
 
@@ -1048,15 +1504,35 @@ object RiftRadio {
 
     // ---- Download ----
 
-    /** Download (or finish downloading) the pack. Safe to call when already Ready. */
+    /**
+     * Download (or finish downloading) what the current source
+     * needs: Pack 1 always (the station's base pack), plus any
+     * pack the source draws from. Safe to call when Ready.
+     */
     fun startDownload() {
-        if (downloadJob?.isActive == true) return
-        downloadJob = scope.launch { runDownload() }
+        val needed = mutableListOf("pack1")
+        sourceCache.packId?.let { if (it !in needed) needed += it }
+        if (sourceCache == RadioSource.MY_PACK) {
+            myPackCache.mapNotNull { trackById(it)?.packId }.distinct()
+                .forEach { if (it !in needed) needed += it }
+        }
+        needed.forEach { downloadPack(it) }
     }
 
     fun retryDownload() = startDownload()
 
-    private suspend fun runDownload() {
+    /** Download [packId]'s missing files (SHA-256 verified, Pack 1's pattern). */
+    fun downloadPack(packId: String) {
+        val pack = radioPackById(packId) ?: return
+        if (pack.comingSoon) return
+        if (packDownloads[packId]?.isActive == true) return
+        packDownloads[packId] = scope.launch { runPackDownload(pack) }
+        downloadJob = packDownloads[packId]
+    }
+
+    private val packDownloads = mutableMapOf<String, Job>()
+
+    private suspend fun runPackDownload(pack: RadioPackDef) {
         val context = appContext ?: return
         var phase = RadioDownloadPhase.FETCHING_MANIFEST
         fun moveTo(next: RadioDownloadPhase): Boolean {
@@ -1068,17 +1544,29 @@ object RiftRadio {
             return true
         }
         try {
+            setPackState(pack.id, PackState(PackStatus.DOWNLOADING, 0))
             _state.value = State.Downloading(percent = 0, phase = phase)
-            val fetched = withContext(Dispatchers.IO) { fetchManifest(context) }
+            val fetched = withContext(Dispatchers.IO) { fetchManifest(context, pack) }
                 ?: run {
                     moveTo(RadioDownloadPhase.FAILED)
-                    _state.value = State.Failed("Couldn't reach the radio pack. Check the connection and retry.")
+                    setPackState(pack.id, PackState(PackStatus.FAILED))
+                    // The global Failed state is the station-level
+                    // signal (pill + sheet retry); a side pack
+                    // failing while music plays must not kill it,
+                    // and a download started while the radio is
+                    // off fails on its card, not the pill.
+                    if ((_state.value as? State.Ready)?.playing != true && enabledFlow(context).first()) {
+                        _state.value = State.Failed("Couldn't reach ${pack.name}. Check the connection and retry.")
+                    } else if (!enabledFlow(context).first()) {
+                        _state.value = (_state.value as? State.Ready) ?: State.Off
+                    }
                     return
                 }
-            manifest = fetched
+            manifests = manifests + (pack.id to fetched)
             context.downloadsDataStore.edit {
-                it[MANIFEST_CACHE_KEY] = json.encodeToString(RadioManifest.serializer(), fetched)
+                it[manifestCacheKey(pack.id)] = json.encodeToString(RadioManifest.serializer(), fetched)
             }
+            announcePackIfNew(context, pack, fetched)
             if (!moveTo(RadioDownloadPhase.DOWNLOADING)) return
 
             val files = fetched.tracks.flatMap { track ->
@@ -1096,15 +1584,19 @@ object RiftRadio {
                 }
                 if (existingOk) {
                     doneBytes += entry.bytes
-                    _state.value = State.Downloading(percentOf(doneBytes, totalBytes), phase)
+                    val pct = percentOf(doneBytes, totalBytes)
+                    setPackState(pack.id, PackState(PackStatus.DOWNLOADING, pct))
+                    _state.value = State.Downloading(pct, phase)
                     continue
                 }
                 val ok = withContext(Dispatchers.IO) {
                     val staged = RiftStorage.stagingFile(context, localName)
-                    val downloaded = RiftDownload.toFile("$RELEASE_BASE/${radioAssetName(track, mix)}", staged) { done, _ ->
+                    val downloaded = RiftDownload.toFile("${releaseBase(pack)}/${radioAssetName(track, mix)}", staged) { done, _ ->
                         val overall = doneBytes + done
                         scope.launch {
-                            _state.value = State.Downloading(percentOf(overall, totalBytes), phase)
+                            val pct = percentOf(overall, totalBytes)
+                            setPackState(pack.id, PackState(PackStatus.DOWNLOADING, pct))
+                            _state.value = State.Downloading(pct, phase)
                         }
                     }
                     if (!downloaded) {
@@ -1121,39 +1613,66 @@ object RiftRadio {
                 }
                 if (!ok) {
                     moveTo(RadioDownloadPhase.FAILED)
-                    _state.value = State.Failed("Download failed on ${track.title}. Tap to retry.")
+                    setPackState(pack.id, PackState(PackStatus.FAILED))
+                    if ((_state.value as? State.Ready)?.playing != true && enabledFlow(context).first()) {
+                        _state.value = State.Failed("Download failed on ${RadioDisplay.title(track)}. Tap to retry.")
+                    } else if (!enabledFlow(context).first()) {
+                        _state.value = (_state.value as? State.Ready) ?: State.Off
+                    }
                     return
                 }
                 doneBytes += entry.bytes
-                _state.value = State.Downloading(percentOf(doneBytes, totalBytes), phase)
+                val pct = percentOf(doneBytes, totalBytes)
+                setPackState(pack.id, PackState(PackStatus.DOWNLOADING, pct))
+                _state.value = State.Downloading(pct, phase)
             }
 
             if (!moveTo(RadioDownloadPhase.VERIFYING)) return
+            setPackState(pack.id, PackState(PackStatus.DOWNLOADING, 100))
             _state.value = State.Downloading(percent = 100, phase = phase)
             refreshDownloaded()
             if (!moveTo(RadioDownloadPhase.READY)) return
-            becomeReady(autoplay = true)
+            val pending = pendingPlayTrackId
+            val readyNow = _state.value as? State.Ready
+            when {
+                pending != null && pending in downloadedIds -> {
+                    pendingPlayTrackId = null
+                    playTrackById(pending)
+                }
+                // Already playing: the new pack just joins the
+                // pool — never restart the current track for it.
+                readyNow?.playing == true -> rebuildOrder(avoidFirstId = current?.id)
+                enabledFlow(context).first() -> becomeReady(autoplay = true)
+                // Downloaded while the radio is off: files land,
+                // the pill goes back to sleep.
+                else -> _state.value = readyNow ?: State.Off
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "Radio download failed: ${e.message}")
-            _state.value = State.Failed("Download failed. Tap to retry.")
+            Log.w(TAG, "Radio pack download failed: ${e.message}")
+            setPackState(pack.id, PackState(PackStatus.FAILED))
+            if ((_state.value as? State.Ready)?.playing != true && enabledFlow(context).first()) {
+                _state.value = State.Failed("Download failed. Tap to retry.")
+            } else if (!enabledFlow(context).first()) {
+                _state.value = (_state.value as? State.Ready) ?: State.Off
+            }
         }
     }
 
     private fun percentOf(done: Long, total: Long): Int =
         if (total <= 0L) 0 else ((done * 100L) / total).toInt().coerceIn(0, 100)
 
-    private fun fetchManifest(context: Context): RadioManifest? {
-        val staged = RiftStorage.stagingFile(context, MANIFEST_LOCAL)
-        if (!RiftDownload.toFile(MANIFEST_URL, staged)) {
+    private fun fetchManifest(context: Context, pack: RadioPackDef): RadioManifest? {
+        val staged = RiftStorage.stagingFile(context, manifestLocalName(pack))
+        if (!RiftDownload.toFile("${releaseBase(pack)}/manifest.json", staged)) {
             staged.delete()
             return null
         }
         val parsed = runCatching {
-            json.decodeFromString(RadioManifest.serializer(), staged.readText())
+            json.decodeFromString(RadioManifest.serializer(), staged.readText()).withPackId(pack.id)
         }.getOrNull()
         if (parsed != null) {
             // Keep a copy next to the tracks so the folder explains itself.
-            RiftStorage.commit(context, RiftStorage.Folder.RADIO, MANIFEST_LOCAL, staged)
+            RiftStorage.commit(context, RiftStorage.Folder.RADIO, manifestLocalName(pack), staged)
         } else {
             staged.delete()
         }
@@ -1168,13 +1687,30 @@ object RiftRadio {
 
     private suspend fun refreshDownloaded() {
         val context = appContext ?: return
-        val tracks = manifest?.tracks ?: return
+        val tracks = allTracks()
+        if (tracks.isEmpty()) return
         downloadedIds = withContext(Dispatchers.IO) {
             tracks.filter { track ->
                 listOf(RadioMix.BED, RadioMix.FULL).all { mix ->
                     RiftStorage.exists(context, RiftStorage.Folder.RADIO, radioLocalName(track, mix))
                 }
             }.map { it.id }.toSet()
+        }
+        // Pack browser states: a pack reads INSTALLED only when
+        // every track's files are on device; an in-flight
+        // download keeps its live percent.
+        for (pack in RADIO_PACKS) {
+            if (pack.comingSoon) continue
+            val packTracks = packTracks(pack.id)
+            val current = packState(pack.id)
+            if (current.status == PackStatus.DOWNLOADING) continue
+            val installed = packTracks.isNotEmpty() && packTracks.all { it.id in downloadedIds }
+            setPackState(
+                pack.id,
+                if (installed) PackState(PackStatus.INSTALLED, 100)
+                else if (current.status == PackStatus.FAILED) current
+                else PackState(PackStatus.NOT_DOWNLOADED),
+            )
         }
         val ready = _state.value as? State.Ready
         if (ready != null) _state.value = ready.copy(downloadedIds = downloadedIds)
@@ -1185,7 +1721,7 @@ object RiftRadio {
     /** Remove one track's files (both mixes). It can be re-downloaded from Settings. */
     fun deleteTrack(trackId: String) {
         val context = appContext ?: return
-        val track = manifest?.tracks?.firstOrNull { it.id == trackId } ?: return
+        val track = trackById(trackId) ?: return
         scope.launch {
             if (current?.id == trackId) {
                 stopPlayer()
@@ -1226,6 +1762,7 @@ object RiftRadio {
                 }
             }
             downloadedIds = emptySet()
+            _packStates.value = RADIO_PACKS.associate { it.id to PackState(PackStatus.NOT_DOWNLOADED) }
             // Stay Off when the radio is off — deleting files must
             // not conjure the pill.
             if (_state.value is State.Ready) {
@@ -1245,7 +1782,14 @@ object RiftRadio {
                 return@launch
             }
             refreshDownloaded()
-            startDownload()
+            // Repair: Pack 1 plus every pack with files already
+            // on device (a partial pack finishes; untouched packs
+            // stay untouched).
+            val started = RADIO_PACKS.filter { pack ->
+                !pack.comingSoon && (pack.id == "pack1" ||
+                    packTracks(pack.id).any { it.id in downloadedIds })
+            }
+            started.forEach { downloadPack(it.id) }
         }
     }
 
@@ -1283,7 +1827,7 @@ object RiftRadio {
 
     fun playTrackById(trackId: String) {
         val context = appContext ?: return
-        val track = manifest?.tracks?.firstOrNull { it.id == trackId } ?: return
+        val track = trackById(trackId) ?: return
         scope.launch {
             if (track.id !in downloadedIds) {
                 // Not on the device yet: turning the radio on
@@ -1453,7 +1997,7 @@ object RiftRadio {
                 val context = appContext ?: return@launch
                 val memory = readMemory(context)
                 val choice = RadioMemoryLogic.chooseStartTrack(
-                    manifest?.tracks ?: emptyList(), downloadedIds,
+                    RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache), downloadedIds,
                     memory.trackId, memory.positionMs, Random.Default,
                 ) ?: return@launch
                 playTrack(choice.track, currentMix(), choice.startAtMs)
@@ -1590,7 +2134,7 @@ object RiftRadio {
                 val context = appContext ?: return@launch
                 val memory = readMemory(context)
                 val choice = RadioMemoryLogic.chooseStartTrack(
-                    manifest?.tracks ?: emptyList(), downloadedIds,
+                    RadioSourceLogic.pool(sourceCache, allTracks(), myPackCache), downloadedIds,
                     memory.trackId, memory.positionMs, Random.Default,
                 ) ?: return@launch
                 playTrack(choice.track, currentMix(), choice.startAtMs)
@@ -1919,10 +2463,11 @@ object RiftRadio {
     }
 
     private suspend fun rebuildOrder(avoidFirstId: String?) {
-        val tracks = manifest?.tracks ?: return
+        val tracks = downloadedPool()
+        if (tracks.isEmpty()) return
         val context = appContext ?: return
         val shuffle = shuffleFlow(context).first()
-        order = RadioQueue.order(tracks, shuffle, Random.Default, avoidFirstId)
+        order = RadioQueue.order(tracks, shuffle, Random.Default, avoidFirstId, tierOf = ::effectiveTier)
         // Persist the new order (with the current track/position)
         // so a restart restores this queue, not a reshuffle.
         val position = runCatching { player?.currentPosition ?: pendingStartMs }.getOrDefault(pendingStartMs)
