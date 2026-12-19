@@ -1,11 +1,6 @@
 package com.overclocked.launcher.ui.components
 
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -29,6 +24,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +50,9 @@ import com.overclocked.launcher.ui.theme.tileCardColor
  * are computed live from playtime and scan data, never stored:
  * Favorites (starred games & apps), Continue Playing, Most Played, and
  * "Surprise me" (a random pick). B63 replaced Recently Added with
- * Favorites; B64 put Favorites first. Collections open in the shared
- * console games menu (B65; the old PlaylistGamesMenu is gone).
+ * Favorites; B64 put Favorites first. 0.5.9 Playlist V3: the full
+ * page is the magazine rack (PlaylistV3.kt) and collections open
+ * in its tabbed binder; the compact header row keeps the old cards.
  */
 @Composable
 fun PlaylistsSection(
@@ -65,6 +62,18 @@ fun PlaylistsSection(
     playlists: List<Playlist>,
     /** 0.5.6 library polish: box-art paths by game id, for the full-page cover strips. */
     gameArtwork: Map<String, String> = emptyMap(),
+    /** Playlist V3: hero-art paths by game id, for magazine covers. */
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    /** Playlist V3: scraped metadata by game id (binder years, cover fallback). */
+    gameMetadata: Map<String, com.overclocked.launcher.data.GameMetadata> = emptyMap(),
+    /** Playlist V3: subscriber name printed on the front cover. */
+    userName: String = "",
+    /** Playlist V3: key of the collection open in the binder (rack follows binder flips). */
+    selectedCollectionKey: String? = null,
+    /** Playlist V3: reports the ordered collections (Favorites first) for the binder rail. */
+    onCollectionsChanged: (List<PlaylistCollection>) -> Unit = {},
+    /** Playlist V3: B on the rack returns to the Console view. */
+    onBack: () -> Unit = {},
     /** B63: installed apps, so favorited apps join Favorites as "app:<package>" entries. */
     installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
     onLaunchGame: (GameEntry) -> Unit,
@@ -73,9 +82,10 @@ fun PlaylistsSection(
     onDeletePlaylist: (Playlist) -> Unit,
     /** Opens a collection in the shared console games menu. */
     onOpenCollection: (PlaylistCollection) -> Unit,
-    /** 0.5.6 library polish (option B): render as a full page of
-     *  full-width rows (the Playlists view) instead of the header
-     *  card row. Same cards, same actions. */
+    /** 0.5.9 Playlist V3: render the magazine rack as the full
+     *  Playlists view instead of the header card row. Same
+     *  collections, same actions (open / surprise / create /
+     *  rename / delete). */
     fullPage: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -94,7 +104,9 @@ fun PlaylistsSection(
         favGames + favAppEntries
     }
     val byId = remember(games, favoriteGames) { (games + favoriteGames).associateBy { it.id } }
-    fun entry(game: GameEntry): PlaytimeEntry? = playtime["game:${game.id}"]
+    // Favorited apps key playtime by their "app:<package>" id
+    // itself; games key as "game:<id>" (see playlistPlaytimeEntry).
+    fun entry(game: GameEntry): PlaytimeEntry? = playlistPlaytimeEntry(playtime, game)
     val played = remember(games, playtime) {
         games.filter { (entry(it)?.sessions ?: 0) > 0 }
     }
@@ -120,6 +132,14 @@ fun PlaylistsSection(
                 )
             }
         }
+    }
+
+    // Playlist V3: the binder (rendered by LibraryScreen)
+    // flips between these without backing out, so report the
+    // ordered list whenever it changes. Favorites first,
+    // then Continue / Most Played / user playlists.
+    LaunchedEffect(favorites, collections) {
+        onCollectionsChanged(listOf(favorites) + collections)
     }
 
     // B64 order: Favorites, Surprise me, the rest, then "+ New playlist".
@@ -150,31 +170,29 @@ fun PlaylistsSection(
     }
     Column(modifier = modifier) {
         if (fullPage) {
-            // Mockup B: 3-column card grid, 12dp gaps, no heading.
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                cards.chunked(3).forEach { rowCards ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        rowCards.forEach { card ->
-                            if (card.key == "new-playlist") {
-                                NewPlaylistPageCard(onClick = card.onClick, modifier = Modifier.weight(1f))
-                            } else {
-                                PlaylistPageCard(
-                                    title = card.title,
-                                    subtitle = card.subtitle,
-                                    countText = card.countText,
-                                    icon = playlistIconFor(card.key),
-                                    stripGames = card.stripGames,
-                                    gameArtwork = gameArtwork,
-                                    onClick = card.onClick,
-                                    onLongClick = card.onLongClick,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        repeat(3 - rowCards.size) { Spacer(modifier = Modifier.weight(1f)) }
-                    }
-                }
-            }
+            // Playlist V3 magazine rack (PlaylistV3.kt). The
+            // dialogs below (create / rename / delete) and the
+            // collection computation above are unchanged.
+            PlaylistRack(
+                favorites = favorites,
+                collections = collections,
+                allGames = games,
+                playtime = playtime,
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
+                gameMetadata = gameMetadata,
+                userName = userName,
+                selectedCollectionKey = selectedCollectionKey,
+                onOpenCollection = onOpenCollection,
+                onSurprise = {
+                    val pick = games.randomOrNull()
+                    if (pick != null) onLaunchGame(pick)
+                },
+                onNewPlaylist = { newPlaylistOpen = true },
+                onPlaylistOptions = { playlist -> playlistMenuTarget = playlist },
+                onBack = onBack,
+                modifier = Modifier.fillMaxSize()
+            )
         } else {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -229,121 +247,6 @@ fun PlaylistsSection(
             onConfirm = { name -> onRenamePlaylist(playlist, name); renameTarget = null },
             onDismiss = { renameTarget = null }
         )
-    }
-}
-
-/** Mockup B card icons: star / shuffle / play / bars / list. */
-private fun playlistIconFor(key: String): androidx.compose.ui.graphics.vector.ImageVector = when {
-    key == "favorites" -> com.overclocked.launcher.controlcenter.CcIcons.Star
-    key == "surprise" -> com.overclocked.launcher.controlcenter.CcIcons.Shuffle
-    key == "continue" -> com.overclocked.launcher.controlcenter.CcIcons.Play
-    key == "most-played" -> com.overclocked.launcher.controlcenter.CcIcons.Bars
-    else -> com.overclocked.launcher.controlcenter.CcIcons.ListIcon
-}
-
-/**
- * Mockup B full-page playlist card: 3-cover 16/10 art strip (art
- * only, no pills or logos), accent icon + name, muted subtitle,
- * uppercase mono count. Radius 16, padding 12.
- */
-@Composable
-private fun PlaylistPageCard(
-    title: String,
-    subtitle: String,
-    countText: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    stripGames: List<GameEntry>,
-    gameArtwork: Map<String, String>,
-    onClick: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
-) {
-    val accent = LocalAccentColor.current
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Card(
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = BorderStroke(1.dp, Color(0xFF2E2C38)),
-        shape = RoundedCornerShape(16.dp),
-        modifier = modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                repeat(3) { slot ->
-                    val game = stripGames.getOrNull(slot)
-                    val art = rememberArtworkBitmap(context, game?.let { gameArtwork[it.id] }, maxDim = 384)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(16f / 10f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(tileCardColor())
-                    ) {
-                        if (art != null) {
-                            ArtworkImage(
-                                bitmap = art,
-                                fit = com.overclocked.launcher.data.ArtworkFit.DEFAULT,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                Text(
-                    title,
-                    style = sans(15.5f, 800, OverclockedColors.TextPrimary),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                subtitle,
-                style = sans(12.5f, 500, OverclockedColors.TextMuted),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 3.dp)
-            )
-            Text(
-                countText.uppercase(),
-                style = com.overclocked.launcher.controlcenter.mono(11.5f, 600, accent),
-                maxLines = 1,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-        }
-    }
-}
-
-/** Mockup B "+ New playlist" card: dashed border, transparent, centered. */
-@Composable
-private fun NewPlaylistPageCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .heightIn(min = 150.dp)
-            .drawBehind {
-                val stroke = 1.dp.toPx()
-                drawRoundRect(
-                    color = Color(0xFF454154),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(
-                        width = stroke,
-                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
-                    )
-                )
-            }
-            .combinedClickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
-            Text("+ New playlist", style = sans(15f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-            Text(
-                "A group across systems",
-                style = sans(12.5f, 500, OverclockedColors.TextMuted),
-                maxLines = 1,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-        }
     }
 }
 
@@ -428,7 +331,7 @@ private fun NewPlaylistDialog(
                 Text(title, style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800, OverclockedColors.TextPrimary))
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    "A named group of games across systems. Add games from a game's detail menu (Y).",
+                    "A named group of games across systems. Add games from a game's detail menu (${controllerKeyName("Y", LocalControllerType.current)}).",
                     style = sans(12.5f, 500, OverclockedColors.TextMuted)
                 )
                 Spacer(modifier = Modifier.height(14.dp))

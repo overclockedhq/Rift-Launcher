@@ -288,6 +288,8 @@ fun LibraryScreen(
     beatenGameIds: Set<String> = emptySet(),
     playlists: List<com.overclocked.launcher.data.Playlist> = emptyList(),
     gameFirstSeen: Map<String, Long> = emptyMap(),
+    /** Playlist V3: subscriber name for the magazine cover label. */
+    userName: String = "",
     // 0.6.0 milestones expansion: the shared evaluation from
     // MainActivity (header points + Milestones tab agree).
     milestoneStates: List<com.overclocked.launcher.data.Milestones.State>? = null,
@@ -408,6 +410,10 @@ fun LibraryScreen(
     // user playlists). Rendered at this level, outside the Games tab
     // grid, so its scrolling list is never nested inside the grid.
     var openCollection by remember { mutableStateOf<PlaylistCollection?>(null) }
+    // Playlist V3: the ordered collections PlaylistsSection
+    // reports up, so the binder rail can flip between them
+    // (and always shows fresh game lists after a remove).
+    var playlistCollections by remember { mutableStateOf<List<PlaylistCollection>>(emptyList()) }
     // Where each console tile sits on screen (v0.1.9, item 7): the
     // games menu grows out of the tapped tile, so it needs the tile's
     // bounds in root coordinates at tap time.
@@ -469,6 +475,10 @@ fun LibraryScreen(
     // consoles have games; every other state keeps the grid.
     val pickerActive = subTab == LibrarySubTab.GAMES && !playlistsView &&
         libraryViewMode != GamesViewMode.COVER_FLOW && systemsWithGames.isNotEmpty()
+    // Playlist V3: the rack gets the full height like Cover
+    // Flow (hoisted out of the grid); the SegPill header is
+    // an overlay sibling and survives untouched.
+    val playlistsActive = subTab == LibrarySubTab.GAMES && playlistsView && games.isNotEmpty()
     val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
@@ -615,6 +625,30 @@ fun LibraryScreen(
                     overlaySystem = system
                 }
             )
+        } else if (playlistsActive) {
+            com.overclocked.launcher.ui.components.PlaylistsSection(
+                games = games,
+                playtime = playtime,
+                gameFirstSeen = gameFirstSeen,
+                playlists = playlists,
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
+                gameMetadata = gameMetadata,
+                userName = userName,
+                selectedCollectionKey = openCollection?.key,
+                onCollectionsChanged = { playlistCollections = it },
+                onBack = { playlistsView = false },
+                installedApps = installedApps,
+                onLaunchGame = onLaunchGame,
+                onOpenCollection = { openCollection = it },
+                onCreatePlaylist = onCreatePlaylist,
+                onRenamePlaylist = onRenamePlaylist,
+                onDeletePlaylist = onDeletePlaylist,
+                fullPage = true,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance)
+            )
         } else {
         LazyVerticalGrid(
             columns = GridCells.Fixed(gridColumns.coerceIn(3, 8)),
@@ -668,28 +702,9 @@ fun LibraryScreen(
                     Spacer(modifier = Modifier.height(bottomClearance))
                 }
             } else {
-            // 0.5.6 library polish (option B): the Playlists view
-            // takes the whole Games content area; Console/Cover
-            // Flow keep the console tiles below.
-            if (playlistsView && games.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    com.overclocked.launcher.ui.components.PlaylistsSection(
-                        games = games,
-                        playtime = playtime,
-                        gameFirstSeen = gameFirstSeen,
-                        playlists = playlists,
-                        gameArtwork = gameArtwork,
-                        installedApps = installedApps,
-                        onLaunchGame = onLaunchGame,
-                        onOpenCollection = { openCollection = it },
-                        onCreatePlaylist = onCreatePlaylist,
-                        onRenamePlaylist = onRenamePlaylist,
-                        onDeletePlaylist = onDeletePlaylist,
-                        fullPage = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            } else {
+            // Playlist V3: the Playlists view is hoisted above
+            // (playlistsActive branch); the grid keeps the
+            // console tiles for the Console view.
 
             // Parent ROM folder (v0.1.3, item 12): ONE tap. Pick one folder
             // and every console subfolder inside it is detected and linked
@@ -1025,7 +1040,6 @@ fun LibraryScreen(
                     Spacer(modifier = Modifier.height(bottomClearance))
                 }
             }
-            } // end Console/Cover Flow content (playlistsView else)
             } // end of the Games page (v0.4.5)
         }
         }
@@ -1244,49 +1258,34 @@ fun LibraryScreen(
         }
 
 
-        // Collection games menu (v0.4.6): Continue Playing, Most
-        // Played, Favorites and user playlists open in the same
-        // full-screen menu as a console folder — Grid/List, art size
-        // and Boxart/Hero/Logo — instead of the old centered dialog,
-        // whose nested scrolling crashed the app on tap. No tile to
-        // grow out of, so it grows from screen centre (null anchor).
-        // User playlists keep their per-row Remove in List view.
+        // Playlist V3 binder: collections open in the tabbed
+        // binder (PlaylistV3.kt) instead of the console games
+        // menu — the console path above (ConsoleShelfDetail)
+        // is untouched. Tap/A on a game opens Shelf Shift V2
+        // with the playlist spine label; the footer Play
+        // launches (closing the binder, as before); Y /
+        // long-press opens the game options menu; user
+        // playlists keep Remove via that menu. B returns to
+        // the rack (BackHandler above).
         openCollection?.let { collection ->
             val userPlaylist = (collection as? PlaylistCollection.User)?.playlist
-            ConsoleGamesMenu(
-                system = null,
-                anchor = null,
-                games = collection.games,
-                emulatorLabelFor = ::emulatorLabelFor,
+            com.overclocked.launcher.ui.components.PlaylistBinder(
+                collections = playlistCollections.ifEmpty { listOf(collection) },
+                selectedKey = collection.key,
                 playtime = playtime,
                 gameArtwork = gameArtwork,
                 gameHeroArtwork = gameHeroArtwork,
-                gameLogoArtwork = gameLogoArtwork,
-                gameArtworkFit = gameArtworkFit,
-                layout = consoleGamesLayout,
-                onLayoutSelected = onConsoleGamesLayoutSelected,
-                artSize = consoleGamesArtSize,
-                onArtSizeSelected = onConsoleGamesArtSizeSelected,
-                artMode = artMode,
-                onArtModeSelected = { artMode = it },
-                headerKicker = if (userPlaylist != null) "PLAYLIST" else "COLLECTION",
-                headerTitle = collection.title,
+                gameMetadata = gameMetadata,
+                beatenGameIds = beatenGameIds,
                 emptyText = if (userPlaylist != null)
                     "Nothing here yet. Add games from a game's detail menu (${controllerKeyName("Y", LocalControllerType.current)}) — \"Add to playlist\"."
                 else if (collection.key == "favorites")
                     "Nothing here yet — press ${controllerKeyName("Y", LocalControllerType.current)} on a game or app to favorite it."
                 else
                     "Nothing here yet — play a game and it'll show up.",
-                onPickFolder = null,
-                onRemoveGame = userPlaylist?.let { playlist ->
-                    { game: GameEntry -> onRemoveGameFromPlaylist(playlist.id, game) }
-                },
-                onLaunchGame = { game -> openCollection = null; onLaunchGame(game) },
-                onLongPressGame = { game -> menuGame = game },
-                // 0.5.9 Shelf Shift: playlist/collection Y
-                // reuses the same detail verbatim; only the
-                // spine label changes.
-                onYPressGame = { game ->
+                suspended = shelfOpen || fullDetailGame != null || menuGame != null,
+                onSelectCollection = { openCollection = it },
+                onOpenGame = { game ->
                     detailFromCoverFlow = false
                     detailContextLabel = (
                         if (userPlaylist != null) "PLAYLIST · ${collection.title}"
@@ -1294,10 +1293,14 @@ fun LibraryScreen(
                         ).uppercase()
                     detailGame = game
                 },
-                // B72 (Wave 2): Cover Flow taps open the full detail
-                // screen instead of launching.
-                onOpenDetails = { game -> fullDetailGame = game },
-                onClose = { openCollection = null }
+                onLaunchGame = { game -> openCollection = null; onLaunchGame(game) },
+                onLongPressGame = { game -> menuGame = game },
+                onToggleBeaten = onToggleGameBeaten,
+                onRemoveGame = userPlaylist?.let { playlist ->
+                    { game: GameEntry -> onRemoveGameFromPlaylist(playlist.id, game) }
+                },
+                onClose = { openCollection = null },
+                modifier = Modifier.fillMaxSize()
             )
         }
     }
