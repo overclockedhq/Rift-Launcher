@@ -1,0 +1,1711 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.controlcenter.CcIcons
+import com.overclocked.launcher.controlcenter.mono
+import com.overclocked.launcher.controlcenter.riftTitle
+import com.overclocked.launcher.controlcenter.sans
+import com.overclocked.launcher.data.ArtworkFit
+import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RomScanner
+import com.overclocked.launcher.ui.screens.consoleBrand
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.combinedClickable
+import com.overclocked.launcher.ui.theme.focusOutline
+import com.overclocked.launcher.ui.theme.readableOn
+
+/**
+ * Console Shelf (0.5.9, Chris's Dec 19 lock, concept A): the
+ * console picker, console detail and console options as one
+ * shelf surface. A full-height art column on the left carries
+ * the focused console's field gradient, ghost short name,
+ * hardware line art and caption; the right panel lists the
+ * consoles (picker), then the opened console's recents +
+ * setup (detail), its games (library state, body supplied by
+ * LibraryScreen) and its setup controls (Y options, replacing
+ * the old ConsoleSettingsSheet). Sizes follow the mockup's
+ * cqw units: unit = frame width / 100, fonts scale with it.
+ * LB/RB are never consumed here — they keep cycling the dock.
+ */
+
+/** The mockup's star yellow (same value Shelf Shift uses). */
+private val ConsoleShelfYellow = Color(0xFFF2D06B)
+
+private val ConsolePanelBg = Color(0xFF0E0E13)
+
+/** Compact short name for kickers and the ghost text. */
+internal fun consoleShortName(system: GameSystem): String = when (system) {
+    GameSystem.SWITCH -> "SWITCH"
+    GameSystem.PS2 -> "PS2"
+    GameSystem.PS3 -> "PS3"
+    GameSystem.PSP -> "PSP"
+    GameSystem.PS1 -> "PS1"
+    GameSystem.GAMECUBE -> "GC"
+    GameSystem.WII -> "WII"
+    GameSystem.WIIU -> "WII U"
+    GameSystem.N64 -> "N64"
+    GameSystem.GBA -> "GBA"
+    GameSystem.DS -> "DS"
+    GameSystem.N3DS -> "3DS"
+    GameSystem.DREAMCAST -> "DC"
+    GameSystem.SATURN -> "SS"
+    GameSystem.XBOX360 -> "X360"
+    GameSystem.XBOX -> "XBOX"
+    GameSystem.PSVITA -> "VITA"
+    GameSystem.NES -> "NES"
+    GameSystem.SNES -> "SNES"
+    GameSystem.GB -> "GB"
+    GameSystem.GBC -> "GBC"
+    GameSystem.GENESIS -> "MD"
+    GameSystem.MASTER_SYSTEM -> "SMS"
+    GameSystem.GAME_GEAR -> "GG"
+    GameSystem.ATARI2600 -> "2600"
+    GameSystem.NEOGEO -> "NEO GEO"
+    GameSystem.ARCADE -> "ARCADE"
+    GameSystem.PCENGINE -> "PCE"
+    GameSystem.SEGACD -> "SEGA CD"
+    GameSystem.SEGA32X -> "32X"
+    GameSystem.NGPC -> "NGPC"
+    GameSystem.WONDERSWAN -> "WS"
+    GameSystem.C64 -> "C64"
+    GameSystem.MSX -> "MSX"
+    GameSystem.PC -> "STEAM"
+}
+
+/**
+ * The art column's field gradient stops. The eight mockup
+ * systems carry their exact pairs; the rest derive from the
+ * console's brand colors, deepened toward the mockup's dark
+ * field register.
+ */
+internal fun consoleFieldColors(system: GameSystem): Pair<Color, Color> = when (system) {
+    GameSystem.SWITCH -> Color(0xFF8A2F2A) to Color(0xFF2C1014)
+    GameSystem.PS2 -> Color(0xFF2B3A7A) to Color(0xFF0E1230)
+    GameSystem.GAMECUBE -> Color(0xFF4A3A8A) to Color(0xFF171233)
+    GameSystem.N3DS -> Color(0xFF7A2B4A) to Color(0xFF2C0F1C)
+    GameSystem.PSP -> Color(0xFF3A4A5A) to Color(0xFF10161F)
+    GameSystem.XBOX360 -> Color(0xFF2F6B35) to Color(0xFF0F2812)
+    GameSystem.PC -> Color(0xFF1F4A6B) to Color(0xFF0A1A2C)
+    GameSystem.DREAMCAST -> Color(0xFF8A5A1E) to Color(0xFF2C1C08)
+    else -> {
+        val brand = consoleBrand(system).first
+        lerp(brand[0], Color.Black, 0.30f) to lerp(brand[1], Color.Black, 0.45f)
+    }
+}
+
+/** Most recent play moment across [games], or 0 when never played. */
+private fun consoleLastPlayedMs(games: List<GameEntry>, playtime: Map<String, PlaytimeEntry>): Long =
+    games.maxOfOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L } ?: 0L
+
+/** "today" / "yesterday" / "Nd ago", or null when never played. */
+private fun lastPlayedShort(ms: Long): String? {
+    if (ms <= 0L) return null
+    val days = ((System.currentTimeMillis() - ms) / 86_400_000L).toInt()
+    return when {
+        days <= 0 -> "today"
+        days == 1 -> "yesterday"
+        else -> "${days}d ago"
+    }
+}
+
+/** Shelf Shift's last-played wording for one playtime entry. */
+private fun gameLastPlayedText(entry: PlaytimeEntry?): String {
+    val ms = entry?.lastPlayedEpochMs ?: 0L
+    if (ms <= 0L || (entry?.sessions ?: 0) <= 0) return "Never played"
+    return "Last played ${lastPlayedShort(ms)}"
+}
+
+/** Console-level wording: "Last played today" … / "Never played". */
+private fun consoleLastPlayedText(games: List<GameEntry>, playtime: Map<String, PlaytimeEntry>): String {
+    val short = lastPlayedShort(consoleLastPlayedMs(games, playtime))
+    return if (short == null) "Never played" else "Last played $short"
+}
+
+/** Per-console recents: played games, newest first. */
+private fun consoleRecents(
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    limit: Int
+): List<GameEntry> = games
+    .filter { (playtime["game:${it.id}"]?.sessions ?: 0) > 0 }
+    .sortedByDescending { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+    .take(limit)
+
+/** Compact hours for a recent row's right edge: "12h" / "45m". */
+private fun compactHours(totalMinutes: Int): String =
+    if (totalMinutes >= 60) "${totalMinutes / 60}h" else "${totalMinutes}m"
+
+/**
+ * The full-height art column: field gradient (or the console's
+ * own artwork cropped as the field), white radial top
+ * highlight, right-edge dark fade, ghost short name, hardware
+ * line art, and the caption over the bottom gradient.
+ */
+@Composable
+private fun ConsoleArtColumn(
+    system: GameSystem,
+    emulatorLabel: String,
+    gamesCount: Int,
+    lastPlayedText: String,
+    artworkPath: String?,
+    artworkFit: ArtworkFit,
+    unit: Dp,
+    uSp: Float,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalAccentColor.current
+    val coral2 = lerp(accent, Color.White, 0.45f)
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artworkPath, maxDim = 900)
+    val (fieldStart, fieldEnd) = consoleFieldColors(system)
+    BoxWithConstraints(modifier = modifier.fillMaxSize().clip(RoundedCornerShape(0.dp))) {
+        val colW = maxWidth
+        val colH = maxHeight
+        if (art != null) {
+            ArtworkImage(bitmap = art, fit = artworkFit, modifier = Modifier.fillMaxSize())
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.linearGradient(
+                        colors = listOf(fieldStart, fieldEnd),
+                        start = Offset.Zero,
+                        end = Offset(colW.value * 2.7f, colH.value * 10f)
+                    )
+                )
+            )
+        }
+        // White radial highlight at the top, right-edge fade.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(colW.value * 2.5f, -colH.value * 1.5f),
+                    radius = colW.value * 9f
+                )
+            )
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0.72f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.38f)
+                )
+            )
+        )
+        // Ghost short name at 12% height.
+        Text(
+            consoleShortName(system),
+            style = riftTitle(uSp * 6.4f, 800, Color.White.copy(alpha = 0.10f)),
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = colH * 0.12f)
+        )
+        // Hardware line art centred at 38% height, 72% wide.
+        val lineArtW = colW * 0.72f
+        val lineArtH = lineArtW / 1.6f
+        ConsoleLineArt(
+            system = system,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = (colH * 0.38f - lineArtH / 2f).coerceAtLeast(0.dp))
+                .width(lineArtW)
+                .height(lineArtH)
+        )
+        // Caption over the bottom gradient.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.62f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.62f)
+                )
+            )
+        )
+        Column(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = unit * 1.5f, end = unit * 1.2f, bottom = unit * 1.6f)
+        ) {
+            Text(
+                "CONSOLE · ${emulatorLabel.uppercase()}",
+                style = mono(uSp * 1.1f, 700, coral2, 0.24f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(unit * 0.35f))
+            Text(
+                system.label,
+                style = riftTitle(uSp * 2.15f, 800, Color.White),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(unit * 0.25f))
+            Text(
+                "$gamesCount games · $lastPlayedText",
+                style = sans(uSp * 1.2f, 600, Color(0xFFD8D4DE)),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * Simple hardware line art per platform family — strokes only,
+ * drawn in a 1.6:1 box: deck (Switch/Vita), handheld,
+ * clamshell, cube, disc, tower (PC), gamepad (Wii U), vertical
+ * slab (Wii), arcade cabinet, and the plain slab for the rest.
+ */
+@Composable
+private fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = (w * 0.022f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+        val ink = Color.White.copy(alpha = 0.88f)
+        val faint = Color.White.copy(alpha = 0.45f)
+        fun rr(x: Float, y: Float, rw: Float, rh: Float, r: Float, color: Color = ink) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x * w, y * h),
+                size = Size(rw * w, rh * h),
+                cornerRadius = CornerRadius(r * w, r * w),
+                style = stroke
+            )
+        }
+        fun circle(cx: Float, cy: Float, r: Float, color: Color = ink) {
+            drawCircle(color = color, radius = r * w, center = Offset(cx * w, cy * h), style = stroke)
+        }
+        fun dot(cx: Float, cy: Float, r: Float = 0.016f, color: Color = ink) {
+            drawCircle(color = color, radius = r * w, center = Offset(cx * w, cy * h))
+        }
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color = ink) {
+            drawLine(color, Offset(x1 * w, y1 * h), Offset(x2 * w, y2 * h), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        }
+        fun dpad(cx: Float, cy: Float, s: Float) {
+            line(cx - s, cy, cx + s, cy)
+            line(cx, cy - s * 1.6f, cx, cy + s * 1.6f)
+        }
+        when (system) {
+            GameSystem.SWITCH, GameSystem.PSVITA -> {
+                rr(0.04f, 0.22f, 0.92f, 0.56f, 0.05f)
+                rr(0.20f, 0.30f, 0.60f, 0.40f, 0.02f, faint)
+                circle(0.12f, 0.42f, 0.045f)
+                dot(0.88f, 0.40f); dot(0.845f, 0.48f); dot(0.88f, 0.56f); dot(0.915f, 0.48f)
+                dpad(0.12f, 0.62f, 0.03f)
+            }
+            GameSystem.PSP, GameSystem.GBA, GameSystem.GB, GameSystem.GBC,
+            GameSystem.GAME_GEAR, GameSystem.NGPC, GameSystem.WONDERSWAN -> {
+                rr(0.08f, 0.18f, 0.84f, 0.64f, 0.06f)
+                rr(0.32f, 0.28f, 0.36f, 0.44f, 0.02f, faint)
+                dpad(0.20f, 0.50f, 0.04f)
+                dot(0.80f, 0.44f, 0.022f); dot(0.86f, 0.56f, 0.022f)
+                if (system == GameSystem.PSP) circle(0.20f, 0.68f, 0.035f, faint)
+            }
+            GameSystem.DS, GameSystem.N3DS -> {
+                rr(0.22f, 0.06f, 0.56f, 0.42f, 0.04f)
+                rr(0.30f, 0.14f, 0.40f, 0.26f, 0.02f, faint)
+                rr(0.18f, 0.52f, 0.64f, 0.42f, 0.04f)
+                rr(0.34f, 0.60f, 0.32f, 0.26f, 0.02f, faint)
+                dpad(0.26f, 0.73f, 0.028f)
+                dot(0.74f, 0.70f); dot(0.74f, 0.78f)
+            }
+            GameSystem.GAMECUBE -> {
+                rr(0.28f, 0.30f, 0.44f, 0.52f, 0.04f)
+                drawArc(
+                    color = ink, startAngle = 180f, sweepAngle = 180f, useCenter = false,
+                    topLeft = Offset(0.34f * w, 0.10f * h), size = Size(0.32f * w, 0.32f * h),
+                    style = stroke
+                )
+                circle(0.50f, 0.56f, 0.10f, faint)
+                dot(0.50f, 0.56f, 0.02f)
+                line(0.36f, 0.74f, 0.64f, 0.74f, faint)
+            }
+            GameSystem.DREAMCAST -> {
+                rr(0.14f, 0.34f, 0.72f, 0.36f, 0.04f)
+                circle(0.50f, 0.52f, 0.13f)
+                circle(0.50f, 0.52f, 0.045f, faint)
+                dot(0.76f, 0.46f); dot(0.24f, 0.46f)
+                line(0.20f, 0.80f, 0.80f, 0.80f, faint)
+            }
+            GameSystem.PC -> {
+                rr(0.36f, 0.06f, 0.28f, 0.88f, 0.03f)
+                circle(0.50f, 0.30f, 0.07f, faint)
+                line(0.42f, 0.52f, 0.58f, 0.52f, faint)
+                line(0.42f, 0.62f, 0.58f, 0.62f, faint)
+                dot(0.50f, 0.80f, 0.02f)
+                line(0.24f, 0.94f, 0.76f, 0.94f)
+            }
+            GameSystem.WIIU -> {
+                rr(0.06f, 0.24f, 0.88f, 0.52f, 0.09f)
+                rr(0.28f, 0.32f, 0.44f, 0.36f, 0.02f, faint)
+                circle(0.16f, 0.42f, 0.04f); circle(0.84f, 0.42f, 0.04f)
+                dpad(0.16f, 0.62f, 0.028f)
+                dot(0.84f, 0.62f)
+            }
+            GameSystem.WII -> {
+                rr(0.40f, 0.08f, 0.20f, 0.84f, 0.03f)
+                line(0.40f, 0.30f, 0.60f, 0.30f, faint)
+                dot(0.50f, 0.20f, 0.02f)
+                line(0.30f, 0.92f, 0.70f, 0.92f)
+            }
+            GameSystem.ARCADE -> {
+                val path = Path().apply {
+                    moveTo(0.30f * w, 0.94f * h)
+                    lineTo(0.36f * w, 0.30f * h)
+                    lineTo(0.64f * w, 0.30f * h)
+                    lineTo(0.70f * w, 0.94f * h)
+                    close()
+                }
+                drawPath(path, ink, style = stroke)
+                rr(0.40f, 0.38f, 0.20f, 0.20f, 0.02f, faint)
+                line(0.44f, 0.72f, 0.44f, 0.62f)
+                dot(0.44f, 0.60f, 0.025f)
+                dot(0.54f, 0.68f); dot(0.60f, 0.68f)
+            }
+            else -> {
+                // Plain slab: body, disc slot, buttons.
+                rr(0.10f, 0.30f, 0.80f, 0.40f, 0.04f)
+                line(0.18f, 0.44f, 0.62f, 0.44f, faint)
+                circle(0.76f, 0.50f, 0.05f)
+                dot(0.24f, 0.60f); dot(0.32f, 0.60f)
+                line(0.18f, 0.82f, 0.82f, 0.82f, faint)
+            }
+        }
+    }
+}
+
+/**
+ * The Console Shelf picker: art column (27% W) + console rows.
+ * Focus moving between rows re-tints the art column (500 ms
+ * crossfade); A opens the console detail, Y opens it straight
+ * in its Options state, long-press does the same. Rows keep
+ * the library's console focus requesters and tile-bounds
+ * recording, and D-pad focus is clamped inside the list.
+ */
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+internal fun ConsoleShelfPicker(
+    systems: List<GameSystem>,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    consoleArtwork: Map<String, String>,
+    consoleArtworkFit: Map<String, ArtworkFit>,
+    emulatorLabelForSystem: (GameSystem) -> String,
+    consoleTileSpans: Map<String, Int>,
+    focusRequesters: MutableMap<String, FocusRequester>,
+    initialFocusSystem: GameSystem?,
+    hiddenGames: List<GameEntry>,
+    onUnhideGame: (GameEntry) -> Unit,
+    topPadding: Dp,
+    bottomClearance: Dp,
+    onTileBounds: (GameSystem, Rect) -> Unit,
+    onOpen: (GameSystem) -> Unit,
+    onOpenOptions: (GameSystem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalAccentColor.current
+    val coral2 = lerp(accent, Color.White, 0.45f)
+    val density = LocalDensity.current
+    var focusedSystem by remember(initialFocusSystem) {
+        mutableStateOf(initialFocusSystem ?: systems.firstOrNull())
+    }
+    var showHidden by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(80)
+        val target = initialFocusSystem ?: systems.firstOrNull()
+        runCatching { focusRequesters[target?.name]?.requestFocus() }
+    }
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val unit = maxWidth / 100f
+        val unitPx = with(density) { unit.toPx() }
+        val uSp = with(density) { unit.toSp().value }
+        val totalGames = remember(games, systems) {
+            games.count { game -> systems.any { it == game.system } }
+        }
+        Row(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth(0.27f).fillMaxHeight()) {
+                Crossfade(
+                    targetState = focusedSystem,
+                    animationSpec = tween(500),
+                    label = "consoleArtColumn"
+                ) { system ->
+                    if (system != null) {
+                        val systemGames = games.filter { it.system == system }
+                        ConsoleArtColumn(
+                            system = system,
+                            emulatorLabel = emulatorLabelForSystem(system),
+                            gamesCount = systemGames.size,
+                            lastPlayedText = consoleLastPlayedText(systemGames, playtime),
+                            artworkPath = consoleArtwork[system.name],
+                            artworkFit = consoleArtworkFit[system.name] ?: ArtworkFit.DEFAULT,
+                            unit = unit,
+                            uSp = uSp
+                        )
+                    }
+                }
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Color(0xEB0E0E13))
+                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusGroup()
+                    .padding(
+                        start = unit * 2.8f,
+                        end = unit * 2.6f,
+                        top = maxOf(topPadding, unit * 5.6f),
+                        bottom = maxOf(unit * 5.2f, bottomClearance)
+                    )
+            ) {
+                Text(
+                    "GAME LIBRARY",
+                    style = mono(uSp * 1.05f, 700, coral2, 0.26f),
+                    maxLines = 1
+                )
+                Spacer(Modifier.height(unit * 0.5f))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        "Consoles",
+                        style = riftTitle(uSp * 2.6f, 800, OverclockedColors.TextPrimary),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${systems.size} systems · $totalGames games",
+                        style = sans(uSp * 1.2f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(unit * 1.4f))
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(unit * 0.55f)
+                ) {
+                    items(systems, key = { it.name }, contentType = { "console" }) { system ->
+                        val systemGames = games.filter { it.system == system }
+                        val requester = remember(system.name) {
+                            focusRequesters.getOrPut(system.name) { FocusRequester() }
+                        }
+                        ConsoleShelfRow(
+                            system = system,
+                            emulatorLabel = emulatorLabelForSystem(system),
+                            gamesCount = systemGames.size,
+                            lastPlayedText = consoleLastPlayedText(systemGames, playtime),
+                            recents = consoleRecents(systemGames, playtime, 3),
+                            tileSpan = (consoleTileSpans[system.name] ?: 1).coerceIn(1, 3),
+                            unit = unit,
+                            unitPx = unitPx,
+                            uSp = uSp,
+                            focusRequester = requester,
+                            onFocused = { focusedSystem = system },
+                            onTileBounds = { rect -> onTileBounds(system, rect) },
+                            onOpen = { onOpen(system) },
+                            onOpenOptions = { onOpenOptions(system) }
+                        )
+                    }
+                }
+                if (hiddenGames.isNotEmpty()) {
+                    Spacer(Modifier.height(unit * 0.8f))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Hidden games (${hiddenGames.size})",
+                            style = sans(uSp * 1.2f, 700, OverclockedColors.TextMuted),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1
+                        )
+                        TextButton(onClick = { showHidden = !showHidden }) {
+                            Text(
+                                if (showHidden) "Hide" else "Show",
+                                style = sans(uSp * 1.15f, 700, accent)
+                            )
+                        }
+                    }
+                    if (showHidden) {
+                        hiddenGames.forEach { game ->
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    game.title,
+                                    style = sans(uSp * 1.2f, 600, OverclockedColors.TextPrimary),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                TextButton(onClick = { onUnhideGame(game) }) {
+                                    Text("Unhide", style = sans(uSp * 1.15f, 700, accent))
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(unit * 0.6f))
+                ModalHints(pickerHints())
+            }
+        }
+    }
+}
+
+/** One console row in the picker. */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ConsoleShelfRow(
+    system: GameSystem,
+    emulatorLabel: String,
+    gamesCount: Int,
+    lastPlayedText: String,
+    recents: List<GameEntry>,
+    tileSpan: Int,
+    unit: Dp,
+    unitPx: Float,
+    uSp: Float,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    onTileBounds: (Rect) -> Unit,
+    onOpen: () -> Unit,
+    onOpenOptions: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    var focused by remember { mutableStateOf(false) }
+    val shift by animateFloatAsState(
+        targetValue = if (focused) unitPx * 0.5f else 0f,
+        animationSpec = tween(220),
+        label = "consoleRowShift"
+    )
+    val shape = RoundedCornerShape(unit * 1.2f)
+    val (fieldStart, fieldEnd) = consoleFieldColors(system)
+    // The old grid's tile-width span stays meaningful as a
+    // thumbnail width multiplier (1× / 1.6× / 2.2×).
+    val thumbMult = when (tileSpan) {
+        2 -> 1.6f
+        3 -> 2.2f
+        else -> 1f
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer { translationX = shift }
+            .shadow(if (focused) 14.dp else 0.dp, shape)
+            .background(
+                if (focused) Brush.linearGradient(
+                    colors = listOf(accent.copy(alpha = 0.20f), accent.copy(alpha = 0.05f)),
+                    start = Offset.Zero,
+                    end = Offset(unitPx * 60f, unitPx * 14f)
+                ) else Brush.linearGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.025f), Color.White.copy(alpha = 0.025f))
+                ),
+                shape
+            )
+            .border(1.dp, if (focused) accent else Color.White.copy(alpha = 0.07f), shape)
+            .clip(shape)
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent { e ->
+                if (e.key != Key.ButtonY) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onOpenOptions()
+                true
+            }
+            .combinedClickable(onClick = onOpen, onLongClick = onOpenOptions)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .focusOutline()
+            .onGloballyPositioned { onTileBounds(it.boundsInRoot()) }
+            .padding(horizontal = unit * 1.3f, vertical = unit * 0.8f),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .width(unit * 5.6f * thumbMult)
+                .height(unit * 3.4f)
+                .clip(RoundedCornerShape(unit * 0.8f))
+                .background(Brush.linearGradient(listOf(fieldStart, fieldEnd)))
+                .padding(unit * 0.5f)
+        ) {
+            ConsoleLineArt(system = system, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.width(unit * 1.3f))
+        Column(Modifier.weight(1f)) {
+            Text(
+                system.label,
+                style = sans(uSp * 1.55f, 800, OverclockedColors.TextPrimary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                "via $emulatorLabel · $lastPlayedText",
+                style = sans(uSp * 1.12f, 600, OverclockedColors.TextMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (focused && recents.isNotEmpty()) {
+                Spacer(Modifier.height(unit * 0.45f))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(unit * 0.4f),
+                    verticalArrangement = Arrangement.spacedBy(unit * 0.3f)
+                ) {
+                    recents.forEach { game ->
+                        Box(
+                            Modifier
+                                .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(999.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = unit * 0.7f, vertical = unit * 0.25f)
+                        ) {
+                            Text(
+                                game.title,
+                                style = sans(uSp * 1.05f, 600, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(unit * 1.0f))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                "$gamesCount",
+                style = sans(uSp * 1.5f, 800, OverclockedColors.TextPrimary),
+                maxLines = 1
+            )
+            Text(
+                "GAMES",
+                style = mono(uSp * 0.95f, 600, OverclockedColors.TextMuted, 0.18f),
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(unit * 0.6f))
+        Icon(
+            CcIcons.ChevRight,
+            contentDescription = null,
+            tint = OverclockedColors.TextMuted,
+            modifier = Modifier.size(unit * 1.5f)
+        )
+    }
+}
+
+/** Hint sets per shelf state (canonical keys; glyphs follow the user's layout). */
+private fun pickerHints(): List<ControllerHint> = listOf(
+    ControllerHint("D-pad", "Navigate", null),
+    ControllerHint("A", "Open", MenuSheetColors.Green),
+    ControllerHint("Y", "Options", Color(0xFFF2D38A)),
+    ControllerHint("B", "Back", OverclockedColors.Bad)
+)
+
+private fun detailHints(): List<ControllerHint> = listOf(
+    ControllerHint("D-padLR", "Switch column", null),
+    ControllerHint("A", "Open", MenuSheetColors.Green),
+    ControllerHint("Y", "Options", Color(0xFFF2D38A)),
+    ControllerHint("B", "Consoles", OverclockedColors.Bad)
+)
+
+private fun libraryHints(coverFlow: Boolean): List<ControllerHint> = listOf(
+    ControllerHint("D-pad", "Navigate", null),
+    ControllerHint("A", if (coverFlow) "Details" else "Launch", MenuSheetColors.Green),
+    ControllerHint("Y", "Options", Color(0xFFF2D38A)),
+    ControllerHint("B", "Back", OverclockedColors.Bad)
+)
+
+private fun optionsHints(): List<ControllerHint> = listOf(
+    ControllerHint("D-pad", "Navigate", null),
+    ControllerHint("A", "Select", MenuSheetColors.Green),
+    ControllerHint("Y", "Close", Color(0xFFF2D38A)),
+    ControllerHint("B", "Back to details", OverclockedColors.Bad)
+)
+
+private enum class ConsoleShelfState { DETAIL, LIBRARY, OPTIONS }
+
+/**
+ * The opened console: detail (Jump back in + Console setup +
+ * Recent activity), library (the shared games body in the
+ * panel) and Y options (profile, emulator, folders, tile
+ * width, artwork). The art column narrows 27% → 23.5% W on
+ * entry. B steps library → detail → picker (options → detail);
+ * Y toggles detail ↔ options and closes from options, like
+ * Shelf Shift. While [suspended] (a game detail or menu sits
+ * above) the root Y/B handling stands down.
+ */
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
+@Composable
+internal fun ConsoleShelfDetail(
+    system: GameSystem,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    gameFirstSeen: Map<String, Long>,
+    beatenGameIds: Set<String>,
+    emulatorLabel: String,
+    folders: List<String>,
+    driveMode: ClusterTune.DriveMode?,
+    tileSpan: Int,
+    artworkPath: String?,
+    artworkFit: ArtworkFit,
+    droidDeckFolderLinked: Boolean,
+    initialOptions: Boolean,
+    suspended: Boolean,
+    libraryCoverFlow: Boolean,
+    onLaunchGame: (GameEntry) -> Unit,
+    onYPressGame: (GameEntry) -> Unit,
+    onLongPressGame: (GameEntry) -> Unit,
+    onEmulatorSelected: (String) -> Unit,
+    onDriveModeSelected: (ClusterTune.DriveMode?) -> Unit,
+    onTileSpanSelected: (Int) -> Unit,
+    onPickFolder: () -> Unit,
+    onUnlinkFolder: (String) -> Unit,
+    onAddPcGame: () -> Unit,
+    onPickDroidDeckFolder: () -> Unit,
+    onChangeArtwork: () -> Unit,
+    onScrapeArtwork: () -> Unit,
+    onBrowseArtwork: () -> Unit,
+    onArtworkFit: () -> Unit,
+    onRemoveArtwork: () -> Unit,
+    onClose: () -> Unit,
+    initiallyOpen: Boolean = false,
+    libraryBody: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalAccentColor.current
+    val coral2 = lerp(accent, Color.White, 0.45f)
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val yName = controllerKeyName("Y", LocalControllerType.current)
+    var state by remember(system.name, initialOptions) {
+        mutableStateOf(if (initialOptions) ConsoleShelfState.OPTIONS else ConsoleShelfState.DETAIL)
+    }
+    var foldersExpanded by remember(system.name) { mutableStateOf(false) }
+    var focusedColumn by remember { mutableStateOf(0) }
+    val widthAnim = remember(system.name) {
+        Animatable(if (initiallyOpen) 0.235f else 0.27f)
+    }
+    LaunchedEffect(system.name) {
+        widthAnim.animateTo(0.235f, tween(600, easing = ShelfShiftEasing))
+    }
+    val firstRecentFocus = remember { FocusRequester() }
+    val openLibraryFocus = remember { FocusRequester() }
+    val firstChipFocus = remember { FocusRequester() }
+    val recents = remember(games, playtime) { consoleRecents(games, playtime, 6) }
+    val newestAdded = remember(games, gameFirstSeen) {
+        games.sortedByDescending { gameFirstSeen[it.id] ?: 0L }.take(6)
+    }
+    val jumpBackIn = if (recents.isNotEmpty()) recents else newestAdded
+    val jumpBackInIsRecents = recents.isNotEmpty()
+    LaunchedEffect(state, system.name) {
+        kotlinx.coroutines.delay(120)
+        runCatching {
+            when (state) {
+                ConsoleShelfState.DETAIL ->
+                    if (jumpBackIn.isNotEmpty()) firstRecentFocus.requestFocus()
+                    else openLibraryFocus.requestFocus()
+                ConsoleShelfState.OPTIONS -> firstChipFocus.requestFocus()
+                ConsoleShelfState.LIBRARY -> Unit // the body focuses its first tile
+            }
+        }
+    }
+    fun stepBack() {
+        when (state) {
+            ConsoleShelfState.LIBRARY, ConsoleShelfState.OPTIONS -> state = ConsoleShelfState.DETAIL
+            ConsoleShelfState.DETAIL -> onClose()
+        }
+    }
+    BackHandler(enabled = !suspended) { stepBack() }
+    val short = consoleShortName(system)
+    val isPc = !system.isRomSystem
+    val profileLabel = if (system == GameSystem.SWITCH) "Drive mode" else "Performance"
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ConsolePanelBg)
+            .onPreviewKeyEvent { e ->
+                if (suspended) return@onPreviewKeyEvent false
+                val down = e.type == KeyEventType.KeyDown
+                when {
+                    down && e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
+                        when (state) {
+                            ConsoleShelfState.DETAIL -> { state = ConsoleShelfState.OPTIONS; true }
+                            ConsoleShelfState.OPTIONS -> { onClose(); true }
+                            // In the library, Y belongs to the focused game.
+                            ConsoleShelfState.LIBRARY -> false
+                        }
+                    }
+                    down && e.key == Key.ButtonB -> { stepBack(); true }
+                    down && state == ConsoleShelfState.DETAIL &&
+                        (e.key == Key.DirectionLeft || e.key == Key.DirectionRight) -> {
+                        focusManager.moveFocus(
+                            if (e.key == Key.DirectionRight) FocusDirection.Right else FocusDirection.Left
+                        )
+                    }
+                    else -> false
+                }
+            }
+    ) {
+        val unit = maxWidth / 100f
+        val unitPx = with(density) { unit.toPx() }
+        val uSp = with(density) { unit.toSp().value }
+        val panelHeight = maxHeight
+        Row(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .width(maxWidth * widthAnim.value)
+                    .fillMaxHeight()
+            ) {
+                ConsoleArtColumn(
+                    system = system,
+                    emulatorLabel = emulatorLabel,
+                    gamesCount = games.size,
+                    lastPlayedText = consoleLastPlayedText(games, playtime),
+                    artworkPath = artworkPath,
+                    artworkFit = artworkFit,
+                    unit = unit,
+                    uSp = uSp
+                )
+            }
+            Column(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusGroup()
+                    .padding(
+                        start = unit * 2.8f,
+                        end = unit * 2.6f,
+                        top = if (state == ConsoleShelfState.LIBRARY) unit * 2.0f else unit * 5.9f,
+                        bottom = unit * 1.6f
+                    )
+            ) {
+                when (state) {
+                    ConsoleShelfState.DETAIL -> {
+                        Row(verticalAlignment = Alignment.Top) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "CONSOLE DETAILS · $short",
+                                    style = mono(uSp * 1.05f, 700, coral2, 0.26f),
+                                    maxLines = 1
+                                )
+                                Spacer(Modifier.height(unit * 0.4f))
+                                Text(
+                                    system.label,
+                                    style = riftTitle(uSp * 3.3f, 800, OverclockedColors.TextPrimary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(unit * 0.3f))
+                                Text(
+                                    if (isPc) "via $emulatorLabel"
+                                    else "${folders.size} ROM folders · via $emulatorLabel",
+                                    style = sans(uSp * 1.25f, 600, OverclockedColors.TextMuted),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.width(unit * 2.0f))
+                            Row(horizontalArrangement = Arrangement.spacedBy(unit * 2.2f)) {
+                                ConsoleMetaCell("GAMES", "${games.size}", unit, uSp)
+                                ConsoleMetaCell("EMULATOR", emulatorLabel, unit, uSp)
+                                ConsoleMetaCell(
+                                    "LAST PLAYED",
+                                    lastPlayedShort(consoleLastPlayedMs(games, playtime)) ?: "Never",
+                                    unit, uSp
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(unit * 1.6f))
+                        Row(Modifier.weight(1f)) {
+                            Column(
+                                Modifier
+                                    .weight(1.12f)
+                                    .fillMaxHeight()
+                                    .graphicsLayer { alpha = if (focusedColumn == 0) 1f else 0.72f }
+                                    .focusGroup()
+                                    .onFocusChanged { if (it.hasFocus) focusedColumn = 0 }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "JUMP BACK IN",
+                                        style = mono(uSp * 1.05f, 700, OverclockedColors.TextPrimary, 0.2f),
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        if (jumpBackInIsRecents) "${jumpBackIn.size} recent"
+                                        else "${jumpBackIn.size} new",
+                                        style = sans(uSp * 1.1f, 700, ConsoleShelfYellow),
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(Modifier.height(unit * 0.7f))
+                                if (jumpBackIn.isEmpty()) {
+                                    ConsolePromptRow(
+                                        text = if (isPc) "No PC games yet — add one to get started"
+                                        else "No games yet — add a ROM folder to get started",
+                                        unit = unit, uSp = uSp,
+                                        focusRequester = firstRecentFocus,
+                                        onClick = { if (isPc) onAddPcGame() else onPickFolder() }
+                                    )
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(unit * 0.5f)
+                                    ) {
+                                        items(jumpBackIn, key = { it.id }, contentType = { "recent" }) { game ->
+                                            val entry = playtime["game:${game.id}"]
+                                            ConsoleRecentRow(
+                                                game = game,
+                                                artworkPath = gameArtwork[game.id],
+                                                subText = if (jumpBackInIsRecents) gameLastPlayedText(entry)
+                                                else "Recently added",
+                                                beaten = game.id in beatenGameIds,
+                                                playedMinutes = entry?.totalMinutes ?: 0,
+                                                unit = unit, unitPx = unitPx, uSp = uSp,
+                                                focusRequester = if (game == jumpBackIn.first()) firstRecentFocus else null,
+                                                onClick = { onLaunchGame(game) },
+                                                onYPress = { onYPressGame(game) },
+                                                onLongPress = { onLongPressGame(game) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(unit * 2.8f))
+                            Column(
+                                Modifier
+                                    .weight(0.88f)
+                                    .fillMaxHeight()
+                                    .graphicsLayer { alpha = if (focusedColumn == 1) 1f else 0.72f }
+                                    .focusGroup()
+                                    .onFocusChanged { if (it.hasFocus) focusedColumn = 1 }
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "CONSOLE SETUP",
+                                        style = mono(uSp * 1.05f, 700, OverclockedColors.TextPrimary, 0.2f),
+                                        maxLines = 1
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        "$yName to edit",
+                                        style = sans(uSp * 1.1f, 700, ConsoleShelfYellow),
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(Modifier.height(unit * 0.7f))
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(unit * 0.5f)
+                                ) {
+                                    item(key = "setup-emu") {
+                                        ConsoleSetupRow(
+                                            label = "Default emulator",
+                                            sub = "Launches every $short game",
+                                            chip = emulatorLabel,
+                                            unit = unit, uSp = uSp,
+                                            onClick = { state = ConsoleShelfState.OPTIONS }
+                                        )
+                                    }
+                                    item(key = "setup-drive") {
+                                        ConsoleSetupRow(
+                                            label = profileLabel,
+                                            sub = driveMode?.description ?: "Default profile",
+                                            chip = driveMode?.label ?: "Default",
+                                            unit = unit, uSp = uSp,
+                                            onClick = { state = ConsoleShelfState.OPTIONS }
+                                        )
+                                    }
+                                    item(key = "setup-folders") {
+                                        ConsoleSetupRow(
+                                            label = if (isPc) "DroidDeck folder" else "ROM folders",
+                                            sub = if (isPc) "Steam library source" else "Scanned for games & art",
+                                            chip = if (isPc) (if (droidDeckFolderLinked) "Linked" else "Not linked")
+                                            else "${folders.size} linked",
+                                            unit = unit, uSp = uSp,
+                                            onClick = { state = ConsoleShelfState.OPTIONS }
+                                        )
+                                    }
+                                    item(key = "setup-tile") {
+                                        ConsoleSetupRow(
+                                            label = "Tile width",
+                                            sub = "Grid density in this console",
+                                            chip = "${tileSpan}×",
+                                            unit = unit, uSp = uSp,
+                                            onClick = { state = ConsoleShelfState.OPTIONS }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(unit * 0.8f))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(unit * 0.7f),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        Modifier
+                                            .focusRequester(openLibraryFocus)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(accent, RoundedCornerShape(999.dp))
+                                            .combinedClickable(onClick = { state = ConsoleShelfState.LIBRARY })
+                                            .focusOutline()
+                                            .padding(horizontal = unit * 1.4f, vertical = unit * 0.75f),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            CcIcons.Play,
+                                            contentDescription = null,
+                                            tint = accent.readableOn(),
+                                            modifier = Modifier.size(unit * 1.3f)
+                                        )
+                                        Spacer(Modifier.width(unit * 0.5f))
+                                        Text(
+                                            "Open library",
+                                            style = sans(uSp * 1.25f, 800, accent.readableOn()),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    ShelfPill(
+                                        label = if (isPc) "Add PC game" else "Add folder",
+                                        pressed = false,
+                                        unit = unit,
+                                        onClick = { if (isPc) onAddPcGame() else onPickFolder() }
+                                    )
+                                }
+                                Spacer(Modifier.height(unit * 0.6f))
+                                Text(
+                                    "$yName for emulator, folders & more",
+                                    style = sans(uSp * 1.05f, 600, OverclockedColors.TextMuted),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(unit * 1.2f))
+                        ConsoleRecentActivityStrip(
+                            system = system,
+                            game = recents.firstOrNull(),
+                            heroPath = recents.firstOrNull()?.let { gameHeroArtwork[it.id] },
+                            boxPath = recents.firstOrNull()?.let { gameArtwork[it.id] },
+                            lastPlayedText = recents.firstOrNull()
+                                ?.let { gameLastPlayedText(playtime["game:${it.id}"]) },
+                            height = panelHeight * 0.13f,
+                            unit = unit, uSp = uSp
+                        )
+                        ModalHints(detailHints(), Modifier.padding(top = unit * 0.4f))
+                    }
+                    ConsoleShelfState.LIBRARY -> {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(999.dp))
+                                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                                    .combinedClickable(onClick = { state = ConsoleShelfState.DETAIL })
+                                    .focusOutline()
+                                    .padding(horizontal = unit * 1.1f, vertical = unit * 0.6f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    CcIcons.Chev,
+                                    contentDescription = null,
+                                    tint = OverclockedColors.TextPrimary,
+                                    modifier = Modifier.size(unit * 1.2f)
+                                )
+                                Spacer(Modifier.width(unit * 0.3f))
+                                Text(
+                                    "Details",
+                                    style = sans(uSp * 1.2f, 800, OverclockedColors.TextPrimary),
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(Modifier.width(unit * 1.4f))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "CONSOLE LIBRARY · $short",
+                                    style = mono(uSp * 1.05f, 700, coral2, 0.26f),
+                                    maxLines = 1
+                                )
+                                Text(
+                                    "${system.label} games",
+                                    style = riftTitle(uSp * 2.2f, 800, OverclockedColors.TextPrimary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                "${games.size} games · via $emulatorLabel",
+                                style = sans(uSp * 1.2f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                        Spacer(Modifier.height(unit * 0.8f))
+                        Box(Modifier.weight(1f).fillMaxWidth()) { libraryBody() }
+                        ModalHints(libraryHints(libraryCoverFlow), Modifier.padding(top = unit * 0.4f))
+                    }
+                    ConsoleShelfState.OPTIONS -> {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(unit * 0.8f)
+                        ) {
+                            item(key = "options-header") {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            "CONSOLE OPTIONS · $short",
+                                            style = mono(uSp * 1.05f, 700, coral2, 0.26f),
+                                            maxLines = 1
+                                        )
+                                        Spacer(Modifier.height(unit * 0.4f))
+                                        Text(
+                                            system.label,
+                                            style = riftTitle(uSp * 2.6f, 800, OverclockedColors.TextPrimary),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(Modifier.height(unit * 0.3f))
+                                        Text(
+                                            "Setup lives here — the detail stays clean",
+                                            style = sans(uSp * 1.25f, 600, OverclockedColors.TextMuted),
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Spacer(Modifier.width(unit * 2.0f))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(unit * 2.2f)) {
+                                        ConsoleMetaCell("GAMES", "${games.size}", unit, uSp)
+                                        ConsoleMetaCell(
+                                            "FOLDERS",
+                                            if (isPc) (if (droidDeckFolderLinked) "Linked" else "None")
+                                            else "${folders.size}",
+                                            unit, uSp
+                                        )
+                                    }
+                                }
+                            }
+                            item(key = "options-profile") {
+                                ShelfChipRow(
+                                    label = "$profileLabel profile",
+                                    sub = driveMode?.description
+                                        ?: "Default follows the global drive mode",
+                                    options = listOf<Pair<String, ClusterTune.DriveMode?>>("Default" to null) +
+                                        ClusterTune.DriveMode.entries.map { it.label to it },
+                                    selected = driveMode,
+                                    firstFocus = firstChipFocus,
+                                    unit = unit,
+                                    onSelect = onDriveModeSelected
+                                )
+                            }
+                            item(key = "options-emulator") {
+                                ShelfChipRow(
+                                    label = "Default emulator",
+                                    sub = "Launches every $short game",
+                                    options = (listOf(system.defaultEmulator) + system.alternates)
+                                        .distinct().map { it to it },
+                                    selected = emulatorLabel,
+                                    firstFocus = null,
+                                    unit = unit,
+                                    onSelect = { picked -> picked?.let(onEmulatorSelected) }
+                                )
+                            }
+                            item(key = "options-manage-label") {
+                                Text(
+                                    "MANAGE",
+                                    style = mono(uSp * 1.05f, 700, OverclockedColors.TextMuted, 0.2f),
+                                    maxLines = 1
+                                )
+                            }
+                            val manageItems = buildList {
+                                if (isPc) {
+                                    add(
+                                        ShelfManageData(
+                                            CcIcons.Disk, "DroidDeck folder",
+                                            if (droidDeckFolderLinked) "Linked" else "Not linked",
+                                            false, onPickDroidDeckFolder
+                                        )
+                                    )
+                                    add(ShelfManageData(CcIcons.Plus, "Add PC game", null, false, onAddPcGame))
+                                } else {
+                                    add(
+                                        ShelfManageData(
+                                            CcIcons.Disk, "ROM folders", "${folders.size} linked",
+                                            false
+                                        ) { foldersExpanded = !foldersExpanded }
+                                    )
+                                    add(ShelfManageData(CcIcons.Plus, "Add folder", null, false, onPickFolder))
+                                }
+                                add(ShelfManageData(CcIcons.ImageIcon, "Change artwork", null, false, onChangeArtwork))
+                                add(ShelfManageData(Icons.Filled.Search, "Scrape missing art", null, false, onScrapeArtwork))
+                                add(ShelfManageData(CcIcons.GridIcon, "Browse artwork", null, false, onBrowseArtwork))
+                                add(ShelfManageData(CcIcons.Sliders, "Artwork fit", null, false, onArtworkFit))
+                                if (artworkPath != null) {
+                                    add(ShelfManageData(CcIcons.Trash, "Remove artwork", null, true, onRemoveArtwork))
+                                }
+                            }
+                            items(manageItems.chunked(2), key = { row -> row.first().label }) { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(unit * 0.7f)) {
+                                    ShelfManageRow(row[0], Modifier.weight(1f), unit)
+                                    if (row.size > 1) ShelfManageRow(row[1], Modifier.weight(1f), unit)
+                                    else Spacer(Modifier.weight(1f))
+                                }
+                            }
+                            if (foldersExpanded && !isPc) {
+                                item(key = "options-folders") {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .background(Color(0xFF1A1A22).copy(alpha = 0.70f), RoundedCornerShape(12.dp))
+                                            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
+                                            .padding(horizontal = 13.dp, vertical = 11.dp),
+                                        verticalArrangement = Arrangement.spacedBy(unit * 0.5f)
+                                    ) {
+                                        if (folders.isEmpty()) {
+                                            Text(
+                                                "No folders linked yet.",
+                                                style = sans(uSp * 1.15f, 600, OverclockedColors.TextMuted)
+                                            )
+                                        }
+                                        folders.forEach { folderUri ->
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    RomScanner.folderDisplayName(folderUri),
+                                                    style = sans(uSp * 1.2f, 600, OverclockedColors.TextPrimary),
+                                                    modifier = Modifier.weight(1f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                ShelfPill(
+                                                    label = "Unlink",
+                                                    pressed = false,
+                                                    unit = unit,
+                                                    onClick = { onUnlinkFolder(folderUri) }
+                                                )
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                "Scanned for games & art",
+                                                style = sans(uSp * 1.1f, 600, OverclockedColors.TextMuted),
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1
+                                            )
+                                            ShelfPill(label = "Add folder", pressed = false, unit = unit, onClick = onPickFolder)
+                                        }
+                                    }
+                                }
+                            }
+                            item(key = "options-tile") {
+                                ShelfChipRow(
+                                    label = "Tile width",
+                                    sub = "Grid density in this console",
+                                    options = listOf<Pair<String, Int?>>("1×" to 1, "2×" to 2, "3×" to 3),
+                                    selected = tileSpan,
+                                    firstFocus = null,
+                                    unit = unit,
+                                    onSelect = { picked -> picked?.let(onTileSpanSelected) }
+                                )
+                            }
+                        }
+                        ModalHints(optionsHints(), Modifier.padding(top = unit * 0.4f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Right-aligned meta value + label beside a shelf title. */
+@Composable
+private fun ConsoleMetaCell(label: String, value: String, unit: Dp, uSp: Float) {
+    Column(horizontalAlignment = Alignment.End) {
+        Text(
+            value,
+            style = sans(uSp * 1.5f, 800, OverclockedColors.TextPrimary),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            label,
+            style = mono(uSp * 0.95f, 600, OverclockedColors.TextMuted, 0.18f),
+            maxLines = 1
+        )
+    }
+}
+
+/** One Jump back in row: art, name, last played, hours or beaten. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConsoleRecentRow(
+    game: GameEntry,
+    artworkPath: String?,
+    subText: String,
+    beaten: Boolean,
+    playedMinutes: Int,
+    unit: Dp,
+    unitPx: Float,
+    uSp: Float,
+    focusRequester: FocusRequester?,
+    onClick: () -> Unit,
+    onYPress: () -> Unit,
+    onLongPress: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artworkPath, maxDim = 384)
+    val resumeUi = LocalResumeUi.current
+    val resumeKey = "game:${game.id}"
+    val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
+    var focused by remember { mutableStateOf(false) }
+    val shift by animateFloatAsState(
+        targetValue = if (focused) unitPx * 0.4f else 0f,
+        animationSpec = tween(200),
+        label = "recentRowShift"
+    )
+    val shape = RoundedCornerShape(unit * 1.0f)
+    val (fieldStart, fieldEnd) = consoleFieldColors(game.system)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer { translationX = shift }
+            .background(
+                if (focused) accent.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.03f),
+                shape
+            )
+            .border(1.dp, if (focused) accent else Color.White.copy(alpha = 0.08f), shape)
+            .clip(shape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onPreviewKeyEvent { e ->
+                if (e.key != Key.ButtonY) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onYPress()
+                true
+            }
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .onFocusChanged { focused = it.isFocused }
+            .focusOutline()
+            .padding(horizontal = unit * 1.0f, vertical = unit * 0.6f),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier
+                .width(unit * 3.4f)
+                .height(unit * 4.4f)
+                .clip(RoundedCornerShape(unit * 0.6f))
+                .background(Brush.linearGradient(listOf(fieldStart, fieldEnd)))
+        ) {
+            if (art != null) {
+                Image(
+                    bitmap = art,
+                    contentDescription = game.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    game.title.take(1).uppercase(),
+                    style = riftTitle(uSp * 1.8f, 800, Color.White.copy(alpha = 0.85f)),
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+            if (resumeIndicator && resumeUi != null) {
+                RunningIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    sealStartMs = resumeUi.sealStartFor(resumeKey, null)
+                )
+                if (focused) ResumeChip(Modifier.fillMaxSize())
+            }
+        }
+        Spacer(Modifier.width(unit * 1.0f))
+        Column(Modifier.weight(1f)) {
+            Text(
+                game.title,
+                style = sans(uSp * 1.28f, 800, OverclockedColors.TextPrimary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                subText,
+                style = sans(uSp * 1.05f, 600, OverclockedColors.TextMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(unit * 0.8f))
+        if (beaten) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    CcIcons.Star,
+                    contentDescription = null,
+                    tint = ConsoleShelfYellow,
+                    modifier = Modifier.size(unit * 1.2f)
+                )
+                Spacer(Modifier.width(unit * 0.3f))
+                Text(
+                    "Beaten",
+                    style = sans(uSp * 1.15f, 800, ConsoleShelfYellow),
+                    maxLines = 1
+                )
+            }
+        } else if (playedMinutes > 0) {
+            Text(
+                compactHours(playedMinutes),
+                style = sans(uSp * 1.25f, 800, OverclockedColors.TextPrimary),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** The empty Jump back in prompt row. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConsolePromptRow(
+    text: String,
+    unit: Dp,
+    uSp: Float,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(unit * 1.0f)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (focused) accent.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.03f),
+                shape
+            )
+            .border(1.dp, if (focused) accent else Color.White.copy(alpha = 0.08f), shape)
+            .clip(shape)
+            .focusRequester(focusRequester)
+            .combinedClickable(onClick = onClick)
+            .onFocusChanged { focused = it.isFocused }
+            .focusOutline()
+            .padding(horizontal = unit * 1.2f, vertical = unit * 1.0f),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            CcIcons.Plus,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(unit * 1.4f)
+        )
+        Spacer(Modifier.width(unit * 0.8f))
+        Text(
+            text,
+            style = sans(uSp * 1.2f, 700, OverclockedColors.TextPrimary),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** One Console setup row on the detail: label, sub, value chip. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConsoleSetupRow(
+    label: String,
+    sub: String,
+    chip: String,
+    unit: Dp,
+    uSp: Float,
+    onClick: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val lightAccent = lerp(accent, Color.White, 0.72f)
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(unit * 1.0f)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (focused) accent.copy(alpha = 0.13f) else Color(0xFF1A1A22).copy(alpha = 0.70f),
+                shape
+            )
+            .border(1.dp, if (focused) accent.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.11f), shape)
+            .clip(shape)
+            .combinedClickable(onClick = onClick)
+            .onFocusChanged { focused = it.isFocused }
+            .focusOutline()
+            .padding(horizontal = unit * 1.1f, vertical = unit * 0.8f),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                style = sans(uSp * 1.28f, 800, OverclockedColors.TextPrimary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                sub,
+                style = sans(uSp * 1.05f, 600, OverclockedColors.TextMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(unit * 0.8f))
+        Box(
+            Modifier
+                .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                .padding(horizontal = unit * 0.8f, vertical = unit * 0.3f)
+        ) {
+            Text(
+                chip,
+                style = sans(uSp * 1.1f, 700, lightAccent),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** The detail's Recent activity strip (13% of panel height). */
+@Composable
+private fun ConsoleRecentActivityStrip(
+    system: GameSystem,
+    game: GameEntry?,
+    heroPath: String?,
+    boxPath: String?,
+    lastPlayedText: String?,
+    height: Dp,
+    unit: Dp,
+    uSp: Float
+) {
+    val accent = LocalAccentColor.current
+    val coral2 = lerp(accent, Color.White, 0.45f)
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, heroPath ?: boxPath, maxDim = 900)
+    val (fieldStart, fieldEnd) = consoleFieldColors(system)
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(unit * 1.2f))
+            .background(Brush.linearGradient(listOf(fieldStart, fieldEnd)))
+            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(unit * 1.2f))
+    ) {
+        if (art != null) {
+            Image(
+                bitmap = art,
+                contentDescription = game?.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    colors = listOf(Color.Black.copy(alpha = 0.62f), Color.Transparent)
+                )
+            )
+        )
+        Column(
+            Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = unit * 1.5f, end = unit * 1.5f)
+        ) {
+            Text(
+                "RECENT ACTIVITY",
+                style = mono(uSp * 1.0f, 700, coral2, 0.24f),
+                maxLines = 1
+            )
+            Spacer(Modifier.height(unit * 0.3f))
+            Text(
+                game?.title ?: "No activity yet",
+                style = sans(uSp * 1.45f, 800, Color.White),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                lastPlayedText ?: "Launch a game and it'll show up here",
+                style = sans(uSp * 1.1f, 600, Color(0xFFD8D4DE)),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

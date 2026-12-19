@@ -1425,16 +1425,8 @@ private fun MsHintsFooter(inDetail: Boolean) {
 private fun MsHint(key: String?, label: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (key == null) {
-            // D-pad key cap, drawn like the other key caps.
-            Box(
-                Modifier.height(18.dp)
-                    .background(Color(0xFF26242F), RoundedCornerShape(7.dp))
-                    .border(1.dp, Color(0xFF3A3848), RoundedCornerShape(7.dp))
-                    .padding(horizontal = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("D-pad", style = mono(11.5f, 700, Color(0xFFE8E6EE)), maxLines = 1)
-            }
+            // D-pad glyph from the shared glyph system (drawn plus).
+            HintGlyph("D-pad", null)
         } else {
             HintGlyph(
                 key,
