@@ -182,4 +182,130 @@ class RiftRadioTest {
         assertFalse(m.canTransition(RadioDownloadPhase.FETCHING_MANIFEST, RadioDownloadPhase.READY))
         assertFalse(m.canTransition(RadioDownloadPhase.FAILED, RadioDownloadPhase.READY))
     }
+
+    // ---- Packs (0.5.9) ----
+
+    private fun packTrack(id: String, tier: Int, packId: String) =
+        track(id, tier).copy(packId = packId)
+
+    @Test
+    fun pack2ManifestParsesWithTaggedFlag() {
+        val manifest = json.decodeFromString(
+            RadioManifest.serializer(),
+            """
+            {
+              "pack": "rift-radio-pack",
+              "version": 2,
+              "name": "Pack 2",
+              "tracks": [
+                {
+                  "id": "2nd-chance", "title": "2nd Chance", "artist": "Rios",
+                  "bpm": 160, "tier": 5, "tagged": true,
+                  "full": { "file": "2nd-chance.ogg", "bytes": 3261982, "sha256": "5fe76a15654276836f1006ae1757ef43d6d366d971bfc57b648fd0f91360ab63" },
+                  "bed": { "file": "2nd-chance-bed.ogg", "bytes": 3056709, "sha256": "2f383b9e01f751c595deecb82a42a8d4385345c21d839d79a0fff0cda2496e20" }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("Pack 2", manifest.name)
+        assertEquals(2, manifest.version)
+        assertTrue(manifest.tracks.single().tagged)
+        // The v1 manifest has no name/tagged fields: defaults keep it parsing.
+        val v1 = json.decodeFromString(RadioManifest.serializer(), sampleManifest)
+        assertEquals("", v1.name)
+        assertTrue(v1.tracks.all { it.tagged })
+    }
+
+    @Test
+    fun sourcePoolFiltersByPackAndMyPack() {
+        val tracks = listOf(
+            packTrack("late", 4, "pack1"),
+            packTrack("tricks", 4, "pack1"),
+            packTrack("2nd-chance", 5, "pack2"),
+            packTrack("style", 4, "pack2"),
+        )
+        assertEquals(4, RadioSourceLogic.pool(RadioSource.ALL, tracks, emptyList()).size)
+        assertEquals(
+            listOf("2nd-chance", "style"),
+            RadioSourceLogic.pool(RadioSource.PACK2, tracks, emptyList()).map { it.id },
+        )
+        // My Pack keeps the user's pick order, not manifest order.
+        assertEquals(
+            listOf("style", "late"),
+            RadioSourceLogic.pool(RadioSource.MY_PACK, tracks, listOf("style", "late")).map { it.id },
+        )
+        assertEquals(RadioSource.PACK2, RadioSourceLogic.forPack("pack2"))
+        assertEquals(RadioSource.ALL, RadioSourceLogic.forPack("pack3"))
+    }
+
+    @Test
+    fun userStarsDriveEffectiveTier() {
+        val rated = packTrack("style", 4, "pack2")
+        val unrated = packTrack("life", 4, "pack2")
+        val ratings = mapOf("style" to 5)
+        assertEquals(5, RadioStarsLogic.effectiveTier(rated, ratings, useMyStars = true))
+        assertEquals(4, RadioStarsLogic.effectiveTier(unrated, ratings, useMyStars = true))
+        // Switch off: rotation returns to Rios's tiers, ratings kept.
+        assertEquals(4, RadioStarsLogic.effectiveTier(rated, ratings, useMyStars = false))
+        // Tap semantics: same star clears, Y steps and wraps.
+        assertEquals(3, RadioStarsLogic.ratingAfterTap(0, 3))
+        assertEquals(0, RadioStarsLogic.ratingAfterTap(3, 3))
+        assertEquals(1, RadioStarsLogic.ratingAfterStep(0))
+        assertEquals(0, RadioStarsLogic.ratingAfterStep(5))
+        // Round-trip persistence.
+        val parsed = RadioStarsLogic.parse(RadioStarsLogic.serialize(mapOf("style" to 5, "late" to 3)))
+        assertEquals(mapOf("style" to 5, "late" to 3), parsed)
+        assertTrue(RadioStarsLogic.parse(null).isEmpty())
+        assertTrue(RadioStarsLogic.parse("junk,style:9,:2").isEmpty())
+    }
+
+    @Test
+    fun queueOrderUsesEffectiveTiers() {
+        val tracks = listOf(
+            packTrack("calm", 5, "pack1"),
+            packTrack("rated-up", 3, "pack2"),
+        )
+        val ratings = mapOf("rated-up" to 5)
+        val order = RadioQueue.order(tracks, shuffle = true, Random(7), tierOf = { track ->
+            RadioStarsLogic.effectiveTier(track, ratings, useMyStars = true)
+        })
+        // Both effective tier 5: the rated track is no longer stuck last.
+        assertEquals(2, order.size)
+        assertEquals(setOf("calm", "rated-up"), order.map { it.id }.toSet())
+        val riosOrder = RadioQueue.order(tracks, shuffle = true, Random(7))
+        assertEquals("calm", riosOrder.first().id)
+    }
+
+    @Test
+    fun myPackToggleEnforcesCapAndMinimum() {
+        var ids = emptyList<String>()
+        repeat(RadioMyPackLogic.MAX_TRACKS) { i ->
+            val (updated, result) = RadioMyPackLogic.toggle(ids, "t$i")
+            assertEquals(RadioMyPackLogic.ToggleResult.ADDED, result)
+            ids = updated
+        }
+        val (afterFull, fullResult) = RadioMyPackLogic.toggle(ids, "one-more")
+        assertEquals(RadioMyPackLogic.ToggleResult.FULL, fullResult)
+        assertEquals(ids, afterFull)
+        val (afterRemove, removeResult) = RadioMyPackLogic.toggle(ids, "t0")
+        assertEquals(RadioMyPackLogic.ToggleResult.REMOVED, removeResult)
+        assertFalse("t0" in afterRemove)
+        assertFalse(RadioMyPackLogic.canPlay(listOf("a", "b")))
+        assertTrue(RadioMyPackLogic.canPlay(listOf("a", "b", "c", "d", "e")))
+        assertEquals(ids, RadioMyPackLogic.parse(RadioMyPackLogic.serialize(ids)))
+    }
+
+    @Test
+    fun displayNamesStripTagWording() {
+        val tagged = track("x", 5).copy(title = "2nd Chance (Tagged)", artist = "Prod. Rios")
+        assertEquals("2nd Chance", RadioDisplay.title(tagged))
+        assertEquals("Rios", RadioDisplay.artist(tagged))
+        assertEquals("2nd Chance — Rios", RadioDisplay.line(tagged))
+        val plain = track("late", 4)
+        assertEquals("Late", RadioDisplay.title(plain))
+        assertEquals("Rios", RadioDisplay.artist(plain))
+        val prodSuffix = track("y", 3).copy(title = "Global Prod.Rios")
+        assertEquals("Global", RadioDisplay.title(prodSuffix))
+    }
 }

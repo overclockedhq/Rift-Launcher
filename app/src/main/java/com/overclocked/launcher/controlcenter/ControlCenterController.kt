@@ -86,8 +86,8 @@ class ControlCenterController(
             com.overclocked.launcher.data.RiftRadio.state.collect { st ->
                 val ready = st as? com.overclocked.launcher.data.RiftRadio.State.Ready
                 ui = ui.copy(
-                    radioTitle = ready?.current?.title,
-                    radioArtist = ready?.current?.artist,
+                    radioTitle = ready?.current?.let { com.overclocked.launcher.data.RadioDisplay.title(it) },
+                    radioArtist = ready?.current?.let { com.overclocked.launcher.data.RadioDisplay.artist(it) },
                     radioPlaying = ready?.playing == true,
                 )
             }
