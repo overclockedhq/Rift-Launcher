@@ -40,7 +40,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
@@ -97,7 +103,13 @@ fun GameDetailScreen(
     val art = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
     val heroArt = rememberArtworkBitmap(context, heroArtworkPath, maxDim = 1024)
     val displayArt = art ?: heroArt
-    var editOpen by remember { mutableStateOf(false) }
+        var editOpen by remember { mutableStateOf(false) }
+    // Scroll fix: the right column scrolls again, so D-pad up/down and the right stick reach the full description.
+    val scrollState = rememberScrollState()
+    val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
+
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(50)
@@ -134,9 +146,30 @@ fun GameDetailScreen(
                 )
             }
         }
-        Box(
+                Box(
             modifier = Modifier
                 .fillMaxSize()
+                .onPreviewKeyEvent { e ->
+                    val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                    val key = e.key
+                    if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
+                        val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
+                        val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
+                        // Let D-pad focus travel between controls first; only once focus has
+                        // nowhere left to go in that direction does up/down scroll the text.
+                        val moved = down && focusManager.moveFocus(
+                            if (forward) androidx.compose.ui.focus.FocusDirection.Down
+                            else androidx.compose.ui.focus.FocusDirection.Up
+                        )
+                        if (moved) true
+                        else if (canScroll) {
+                            if (down) scrollScope.launch {
+                                scrollState.animateScrollBy(if (forward) scrollStep else -scrollStep)
+                            }
+                            true
+                        } else false
+                    } else false
+                }
                 .background(OverclockedColors.Background)
         ) {
             Row(modifier = Modifier.fillMaxSize().padding(24.dp)) {
@@ -220,9 +253,10 @@ fun GameDetailScreen(
                     // Dec 12: no scrolling — the whole overview
                     // (About, facts, stats) fits on one screen;
                     // About and the facts grid are capped below.
-                    Column(
+                                        Column(
                         modifier = Modifier
                             .weight(1f)
+                            .verticalScroll(scrollState)
                     ) {
                         Kicker("GAME DETAILS")
                         Spacer(modifier = Modifier.height(4.dp))
@@ -245,9 +279,7 @@ fun GameDetailScreen(
                             Text(
                                 metadata.description,
                                 style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.55f),
-                                maxLines = 6,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                                            )
                         } else if (metadata?.hasAnything == true) {
                             Text(
                                 "No description yet for this game.",

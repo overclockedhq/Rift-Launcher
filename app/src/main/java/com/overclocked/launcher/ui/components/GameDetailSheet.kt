@@ -41,7 +41,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.controlcenter.sans
@@ -118,6 +125,11 @@ fun GameDetailSheet(
     var newPlaylistName by remember { mutableStateOf("") }
     // B63: the star next to the title — this game's (or app's, for
     // "app:" entries) favorite flag, from the DataStore sets.
+        // Scroll fix: the right column scrolls again, so D-pad up/down and the right stick reach the full description.
+    val scrollState = rememberScrollState()
+    val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
     val favorite = if (game.id.startsWith("app:")) {
         game.id.removePrefix("app:") in LocalFavoriteAppPackages.current
     } else {
@@ -144,10 +156,31 @@ fun GameDetailSheet(
                 )
             }
         }
-        Box(
+                Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(OverclockedColors.Background)
+                .onPreviewKeyEvent { e ->
+                    val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                    val key = e.key
+                    if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
+                        val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
+                        val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
+                        // Let D-pad focus travel between controls first; only once focus has
+                        // nowhere left to go in that direction does up/down scroll the text.
+                        val moved = down && focusManager.moveFocus(
+                            if (forward) androidx.compose.ui.focus.FocusDirection.Down
+                            else androidx.compose.ui.focus.FocusDirection.Up
+                        )
+                        if (moved) true
+                        else if (canScroll) {
+                            if (down) scrollScope.launch {
+                                scrollState.animateScrollBy(if (forward) scrollStep else -scrollStep)
+                            }
+                            true
+                        } else false
+                    } else false
+                }
         ) {
             Row(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                 // ---- Left: artwork + video ----
@@ -215,10 +248,10 @@ fun GameDetailSheet(
                     }
                 }
                 Spacer(modifier = Modifier.width(24.dp))
-                // ---- Right: the whole overview, no scrolling ----
-                Column(
-                    modifier = Modifier.weight(0.62f).fillMaxHeight()
-                ) {
+                        // ---- Right: the overview scrolls above the pinned actions ----
+        Column(
+            modifier = Modifier.weight(0.62f).fillMaxHeight()
+        ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Kicker("GAME DETAILS")
@@ -256,16 +289,15 @@ fun GameDetailSheet(
                         Spacer(Modifier.width(10.dp))
                         CloseButton(onClick = onDismiss)
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                              Column(modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState)) {
+            Spacer(modifier = Modifier.height(10.dp))
 
-                    // About — capped so everything stays on screen.
+            // About: full description, scrolls with the column.
                     if (metadata?.description != null) {
                         Text(
                             metadata.description,
                             style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.55f),
-                            maxLines = 5,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                            )
                     } else if (metadata?.hasAnything == true) {
                         Text(
                             "No description yet for this game.",
@@ -437,9 +469,10 @@ fun GameDetailSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.weight(1f))
+                                Spacer(modifier = Modifier.height(12.dp))
+          }
 
-                    // Actions, pinned at the bottom.
+            // Actions, pinned at the bottom.
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PillButton("Play", onClick = { onDismiss(); onPlay() }, primary = true)
                         PillButton("Full details", onClick = onOpenFullDetails)

@@ -63,7 +63,7 @@ class EdgeHandleService : Service() {
             private var downX = 0f
             private var downY = 0f
             private var fired = false
-            private val openDist = maxOf(28 * d, android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
+            private val openDist = maxOf(18 * d, android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat())
             override fun onDraw(c: Canvas) {
                 val w = 5 * d
                 val x = if (right) width - w - 3 * d else 3 * d
@@ -76,7 +76,7 @@ class EdgeHandleService : Service() {
                     MotionEvent.ACTION_MOVE -> if (!fired) {
                         val inward = if (right) downX - e.rawX else e.rawX - downX
                         val dy = abs(e.rawY - downY)
-                        if (inward >= openDist && inward > 1.5f * dy) { fired = true; openPanel() }
+                        if (inward >= openDist && inward > 1.2f * dy) { fired = true; openPanel() }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> fired = false
                 }
@@ -84,8 +84,15 @@ class EdgeHandleService : Service() {
             }
         }
         v.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        // Keep Android's edge back gesture from winning the swipe: exclude the whole
+        // handle from system gestures (its height stays under the 200dp cap).
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            v.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                view.systemGestureExclusionRects = listOf(android.graphics.Rect(0, 0, view.width, view.height))
+            }
+        }
         val lp = WindowManager.LayoutParams(
-            (22 * d).toInt(), (140 * d).toInt(),
+            (34 * d).toInt(), (196 * d).toInt(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,

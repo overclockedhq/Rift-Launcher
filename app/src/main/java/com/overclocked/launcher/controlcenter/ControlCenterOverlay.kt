@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -194,7 +195,7 @@ object ControlCenterOverlay {
             // turned into key events by this window; they reach the controller from here.
             val v = object : android.widget.FrameLayout(ctx) {
                 override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                    if (!delivering && controller.ui.view != CcView.OPEN && handleKey(event)) return true
+                    if (!delivering && handleKey(event)) return true
                     return super.dispatchKeyEvent(event)
                 }
             }.apply {
@@ -206,8 +207,8 @@ object ControlCenterOverlay {
             compose = cv
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, type,
-                // NOT_FOCUSABLE is the point: the game keeps window focus and stays resumed.
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                // Focusable from the start so the control center takes button focus and keys
+                // (Y, D-pad) no longer land on the screen behind it.
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -269,7 +270,30 @@ object ControlCenterOverlay {
             // First frames composed and the panel is still alive: the crash sentinel can go.
             LaunchedEffect(Unit) { delay(1500); clearPending(ctx) }
             LaunchedEffect(closing) {
-                if (closing) { slide.animateTo(1f, tween(220)); detach() }
+                if (closing) {
+                    // Give focus and touches back to the app/game underneath as the close starts.
+                    val l = lp
+                    val hv = view
+                    if (l != null && hv != null) runCatching {
+                        l.flags = l.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        wm.updateViewLayout(hv, l)
+                    }
+                    slide.animateTo(1f, tween(220)); detach()
+                }
+            }
+            // Put the focus ring on the control center's own controls when it opens.
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(260)
+                if (closing) return@LaunchedEffect
+                val top = CcScrollFollow.items.entries
+                    .filter { it.value.isAttached }
+                    .minByOrNull { val b = it.value.boundsInRoot(); b.top * 100000f + b.left }
+                    ?.key
+                if (top != null) {
+                    runCatching { CcScrollFollow.focusRequesters[top]?.requestFocus() }
+                    CcScrollFollow.focused = top
+                }
             }
             LaunchedEffect(Unit) {
                 if (Build.VERSION.SDK_INT >= 31) {
@@ -282,20 +306,6 @@ object ControlCenterOverlay {
                             wm.updateViewLayout(v, l)
                         }
                     }
-                }
-            }
-            // Build 35: viewing the panel keeps the game focused (NOT_FOCUSABLE). Arranging it needs the
-            // d-pad, which on some handhelds is a hat axis the key filter never sees: it goes to whichever
-            // window has focus (the page behind). So edit and curve views take focus, and give it back.
-            LaunchedEffect(ui.view) {
-                val l = lp ?: return@LaunchedEffect
-                val v = view ?: return@LaunchedEffect
-                val wantFocus = ui.view != CcView.OPEN
-                runCatching {
-                    l.flags = if (wantFocus) l.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-                    else l.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    wm.updateViewLayout(v, l)
-                    if (wantFocus) v.requestFocus()
                 }
             }
             val dm = ctx.resources.displayMetrics

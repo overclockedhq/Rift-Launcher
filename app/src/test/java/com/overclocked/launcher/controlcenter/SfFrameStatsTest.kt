@@ -112,4 +112,43 @@ class SfFrameStatsTest {
         assertEquals(80f, withCachePct, 0.5f)
         assertNull(SfFrameStats.parseMeminfo("MemFree: 1 kB"))
     }
+
+    @Test fun fpsWindowIsAnchoredToNowNotNewestFrame() {
+        val now = 100_000_000_000L
+        // Newest frame 1.5 s old: nothing landed in the trailing second, so no number
+        // (the old newest-anchored window still counted frames up to 3 s stale).
+        assertNull(SfFrameStats.fpsFromLatency(latencyDump(60.0, 60, now - 1_500_000_000L), now))
+        // Newest frame 0.5 s old: only the frames inside the trailing second count.
+        val fps = SfFrameStats.fpsFromLatency(latencyDump(60.0, 60, now - 500_000_000L), now)!!
+        assertTrue("got $fps", fps in 28..32)
+    }
+
+    @Test fun twoFrameBurstReadsAsLowFpsNotThirty() {
+        val now = 100_000_000_000L
+        // Two frames 33 ms apart (a sporadic UI layer): used to read ~30 FPS.
+        val dump = "8333333\n" +
+            "${now - 40_000_000L}\t${now - 33_000_000L}\t${now - 45_000_000L}\n" +
+            "${now - 8_000_000L}\t${now}\t${now - 12_000_000L}\n"
+        assertEquals(1, SfFrameStats.fpsFromLatency(dump, now))
+        assertEquals(2, SfFrameStats.framesInLastSecond(dump, now))
+    }
+
+    @Test fun riftOverlayWindowsAreNeverCandidates() {
+        val layers = SfFrameStats.parseLayerList(
+            """
+            RiftMetricsOverlay#40
+            RiftControlCenter#41
+            RiftToastOverlay#42
+            com.droiddeck.app/com.droiddeck.app.MainActivity#34
+            SurfaceView[com.droiddeck.app/com.droiddeck.app.MainActivity](BLAST)#35
+            8a1b2c3 BLAST#50
+            """.trimIndent(),
+        )
+        val candidates = SfFrameStats.candidateLayers(layers, "com.overclocked.launcher", "com.overclocked.launcher")
+        assertTrue(candidates.none { it.startsWith("Rift") })
+        // BLAST fallback layers that do not carry the focused package are still probed.
+        assertTrue("8a1b2c3 BLAST#50" in SfFrameStats.candidateLayers(layers, "com.droiddeck.app", "com.overclocked.launcher"))
+        val game = SfFrameStats.candidateLayers(layers, "com.droiddeck.app", "com.overclocked.launcher")
+        assertEquals("SurfaceView[com.droiddeck.app/com.droiddeck.app.MainActivity](BLAST)#35", game.first())
+    }
 }
