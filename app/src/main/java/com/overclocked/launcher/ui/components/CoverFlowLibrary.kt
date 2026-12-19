@@ -46,6 +46,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -692,7 +694,13 @@ internal fun CoverFlowDetailPanel(
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
-    val launchFocus = remember { FocusRequester() }
+        val launchFocus = remember { FocusRequester() }
+    // Scroll fix: the right column scrolls again, so D-pad up/down and the right stick reach the full description.
+    val scrollState = rememberScrollState()
+    val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
+
     LaunchedEffect(game.id) {
         // Metadata comes from the existing aggregator (ScreenScraper first); fetch once when missing.
         if (metadata == null) onFetchMetadata()
@@ -706,9 +714,27 @@ internal fun CoverFlowDetailPanel(
             .background(Color(0xF21C1B21))
             .border(1.dp, Color.White.copy(alpha = 0.08f), panelShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
-            .onPreviewKeyEvent { e ->
-                if (e.type == KeyEventType.KeyDown && e.key == Key.ButtonB) { onBack(); true } else false
-            }
+                        .onPreviewKeyEvent { e ->
+                    val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                    val key = e.key
+                    if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
+                        val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
+                        val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
+                        // Let D-pad focus travel between controls first; only once focus has
+                        // nowhere left to go in that direction does up/down scroll the text.
+                        val moved = down && focusManager.moveFocus(
+                            if (forward) androidx.compose.ui.focus.FocusDirection.Down
+                            else androidx.compose.ui.focus.FocusDirection.Up
+                        )
+                        if (moved) true
+                        else if (canScroll) {
+                            if (down) scrollScope.launch {
+                                scrollState.animateScrollBy(if (forward) scrollStep else -scrollStep)
+                            }
+                            true
+                        } else false
+                    } else (e.type == KeyEventType.KeyDown && key == Key.ButtonB && run { onBack(); true })
+                }
             .padding(20.dp)
     ) {
         Text(
@@ -774,17 +800,20 @@ internal fun CoverFlowDetailPanel(
             metadata == null -> "Fetching details from ScreenScraper..."
             else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
         }
+                // Scroll fix: everything below the title scrolls as one column, so the
+        // video gets a fixed bounded 16:9 box (weight/BoxWithConstraints would
+        // collapse or crash inside verticalScroll).
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scrollState)) {
         if (video != null) {
             Spacer(Modifier.height(16.dp))
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val videoH = minOf(maxHeight, maxWidth * 9f / 16f)
-                val videoW = videoH * 16f / 9f
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 GamePreviewVideo(
                     url = video,
                     gameId = game.id,
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(videoW, videoH)
+                        .widthIn(max = 391.dp)
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black)
                 )
@@ -795,9 +824,7 @@ internal fun CoverFlowDetailPanel(
             Text(
                 aboutText,
                 style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis
-            )
+                            )
         } else {
             Spacer(Modifier.height(16.dp))
             Text("ABOUT", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.14f))
@@ -805,10 +832,8 @@ internal fun CoverFlowDetailPanel(
             Text(
                 aboutText,
                 style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
-                maxLines = 10,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.weight(1f))
+                            )
+        }
         }
         Spacer(Modifier.height(14.dp))
         Text("B back", style = mono(9.5f, 500, OverclockedColors.TextMuted.copy(alpha = 0.75f), spacingEm = 0.06f))

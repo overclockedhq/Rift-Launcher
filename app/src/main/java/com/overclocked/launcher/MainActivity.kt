@@ -319,8 +319,12 @@ class MainActivity : ComponentActivity() {
     @Volatile private var notificationsPanelOpen = false
 
     // 0.6.0 dual screen: hold Select + R1 moves controller focus to the other screen.
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Defense in depth: while the control center overlay is up, keys must not reach
+        // the launcher behind it (e.g. during the open/close transition frames).
+        if (com.overclocked.launcher.controlcenter.ControlCenterOverlay.isOpen) return true
+        return com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+    }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         when (keyCode) {

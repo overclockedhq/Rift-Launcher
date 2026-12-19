@@ -18,10 +18,11 @@ class LiveStats(private val context: Context) {
     private var gpuZones: List<File>? = null
     private var lastIdle = 0L
     private var lastTotal = 0L
-    private var sfLayer: String? = null
-    private var sfCandidates: List<String> = emptyList()
-    private var sfLayerResolvedAtMs = 0L
-    private var sfMisses = 0
+    private companion object {
+        /** Below this the cached layer is treated as suspect and candidates are re-probed. */
+        const val LOW_FPS = 5
+        const val MAX_PROBE = 10
+    }
 
     private fun readText(f: File): String? = runCatching { f.readText().trim() }.getOrNull()
 
@@ -112,55 +113,98 @@ class LiveStats(private val context: Context) {
         return mine.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
-    private fun sfFps(): Int? {
+    private fun sfFps(): Int? = synchronized(SfShared.lock) { sfFpsShared() }
+
+    /**
+     * Shared SurfaceFlinger FPS path. ControlCenterController and
+     * MetricsOverlayService each own a LiveStats, so the layer choice and the
+     * last reading live in [SfShared]: a sample within [SfShared.TTL_MS] reuses
+     * the previous reading instead of running a second competing PServer loop.
+     */
+    private fun sfFpsShared(): Int? {
         if (OdinControl.pserver() == null) return null
         val nowMs = android.os.SystemClock.elapsedRealtime()
-        if (sfLayer == null || nowMs - sfLayerResolvedAtMs > 5_000) {
-            // 0.5.6: multi-line reads through pserverReadLines —
+        if (SfShared.sampledAtMs != 0L && nowMs - SfShared.sampledAtMs < SfShared.TTL_MS) return SfShared.fps
+        val fps = sfFpsUncached(nowMs)
+        SfShared.fps = fps
+        SfShared.sampledAtMs = android.os.SystemClock.elapsedRealtime()
+        return fps
+    }
+
+    private fun sfFpsUncached(nowMs: Long): Int? {
+        val rawFocused = OdinControl.pserverReadLines("dumpsys window windows")
+            ?.let { SfFrameStats.parseFocusedPackage(it) }
+        // The control center window is focusable now, so while it is open over a game
+        // the focused package reads as Rift. Keep measuring the game underneath.
+        val focused = if (ControlCenterOverlay.isOpen && rawFocused == context.packageName &&
+            SfShared.lastFocusedPkg != null && SfShared.lastFocusedPkg != context.packageName
+        ) SfShared.lastFocusedPkg else rawFocused
+        val focusChanged = focused != null && focused != SfShared.lastFocusedPkg
+        if (focusChanged) {
+            // Focus moved (e.g. control center opened or closed): never keep a layer
+            // chosen for the previous window.
+            SfShared.layer = null
+            if (focused != null) SfShared.lastFocusedPkg = focused
+            SfShared.resolvedAtMs = 0L
+        }
+        if (SfShared.layer == null || nowMs - SfShared.resolvedAtMs > 5_000) {
+            // 0.5.6: multi-line reads through pserverReadLines -
             // PServer capture returns only the first line, so the
             // old direct reads collapsed every dump to one line and
             // FPS never parsed. Layers come from --list (the
             // dedicated listing), with the old --latency no-arg list
-            // as fallback; the focused package comes from the full
-            // window dump, where mCurrentFocus actually appears.
+            // as fallback.
             val layersDump = OdinControl.pserverReadLines("dumpsys SurfaceFlinger --list")
                 ?: OdinControl.pserverReadLines("dumpsys SurfaceFlinger --latency")
                 ?: return null
-            val focused = OdinControl.pserverReadLines("dumpsys window windows")
-                ?.let { SfFrameStats.parseFocusedPackage(it) }
-            sfCandidates = SfFrameStats.candidateLayers(
+            SfShared.candidates = SfFrameStats.candidateLayers(
                 SfFrameStats.parseLayerList(layersDump), focused, context.packageName,
             ).filter { SfFrameStats.isSafeLayerName(it) }
-            sfLayerResolvedAtMs = nowMs
-            sfMisses = 0
+            SfShared.resolvedAtMs = nowMs
+            SfShared.misses = 0
             android.util.Log.d(
                 "OdinControl",
-                "sfFps focused=$focused candidates=${sfCandidates.size} first=${sfCandidates.firstOrNull()}",
+                "sfFps focused=$focused candidates=${SfShared.candidates.size} first=${SfShared.candidates.firstOrNull()}",
             )
         }
-        // Try candidates in priority order until one yields fresh
-        // frames (big PR): the old one-shot pick dashed in Xenia
-        // when it landed on the window layer instead of the
-        // presenting surface. The winning layer is tried first on
-        // the next sample.
-        val ordered = listOfNotNull(sfLayer) + sfCandidates.filter { it != sfLayer }
-        for (layer in ordered) {
-            val dump = OdinControl.pserverReadLines("dumpsys SurfaceFlinger --latency \"$layer\"") ?: continue
-            val fps = SfFrameStats.fpsFromLatency(dump, System.nanoTime())
-            if (fps != null) {
-                if (sfLayer != layer) {
-                    android.util.Log.d("OdinControl", "sfFps layer=$layer fps=$fps")
-                }
-                sfLayer = layer
-                sfMisses = 0
-                return fps
-            }
+        val candidates = SfShared.candidates
+        if (SfShared.layer != null && SfShared.layer !in candidates) SfShared.layer = null
+
+        fun probe(layer: String): Pair<Int, Int>? {
+            val dump = OdinControl.pserverReadLines("dumpsys SurfaceFlinger --latency \"$layer\"") ?: return null
+            val now = System.nanoTime()
+            val frames = SfFrameStats.framesInLastSecond(dump, now) ?: return null
+            val fps = SfFrameStats.fpsFromLatency(dump, now) ?: return null
+            return frames to fps
         }
-        // No candidate produced fresh frames: re-resolve soon, and
-        // say why in logcat (throttled to re-resolutions).
-        if (++sfMisses >= 3) {
-            android.util.Log.d("OdinControl", "sfFps no fresh frames from ${ordered.size} layers")
-            sfLayer = null; sfMisses = 0
+
+        // Fast path: the cached layer, as long as it still reports a plausible rate.
+        val cached = SfShared.layer
+        if (cached != null) {
+            val r = probe(cached)
+            if (r != null && r.second >= LOW_FPS) return r.second
+        }
+
+        // Resolve or re-check: probe the top candidates and keep the one with the
+        // most frames in the trailing second, so Droid Deck's real game surface wins
+        // over a sporadic UI/host layer that happens to come first.
+        var bestLayer: String? = null
+        var bestFrames = 0
+        var bestFps: Int? = null
+        for (layer in candidates.take(MAX_PROBE)) {
+            val r = probe(layer) ?: continue
+            if (r.first > bestFrames) { bestFrames = r.first; bestLayer = layer; bestFps = r.second }
+        }
+        if (bestLayer != null) {
+            if (SfShared.layer != bestLayer) android.util.Log.d("OdinControl", "sfFps layer=$bestLayer fps=$bestFps frames=$bestFrames")
+            SfShared.layer = bestLayer
+            SfShared.misses = 0
+            return bestFps
+        }
+        if (++SfShared.misses >= 3) {
+            android.util.Log.d("OdinControl", "sfFps no fresh frames from ${candidates.size} layers")
+            SfShared.layer = null; SfShared.misses = 0
+            SfShared.resolvedAtMs = 0L
         }
         return null
     }
@@ -235,4 +279,17 @@ class LiveStats(private val context: Context) {
     }
 
     private fun hm(mins: Long) = "${mins / 60}h ${mins % 60}m"
+}
+
+/** Process-wide SurfaceFlinger FPS state shared by every [LiveStats] instance. */
+private object SfShared {
+    const val TTL_MS = 900L
+    val lock = Any()
+    var layer: String? = null
+    var candidates: List<String> = emptyList()
+    var resolvedAtMs = 0L
+    var misses = 0
+    var lastFocusedPkg: String? = null
+    var fps: Int? = null
+    var sampledAtMs = 0L
 }

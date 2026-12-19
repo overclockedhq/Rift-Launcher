@@ -50,7 +50,9 @@ class ScreenshotService : AccessibilityService() {
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) { selectDown = event.action == KeyEvent.ACTION_DOWN; return false }
-            if (ControlCenterOverlay.handleKey(event)) return true
+            // The overlay window is focusable now, so its own dispatchKeyEvent handles
+            // every other key once. Do not forward them here or they would fire twice.
+            return false
         }
         if (!shortcutOn) return false
         when (event.keyCode) {

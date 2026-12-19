@@ -61,6 +61,9 @@ object SfFrameStats {
     private val systemLayerHints = listOf(
         "StatusBar", "NavigationBar", "Wallpaper", "Splash Screen",
         "com.android.systemui", "NotificationShade", "InputMethod",
+        // Rift's own overlay windows: when the control center opens over a game it can
+        // take focus, and its once-a-second redraw pinned the readout at ~2 FPS.
+        "RiftMetricsOverlay", "RiftControlCenter", "RiftToastOverlay",
     )
 
     /**
@@ -105,7 +108,9 @@ object SfFrameStats {
             addAll(mine.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
             addAll(mine)
         }
-        addAll(candidates.filter { it.startsWith("SurfaceView[") })
+        // Fallback (Droid Deck): its game surface can be a BLAST layer that does not
+        // carry the focused package name, so probe BLAST layers too, not only SurfaceView[.
+        addAll(candidates.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
         addAll(candidates.filter { '/' in it })
         return out
     }
@@ -125,15 +130,31 @@ object SfFrameStats {
      * FPS from a `dumpsys SurfaceFlinger --latency <layer>` dump.
      *
      * Format: first line is the refresh period (ns); each following row
-     * is `desiredPresent actualPresent frameReady` (ns, CLOCK_MONOTONIC —
+     * is `desiredPresent actualPresent frameReady` (ns, CLOCK_MONOTONIC,
      * the same base as System.nanoTime on Android). Pending frames carry
-     * 0 / Long.MAX_VALUE and are skipped. FPS is computed from the
-     * actual-present timestamps inside the trailing 1 s window ending at
-     * the newest frame. Returns null when there are too few frames or
-     * the newest frame is stale (>3 s), so a paused/wrong layer reads
-     * "—" instead of a made-up number.
+     * 0 / Long.MAX_VALUE and are skipped.
+     *
+     * The trailing 1 s window is anchored to [nowNs], not to the newest
+     * frame: anchoring to the newest frame let timestamps up to 3 s old
+     * count, and dividing a 2-frame burst by its own tiny span made a
+     * sporadic UI layer read 30 FPS one second and 1 FPS the next. The
+     * rate is the number of frames presented in that 1 s window, so a
+     * burst of two frames reads as 2 FPS. Returns null when fewer than
+     * two frames landed in the window, so a paused or wrong layer reads
+     * as no number instead of a made-up one.
      */
     fun fpsFromLatency(dump: String, nowNs: Long): Int? {
+        val count = framesInLastSecond(dump, nowNs) ?: return null
+        if (count < 2) return null
+        return (count - 1).coerceIn(1, 240)
+    }
+
+    /**
+     * Frames presented in the trailing 1 s window ending at [nowNs], used to
+     * pick the most active layer among candidates. Null when the dump has no
+     * presented frames at all.
+     */
+    fun framesInLastSecond(dump: String, nowNs: Long): Int? {
         val actuals = dump.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
@@ -144,15 +165,10 @@ object SfFrameStats {
             }
             .filter { it > 0 && it != Long.MAX_VALUE }
             .distinct()
-            .sorted()
             .toList()
-        val newest = actuals.lastOrNull() ?: return null
-        if (nowNs - newest > 3_000_000_000L) return null
-        val window = actuals.filter { it > newest - 1_000_000_000L }
-        if (window.size < 2) return null
-        val span = window.last() - window.first()
-        if (span <= 0) return null
-        return ((window.size - 1) * 1_000_000_000.0 / span).roundToInt().coerceIn(1, 240)
+        if (actuals.isEmpty()) return null
+        // Small forward slack: a frame timestamp can land a hair after the sample clock.
+        return actuals.count { it >= nowNs - 1_000_000_000L && it <= nowNs + 100_000_000L }
     }
 
     data class RamBreakdown(

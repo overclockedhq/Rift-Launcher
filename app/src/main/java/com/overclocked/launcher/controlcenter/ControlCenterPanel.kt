@@ -1387,13 +1387,12 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
                         .then(Modifier)
                         .zIndex(if (dragging) 1f else 0f)
                         .then(if (dragging) Modifier.offset { val cur = curPos[key] ?: Offset.Zero; val st = startPos[key] ?: cur; IntOffset((st.x + dragOffset.x - cur.x).roundToInt(), (st.y + dragOffset.y - cur.y).roundToInt()) }.scale(1.04f) else Modifier)
-                        .pointerInput(key, edit) {
+                        // Press-and-hold never enters edit mode any more: Y is the only edit entry,
+                        // so a hold on a tile (e.g. joystick lights) can open its deeper panel.
+                        .then(if (!edit) Modifier else Modifier.pointerInput(key, edit) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = {
-                                    if (!editLatest) {
-                                        // Round 3: long-press a tile enters edit mode, like the home screen.
-                                        if (uiLatest.view == CcView.OPEN) a.enterEdit()
-                                    } else {
+                                    run {
                                         dragKey = key; dragOffset = Offset.Zero
                                         startPos[key] = curPos[key] ?: Offset.Zero
                                         dragStartBounds = bounds[key]
@@ -1420,7 +1419,7 @@ private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
                                 },
                                 onDragCancel = { if (dragKey == key) { dragKey = null; dragOffset = Offset.Zero; a.pickLayout(null) } },
                             )
-                        },
+                        }),
                 ) {
                     FreeItem(key, ui, a, edit)
                 }

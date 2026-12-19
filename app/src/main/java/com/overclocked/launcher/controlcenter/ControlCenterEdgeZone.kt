@@ -3,7 +3,7 @@ package com.overclocked.launcher.controlcenter
 import android.content.Intent
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.systemGestureExclusion
@@ -35,8 +35,8 @@ fun BoxScope.ControlCenterEdgeZone() {
     Box(
         Modifier
             .align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
-            .width(14.dp)
-            .fillMaxHeight(0.8f)
+            .width(32.dp)
+            .height(196.dp)
             .systemGestureExclusion()
             .pointerInput(right) {
                 var total = 0f
@@ -47,11 +47,16 @@ fun BoxScope.ControlCenterEdgeZone() {
                 ) { change, dx ->
                     change.consume()
                     total += dx
-                    if (!fired && (if (right) total < -40.dp.toPx() else total > 40.dp.toPx())) {
+                    if (!fired && (if (right) total < -20.dp.toPx() else total > 20.dp.toPx())) {
                         fired = true
-                        context.startActivity(
-                            Intent(context, ControlCenterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                        )
+                        // Same route as EdgeHandleService: overlay window first (game stays resumed), Activity fallback.
+                        if (!ControlCenterOverlay.open(context)) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(context, ControlCenterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                                )
+                            }
+                        }
                     }
                 }
             }
