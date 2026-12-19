@@ -50,6 +50,12 @@
 ## Showcase
 
 <p align="center">
+  <img src="docs/readme/home-scroll.gif" width="100%" alt="The Rift home screen in motion — scrolling the Games row past Jump Back In, Free This Week and ClusterTune widgets">
+  <br>
+  <sub>The Rift home screen — your games, widgets, and Jump Back In, all one scroll away.</sub>
+</p>
+
+<p align="center">
   <img src="docs/readme/home-widgets.jpg" width="49%" alt="Rift home screen with Games, Jump Back In, Free This Week and ClusterTune widgets">
   <img src="docs/readme/library-grid.jpg" width="49%" alt="Console library grid — Switch, PS2, PSP, GameCube, PS3, Xbox 360 and Steam">
 </p>
