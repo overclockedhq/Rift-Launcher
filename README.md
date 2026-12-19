@@ -148,7 +148,9 @@ Point Rift at one parent ROM folder and it finds your console subfolders automat
 Per-game performance profiles, playtime tracking, favorites, playlists and smart collections come standard. Your Steam library sits alongside your ROMs, and artwork scrapes from the sources you choose — every login is optional.
 
 <p align="center">
-  <img src="docs/releases/0.5.6/cover-flow-detail.gif" width="620" alt="Cover Flow with big box art">
+  <img src="docs/readme/cover-flow.gif" width="620" alt="Cover Flow in motion — scrolling the library and opening Evil West's game details">
+  <br>
+  <sub>Cover Flow — flip through your library and open any game's details without leaving the flow.</sub>
 </p>
 
 <p align="center">
