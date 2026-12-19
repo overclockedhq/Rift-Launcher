@@ -16,6 +16,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -232,10 +233,14 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
         // bar. Clicks in the bottom strip land here (the tab
         // content no longer covers it); Cover Flow's in-place
         // click-catcher handles the rest. Never a focus stop.
+        // 0.5.9 jump fix: the scrim reaches full opacity by
+        // mid-transition (with the carousel fully faded by
+        // then), so no frame shows the carousel and the
+        // detail stacked at partial alpha.
         Box(
             Modifier
                 .fillMaxSize()
-                .background(OverclockedColors.Background.copy(alpha = p))
+                .background(OverclockedColors.Background.copy(alpha = min(1f, p * 1.8f)))
                 .focusProperties { canFocus = false }
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.onScrimClick() }
         )
@@ -253,10 +258,11 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
 /**
  * Dec 19 layout diagnostics for the bottom-gap fix: shows the
  * measured window geometry on the detail itself so one Odin
- * screenshot settles root height vs clip questions. Flip to
- * false once Chris's test confirms the gap is closed.
+ * screenshot settles root height vs clip questions. Chris's
+ * Dec 19, 12:36 PM PT test confirmed the gap is closed, so
+ * the on-screen readout is off for 0.5.9 (the log line stays).
  */
-private const val COVERFLOW_LAYOUT_DEBUG = true
+private const val COVERFLOW_LAYOUT_DEBUG = false
 
 @Composable
 fun CoverFlowLibrary(
@@ -317,8 +323,12 @@ fun CoverFlowLibrary(
     val scope = rememberCoroutineScope()
     val last = games.lastIndex
     val start = initialIndex.coerceIn(0, last)
-    val position = remember { Animatable(initialPosition ?: start.toFloat()) }
-    var target by remember { mutableIntStateOf(start) }
+    // 0.5.9 RB fix: the carousel target is saveable so leaving
+    // for another dock tab and coming back lands on the same
+    // game (AnimatedContent disposes this screen on tab
+    // switches; plain remember reset the row to the first game).
+    var target by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(start) }
+    val position = remember { Animatable(initialPosition ?: target.toFloat()) }
     var selected by remember { mutableStateOf<Int?>(if (initiallySelected) start else null) }
     val open = remember { Animatable(if (initiallySelected) 1f else 0f) }
     // Dec 19 Y menu: the detail morphs in place into the manage
@@ -340,6 +350,24 @@ fun CoverFlowLibrary(
     LaunchedEffect(selected) {
         if (selected == null) backdropState?.frame = null
     }
+    // 0.5.9 RB fix: a dock tab switch disposes this screen
+    // with the detail still "open" in state, so the effect
+    // above never runs and the root backdrop kept painting
+    // the game's art behind the next tab until a second RB.
+    // Clear the frame on dispose too (MainActivity also
+    // clears it whenever the Library tab is not showing).
+    androidx.compose.runtime.DisposableEffect(backdropState) {
+        onDispose { backdropState?.frame = null }
+    }
+    // 0.5.9 jump fix: the travelling cover's start rect is
+    // frozen at select() time. Opening the detail makes
+    // LibraryScreen shrink this view's padding, which moves
+    // the live content bounds mid-transition; deriving the
+    // backdrop start from live bounds shifted the art's
+    // origin under the animation (part of the filmed jump).
+    // The frozen rect is in window-root pixels:
+    // [left, top, width, height].
+    var frozenStartRect by remember { mutableStateOf<FloatArray?>(null) }
     val carouselFocus = remember { FocusRequester() }
     var carouselFocused by remember { mutableStateOf(false) }
     // A smaller library: keep the position valid.
@@ -408,7 +436,28 @@ fun CoverFlowLibrary(
     var contentBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var rootHeightPx by remember { mutableIntStateOf(0) }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier
+            .fillMaxSize()
+            // 0.5.9 Y-after-scroll fix: Y is handled here, at
+            // the screen root, whenever a detail is open — not
+            // only inside the panel. Scrolling the metadata
+            // could move focus out of the panel (D-pad focus
+            // travel escaping to the carousel behind it), and
+            // key events then never reached the panel's
+            // handler, so Y went dead until the detail was
+            // reopened. The root sees every key first, whatever
+            // holds focus; the panel keeps its own handler and
+            // a focus trap as the second line of defence.
+            .onPreviewKeyEvent { e ->
+                if (selected != null && e.type == KeyEventType.KeyDown &&
+                    e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0
+                ) {
+                    detailMenuOpen = !detailMenuOpen
+                    true
+                } else false
+            }
+    ) {
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
         // B77: a tighter caption and a shorter reflection give the covers more of the
@@ -443,6 +492,19 @@ fun CoverFlowLibrary(
             if (selected == null && open.value == 0f) {
                 frozenGeo = geo
                 frozenAreaH = areaH
+                // 0.5.9 jump fix: freeze the travelling cover's
+                // window-root rect alongside the geometry, so
+                // the padding shrink on open cannot shift the
+                // backdrop's start origin mid-transition.
+                val bounds = contentBounds
+                if (bounds != null) {
+                    frozenStartRect = floatArrayOf(
+                        bounds.left + (geo.cx - geo.coverW / 2f),
+                        bounds.top + geo.top,
+                        geo.coverW,
+                        geo.coverH
+                    )
+                }
             }
         }
         val detailActive = selected != null || open.value > 0f
@@ -461,7 +523,11 @@ fun CoverFlowLibrary(
                     contentBounds = it.boundsInRoot()
                     rootHeightPx = it.findRootCoordinates().size.height
                 }
-                .graphicsLayer { alpha = 1f - 0.97f * open.value }
+                // 0.5.9 jump fix: the carousel reaches alpha 0
+                // by mid-transition (it used to linger at 3%,
+                // ghosting covers and the caption through the
+                // detail — the filmed double-exposure frame).
+                .graphicsLayer { alpha = (1f - open.value / 0.55f).coerceIn(0f, 1f) }
         ) {
             Box(
                 Modifier
@@ -552,6 +618,14 @@ fun CoverFlowLibrary(
                 val lo = (base - side).coerceAtLeast(0)
                 val hi = (base + side).coerceAtMost(last)
                 for (i in lo..hi) {
+                    // 0.5.9 jump fix: while a detail is open the
+                    // backdrop art IS the selected cover (it
+                    // starts at this exact rect), so the carousel
+                    // copy is not drawn — one art instance, no
+                    // duplicated cover mid-transition. It returns
+                    // the frame the close finishes (selected
+                    // clears at progress 0, art back at the rect).
+                    if (detailActive && i == selected) continue
                     val game = games[i]
                     key(game.id) {
                         CoverFlowBox(
@@ -633,11 +707,22 @@ fun CoverFlowLibrary(
             val endTop = -topInsetPx
             // The detail art starts exactly where the frozen
             // carousel cover sits and grows to the live end size.
-            val startX = effectiveGeo.cx - effectiveGeo.coverW / 2f
+            // 0.5.9 jump fix: the start rect comes from the
+            // frame frozen before the open (window-root pixels),
+            // converted back to this container's coordinates —
+            // live bounds move when LibraryScreen shrinks the
+            // padding on open, which shifted the art's origin
+            // mid-transition.
+            val frozen = frozenStartRect
+            val startX = if (frozen != null) frozen[0] - (contentBounds?.left ?: 0f)
+                else effectiveGeo.cx - effectiveGeo.coverW / 2f
+            val startY = if (frozen != null) frozen[1] - topInsetPx else effectiveGeo.top
+            val startW = frozen?.get(2) ?: effectiveGeo.coverW
+            val startH = frozen?.get(3) ?: effectiveGeo.coverH
             val left = startX + (0f - startX) * p
-            val topY = effectiveGeo.top + (endTop - effectiveGeo.top) * p
-            val w = effectiveGeo.coverW + (endW - effectiveGeo.coverW) * p
-            val h = effectiveGeo.coverH + (endH - effectiveGeo.coverH) * p
+            val topY = startY + (endTop - startY) * p
+            val w = startW + (endW - startW) * p
+            val h = startH + (endH - startH) * p
             // Dec 19 bottom-gap fix: the scrim and art render at
             // the window root now (see CoverDetailBackdropState)
             // so nothing between here and the window can clip
@@ -655,10 +740,10 @@ fun CoverFlowLibrary(
                         artworkPath = gameArtwork[game.id],
                         progress = p,
                         menuProgress = menuAnim.value,
-                        startLeftPx = (contentBounds?.left ?: 0f) + startX,
-                        startTopPx = topInsetPx + effectiveGeo.top,
-                        startWidthPx = effectiveGeo.coverW,
-                        startHeightPx = effectiveGeo.coverH
+                        startLeftPx = frozen?.get(0) ?: ((contentBounds?.left ?: 0f) + startX),
+                        startTopPx = frozen?.get(1) ?: (topInsetPx + startY),
+                        startWidthPx = startW,
+                        startHeightPx = startH
                     )
                 }
                 // Transparent click-catcher where the scrim used
@@ -1025,19 +1110,6 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgre
                 scaleX = s; scaleY = s
             }
         )
-        // The art dissolves into the background on its right
-        // side so the metadata floats over the fade with no
-        // hard edge (mockup mask: opaque to ~52%, gone by 99%).
-        // Fades in with the open transition so the travelling
-        // cover still reads as a box at the start.
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    0.52f to Color.Transparent,
-                    0.99f to OverclockedColors.Background.copy(alpha = progress)
-                )
-            )
-        )
         // Vertical darkening, top and bottom (mockup overlay).
         Box(
             Modifier.fillMaxSize().background(
@@ -1053,6 +1125,28 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgre
         if (menuProgress > 0f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f * menuProgress)))
         }
+        // The art dissolves into the background on its right
+        // side so the metadata floats over the fade with no
+        // hard edge (mockup mask: opaque to ~52%, gone by 99%).
+        // Fades in with the open transition so the travelling
+        // cover still reads as a box at the start.
+        // 0.5.9 seam fix: this gradient is drawn LAST, over
+        // the vertical darkening and the Y-menu dim, and it
+        // reaches the scrim colour before the art box ends.
+        // It used to sit under the dim, so in the Y state the
+        // art's right edge was dimmed below the scrim colour
+        // and stepped visibly at the box edge — the bright
+        // slit Chris filmed. Now the edge converges to the
+        // exact scrim colour in both states.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0.46f to Color.Transparent,
+                    0.86f to OverclockedColors.Background.copy(alpha = progress),
+                    1f to OverclockedColors.Background.copy(alpha = progress)
+                )
+            )
+        )
     }
 }
 
@@ -1138,6 +1232,12 @@ internal fun CoverFlowDetailPanel(
     }
     Column(
         modifier
+            // 0.5.9 Y-after-scroll fix: trap focus inside the
+            // panel (the ModalSurface pattern) so D-pad travel
+            // can never escape to the carousel or dock behind
+            // it — escaped focus was how scrolling killed Y.
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
             // Fix round (Chris's Odin test, Dec 19, 2026): the
             // right stick's wheel scrolls are dispatched at the
