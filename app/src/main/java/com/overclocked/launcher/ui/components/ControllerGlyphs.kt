@@ -74,6 +74,13 @@ fun controllerKeyName(key: String, type: ControllerType): String = when (type) {
 private fun isFace(key: String) = key == "A" || key == "B" || key == "X" || key == "Y"
 
 /**
+ * D-pad hint keys: "D-pad" (all four directions), "D-padLR" (left/right
+ * emphasized — tab and column switching), "D-padUD" (up/down emphasized).
+ * Single tokens on purpose: HintGlyph splits keys on spaces.
+ */
+fun isDpadKey(key: String) = key == "D-pad" || key == "D-padLR" || key == "D-padUD"
+
+/**
  * One button glyph. [xboxColor] is the colored circle used in Xbox mode; the
  * other layouts use their own console look (PlayStation: dark chip with a
  * colored vector symbol; Nintendo: light chip with the dark letter).
@@ -81,6 +88,7 @@ private fun isFace(key: String) = key == "A" || key == "B" || key == "X" || key 
 @Composable
 fun ButtonGlyph(key: String, xboxColor: Color?, size: Dp = 18.dp, fontSp: Float = 9.5f) {
     val type = LocalControllerType.current
+    if (isDpadKey(key)) { DpadGlyph(key, size); return }
     if (!isFace(key)) { KeyCap(controllerKeyLabel(key, type) ?: key, size, fontSp); return }
     when (type) {
         ControllerType.XBOX_360 -> Box(
@@ -120,6 +128,66 @@ private fun PsSymbol(key: String, modifier: Modifier) {
                     close()
                 }
                 drawPath(path, PsGreen, style = stroke)
+            }
+        }
+    }
+}
+
+/**
+ * D-pad glyph in the KeyCap chrome: a drawn plus whose emphasized axis
+ * (left/right or up/down) is full-strength while the other pair dims.
+ * The D-pad is identical on every layout, so the drawing does not change
+ * with [LocalControllerType]; the cap colors follow the house non-face look.
+ */
+@Composable
+private fun DpadGlyph(key: String, size: Dp) {
+    Box(
+        Modifier.height(size).background(Color(0xFF3A3942), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.size(size * 0.72f)) {
+            val s = this.size.minDimension
+            val arm = s * 0.34f // arm thickness
+            val ink = Color(0xFFE8E6EE)
+            val lrAlpha = if (key == "D-padUD") 0.32f else 1f
+            val udAlpha = if (key == "D-padLR") 0.32f else 1f
+            // Vertical bar (up/down arms)
+            drawRect(ink.copy(alpha = udAlpha), topLeft = Offset((s - arm) / 2f, 0f), size = Size(arm, s))
+            // Horizontal bar (left/right arms)
+            drawRect(ink.copy(alpha = lrAlpha), topLeft = Offset(0f, (s - arm) / 2f), size = Size(s, arm))
+            // Direction chevrons on the emphasized axis
+            val chev = s * 0.16f
+            val dark = Color(0xFF3A3942)
+            if (key == "D-padLR") {
+                val left = Path().apply {
+                    moveTo(arm * 0.85f, s / 2f - chev)
+                    lineTo(arm * 0.2f, s / 2f)
+                    lineTo(arm * 0.85f, s / 2f + chev)
+                    close()
+                }
+                val right = Path().apply {
+                    moveTo(s - arm * 0.85f, s / 2f - chev)
+                    lineTo(s - arm * 0.2f, s / 2f)
+                    lineTo(s - arm * 0.85f, s / 2f + chev)
+                    close()
+                }
+                drawPath(left, dark)
+                drawPath(right, dark)
+            } else if (key == "D-padUD") {
+                val up = Path().apply {
+                    moveTo(s / 2f - chev, arm * 0.85f)
+                    lineTo(s / 2f, arm * 0.2f)
+                    lineTo(s / 2f + chev, arm * 0.85f)
+                    close()
+                }
+                val down = Path().apply {
+                    moveTo(s / 2f - chev, s - arm * 0.85f)
+                    lineTo(s / 2f, s - arm * 0.2f)
+                    lineTo(s / 2f + chev, s - arm * 0.85f)
+                    close()
+                }
+                drawPath(up, dark)
+                drawPath(down, dark)
             }
         }
     }

@@ -5648,6 +5648,8 @@ fun LauncherApp(
                                     )
                                 }
                             },
+                            // Playlist V3: subscriber name for the magazine cover.
+                            userName = userName,
                             bottomClearance = dockClearance
                             )
                         }
