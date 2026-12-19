@@ -25,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -53,9 +54,14 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -68,6 +74,7 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
+import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.SpineArt
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
@@ -147,6 +154,8 @@ fun CoverFlowLibrary(
     /** B76: a spine the user picked in Browse artwork wins over the scraped one. */
     gameSpineArtwork: Map<String, String> = emptyMap(),
     emulatorLabelFor: (GameEntry) -> String,
+    /** Playtime by "game:<id>" key, for the detail meta line. */
+    playtime: Map<String, PlaytimeEntry> = emptyMap(),
     isFavorite: (GameEntry) -> Boolean,
     onLaunchGame: (GameEntry) -> Unit,
     onToggleFavorite: (GameEntry) -> Unit,
@@ -405,46 +414,77 @@ fun CoverFlowLibrary(
             }
         }
 
-        // ---- Detail: the cover slides left, the panel comes in from the right ----
+        // ---- Detail: the cover slides left into the full-bleed
+        // art treatment Chris approved Dec 19, 2026 (the old
+        // Metroid Prime mockup): art runs the full screen height
+        // on the left, covering the library header zone, and
+        // fades out behind the floating metadata column. Browsing
+        // and focus behavior above are untouched; only this
+        // opened-game view changes.
         val sel = selected
         if (sel != null) {
             val game = games[sel]
             val p = open.value
-            val padPx = with(density) { 24.dp.toPx() }
-            val endH = hPx - padPx * 2f
-            val endW = min(endH * 0.72f, wPx * 0.38f)
+            // LibraryScreen pads this view 56dp top / 12dp bottom
+            // while a detail is open (the status-pill zone). The
+            // art end state is measured against the whole screen,
+            // so it reaches into that padding and truly runs
+            // top-to-bottom; the carousel behind stays frozen.
+            val topInsetPx = with(density) { 56.dp.toPx() }
+            val bottomInsetPx = with(density) { 12.dp.toPx() }
+            val screenH = hPx + topInsetPx + bottomInsetPx
+            val endW = wPx * 0.41f
+            val endH = screenH
+            val endTop = -topInsetPx
             // The detail art starts exactly where the frozen
             // carousel cover sits and grows to the live end size.
             val startX = effectiveGeo.cx - effectiveGeo.coverW / 2f
-            val left = startX + (padPx - startX) * p
-            val topY = effectiveGeo.top + (padPx - effectiveGeo.top) * p
+            val left = startX + (0f - startX) * p
+            val topY = effectiveGeo.top + (endTop - effectiveGeo.top) * p
             val w = effectiveGeo.coverW + (endW - effectiveGeo.coverW) * p
             val h = effectiveGeo.coverH + (endH - effectiveGeo.coverH) * p
             // Tap outside (the scrim) returns to the carousel.
             Box(
                 Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.82f * p))
+                    .offset { IntOffset(0, (-topInsetPx).roundToInt()) }
+                    .requiredSize(with(density) { wPx.toDp() }, with(density) { screenH.toDp() })
+                    .background(OverclockedColors.Background.copy(alpha = p))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closeDetail() }
             )
             CoverFlowDetailArt(
                 artworkPath = gameArtwork[game.id],
+                progress = p,
                 modifier = Modifier
                     .offset { IntOffset(left.roundToInt(), topY.roundToInt()) }
-                    .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                    .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
             )
-            val panelLeft = with(density) { (padPx + endW + padPx * 1.2f).toDp() }
+            // Floating metadata column: starts at 35.5% of the
+            // screen width, inside the art's fade zone, and runs
+            // 9.5% from the top to 12.5% from the bottom (mockup
+            // proportions, converted from screen fractions).
+            val panelStart = with(density) { (wPx * 0.355f).toDp() }
+            val panelEnd = with(density) { (wPx * 0.045f).toDp() }
+            // The mockup's 9.5% top sits above this container's
+            // top edge (the status-pill zone), so the column is
+            // offset up into it rather than padded; the bottom
+            // padding then lands the hints at 87.5% of the screen.
+            val panelTopPx = screenH * 0.095f - topInsetPx
+            val panelBottomPx = (hPx + panelTopPx) - (screenH * 0.875f - topInsetPx)
+            val panelBottom = with(density) { panelBottomPx.coerceAtLeast(0f).toDp() }
             CoverFlowDetailPanel(
                 game = game,
                 metadata = gameMetadata[game.id],
                 emulatorLabel = emulatorLabelFor(game),
+                playtimeMinutes = playtime["game:${game.id}"]?.totalMinutes ?: 0,
                 favorite = isFavorite(game),
                 onLaunch = { onLaunchGame(game) },
                 onToggleFavorite = { onToggleFavorite(game) },
                 onFetchMetadata = { onFetchMetadata(game) },
+                onOptions = { onYPressGame(game) },
                 onBack = { closeDetail() },
                 modifier = Modifier
-                    .padding(start = panelLeft, end = 24.dp, top = 24.dp, bottom = 24.dp)
+                    .offset { IntOffset(0, panelTopPx.roundToInt()) }
+                    .padding(start = panelStart, end = panelEnd, bottom = panelBottom)
                     .fillMaxSize()
                     .graphicsLayer {
                         alpha = p
@@ -660,46 +700,87 @@ internal fun CoverSpine(art: ImageBitmap?, spine: ImageBitmap?, title: String, f
     }
 }
 
-/** The big box art on the left of the detail view (decoded larger than the carousel's). */
+/** The full-bleed box art on the left of the detail view (decoded larger than the carousel's). */
 @Composable
-private fun CoverFlowDetailArt(artworkPath: String?, modifier: Modifier = Modifier) {
+private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val small = rememberArtworkLoad(context, artworkPath, 512).bitmap
     val large = rememberArtworkLoad(context, artworkPath, 1200).bitmap
     val art = large ?: small
     Box(
         modifier
-            .glow(Color.Black.copy(alpha = 0.6f), 28.dp, RoundedCornerShape(10.dp))
-            .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF16151B))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
         contentAlignment = Alignment.Center
     ) {
-        if (art != null) Image(bitmap = art, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        if (art != null) Image(
+            bitmap = art, contentDescription = null,
+            // Mockup crop: the art fills the full height, zoomed
+            // like the old Metroid Prime frame (focal point a
+            // little above centre), instead of letterboxing the
+            // whole box.
+            contentScale = ContentScale.Crop,
+            alignment = BiasAlignment(0f, -0.56f),
+            modifier = Modifier.fillMaxSize()
+        )
+        // The art dissolves into the background on its right
+        // side so the metadata floats over the fade with no
+        // hard edge (mockup mask: opaque to ~52%, gone by 99%).
+        // Fades in with the open transition so the travelling
+        // cover still reads as a box at the start.
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0.52f to Color.Transparent,
+                    0.99f to OverclockedColors.Background.copy(alpha = progress)
+                )
+            )
+        )
+        // Vertical darkening, top and bottom (mockup overlay).
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Black.copy(alpha = 0.34f * progress),
+                    0.26f to Color.Transparent,
+                    0.72f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.50f * progress)
+                )
+            )
+        )
     }
 }
 
-/** The right side of the detail view: Launch / Favorite, the ScreenScraper paragraph and the video preview. */
+/**
+ * The floating metadata column of the detail view (approved
+ * Dec 19, 2026 mockup): eyebrow, title, meta line, Launch /
+ * Favorite, the gameplay video card, a scrollable About, and
+ * the A / B / Y hints — no card behind it; the art fades out
+ * underneath. The Dec 19 scroll fix is preserved: D-pad focus
+ * travels between controls first, then up/down (and the right
+ * stick's wheel scrolls) move the About text, with no line cap.
+ */
 @Composable
 internal fun CoverFlowDetailPanel(
     game: GameEntry,
     metadata: GameMetadata?,
     emulatorLabel: String,
+    playtimeMinutes: Int = 0,
     favorite: Boolean,
     onLaunch: () -> Unit,
     onToggleFavorite: () -> Unit,
     onFetchMetadata: () -> Unit,
+    onOptions: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
         val launchFocus = remember { FocusRequester() }
-    // Scroll fix: the right column scrolls again, so D-pad up/down and the right stick reach the full description.
+    // Scroll fix: the About text scrolls, so D-pad up/down and the right stick reach the full description.
     val scrollState = rememberScrollState()
     val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
+    var aboutViewportPx by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(game.id) {
         // Metadata comes from the existing aggregator (ScreenScraper first); fetch once when missing.
@@ -707,12 +788,8 @@ internal fun CoverFlowDetailPanel(
         kotlinx.coroutines.delay(120)
         runCatching { launchFocus.requestFocus() }
     }
-    val panelShape = RoundedCornerShape(14.dp)
     Column(
         modifier
-            .clip(panelShape)
-            .background(Color(0xF21C1B21))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), panelShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
                         .onPreviewKeyEvent { e ->
                     val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
@@ -733,27 +810,47 @@ internal fun CoverFlowDetailPanel(
                             }
                             true
                         } else false
+                    } else if (down && key == Key.ButtonY) {
+                        onOptions(); true
                     } else (e.type == KeyEventType.KeyDown && key == Key.ButtonB && run { onBack(); true })
                 }
-            .padding(20.dp)
     ) {
         Text(
             "${game.system.label.uppercase()}  ·  ${emulatorLabel.uppercase()}",
-            style = mono(10.5f, 600, accent, spacingEm = 0.1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+            style = mono(11f, 600, accent, spacingEm = 0.18f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(4.dp))
-        Text(game.title, style = riftTitle(24f, 800, OverclockedColors.TextPrimary, lineHeight = 1.15f), maxLines = 3, overflow = TextOverflow.Ellipsis)
-        val facts = listOfNotNull(
-            metadata?.releaseYear?.toString() ?: metadata?.releaseDate?.take(4),
-            metadata?.developer,
-            metadata?.genres?.takeIf { it.isNotEmpty() }?.take(2)?.joinToString(", ") ?: metadata?.genre,
-            metadata?.players
-        )
-        if (facts.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            Text(facts.joinToString("  ·  "), style = mono(11f, 500, OverclockedColors.TextMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(5.dp))
+        Text(game.title, style = riftTitle(30f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // Meta line: year and playtime bold, the rest muted
+        // (mockup: "2010 · Microsoft · Adventure / Survival
+        // Horror · 1" / "2002 · Retro Studios · 11h played").
+        val year = metadata?.releaseYear?.toString() ?: metadata?.releaseDate?.take(4)
+        val playedLabel = when {
+            playtimeMinutes >= 60 -> "${playtimeMinutes / 60}h played"
+            playtimeMinutes > 0 -> "${playtimeMinutes}m played"
+            else -> null
         }
-        Spacer(Modifier.height(16.dp))
+        val metaParts = listOfNotNull(
+            year?.let { it to true },
+            metadata?.developer?.let { it to false },
+            (metadata?.genres?.takeIf { it.isNotEmpty() }?.take(2)?.joinToString(", ") ?: metadata?.genre)?.let { it to false },
+            metadata?.players?.let { it to false },
+            playedLabel?.let { it to true }
+        )
+        if (metaParts.isNotEmpty()) {
+            Spacer(Modifier.height(7.dp))
+            Text(
+                buildAnnotatedString {
+                    metaParts.forEachIndexed { i, (part, bold) ->
+                        if (i > 0) withStyle(SpanStyle(color = OverclockedColors.TextMuted)) { append("  ·  ") }
+                        if (bold) withStyle(SpanStyle(color = OverclockedColors.TextPrimary, fontWeight = FontWeight.W800)) { append(part) }
+                        else append(part)
+                    }
+                },
+                style = sans(13f, 600, OverclockedColors.TextMuted), maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier
@@ -788,11 +885,10 @@ internal fun CoverFlowDetailPanel(
                 Text(if (favorite) "Favorited" else "Favorite", style = sans(14f, 800, OverclockedColors.TextPrimary))
             }
         }
-        // Video preview (ScreenScraper mp4 snap), muted and looping. YouTube links (IGDB) are not inline.
-        // Dec 12 takeover: the video takes whatever height is left
-        // between the actions row and the About block, fitted to
-        // 16:9 inside it, so art, video, facts and About are all
-        // on screen with no scrolling at any UI scale.
+        // Gameplay video card (ScreenScraper mp4 snap), muted
+        // and looping, carried over from the old mockup. YouTube
+        // links (IGDB) are not inline. The card only exists
+        // when a real video does — no fake placeholder.
         val video = metadata?.videoUrl?.takeIf { !it.contains("youtube.com") && !it.contains("youtu.be") }
         val description = metadata?.description
         val aboutText = when {
@@ -800,42 +896,95 @@ internal fun CoverFlowDetailPanel(
             metadata == null -> "Fetching details from ScreenScraper..."
             else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
         }
-                // Scroll fix: everything below the title scrolls as one column, so the
-        // video gets a fixed bounded 16:9 box (weight/BoxWithConstraints would
-        // collapse or crash inside verticalScroll).
-        Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scrollState)) {
         if (video != null) {
-            Spacer(Modifier.height(16.dp))
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Spacer(Modifier.height(20.dp))
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black)
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+            ) {
                 GamePreviewVideo(
                     url = video,
                     gameId = game.id,
-                    modifier = Modifier
-                        .widthIn(max = 391.dp)
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black)
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Bottom shade + label, as mocked. No play
+                // glyph: the preview autoplays muted on a loop,
+                // so a play button would promise a tap target
+                // that does not exist.
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0.55f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.72f)
+                        )
+                    )
+                )
+                Text(
+                    "GAMEPLAY VIDEO",
+                    style = mono(10f, 600, Color.White.copy(alpha = 0.85f), spacingEm = 0.2f),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                 )
             }
-            Spacer(Modifier.height(14.dp))
-            Text("ABOUT", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.14f))
-            Spacer(Modifier.height(6.dp))
-            Text(
-                aboutText,
-                style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
-                            )
-        } else {
-            Spacer(Modifier.height(16.dp))
-            Text("ABOUT", style = mono(10f, 600, OverclockedColors.TextMuted, spacingEm = 0.14f))
-            Spacer(Modifier.height(6.dp))
-            Text(
-                aboutText,
-                style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.88f), lineHeight = 1.5f),
-                            )
         }
+        Spacer(Modifier.height(18.dp))
+        Text("ABOUT", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
+        Spacer(Modifier.height(7.dp))
+        // About scrolls in place (Dec 19 scroll fix), with the
+        // mockup's bottom fade and a thin accent scrollbar.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { aboutViewportPx = it.height }
+                    .verticalScroll(scrollState)
+                    .padding(end = 14.dp)
+            ) {
+                Text(
+                    aboutText,
+                    style = sans(13.5f, 500, OverclockedColors.TextPrimary.copy(alpha = 0.92f), lineHeight = 1.6f),
+                )
+                Spacer(Modifier.height(28.dp))
+            }
+            if (scrollState.canScrollForward) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(36.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, OverclockedColors.Background)
+                            )
+                        )
+                )
+            }
+            if (scrollState.maxValue > 0 && aboutViewportPx > 0) {
+                val density = LocalDensity.current
+                val viewportDp = with(density) { aboutViewportPx.toDp() }
+                val thumbFraction = aboutViewportPx.toFloat() / (aboutViewportPx + scrollState.maxValue)
+                val thumbHeight = (viewportDp * thumbFraction).coerceAtLeast(24.dp)
+                val thumbOffset = (viewportDp - thumbHeight) * (scrollState.value.toFloat() / scrollState.maxValue)
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(y = thumbOffset)
+                        .width(3.dp)
+                        .height(thumbHeight)
+                        .background(accent.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
+                )
+            }
         }
-        Spacer(Modifier.height(14.dp))
-        Text("B back", style = mono(9.5f, 500, OverclockedColors.TextMuted.copy(alpha = 0.75f), spacingEm = 0.06f))
+        ModalHints(
+            listOf(
+                ControllerHint("A", "Launch", MenuSheetColors.Green),
+                ControllerHint("B", "Back to Cover Flow", OverclockedColors.Bad),
+                ControllerHint("Y", "Options", Color(0xFFF2D38A))
+            ),
+            Modifier.padding(top = 8.dp)
+        )
     }
 }

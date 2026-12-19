@@ -460,6 +460,7 @@ fun LibraryScreen(
                 gameMetadata = gameMetadata,
                 gameSpineArtwork = gameSpineArtwork,
                 emulatorLabelFor = ::emulatorLabelFor,
+                playtime = playtime,
                 isFavorite = { g ->
                     g.id in favGameIds || (g.id.startsWith("app:") && g.id.removePrefix("app:") in favAppPkgs)
                 },
