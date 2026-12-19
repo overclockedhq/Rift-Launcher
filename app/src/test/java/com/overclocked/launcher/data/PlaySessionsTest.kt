@@ -96,6 +96,22 @@ class PlaySessionsTest {
         assertEquals(0L, PlaySessions.wallClockMs(PlaySession("game:x", 10_000), 5_000))
     }
 
+    @Test fun touchMovesOnlyTheStampForward() {
+        val prev = PlaySessions.apply(null, 5 * min, nowMs = 1_000)
+        val touched = PlaySessions.touch(prev, atMs = 9_000)
+        assertEquals(9_000L, touched.lastPlayedEpochMs)
+        // Nothing folds: minutes, sessions, days, buckets intact.
+        assertEquals(prev.totalMinutes, touched.totalMinutes)
+        assertEquals(prev.sessions, touched.sessions)
+        assertEquals(prev.playedDays, touched.playedDays)
+        assertEquals(prev.dayMinutes, touched.dayMinutes)
+        assertEquals(prev.carrySeconds, touched.carrySeconds)
+        // Never moves backward, and a fresh entry just stamps.
+        assertEquals(prev, PlaySessions.touch(prev, atMs = 500))
+        assertEquals(7_000L, PlaySessions.touch(null, atMs = 7_000).lastPlayedEpochMs)
+        assertEquals(0, PlaySessions.touch(null, atMs = 7_000).sessions)
+    }
+
     @Test fun shortSessionStillUpdatesLastPlayedAndCarriesSeconds() {
         val a = PlaySessions.apply(null, 40_000, nowMs = 1_000)
         assertEquals(0, a.totalMinutes)
