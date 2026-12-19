@@ -11,6 +11,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -82,11 +83,20 @@ fun GamePreviewVideo(url: String, gameId: String, modifier: Modifier = Modifier)
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    // Fix round (Chris's Odin test, Dec 19, 2026):
+                    // the preview is decoration, never an input
+                    // target. A focusable PlayerView steals D-pad
+                    // keys from the detail panel — About scrolling
+                    // died whenever a video was present — so the
+                    // view and its children stay out of focus.
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     this.player = player
                 }
             },
             update = { it.player = player },
-            modifier = Modifier.matchParentSize()
+            modifier = Modifier.matchParentSize().focusProperties { canFocus = false }
         )
     }
 }

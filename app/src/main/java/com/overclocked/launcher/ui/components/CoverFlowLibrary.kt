@@ -49,11 +49,15 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -226,6 +230,15 @@ fun CoverFlowLibrary(
         }
     }
     BackHandler(enabled = selected != null) { closeDetail() }
+    // Fix round (Chris's Odin test, Dec 19, 2026): the detail's
+    // full-bleed math used to assume LibraryScreen's 56dp/12dp
+    // padding was the whole inset story, but the app scaffold
+    // insets this view further, so the art and scrim stopped
+    // short of the screen's bottom edge (the carousel showed
+    // through below). Measure the content area's true position
+    // in the window and derive the insets from that instead.
+    var contentBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var rootHeightPx by remember { mutableIntStateOf(0) }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val wPx = with(density) { maxWidth.toPx() }
@@ -273,7 +286,15 @@ fun CoverFlowLibrary(
         val base by remember { derivedStateOf { position.value.roundToInt() } }
         val centered by remember { derivedStateOf { position.value.roundToInt().coerceIn(0, last) } }
 
-        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - 0.97f * open.value }) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .onGloballyPositioned {
+                    contentBounds = it.boundsInRoot()
+                    rootHeightPx = it.findRootCoordinates().size.height
+                }
+                .graphicsLayer { alpha = 1f - 0.97f * open.value }
+        ) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -425,13 +446,19 @@ fun CoverFlowLibrary(
         if (sel != null) {
             val game = games[sel]
             val p = open.value
-            // LibraryScreen pads this view 56dp top / 12dp bottom
-            // while a detail is open (the status-pill zone). The
-            // art end state is measured against the whole screen,
-            // so it reaches into that padding and truly runs
+            // True window insets of this content area, measured
+            // above: LibraryScreen's 56dp/12dp detail padding is
+            // only part of the inset — the app scaffold adds its
+            // own, which is why the art used to stop short of
+            // the bottom edge. The art end state is measured
+            // against the whole window, so it truly runs
             // top-to-bottom; the carousel behind stays frozen.
-            val topInsetPx = with(density) { 56.dp.toPx() }
-            val bottomInsetPx = with(density) { 12.dp.toPx() }
+            // Falls back to the padding values before the first
+            // layout pass lands.
+            val topInsetPx = contentBounds?.top ?: with(density) { 56.dp.toPx() }
+            val bottomInsetPx = if (contentBounds != null && rootHeightPx > 0)
+                (rootHeightPx - contentBounds!!.bottom).coerceAtLeast(0f)
+            else with(density) { 12.dp.toPx() }
             val screenH = hPx + topInsetPx + bottomInsetPx
             val endW = wPx * 0.41f
             val endH = screenH
@@ -791,6 +818,30 @@ internal fun CoverFlowDetailPanel(
     Column(
         modifier
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+            // Fix round (Chris's Odin test, Dec 19, 2026): the
+            // right stick's wheel scrolls are dispatched at the
+            // screen centre, so with the gameplay video card
+            // present they landed on the video and the About
+            // text stopped scrolling. Catch wheel events here,
+            // on the panel itself (initial pass, before the
+            // hit target sees them), and scroll the About text
+            // directly. Every wheel event is consumed while
+            // the detail is open so none can fall through to
+            // the carousel behind it.
+            .pointerInput(scrollState) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        if (ev.type == PointerEventType.Scroll) {
+                            val dy = ev.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+                            if (dy != 0f) {
+                                ev.changes.forEach { it.consume() }
+                                scrollScope.launch { scrollState.scrollBy(dy * 120f) }
+                            }
+                        }
+                    }
+                }
+            }
                         .onPreviewKeyEvent { e ->
                     val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
                     val key = e.key
@@ -896,16 +947,29 @@ internal fun CoverFlowDetailPanel(
             metadata == null -> "Fetching details from ScreenScraper..."
             else -> "No description yet. Add a ScreenScraper login in Settings, Metadata sources, to fetch one."
         }
-        if (video != null) {
-            Spacer(Modifier.height(20.dp))
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black)
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
-            ) {
+        Spacer(Modifier.height(18.dp))
+        // Fix round (Chris's Odin test, Dec 19, 2026): the
+        // video card used to size itself 16:9 at full column
+        // width with no height budget, so on the Odin it
+        // overflowed the column, overlapped the Launch /
+        // Favorite row, and squeezed the About viewport away.
+        // The card and the About text now share the space
+        // below the buttons: the card takes at most 52% of it
+        // (the player's zoom crop fills the shorter frame,
+        // closer to the mockup's banner), and the About
+        // scroll always keeps the rest.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val videoH = if (video != null) (maxWidth * 9f / 16f).coerceAtMost(maxHeight * 0.52f) else 0.dp
+            Column(Modifier.fillMaxSize()) {
+                if (video != null) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(videoH)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color.Black)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
+                    ) {
                 GamePreviewVideo(
                     url = video,
                     gameId = game.id,
@@ -929,9 +993,9 @@ internal fun CoverFlowDetailPanel(
                     modifier = Modifier.align(Alignment.BottomStart).padding(12.dp)
                 )
             }
-        }
-        Spacer(Modifier.height(18.dp))
-        Text("ABOUT", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
+                    Spacer(Modifier.height(18.dp))
+                }
+                Text("ABOUT", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
         Spacer(Modifier.height(7.dp))
         // About scrolls in place (Dec 19 scroll fix), with the
         // mockup's bottom fade and a thin accent scrollbar.
@@ -976,6 +1040,8 @@ internal fun CoverFlowDetailPanel(
                         .height(thumbHeight)
                         .background(accent.copy(alpha = 0.65f), RoundedCornerShape(2.dp))
                 )
+            }
+                }
             }
         }
         ModalHints(
