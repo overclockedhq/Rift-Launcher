@@ -56,6 +56,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -137,7 +138,7 @@ private val ShelfStarYellow = Color(0xFFF2D06B)
  * (user-picked first, then the scraped box-2D-side), with
  * box art as the fallback when no spine exists.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun ShelfShiftDetail(
     game: GameEntry,
@@ -305,6 +306,11 @@ fun ShelfShiftDetail(
             }
     ) {
         val unit = maxWidth / 100f
+        // Captured here, in BoxWithConstraintsScope: nested
+        // Box/Row/Column scopes shadow the implicit receiver,
+        // so maxWidth/maxHeight can't be read deeper down.
+        val screenMaxWidth = maxWidth
+        val screenMaxHeight = maxHeight
         val unitPx = with(density) { unit.toPx() }
         val p = progress.coerceIn(0f, 1f)
         val spineP = ((p - 0.13f) / 0.87f).coerceIn(0f, 1f)
@@ -396,7 +402,7 @@ fun ShelfShiftDetail(
         Box(
             Modifier
                 .fillMaxSize()
-                .padding(start = maxWidth * 0.235f)
+                .padding(start = screenMaxWidth * 0.235f)
                 .graphicsLayer {
                     translationX = (1f - p) * 7f * unitPx
                     alpha = (p * 1.35f).coerceIn(0f, 1f)
@@ -536,7 +542,7 @@ fun ShelfShiftDetail(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(maxHeight * 0.23f)
+                                .height(screenMaxHeight * 0.23f)
                                 .padding(end = unit * 2.4f, bottom = unit * 2f)
                                 .clip(RoundedCornerShape(unit * 1.2f))
                                 .background(Color.Black)
