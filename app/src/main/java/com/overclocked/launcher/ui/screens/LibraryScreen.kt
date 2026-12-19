@@ -8,6 +8,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.overclocked.launcher.ui.components.glass
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -362,6 +363,38 @@ fun LibraryScreen(
     }
     // v0.4.5 (wave 1): the game the Y detail menu is open over.
     var detailGame by remember { mutableStateOf<GameEntry?>(null) }
+    // 0.5.9 Shelf Shift: console-view and playlist-view Y
+    // opens the Shelf Shift detail (the grid collapses to a
+    // spine, the panel takes the right three quarters);
+    // Cover Flow browsing Y keeps the GameDetailSheet, whose
+    // job there is different (Cover Flow's own detail owns
+    // the browsing surface). [detailFromCoverFlow] records
+    // which surface asked; [detailContextLabel] is the spine
+    // label ("SWITCH · EDEN" / "PLAYLIST · RPG NIGHT").
+    var detailFromCoverFlow by remember { mutableStateOf(false) }
+    var detailContextLabel by remember { mutableStateOf("") }
+    val shelfProgress = remember { Animatable(0f) }
+    val libraryScope = rememberCoroutineScope()
+    val shelfOpen = detailGame != null && !detailFromCoverFlow
+    LaunchedEffect(shelfOpen) {
+        if (shelfOpen) {
+            shelfProgress.animateTo(1f, tween(600, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
+        }
+    }
+    // B / third Y / backdrop tap: reverse the shift, then clear.
+    fun closeShelfDetail() {
+        libraryScope.launch {
+            shelfProgress.animateTo(0f, tween(380, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
+            detailGame = null
+        }
+    }
+    // Actions that hand off to another surface (Play, pickers,
+    // full details) clear immediately, like the old sheet did,
+    // and reset the shift so the next open animates from 0.
+    fun clearShelfNow() {
+        detailGame = null
+        libraryScope.launch { shelfProgress.snapTo(0f) }
+    }
     // B72 (Wave 2): the game the FULL detail screen is open over —
     // the Cover Flow selection target and the long-press "Game
     // details" target. Grid tap-to-launch is untouched.
@@ -432,7 +465,8 @@ fun LibraryScreen(
     // report the takeover up, and reset it if Cover Flow
     // unmounts mid-detail (view-mode switch) so the title can
     // never get stuck hidden.
-    LaunchedEffect(coverDetailOpen) { onCoverDetailOpenChanged(coverDetailOpen) }
+    // 0.5.9: the Shelf Shift takeover hides the title too.
+    LaunchedEffect(coverDetailOpen, shelfOpen) { onCoverDetailOpenChanged(coverDetailOpen || shelfOpen) }
     LaunchedEffect(coverFlowActive) { if (!coverFlowActive) coverDetailOpen = false }
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
     val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
@@ -440,6 +474,18 @@ fun LibraryScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
+            // 0.5.9 Shelf Shift: while the detail is open the
+            // whole library (grid, header, console/collection
+            // menu) slides left, scales to .96 and dims to
+            // .14 under the spine + panel (mockup transform,
+            // same 0.6s progress that drives the overlay).
+            .graphicsLayer {
+                val p = shelfProgress.value
+                translationX = -0.34f * size.width * p
+                scaleX = 1f - 0.04f * p
+                scaleY = 1f - 0.04f * p
+                alpha = 1f - 0.86f * p
+            }
             .onGloballyPositioned { rootOrigin = it.boundsInRoot().topLeft }
             // v0.4.5 (wave 1): swipe left/right switches the pages
             // inside this tab (Games ↔ Milestones ↔ Achievements).
@@ -483,7 +529,8 @@ fun LibraryScreen(
                 onLaunchGame = onLaunchGame,
                 onToggleFavorite = onToggleFavorite,
                 onFetchMetadata = onFetchGameMetadata,
-                onYPressGame = { detailGame = it },
+                // Cover Flow browsing Y keeps the GameDetailSheet.
+                onYPressGame = { detailFromCoverFlow = true; detailGame = it },
                 // Dec 19: Cover Flow detail carries its own Y
                 // manage layer, wired to the same actions as the
                 // old Y sheet (which browsing Y still opens).
@@ -947,8 +994,9 @@ fun LibraryScreen(
         // fade) — the visible "slide in" Chris saw. A plain 52dp
         // spacer keeps the tabs row at the exact same Y; the only
         // fade left is the top bar's own, byte-identical to Home.
-        // Hidden while a Cover Flow detail takes over the screen.
-        if (!coverDetailOpen) {
+        // Hidden while a Cover Flow detail or the Shelf Shift
+        // detail takes over the screen.
+        if (!coverDetailOpen && !shelfOpen) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -1072,8 +1120,13 @@ fun LibraryScreen(
                 onPickFolder = { if (system.isRomSystem) onPickFolder(system) else onAddPcGame() },
                 onLaunchGame = onLaunchGame,
                 onLongPressGame = { game -> menuGame = game },
-                // v0.4.5 (wave 1): Y on a game opens its detail menu.
-                onYPressGame = { game -> detailGame = game },
+                // 0.5.9 Shelf Shift: console-view Y opens the
+                // Shelf Shift detail over this menu.
+                onYPressGame = { game ->
+                    detailFromCoverFlow = false
+                    detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
+                    detailGame = game
+                },
                 // B72 (Wave 2): Cover Flow taps open the full detail
                 // screen instead of launching.
                 onOpenDetails = { game -> fullDetailGame = game },
@@ -1120,8 +1173,17 @@ fun LibraryScreen(
                 },
                 onLaunchGame = { game -> openCollection = null; onLaunchGame(game) },
                 onLongPressGame = { game -> menuGame = game },
-                // v0.4.5 (wave 1): Y on a game opens its detail menu.
-                onYPressGame = { game -> detailGame = game },
+                // 0.5.9 Shelf Shift: playlist/collection Y
+                // reuses the same detail verbatim; only the
+                // spine label changes.
+                onYPressGame = { game ->
+                    detailFromCoverFlow = false
+                    detailContextLabel = (
+                        if (userPlaylist != null) "PLAYLIST · ${collection.title}"
+                        else "COLLECTION · ${collection.title}"
+                        ).uppercase()
+                    detailGame = game
+                },
                 // B72 (Wave 2): Cover Flow taps open the full detail
                 // screen instead of launching.
                 onOpenDetails = { game -> fullDetailGame = game },
@@ -1195,10 +1257,45 @@ fun LibraryScreen(
         )
     }
 
-    // Y game-detail menu (v0.4.5, wave 1): metadata, milestones,
+    // Y game detail (v0.4.5, wave 1): metadata, milestones,
     // performance profile, beaten mark, playlists, and actions.
+    // 0.5.9: console/playlist Y renders Shelf Shift; Cover Flow
+    // browsing Y keeps the GameDetailSheet.
     detailGame?.let { game ->
-        com.overclocked.launcher.ui.components.GameDetailSheet(
+        if (!detailFromCoverFlow) {
+            com.overclocked.launcher.ui.components.ShelfShiftDetail(
+                game = game,
+                metadata = gameMetadata[game.id],
+                emulatorLabel = emulatorLabelFor(game),
+                playtime = playtime["game:${game.id}"],
+                gameDriveMode = gameDriveModes[game.id],
+                gameFanMode = gameFanModes[game.id],
+                beaten = game.id in beatenGameIds,
+                playlists = playlists,
+                artworkPath = gameArtwork[game.id],
+                spineArtworkPath = gameSpineArtwork[game.id],
+                contextLabel = detailContextLabel.ifBlank {
+                    "${game.system.label} · ${emulatorLabelFor(game)}".uppercase()
+                },
+                progress = shelfProgress.value,
+                onPlay = { clearShelfNow(); onLaunchGame(game) },
+                onOpenFullDetails = { clearShelfNow(); fullDetailGame = game },
+                onChangeEmulator = { clearShelfNow(); onChangeEmulator(game) },
+                onPinGame = { clearShelfNow(); onPinGame(game) },
+                onHideGame = { clearShelfNow(); onHideGame(game) },
+                onChangeArtwork = { clearShelfNow(); onChangeGameArtwork(game) },
+                onScrapeArtwork = { clearShelfNow(); onScrapeGameArtwork(game) },
+                onBrowseArtwork = { clearShelfNow(); onBrowseGameArtwork(game) },
+                onDriveModeSelected = { mode -> onGameDriveModeSelected(game, mode) },
+                onFanModeSelected = { mode -> onGameFanModeSelected(game, mode) },
+                onToggleBeaten = { onToggleGameBeaten(game) },
+                onAddToPlaylist = { playlistId -> onAddGameToPlaylist(playlistId, game) },
+                onCreatePlaylist = { name -> onCreatePlaylistWithGame(name, game) },
+                onFetchMetadata = { onFetchGameMetadata(game) },
+                onToggleFavorite = { onToggleFavorite(game) },
+                onCloseRequest = { closeShelfDetail() }
+            )
+        } else com.overclocked.launcher.ui.components.GameDetailSheet(
             game = game,
             metadata = gameMetadata[game.id],
             emulatorLabel = emulatorLabelFor(game),

@@ -1375,6 +1375,17 @@ fun LauncherApp(
     // background) so no intermediate container can clip it
     // short of the bottom edge; Cover Flow drives this state.
     val coverDetailBackdrop = remember { com.overclocked.launcher.ui.components.CoverDetailBackdropState() }
+    // 0.5.9 RB fix: the detail backdrop belongs to the Library
+    // tab only. A dock switch (RB/LB) with a detail open used
+    // to leave the game's art painted behind the next tab
+    // until a second switch, because the tab swap disposes
+    // Cover Flow with the detail still open in its state and
+    // nothing cleared the frame. Clear it the moment the
+    // Library tab stops showing; Cover Flow also clears on
+    // dispose, so one RB both closes the detail and switches.
+    LaunchedEffect(screen) {
+        if (screen != Screen.LIBRARY) coverDetailBackdrop.frame = null
+    }
     // SteamGridDB scraping state (v0.1.5, item 19; outcomes and
     // progress per game/console in v0.1.6).
     var scrapingArtwork by remember { mutableStateOf(false) }
