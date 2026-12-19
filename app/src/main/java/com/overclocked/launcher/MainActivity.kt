@@ -1322,8 +1322,21 @@ fun LauncherApp(
         val pkgs = installedApps.filter { it.isGame(appGameOverrides) && !com.overclocked.launcher.data.isPcFrontEnd(it.packageName) }.map { it.packageName }
         gameAppLastUsed = withContext(Dispatchers.IO) { repository.lastUsedTimes(pkgs) }
     }
-    val jumpBackInGame: GameEntry? = remember(playtime, gameAppLastUsed, visibleGames, installedApps) {
-        com.overclocked.launcher.data.JumpBackIn.resolve(playtime, visibleGames, installedApps, gameAppLastUsed)
+    // Rift Resume: the tracked session wins Jump back in while
+    // it is not proven DEAD (its playtime stamp only lands at
+    // fold, so stamp ranking alone showed the previous game).
+    // Keyed on the session identity + liveness so the pick
+    // recomputes the moment either changes; the lock screen
+    // shares this value.
+    val jumpBackInGame: GameEntry? = remember(
+        playtime, gameAppLastUsed, visibleGames, installedApps,
+        resumeUi.session?.targetKey, resumeUi.session?.suspendedAtEpochMs, resumeUi.runningState,
+    ) {
+        com.overclocked.launcher.data.JumpBackIn.resolve(
+            playtime, visibleGames, installedApps, gameAppLastUsed,
+            activeSession = resumeUi.session,
+            activeState = resumeUi.runningState,
+        )
     }
     var screen by remember { mutableStateOf(Screen.HOME) }
     var scanning by remember { mutableStateOf(false) }
