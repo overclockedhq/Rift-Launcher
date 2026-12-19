@@ -43,33 +43,42 @@
 
 ⬇️ **Downloads** &nbsp; Emulators and GPU drivers from official sources, with live checks against GitHub releases so you hear about updates on your device, not days later.
 
-🎛️ **Control Center** &nbsp; Live performance meters, movable tiles, Wi-Fi controls and a Radio tile — one panel over your library, without leaving the launcher.
+🎛️ **Control Center** &nbsp; Live performance meters, movable tiles, Wi-Fi controls and a Radio tile — one panel over your library, without leaving the launcher. A slim metrics overlay keeps FPS, temps and battery on screen in-game.
+
+👥 **Friends** &nbsp; See who's online without leaving Rift — link Discord or Steam and check presence from the Friends panel.
 
 ## Showcase
 
 <p align="center">
-  <img src="docs/readme/home-widgets.png" width="49%" alt="Rift home screen with widgets">
-  <img src="docs/readme/library-grid.png" width="49%" alt="Console library grid">
+  <img src="docs/readme/home-widgets.jpg" width="49%" alt="Rift home screen with Games, Jump Back In, Free This Week and ClusterTune widgets">
+  <img src="docs/readme/library-grid.jpg" width="49%" alt="Console library grid — Switch, PS2, PSP, GameCube, PS3, Xbox 360 and Steam">
 </p>
 <p align="center">
-  <img src="docs/readme/cover-flow.png" width="49%" alt="Cover Flow view">
-  <img src="docs/readme/game-detail.png" width="49%" alt="Game detail sheet">
+  <img src="docs/readme/cover-flow.jpg" width="49%" alt="Cover Flow browsing with big box art">
+  <img src="docs/readme/game-detail.jpg" width="49%" alt="Game detail sheet with metadata, play stats and milestones">
 </p>
 <p align="center">
-  <img src="docs/readme/jump-back-in.png" width="49%" alt="Jump Back In widget and cracked running indicator">
-  <img src="docs/readme/control-center.png" width="49%" alt="Control Center panel">
+  <img src="docs/readme/jump-back-in.jpg" width="98%" alt="The Jump Back In widget pointing at a still-running game">
 </p>
 <p align="center">
-  <img src="docs/readme/radio-now-playing.png" width="49%" alt="Rift Radio now playing">
-  <img src="docs/readme/radio-tracks.png" width="49%" alt="Rift Radio track list">
+  <img src="docs/readme/control-center.jpg" width="49%" alt="Control Center panel with live FPS, CPU, GPU and RAM meters">
+  <img src="docs/readme/metrics-overlay.jpg" width="49%" alt="In-game metrics overlay showing FPS, temps, power and battery">
 </p>
 <p align="center">
-  <img src="docs/readme/milestones.png" width="49%" alt="Milestones and achievements">
-  <img src="docs/readme/downloads.png" width="49%" alt="Downloads hub">
+  <img src="docs/readme/radio-now-playing.jpg" width="49%" alt="Rift Radio now playing">
+  <img src="docs/readme/radio-tracks.jpg" width="49%" alt="Rift Radio track list with star ratings">
 </p>
 <p align="center">
-  <img src="docs/readme/settings-appearance.png" width="49%" alt="Appearance settings">
-  <img src="docs/readme/steam-library.png" width="49%" alt="Steam library view">
+  <img src="docs/readme/downloads.jpg" width="49%" alt="Downloads and update alerts settings">
+  <img src="docs/readme/gpu-drivers.jpg" width="49%" alt="GPU driver catalog filtered to this device">
+</p>
+<p align="center">
+  <img src="docs/readme/emulators.jpg" width="49%" alt="Emulator list with update badges">
+  <img src="docs/readme/steam-library.jpg" width="49%" alt="Steam and PC games in the library">
+</p>
+<p align="center">
+  <img src="docs/readme/friends.jpg" width="49%" alt="Friends panel with Discord presence">
+  <img src="docs/readme/settings-appearance.jpg" width="49%" alt="Appearance settings with accent colors and live preview">
 </p>
 
 <p align="center"><sub>Captured on an AYN Odin 3 Max running Rift 0.5.8.</sub></p>
@@ -84,6 +93,10 @@ When a game is still running, Rift keeps track of the session and marks it with 
   <img src="docs/releases/0.5.8/rift-0-5-8-resume.gif" width="620" alt="Leaving a game for a message, then jumping straight back in with Rift">
 </p>
 
+<p align="center">
+  <img src="docs/readme/jump-back-in.jpg" width="620" alt="The Jump Back In widget on the home screen, pointing at the game still in progress">
+</p>
+
 > Verified on the AYN Odin 3 Max. Resume behavior depends on the game and emulator keeping their session alive — if Android has already closed a game, Rift starts it fresh.
 
 ## Rift Radio
@@ -93,8 +106,12 @@ Your home screen gets a soundtrack. Rift Radio plays full tracks from **Rios** �
 The now-playing pill rides in the status bar while you browse, playback picks up where it left off, and a track you paused yourself stays paused. More packs are on the way.
 
 <p align="center">
-  <img src="docs/readme/radio-now-playing.png" width="49%" alt="Rift Radio now playing">
-  <img src="docs/readme/radio-tracks.png" width="49%" alt="Rift Radio track list">
+  <img src="docs/readme/radio-now-playing.jpg" width="49%" alt="Rift Radio now playing">
+  <img src="docs/readme/radio-tracks.jpg" width="49%" alt="Rift Radio track list">
+</p>
+
+<p align="center">
+  <img src="docs/readme/radio-playback.jpg" width="620" alt="Rift Radio playback settings — bed mix, volume and lo-fi">
 </p>
 
 ## Control Center
@@ -102,7 +119,14 @@ The now-playing pill rides in the status bar while you browse, playback picks up
 One panel for the stuff you actually check mid-session: live performance meters, Wi-Fi, quick toggles, joystick lights, and a Radio tile — with movable tiles you arrange your way.
 
 <p align="center">
-  <img src="docs/releases/0.5.8/rift-0-5-8-control-center.gif" width="360" alt="Rift Control Center panel">
+  <img src="docs/releases/0.5.8/rift-0-5-8-control-center.gif" width="49%" alt="Rift Control Center panel">
+  <img src="docs/readme/control-center.jpg" width="49%" alt="Control Center open over a game, with live FPS, temperature and RAM meters">
+</p>
+
+Prefer your numbers always visible? The slim metrics overlay rides along the top of the screen in-game — FPS, CPU temp, power draw, battery and RAM at a glance.
+
+<p align="center">
+  <img src="docs/readme/metrics-overlay.jpg" width="620" alt="In-game metrics overlay along the top of the screen">
 </p>
 
 Rift also speaks [ClusterTune](https://overclockedhq.com/rift): set a drive mode globally or per game, and Rift applies it when the game launches.
@@ -117,6 +141,11 @@ Per-game performance profiles, playtime tracking, favorites, playlists and smart
   <img src="docs/releases/0.5.6/cover-flow-detail.gif" width="620" alt="Cover Flow with big box art">
 </p>
 
+<p align="center">
+  <img src="docs/readme/library-grid.jpg" width="49%" alt="Console library grid">
+  <img src="docs/readme/steam-library.jpg" width="49%" alt="Steam and PC games alongside your ROMs">
+</p>
+
 ## Downloads & driver updates
 
 Rift keeps your handheld current so you don't have to babysit release pages:
@@ -127,7 +156,12 @@ Rift keeps your handheld current so you don't have to babysit release pages:
 - **Multi-download** with per-download progress — queue a few and keep browsing.
 
 <p align="center">
-  <img src="docs/readme/downloads.png" width="620" alt="Downloads hub with emulator and driver updates">
+  <img src="docs/readme/downloads.jpg" width="620" alt="Downloads hub with emulator and driver updates">
+</p>
+
+<p align="center">
+  <img src="docs/readme/gpu-drivers.jpg" width="49%" alt="GPU drivers filtered to this device's Adreno">
+  <img src="docs/readme/emulators.jpg" width="49%" alt="Emulator list with an update ready to install">
 </p>
 
 ## Milestones & achievements
@@ -138,6 +172,20 @@ Link RetroAchievements and unlocks earn Rift points (5 / 10 / 25 / 50 by achieve
 
 <p align="center">
   <img src="docs/releases/0.5.6/milestones-cover-grid.png" width="620" alt="Milestones and achievements">
+</p>
+
+Every game's detail sheet carries its own milestone progress, playtime and session stats:
+
+<p align="center">
+  <img src="docs/readme/game-detail.jpg" width="620" alt="Game detail sheet showing metadata, play stats and milestone progress">
+</p>
+
+## Friends
+
+Link Discord or Steam in Accounts and the Friends panel shows who's online, idle or in a game — no phone-checking mid-session. Presence refreshes on open, and unlinking is one tap.
+
+<p align="center">
+  <img src="docs/readme/friends.jpg" width="620" alt="Friends panel with Discord presence">
 </p>
 
 ## Requirements
