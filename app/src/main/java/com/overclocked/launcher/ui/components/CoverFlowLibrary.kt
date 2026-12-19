@@ -38,7 +38,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import android.util.Log
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -166,6 +168,96 @@ private class CfGeo(
     }
 }
 
+/**
+ * Dec 19 bottom-gap fix (third attempt): the detail's scrim and
+ * art used to draw inside Cover Flow's own subtree, measured
+ * against the window root — the arithmetic reached the bottom
+ * edge on paper, yet on the Odin the backdrop still stopped
+ * ~70px short and the carousel/dock strip showed below it
+ * (Chris's Dec 19, 12:20 PM PT screenshot). Something between
+ * the window root and Cover Flow (the tab-switch AnimatedContent
+ * is the prime suspect) clips the overflow, so offset arithmetic
+ * inside this subtree cannot win. The backdrop now renders at
+ * the window root instead: MainActivity hosts
+ * [CoverDetailBackdropHost] as a sibling above the home
+ * background and below the tab content, dock and status bar,
+ * and Cover Flow drives it through this state. The metadata
+ * panel stays in Cover Flow (it draws above the backdrop
+ * through the transparent library), and a transparent
+ * click-catcher stays in place so taps outside the panel still
+ * close the detail exactly as the old scrim did.
+ */
+class CoverDetailBackdropState {
+    var frame by mutableStateOf<CoverDetailBackdropFrame?>(null)
+    var onScrimClick: () -> Unit = {}
+}
+
+/** One frame of the root-level detail backdrop, in window-root pixels. */
+data class CoverDetailBackdropFrame(
+    val artworkPath: String?,
+    val progress: Float,
+    val menuProgress: Float,
+    /** Where the travelling cover starts: its frozen carousel rect. */
+    val startLeftPx: Float,
+    val startTopPx: Float,
+    val startWidthPx: Float,
+    val startHeightPx: Float
+)
+
+val LocalCoverDetailBackdrop = compositionLocalOf<CoverDetailBackdropState?> { null }
+
+/**
+ * The detail backdrop at the window root: full-window scrim plus
+ * the cover art growing from its carousel rect to the full-height
+ * left treatment (41% of the width, Crop with the mockup focal
+ * point — aspect preserved, never stretched). Drawn by
+ * MainActivity above the home background and below the tab
+ * content, so the dock and status bar stay visible over it
+ * while the art runs behind them to the physical bottom edge.
+ */
+@Composable
+fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
+    val frame = state.frame ?: return
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val hostW = with(density) { maxWidth.toPx() }
+        val hostH = with(density) { maxHeight.toPx() }
+        val p = frame.progress
+        val endW = hostW * 0.41f
+        val left = frame.startLeftPx * (1f - p)
+        val top = frame.startTopPx * (1f - p)
+        val w = frame.startWidthPx + (endW - frame.startWidthPx) * p
+        val h = frame.startHeightPx + (hostH - frame.startHeightPx) * p
+        // Scrim: covers the whole window behind the dock/status
+        // bar. Clicks in the bottom strip land here (the tab
+        // content no longer covers it); Cover Flow's in-place
+        // click-catcher handles the rest. Never a focus stop.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(OverclockedColors.Background.copy(alpha = p))
+                .focusProperties { canFocus = false }
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.onScrimClick() }
+        )
+        CoverFlowDetailArt(
+            artworkPath = frame.artworkPath,
+            progress = p,
+            menuProgress = frame.menuProgress,
+            modifier = Modifier
+                .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
+        )
+    }
+}
+
+/**
+ * Dec 19 layout diagnostics for the bottom-gap fix: shows the
+ * measured window geometry on the detail itself so one Odin
+ * screenshot settles root height vs clip questions. Flip to
+ * false once Chris's test confirms the gap is closed.
+ */
+private const val COVERFLOW_LAYOUT_DEBUG = true
+
 @Composable
 fun CoverFlowLibrary(
     games: List<GameEntry>,
@@ -200,6 +292,14 @@ fun CoverFlowLibrary(
     onBrowseArtwork: (GameEntry) -> Unit = {},
     /** Dec 12 takeover: reports when a game's detail is open so the library header can hide. */
     onDetailOpenChanged: (Boolean) -> Unit = {},
+    /**
+     * Dec 19: distance from the screen's bottom edge to the
+     * detail hints row. MainActivity sizes it so the hints clear
+     * the dock (above it for a centered dock, a small margin
+     * otherwise); the scroll viewport takes the rest, so the
+     * reclaimed bottom strip shows more About/Milestones text.
+     */
+    detailBottomClearance: Dp = 26.dp,
     /** Render-test hooks. */
     initialIndex: Int = 0,
     initiallySelected: Boolean = false,
@@ -232,6 +332,14 @@ fun CoverFlowLibrary(
         )
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
+    // Dec 19 bottom-gap fix: clear the root backdrop once the
+    // detail has fully closed (selected clears after the close
+    // animation, so the art shrinks back into the carousel
+    // before the host lets go of it).
+    val backdropState = LocalCoverDetailBackdrop.current
+    LaunchedEffect(selected) {
+        if (selected == null) backdropState?.frame = null
+    }
     val carouselFocus = remember { FocusRequester() }
     var carouselFocused by remember { mutableStateOf(false) }
     // A smaller library: keep the position valid.
@@ -530,35 +638,85 @@ fun CoverFlowLibrary(
             val topY = effectiveGeo.top + (endTop - effectiveGeo.top) * p
             val w = effectiveGeo.coverW + (endW - effectiveGeo.coverW) * p
             val h = effectiveGeo.coverH + (endH - effectiveGeo.coverH) * p
-            // Tap outside (the scrim) returns to the carousel.
-            Box(
-                Modifier
-                    .offset { IntOffset(0, (-topInsetPx).roundToInt()) }
-                    .requiredSize(with(density) { wPx.toDp() }, with(density) { screenH.toDp() })
-                    .background(OverclockedColors.Background.copy(alpha = p))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closeDetail() }
-            )
-            CoverFlowDetailArt(
-                artworkPath = gameArtwork[game.id],
-                progress = p,
-                menuProgress = menuAnim.value,
-                modifier = Modifier
-                    .offset { IntOffset(left.roundToInt(), topY.roundToInt()) }
-                    .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
-            )
+            // Dec 19 bottom-gap fix: the scrim and art render at
+            // the window root now (see CoverDetailBackdropState)
+            // so nothing between here and the window can clip
+            // them short of the bottom edge. Cover Flow drives
+            // the root host with the frozen cover's rect in root
+            // coordinates; the host grows it to the full-height
+            // treatment behind the dock and status bar. The
+            // in-place Boxes below stay only as the render-test
+            // fallback when no host is provided.
+            val backdropHost = LocalCoverDetailBackdrop.current
+            if (backdropHost != null) {
+                SideEffect {
+                    backdropHost.onScrimClick = { closeDetail() }
+                    backdropHost.frame = CoverDetailBackdropFrame(
+                        artworkPath = gameArtwork[game.id],
+                        progress = p,
+                        menuProgress = menuAnim.value,
+                        startLeftPx = (contentBounds?.left ?: 0f) + startX,
+                        startTopPx = topInsetPx + effectiveGeo.top,
+                        startWidthPx = effectiveGeo.coverW,
+                        startHeightPx = effectiveGeo.coverH
+                    )
+                }
+                // Transparent click-catcher where the scrim used
+                // to draw: taps outside the panel still close the
+                // detail and never reach the carousel behind it.
+                // Taps on the art itself stay inert, exactly as
+                // the in-place art's no-op click behaved before
+                // the backdrop moved to the root host.
+                val artRightState = rememberUpdatedState(left + w)
+                Box(
+                    Modifier
+                        .offset { IntOffset(0, (-topInsetPx).roundToInt()) }
+                        .requiredSize(with(density) { wPx.toDp() }, with(density) { screenH.toDp() })
+                        .pointerInput(Unit) {
+                            detectTapGestures { tap ->
+                                if (tap.x > artRightState.value) closeDetail()
+                            }
+                        }
+                )
+            } else {
+                // Tap outside (the scrim) returns to the carousel.
+                Box(
+                    Modifier
+                        .offset { IntOffset(0, (-topInsetPx).roundToInt()) }
+                        .requiredSize(with(density) { wPx.toDp() }, with(density) { screenH.toDp() })
+                        .background(OverclockedColors.Background.copy(alpha = p))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closeDetail() }
+                )
+                CoverFlowDetailArt(
+                    artworkPath = gameArtwork[game.id],
+                    progress = p,
+                    menuProgress = menuAnim.value,
+                    modifier = Modifier
+                        .offset { IntOffset(left.roundToInt(), topY.roundToInt()) }
+                        .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
+                )
+            }
             // Floating metadata column: starts at 35.5% of the
             // screen width, inside the art's fade zone, and runs
-            // 9.5% from the top to 12.5% from the bottom (mockup
-            // proportions, converted from screen fractions).
+            // from 9.5% off the top to detailBottomClearance off
+            // the bottom (mockup top proportion; the bottom now
+            // reaches into the reclaimed strip, Dec 19).
             val panelStart = with(density) { (wPx * 0.355f).toDp() }
             val panelEnd = with(density) { (wPx * 0.045f).toDp() }
             // The mockup's 9.5% top sits above this container's
             // top edge (the status-pill zone), so the column is
-            // offset up into it rather than padded; the bottom
-            // padding then lands the hints at 87.5% of the screen.
+            // offset up into it rather than padded.
+            // Dec 19: the column now runs to detailBottomClearance
+            // above the screen's bottom edge (sized by
+            // MainActivity so the hints clear the dock) instead
+            // of stopping at 87.5% — the reclaimed bottom strip
+            // goes to the scroll viewport, so more About and
+            // Milestones text shows before scrolling. The panel
+            // height is required explicitly because it extends
+            // past this container's own bottom edge.
             val panelTopPx = screenH * 0.095f - topInsetPx
-            val panelBottomPx = (hPx + panelTopPx) - (screenH * 0.875f - topInsetPx)
-            val panelBottom = with(density) { panelBottomPx.coerceAtLeast(0f).toDp() }
+            val panelBottomMarginPx = with(density) { detailBottomClearance.toPx() }
+            val panelHeightPx = (screenH - screenH * 0.095f - panelBottomMarginPx).coerceAtLeast(0f)
             CoverFlowDetailPanel(
                 game = game,
                 metadata = gameMetadata[game.id],
@@ -590,13 +748,43 @@ fun CoverFlowLibrary(
                 onBack = { closeDetail() },
                 modifier = Modifier
                     .offset { IntOffset(0, panelTopPx.roundToInt()) }
-                    .padding(start = panelStart, end = panelEnd, bottom = panelBottom)
-                    .fillMaxSize()
+                    .padding(start = panelStart, end = panelEnd)
+                    .fillMaxWidth()
+                    .requiredHeight(with(density) { panelHeightPx.toDp() })
                     .graphicsLayer {
                         alpha = p
                         translationX = (1f - p) * 64.dp.toPx()
                     }
             )
+            // Dec 19 layout diagnostics (bottom-gap fix): the
+            // measured window geometry, logged once per open and
+            // shown on the detail while COVERFLOW_LAYOUT_DEBUG
+            // is on, so Chris's test screenshot settles whether
+            // the root measurement or an ancestor clip caused
+            // the gap. Remove with the flag once verified.
+            LaunchedEffect(game.id) {
+                Log.d(
+                    "RiftCoverFlow",
+                    "detail open rootH=$rootHeightPx contentTop=${contentBounds?.top} " +
+                        "contentBottom=${contentBounds?.bottom} hPx=$hPx screenH=$screenH " +
+                        "topInset=$topInsetPx bottomInset=$bottomInsetPx " +
+                        "panelBottomMargin=$panelBottomMarginPx panelHeight=$panelHeightPx " +
+                        "backdrop=${if (backdropHost != null) "host" else "inplace"}"
+                )
+            }
+            if (COVERFLOW_LAYOUT_DEBUG) {
+                Text(
+                    "rootH $rootHeightPx · top ${contentBounds?.top?.roundToInt()} · " +
+                        "bottom ${contentBounds?.bottom?.roundToInt()} · hPx ${hPx.roundToInt()} · " +
+                        "screenH ${screenH.roundToInt()} · margin ${panelBottomMarginPx.roundToInt()}",
+                    style = mono(9f, 500, Color.White.copy(alpha = 0.85f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset { IntOffset(0, bottomInsetPx.roundToInt()) }
+                        .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
         }
     }
 }

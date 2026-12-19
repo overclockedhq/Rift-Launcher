@@ -308,6 +308,15 @@ fun LibraryScreen(
     libraryViewMode: GamesViewMode = GamesViewMode.GRID,
     onLibraryViewModeSelected: (GamesViewMode) -> Unit = {},
     bottomClearance: Dp = 0.dp,
+    /**
+     * Dec 19: bottom margin for the Cover Flow detail's hints
+     * row (MainActivity sizes it against the dock position so
+     * the hints clear the dock while the scroll viewport takes
+     * the reclaimed strip). Defaults to the dock clearance.
+     */
+    detailBottomClearance: Dp = bottomClearance,
+    /** Dec 19: reports the Cover Flow detail takeover so the top bar title can hide. */
+    onCoverDetailOpenChanged: (Boolean) -> Unit = {},
     // 0.5.6: the next-unlock widget opens this screen on the
     // Achievements page, on one game's detail. The request is
     // applied when it arrives; the focus id clears itself once
@@ -418,6 +427,13 @@ fun LibraryScreen(
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
     var coverDetailOpen by remember { mutableStateOf(false) }
+    // Dec 19: the top bar's "Game Library" title hides while
+    // the detail owns the screen (status pill and dock stay);
+    // report the takeover up, and reset it if Cover Flow
+    // unmounts mid-detail (view-mode switch) so the title can
+    // never get stuck hidden.
+    LaunchedEffect(coverDetailOpen) { onCoverDetailOpenChanged(coverDetailOpen) }
+    LaunchedEffect(coverFlowActive) { if (!coverFlowActive) coverDetailOpen = false }
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
     val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
 
@@ -487,6 +503,7 @@ fun LibraryScreen(
                 onScrapeArtwork = onScrapeGameArtwork,
                 onBrowseArtwork = onBrowseGameArtwork,
                 onDetailOpenChanged = { coverDetailOpen = it },
+                detailBottomClearance = detailBottomClearance,
                 // B77: Cover Flow reaches down to just above the dock. bottomClearance
                 // carries a 24dp scroll gap meant for lists; the caption only needs a
                 // few dp, so the covers get that space.

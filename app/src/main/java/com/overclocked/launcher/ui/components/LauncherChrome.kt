@@ -1,6 +1,7 @@
 package com.overclocked.launcher.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -335,6 +336,8 @@ fun LauncherTopBar(
     subtitle: String? = null,
     /** Dual screen: false hides only the status pill when the status bar is placed on the bottom screen. */
     showStatusPill: Boolean = true,
+    /** Dec 19: false fades the page title out (Cover Flow detail takeover); the status pill stays. */
+    titleVisible: Boolean = true,
 ) {
     Row(
         modifier
@@ -366,32 +369,42 @@ fun LauncherTopBar(
             // lockup — Space Grotesk 700 title with the muted
             // subtitle on its baseline; tab switches play the
             // mockup's 0.28s fade + 5dp rise.
-            AnimatedContent(
-                targetState = title to subtitle,
-                transitionSpec = {
-                    (fadeIn(tween(280)) + slideInVertically(tween(280)) { 5 })
-                        .togetherWith(fadeOut(tween(280)) + slideOutVertically(tween(280)) { -5 })
-                },
-                label = "topBarTitle"
-            ) { (t, sub) ->
-                Row(
-                    Modifier
-                        .weight(1f, fill = false)
-                        .focusProperties { canFocus = false },
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Text(t, style = riftTitle(25f, 700, OverclockedColors.TextPrimary), maxLines = 1)
-                    if (sub != null) {
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            sub,
-                            style = sans(12.5f, 600, OverclockedColors.TextMuted),
-                            maxLines = 1,
-                            modifier = Modifier.padding(bottom = 4.dp)
-                        )
+            // Dec 19: while a Cover Flow detail owns the screen
+            // the title fades out entirely (the detail is its
+            // own screen); the status pill and scrim stay. The
+            // trailing spacer keeps the pill right-aligned
+            // through the fade.
+            AnimatedVisibility(
+                visible = titleVisible,
+                enter = fadeIn(tween(300)),
+                exit = fadeOut(tween(200))
+            ) {
+                AnimatedContent(
+                    targetState = title to subtitle,
+                    transitionSpec = {
+                        (fadeIn(tween(280)) + slideInVertically(tween(280)) { 5 })
+                            .togetherWith(fadeOut(tween(280)) + slideOutVertically(tween(280)) { -5 })
+                    },
+                    label = "topBarTitle"
+                ) { (t, sub) ->
+                    Row(
+                        Modifier.focusProperties { canFocus = false },
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Text(t, style = riftTitle(25f, 700, OverclockedColors.TextPrimary), maxLines = 1)
+                        if (sub != null) {
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                sub,
+                                style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
         } else {
             Spacer(Modifier.weight(1f))
         }
