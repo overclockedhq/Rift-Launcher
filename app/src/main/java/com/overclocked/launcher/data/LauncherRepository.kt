@@ -115,8 +115,21 @@ data class HomePlacement(
 class LauncherRepository(private val context: Context) {
 
     companion object {
-        /** Default accent — Overclocked pink #C258A0. */
-        const val DEFAULT_ACCENT_ARGB: Int = 0xFFC258A0.toInt()
+        /**
+         * Default accent — Rift coral #E05A4E (Chris, Dec 19,
+         * 2026: fresh installs default to coral). Only used
+         * when no accent pref is stored; a saved accent always
+         * wins (see [accentArgb]).
+         */
+        const val DEFAULT_ACCENT_ARGB: Int = 0xFFE05A4E.toInt()
+
+        /**
+         * Fresh-install Jump Back In seed height: 288dp = 3
+         * grid rows, the Large footprint (hero + Also-recent
+         * 2x2 rail) at the full 6-column width. Seed path
+         * only — existing layouts keep their JBI size.
+         */
+        const val JUMP_BACK_IN_SEED_HEIGHT_DP = 288f
         // Dec 16 settings redo: the floor drops from 0.8 (89% shown)
         // to 0.765 (85% shown) so the inline UI-size slider covers
         // the mockup's 85% stop and its 88% quick stop. Stored values
@@ -148,6 +161,8 @@ class LauncherRepository(private val context: Context) {
     private val uiScaleKey = floatPreferencesKey("ui_scale")
     private val accentArgbKey = intPreferencesKey("accent_color_argb")
     private val userNameKey = stringPreferencesKey("user_name")
+    // Kept only so migrateRemoveDeviceVisual() can delete the
+    // stored value; nothing reads the device pick any more.
     private val showroomDeviceKey = stringPreferencesKey("showroom_device")
     private val dockSizeKey = stringPreferencesKey("dock_size")
     private val dockPositionKey = stringPreferencesKey("dock_position")
@@ -282,6 +297,14 @@ class LauncherRepository(private val context: Context) {
     // v0.1.12: home styles become widgets — see
     // migrateHomeStylesToWidgets().
     private val homeStyleWidgetsMigratedKey = booleanPreferencesKey("home_style_widgets_migrated")
+    // Device widget removal: stored DEVICE_VISUAL widgets are
+    // dropped and their grid gap closed — see
+    // migrateRemoveDeviceVisual().
+    private val deviceVisualRemovedMigratedKey = booleanPreferencesKey("device_visual_removed_migrated")
+    // Plain Battery widget removal (Dec 19, 2026): stored
+    // STAT/battery widgets become BATTERY_FORECAST in place —
+    // see migrateRemoveBatteryStatWidget().
+    private val batteryStatRemovedMigratedKey = booleanPreferencesKey("battery_stat_removed_migrated")
     private val consoleTileSpansKey = stringPreferencesKey("console_tile_spans_json")
     private val consoleGamesLayoutKey = stringPreferencesKey("console_games_layout")
     private val libraryViewModeKey = stringPreferencesKey("library_view_mode")
@@ -343,15 +366,8 @@ class LauncherRepository(private val context: Context) {
             } ?: emptyList()
     }
 
-    private fun decodeHomeWidgets(raw: String?): List<HomeWidget> {
-        if (raw == null) return emptyList()
-        runCatching { json.decodeFromString<List<HomeWidget>>(raw) }.getOrNull()
-            ?.let { return it }
-        return runCatching { json.decodeFromString<List<HomeWidgetLegacy>>(raw) }.getOrNull()
-            ?.map { legacy ->
-                HomeWidget(legacy.id, legacy.type, legacy.label, legacy.target, legacy.position, legacy.size.toWidgetSize())
-            } ?: emptyList()
-    }
+    private fun decodeHomeWidgets(raw: String?): List<HomeWidget> =
+        decodeHomeWidgetsJson(raw, json)
 
     private fun decodeStatSizes(raw: String?): Map<String, TileSize> {
         if (raw == null) return emptyMap()
@@ -472,12 +488,6 @@ class LauncherRepository(private val context: Context) {
     /** The user's profile name for the home-screen greeting ("Hello, [name]"). */
     val userName: Flow<String> = context.launcherDataStore.data.map { prefs ->
         prefs[userNameKey] ?: ""
-    }
-
-    /** Device shown in the Showroom home style (Odin 3 / Retroid Pocket 6). */
-    val showroomDevice: Flow<ShowroomDevice> = context.launcherDataStore.data.map { prefs ->
-        prefs[showroomDeviceKey]?.let { runCatching { ShowroomDevice.valueOf(it) }.getOrNull() }
-            ?: ShowroomDevice.ODIN_3
     }
 
     /** Bottom dock size — Standard is the default (v0.1.2). */
@@ -1445,12 +1455,17 @@ class LauncherRepository(private val context: Context) {
         context.launcherDataStore.edit { it[driveModeAtTopKey] = atTop }
     }
 
-    /** Point a hero widget at a different game (v0.1.8, item 12a). */
+    /**
+     * Point a hero widget at a different game (v0.1.8, item 12a).
+     * Phase 6: dual-source widgets retarget through
+     * [retargetWithSourceSwap] — a Y-sheet source change whose
+     * source is already placed on the page swaps sources with
+     * that placement instead of creating a duplicate.
+     */
     suspend fun retargetHomeWidget(widgetId: String, target: String, label: String) {
-        val current = homeWidgets.first().map {
-            if (it.id == widgetId) it.copy(target = target, label = label) else it
-        }
-        setHomeWidgets(current)
+        setHomeWidgets(
+            retargetWithSourceSwap(homeWidgets.first(), widgetId, target, label)
+        )
     }
 
     /**
@@ -1545,8 +1560,11 @@ class LauncherRepository(private val context: Context) {
      *
      * v0.1.6: the battery stat is NOT in the default order any more —
      * the strip defaults to storage + games, and battery lives in the
-     * top bar next to the clock instead (see GreetingHeader). Battery
-     * can be added back from the add-widgets picker ([addBatteryStat]).
+     * top bar next to the clock instead (see GreetingHeader). The
+     * strip's battery readout is home chrome and stays available
+     * here; the plain Battery *widget* was removed Dec 19, 2026
+     * (Battery Forecast is the only battery widget — see
+     * [migrateRemoveBatteryStatWidget]).
      * Any non-empty subset of the three keys is valid; anything else
      * falls back to the default.
      */
@@ -1587,27 +1605,6 @@ class LauncherRepository(private val context: Context) {
         context.launcherDataStore.edit {
             it[statsStripVisibleKey] = true
             it[hiddenStatsKey] = json.encodeToString(emptyList<String>())
-        }
-    }
-
-    /**
-     * Add the battery stat back to the strip (v0.1.6): appends
-     * "battery" to the strip order (if absent) and unhides it.
-     * Used by the add-widgets picker's "Battery" row — the battery
-     * tile is opt-in now that the top bar shows the level.
-     */
-    suspend fun addBatteryStat() {
-        // Never duplicate a battery stat that already lives as a STAT
-        // widget in the widgets flow (v0.1.7, item 7: a stat dragged
-        // out of the strip becomes a widget, and must not reappear in
-        // the strip too).
-        if (homeWidgets.first().any { it.type == HomeWidgetType.STAT && it.target == "battery" }) return
-        val order = statOrder.first().toMutableList()
-        if ("battery" !in order) order.add("battery")
-        val hidden = hiddenStats.first().toMutableSet().apply { remove("battery") }
-        context.launcherDataStore.edit {
-            it[statOrderKey] = json.encodeToString(order)
-            it[hiddenStatsKey] = json.encodeToString(hidden.toList())
         }
     }
 
@@ -1683,10 +1680,12 @@ class LauncherRepository(private val context: Context) {
     }
 
     /**
-     * v0.3.1: add a stat (storage / games / battery) to the home as a free
+     * v0.3.1: add a stat (storage / games) to the home as a free
      * STAT widget at the bottom of the grid, instead of putting it back in
      * the fixed strip above everything. No-op if it is already a widget on
-     * that page, or (storage / battery only) already in the strip.
+     * that page, or (storage only) already in the strip. The plain
+     * Battery stat widget was removed Dec 19, 2026 — "battery"
+     * returns false (Battery Forecast is the only battery widget).
      */
     /** Returns true when the stat widget was actually added. */
     suspend fun addStatWidget(
@@ -1695,7 +1694,7 @@ class LauncherRepository(private val context: Context) {
         page: Int = 0,
         placement: HomePlacement? = null
     ): Boolean {
-        if (statKey !in listOf("battery", "storage", "games")) return false
+        if (statKey !in listOf("storage", "games")) return false
         val widgets = homeWidgets.first()
         // Per page, like every other widget: a stat on page 1 must
         // not silently block adding it on page 2. The strip only
@@ -1706,8 +1705,8 @@ class LauncherRepository(private val context: Context) {
         // card — a different surface from the strip's count tile —
         // so the strip must not block adding it; strip and flow
         // coexist (the strip keeps the count, the flow rolls the
-        // covers). Storage and battery still treat "in the strip"
-        // as already home. The escape-above conversion is
+        // covers). Storage still treats "in the strip" as
+        // already home. The escape-above conversion is
         // untouched: dragging the flow card onto the strip still
         // returns it there.
         if (inStrip && statKey != "games") return false
@@ -2116,7 +2115,7 @@ class LauncherRepository(private val context: Context) {
      * signature widgets get pre-placed at the TOP of the widgets
      * flow, in reading order, so the home on upgrade looks like the
      * style it replaces:
-     *  - SHOWROOM → Device visual + Jump back in
+     *  - SHOWROOM → Jump back in
      *  - NOW_PLAYING → Hero card for the most recently played game
      *    (first game in the library when nothing has been played;
      *    nothing when the library is empty)
@@ -2143,16 +2142,6 @@ class LauncherRepository(private val context: Context) {
         val inserts = mutableListOf<HomeWidget>()
         when (style) {
             HomeStyle.SHOWROOM -> {
-                if (current.none { it.type == HomeWidgetType.DEVICE_VISUAL }) {
-                    inserts += HomeWidget(
-                        id = "device-visual",
-                        type = HomeWidgetType.DEVICE_VISUAL,
-                        label = "Device visual",
-                        target = "",
-                        position = 0,
-                        size = TileSize(1f, 224f)
-                    )
-                }
                 if (current.none { it.type == HomeWidgetType.JUMP_BACK_IN }) {
                     inserts += HomeWidget(
                         id = "jump-back-in",
@@ -2160,7 +2149,10 @@ class LauncherRepository(private val context: Context) {
                         label = "Jump back in",
                         target = "",
                         position = 0,
-                        size = TileSize(1f, 112f)
+                        // Chris (Dec 19, 2026): seed at Large
+                        // (6x3) so the hero + 2x2 rail shows
+                        // out of the box on a fresh install.
+                        size = TileSize(1f, JUMP_BACK_IN_SEED_HEIGHT_DP)
                     )
                 }
             }
@@ -2217,6 +2209,102 @@ class LauncherRepository(private val context: Context) {
         val merged = (placedInserts + shifted).mapIndexed { i, w -> w.copy(position = i) }
         setHomeWidgets(merged)
         context.launcherDataStore.edit { it[homeStyleWidgetsMigratedKey] = true }
+    }
+
+    /**
+     * One-time Device-widget removal. [decodeHomeWidgets] already
+     * filters DEVICE_VISUAL out on every read, so the widget is
+     * invisible from the first launch of this build; this pass
+     * makes the removal permanent in storage: the stored home and
+     * lock lists are rewritten without it, the grid gap it left
+     * on each home page is closed (same-page widgets and pinned
+     * items below it shift up by its row span), positions are
+     * renumbered, and the orphaned "showroom_device" preference
+     * is deleted. Runs before repairHomeLayout() in MainActivity:
+     * repair reads through the filtering decoder, so a repair
+     * rewrite landing first would erase the stored Device widget
+     * before its gap could be measured (the style migration no
+     * longer seeds one, so nothing re-creates it afterwards).
+     * Guarded by
+     * [deviceVisualRemovedMigratedKey]; idempotent — a re-run
+     * after a mid-migration crash finds no DEVICE_VISUAL left
+     * and only re-sets the flag.
+     */
+    suspend fun migrateRemoveDeviceVisual() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[deviceVisualRemovedMigratedKey] == true) return
+        // Read the RAW stored lists: the flows already hide
+        // DEVICE_VISUAL, so only the unfiltered decode can see
+        // which widgets to remove and where their gaps are.
+        val storedHome = decodeHomeWidgetsJsonUnfiltered(prefs[homeWidgetsKey], json)
+        if (storedHome.any { it.type == HomeWidgetType.DEVICE_VISUAL }) {
+            val (widgets, pinned) = closeDeviceVisualGaps(storedHome, pinnedItems.first())
+            setHomeWidgets(widgets)
+            setPinnedItems(pinned)
+        }
+        val storedLock = decodeHomeWidgetsJsonUnfiltered(prefs[lockScreenWidgetsKey], json)
+        if (storedLock.any { it.type == HomeWidgetType.DEVICE_VISUAL }) {
+            // The setter renumbers positions in list order.
+            setLockScreenWidgets(decodeHomeWidgets(prefs[lockScreenWidgetsKey]))
+        }
+        context.launcherDataStore.edit {
+            it.remove(showroomDeviceKey)
+            it[deviceVisualRemovedMigratedKey] = true
+        }
+        // Resolve any overlap the gap-closing shift created
+        // (writes back only when something actually changed).
+        repairHomeLayout()
+    }
+
+    /**
+     * One-time plain-Battery-widget removal (Chris, Dec 19,
+     * 2026): Battery Forecast is the only battery widget.
+     * [decodeHomeWidgetsJson] already filters STAT/battery out
+     * on every read, so the plain card is invisible from the
+     * first launch of this build; this pass makes the removal
+     * permanent in storage: each placed STAT/battery widget
+     * (home and lock) converts to BATTERY_FORECAST at the same
+     * size, cell, and page. Forecast is one-per-page, so when
+     * a page already carries a Forecast (placed earlier, or an
+     * earlier battery stat on that page just converted), the
+     * duplicate battery stat drops cleanly and its grid gap
+     * closes (same-page tiles below shift up by its row span).
+     * The stats strip's battery readout is home chrome, not a
+     * widget — the strip order is untouched. Runs beside
+     * [migrateRemoveDeviceVisual], before repairHomeLayout:
+     * repair reads through the filtering decoder, so a repair
+     * rewrite landing first would erase the stored battery
+     * stat before its cell could be converted. Guarded by
+     * [batteryStatRemovedMigratedKey]; idempotent — a re-run
+     * after a mid-migration crash finds no STAT/battery left
+     * and only re-sets the flag.
+     */
+    suspend fun migrateRemoveBatteryStatWidget() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[batteryStatRemovedMigratedKey] == true) return
+        // Read the RAW stored lists: the flows already hide
+        // STAT/battery, so only the unfiltered decode can see
+        // which widgets to convert and where their cells are.
+        val storedHome = decodeHomeWidgetsJsonUnfiltered(prefs[homeWidgetsKey], json)
+        if (storedHome.any { it.type == HomeWidgetType.STAT && it.target == "battery" }) {
+            val (widgets, pinned) = convertBatteryStatWidgets(storedHome, pinnedItems.first())
+            setHomeWidgets(widgets)
+            setPinnedItems(pinned)
+        }
+        val storedLock = decodeHomeWidgetsJsonUnfiltered(prefs[lockScreenWidgetsKey], json)
+        if (storedLock.any { it.type == HomeWidgetType.STAT && it.target == "battery" }) {
+            // The lock list is a plain vertical list (no grid),
+            // so conversion needs no gap-close; the setter
+            // renumbers positions in list order.
+            val (lockWidgets, _) = convertBatteryStatWidgets(storedLock, emptyList())
+            setLockScreenWidgets(lockWidgets)
+        }
+        context.launcherDataStore.edit {
+            it[batteryStatRemovedMigratedKey] = true
+        }
+        // Resolve any overlap the gap-closing shift created
+        // (writes back only when something actually changed).
+        repairHomeLayout()
     }
 
     /**
@@ -2420,10 +2508,6 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setUserName(name: String) {
         context.launcherDataStore.edit { it[userNameKey] = name.trim().take(40) }
-    }
-
-    suspend fun setShowroomDevice(device: ShowroomDevice) {
-        context.launcherDataStore.edit { it[showroomDeviceKey] = device.name }
     }
 
     suspend fun setDockSize(size: DockSize) {
@@ -2660,7 +2744,21 @@ class LauncherRepository(private val context: Context) {
         val pages = homePages.first()
         val widgets = homeWidgets.first()
         val pinned = pinnedItems.first()
-        val (fixedWidgets, fixedPinned) = sanitizeHomeTiles(widgets, pinned, pages.size)
+        // Home refresh (Chris, Dec 19): Cluster Tune and
+        // Storage have no Large size any more. A tile of
+        // either type stored taller than 2 rows or wider
+        // than 4 columns clamps to the Medium preset (4x2)
+        // on load, keeping its cell — the sanitize below
+        // re-clamps the column for the new span.
+        val clamped = widgets.map { w ->
+            if ((w.type == HomeWidgetType.DRIVE_MODES ||
+                    w.type == HomeWidgetType.STORAGE) &&
+                (w.size.gridRows() > 2 || w.size.spanCols() > 4)
+            ) {
+                w.copy(size = TileSize(4f / 6f, 192f))
+            } else w
+        }
+        val (fixedWidgets, fixedPinned) = sanitizeHomeTiles(clamped, pinned, pages.size)
         if (fixedWidgets != widgets) setHomeWidgets(fixedWidgets)
         if (fixedPinned != pinned) setPinnedItems(fixedPinned)
     }
@@ -2688,13 +2786,16 @@ class LauncherRepository(private val context: Context) {
         } else {
             widget.page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
         }
-        // One-max types (v0.1.12: DEVICE_VISUAL and JUMP_BACK_IN join
-        // CLOCK and PLAYTIME) — one per PAGE since 0.5.5 pages: the
+        // One-max types (v0.1.12: JUMP_BACK_IN joins CLOCK and
+        // PLAYTIME) — one per PAGE since 0.5.5 pages: the
         // picker enables these entries per page, so a global dedup
         // made Add silently do nothing on page 2+ when the widget
         // already existed on page 1 (Chris, Pages mode).
+        // Phase 6 (Dec 19, 2026): RA_NEXT_UNLOCK leaves this
+        // list — the dual-source widgets (Next unlock, Points,
+        // per-game Achievements) dedup by widget + source below,
+        // so each may sit on a page twice, once per source.
         if ((widget.type == HomeWidgetType.CLOCK || widget.type == HomeWidgetType.PLAYTIME ||
-                widget.type == HomeWidgetType.DEVICE_VISUAL ||
                 widget.type == HomeWidgetType.JUMP_BACK_IN ||
                 widget.type == HomeWidgetType.STORAGE ||
                 widget.type == HomeWidgetType.UPDATES ||
@@ -2703,11 +2804,20 @@ class LauncherRepository(private val context: Context) {
                 widget.type == HomeWidgetType.THERMALS ||
                 widget.type == HomeWidgetType.QUICK_TOGGLES ||
                 widget.type == HomeWidgetType.RECENT_CAPTURES ||
-                widget.type == HomeWidgetType.RA_NEXT_UNLOCK ||
                 widget.type == HomeWidgetType.UP_NEXT ||
                 widget.type == HomeWidgetType.PICK_FOR_ME ||
                 widget.type == HomeWidgetType.FREE_THIS_WEEK) &&
             current.any { it.type == widget.type && it.page == targetPage }
+        ) return
+        // Dual-source widgets (phase 6): uniqueness is widget +
+        // source on the page (per game + source for the per-game
+        // widget) — the second source places freely, a repeat of
+        // the same source no-ops.
+        val sourceKey = dualSourceKey(widget.type, widget.target)
+        if (sourceKey != null &&
+            current.any {
+                it.page == targetPage && dualSourceKey(it.type, it.target) == sourceKey
+            }
         ) return
         if (current.any { it.type == widget.type && it.target == widget.target && it.page == targetPage }) return
         // Picker placement: existing tiles take the cells the live
@@ -2880,9 +2990,91 @@ class LauncherRepository(private val context: Context) {
     /** Resize a home-screen widget (S / M / L). */
     suspend fun resizeHomeWidget(id: String, size: TileSize) {
         val current = homeWidgets.first().map {
-            if (it.id == id) it.copy(size = size) else it
+            if (it.id == id) {
+                // Home refresh (Chris, Dec 19): Cluster Tune
+                // and Storage stop at Medium — a resize past
+                // 4 columns or 2 rows lands on the Medium
+                // preset instead of resurrecting the removed
+                // Large size.
+                val effective = if ((it.type == HomeWidgetType.DRIVE_MODES ||
+                        it.type == HomeWidgetType.STORAGE) &&
+                    (size.gridRows() > 2 || size.spanCols() > 4)
+                ) {
+                    TileSize(4f / 6f, 192f)
+                } else size
+                it.copy(size = effective)
+            } else it
         }
         setHomeWidgets(current)
+    }
+
+    /**
+     * Move a home-screen widget to another page (home refresh,
+     * Dec 19: Y menu "Move to page"). The tile lands on the
+     * first genuinely free cell on the target page (row-major
+     * scan against every widget and pinned app already there),
+     * so nothing on the target page is shoved around; the
+     * sanitize pass with the moved tile as priority is the
+     * final no-overlap guard, exactly like an add.
+     */
+    suspend fun moveHomeWidgetToPage(id: String, page: Int) {
+        val pages = homePages.first()
+        val targetPage = page.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+        val widgets = homeWidgets.first()
+        val widget = widgets.firstOrNull { it.id == id } ?: return
+        if (widget.page == targetPage) return
+        val pinned = pinnedItems.first()
+        val span = widget.size.spanCols()
+        val rows = widget.size.gridRows()
+        val occupied = mutableSetOf<Pair<Int, Int>>()
+        fun occupy(col: Int, row: Int, s: Int, r: Int) {
+            for (c in col until col + s) for (rr in row until row + r) occupied += c to rr
+        }
+        widgets.filter { it.page == targetPage && it.id != id && it.gridCol >= 0 && it.gridRow >= 0 }
+            .forEach { occupy(it.gridCol, it.gridRow, it.size.spanCols(), it.size.gridRows()) }
+        pinned.filter { it.page == targetPage && it.gridCol >= 0 && it.gridRow >= 0 }
+            .forEach { occupy(it.gridCol, it.gridRow, it.size.spanCols(), it.size.gridRows()) }
+        fun footprintFree(col: Int, row: Int): Boolean {
+            for (c in col until col + span) for (r in row until row + rows) {
+                if ((c to r) in occupied) return false
+            }
+            return true
+        }
+        var cell = 0 to 0
+        var found = false
+        var row = 0
+        while (!found && row < 64) {
+            for (col in 0..(HOME_GRID_COLUMNS - span).coerceAtLeast(0)) {
+                if (footprintFree(col, row)) {
+                    cell = col to row
+                    found = true
+                    break
+                }
+            }
+            row++
+        }
+        if (!found) {
+            val bottom = widgets.filter { it.page == targetPage && it.gridRow >= 0 }
+                .maxOfOrNull { it.gridRow + it.size.gridRows() } ?: 0
+            cell = 0 to bottom
+        }
+        val moved = widgets.map {
+            if (it.id == id) it.copy(page = targetPage, gridCol = cell.first, gridRow = cell.second)
+            else it
+        }
+        val (safeWidgets, safePinned) = sanitizeHomeTiles(
+            moved, pinned, pages.size, priorityWidgetId = id
+        )
+        if (safePinned != pinned) {
+            setPinnedItems(
+                safePinned.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+                    .mapIndexed { i, item -> item.copy(position = i) }
+            )
+        }
+        setHomeWidgets(
+            safeWidgets.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+                .mapIndexed { i, w -> w.copy(position = i) }
+        )
     }
 
     /** Remember which emulator launches a given game. */
@@ -4183,4 +4375,156 @@ object QuickSettingsToggleDefaults {
         FLASHLIGHT to "Flashlight",
         SMOOTH_DISPLAY to "Smooth display"
     )
+}
+
+/**
+ * Decode a stored widget list WITHOUT the removed-type filter.
+ * Only [LauncherRepository.migrateRemoveDeviceVisual] and tests
+ * use this — every production read goes through
+ * [decodeHomeWidgetsJson], which drops DEVICE_VISUAL.
+ */
+internal fun decodeHomeWidgetsJsonUnfiltered(raw: String?, json: Json): List<HomeWidget> {
+    if (raw == null) return emptyList()
+    runCatching { json.decodeFromString<List<HomeWidget>>(raw) }.getOrNull()
+        ?.let { return it }
+    return runCatching { json.decodeFromString<List<HomeWidgetLegacy>>(raw) }.getOrNull()
+        ?.map { legacy ->
+            HomeWidget(legacy.id, legacy.type, legacy.label, legacy.target, legacy.position, legacy.size.toWidgetSize())
+        } ?: emptyList()
+}
+
+/**
+ * Decode a stored widget list (home or lock screen — both share
+ * this decoder). DEVICE_VISUAL is filtered out on both the
+ * modern and legacy paths: the Device widget was removed, and
+ * its enum value survives only as a tombstone so stored JSON
+ * still decodes. The plain Battery stat widget (STAT with
+ * target "battery") is filtered the same way since Dec 19,
+ * 2026: Battery Forecast is the only battery widget, and
+ * migrateRemoveBatteryStatWidget converts the stored entries
+ * in place. Filtering here — the single choke point for every
+ * widget read — keeps both removed widgets invisible and
+ * un-addable even before the migrations rewrite the stored
+ * lists.
+ */
+internal fun decodeHomeWidgetsJson(raw: String?, json: Json): List<HomeWidget> =
+    decodeHomeWidgetsJsonUnfiltered(raw, json)
+        .filterNot { it.type == HomeWidgetType.DEVICE_VISUAL }
+        .filterNot { it.type == HomeWidgetType.STAT && it.target == "battery" }
+
+/**
+ * Remove every DEVICE_VISUAL widget from [widgets] and close
+ * the grid gap each one leaves: same-page widgets and pinned
+ * items starting at or below the removed widget's bottom edge
+ * shift up by its row span. Unplaced tiles (gridRow -1) never
+ * move. Positions are renumbered in (page, gridRow, gridCol,
+ * position) order, matching addHomeWidget. Pure — the caller
+ * persists the result and lets repairHomeLayout resolve any
+ * overlap the shift created.
+ */
+internal fun closeDeviceVisualGaps(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>
+): Pair<List<HomeWidget>, List<PinnedItem>> {
+    val removed = widgets.filter { it.type == HomeWidgetType.DEVICE_VISUAL }
+    if (removed.isEmpty()) return widgets to pinned
+    var keptWidgets = widgets.filterNot { it.type == HomeWidgetType.DEVICE_VISUAL }
+    var keptPinned = pinned
+    // Bottom-most first per page, so a shift never moves a tile
+    // into a gap a later (higher) removal still has to measure.
+    removed.sortedWith(compareBy({ it.page }, { -it.gridRow })).forEach { gone ->
+        if (gone.gridRow < 0) return@forEach
+        val bottom = gone.gridRow + gone.size.gridRows()
+        val rows = gone.size.gridRows()
+        keptWidgets = keptWidgets.map { w ->
+            if (w.page == gone.page && w.gridRow >= bottom) w.copy(gridRow = w.gridRow - rows) else w
+        }
+        keptPinned = keptPinned.map { item ->
+            if (item.page == gone.page && item.gridRow >= bottom) item.copy(gridRow = item.gridRow - rows) else item
+        }
+    }
+    val renumberedWidgets = keptWidgets
+        .sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+        .mapIndexed { i, w -> w.copy(position = i) }
+    val renumberedPinned = keptPinned
+        .sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+        .mapIndexed { i, item -> item.copy(position = i) }
+    return renumberedWidgets to renumberedPinned
+}
+
+/**
+ * Convert every plain Battery stat widget (STAT, target
+ * "battery") in [widgets] to BATTERY_FORECAST in place —
+ * same id, size, cell, and page (Dec 19, 2026: Battery
+ * Forecast is the only battery widget). Forecast is
+ * one-per-page: in reading order (page, gridRow, gridCol,
+ * position), the first battery stat on a page without a
+ * Forecast converts; a battery stat on a page that already
+ * has a Forecast (placed, or converted earlier in this
+ * pass) drops, and its grid gap closes — same-page widgets
+ * and pinned items starting at or below the dropped
+ * widget's bottom edge shift up by its row span, mirroring
+ * [closeDeviceVisualGaps]. Unplaced tiles (gridRow -1)
+ * never move. Positions are renumbered in reading order.
+ * Pure — the caller persists the result and lets
+ * repairHomeLayout resolve any overlap the shift created.
+ * Identity (same list instances) when no battery stat is
+ * present.
+ */
+internal fun convertBatteryStatWidgets(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>
+): Pair<List<HomeWidget>, List<PinnedItem>> {
+    val batteryStats = widgets.filter {
+        it.type == HomeWidgetType.STAT && it.target == "battery"
+    }
+    if (batteryStats.isEmpty()) return widgets to pinned
+    val readingOrder = compareBy<HomeWidget>({ it.page }, { it.gridRow }, { it.gridCol }, { it.position })
+    val forecastPages = widgets
+        .filter { it.type == HomeWidgetType.BATTERY_FORECAST }
+        .map { it.page }
+        .toMutableSet()
+    val dropped = mutableListOf<HomeWidget>()
+    val convertedById = mutableMapOf<String, HomeWidget>()
+    batteryStats.sortedWith(readingOrder).forEach { stat ->
+        if (stat.page in forecastPages) {
+            dropped += stat
+        } else {
+            forecastPages += stat.page
+            convertedById[stat.id] = stat.copy(
+                type = HomeWidgetType.BATTERY_FORECAST,
+                label = "Battery forecast",
+                target = ""
+            )
+        }
+    }
+    var keptWidgets = widgets.mapNotNull { widget ->
+        when {
+            widget.id in convertedById -> convertedById[widget.id]
+            dropped.any { it.id == widget.id } -> null
+            else -> widget
+        }
+    }
+    var keptPinned = pinned
+    // Bottom-most first per page, so a shift never moves a
+    // tile into a gap a later (higher) drop still has to
+    // measure (same rule as closeDeviceVisualGaps).
+    dropped.sortedWith(compareBy({ it.page }, { -it.gridRow })).forEach { gone ->
+        if (gone.gridRow < 0) return@forEach
+        val bottom = gone.gridRow + gone.size.gridRows()
+        val rows = gone.size.gridRows()
+        keptWidgets = keptWidgets.map { w ->
+            if (w.page == gone.page && w.gridRow >= bottom) w.copy(gridRow = w.gridRow - rows) else w
+        }
+        keptPinned = keptPinned.map { item ->
+            if (item.page == gone.page && item.gridRow >= bottom) item.copy(gridRow = item.gridRow - rows) else item
+        }
+    }
+    val renumberedWidgets = keptWidgets
+        .sortedWith(readingOrder)
+        .mapIndexed { i, w -> w.copy(position = i) }
+    val renumberedPinned = keptPinned
+        .sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+        .mapIndexed { i, item -> item.copy(position = i) }
+    return renumberedWidgets to renumberedPinned
 }

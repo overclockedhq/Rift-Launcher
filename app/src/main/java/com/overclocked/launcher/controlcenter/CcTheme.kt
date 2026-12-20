@@ -35,11 +35,12 @@ object Cc {
     val SegBg = Color(0xFF18171D)
     val OrbOff = Color(0xFF2C2B33)
     val Inner = Color(0xFF17161C)
-    val DefaultAccent = Color(0xFFC258A0)
+    /** Rift coral #E05A4E — the fresh-install default accent. */
+    val DefaultAccent = Color(0xFFE05A4E)
 
     /** Accent swatches offered in edit mode, in mockup order. */
     val Swatches = listOf(
-        Color(0xFFC258A0), Color(0xFFE05C5C), Color(0xFFE8C15A),
+        Color(0xFFE05A4E), Color(0xFFC258A0), Color(0xFFE05C5C), Color(0xFFE8C15A),
         Color(0xFF57C785), Color(0xFF5B8DEF), Color(0xFFF27A4C),
     )
 }

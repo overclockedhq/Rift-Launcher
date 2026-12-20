@@ -14,6 +14,7 @@ import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -338,6 +339,8 @@ fun LauncherTopBar(
     showStatusPill: Boolean = true,
     /** Dec 19: false fades the page title out (Cover Flow detail takeover); the status pill stays. */
     titleVisible: Boolean = true,
+    /** Home refresh: muted line under the greeting (date · Home · Page x of y). */
+    greetingSubline: String? = null,
 ) {
     Row(
         modifier
@@ -355,14 +358,16 @@ fun LauncherTopBar(
                     .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPressGreeting() }) },
                 verticalAlignment = Alignment.Bottom
             ) {
-                Text(greeting, style = riftTitle(22f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d")),
-                    style = sans(11f, 600, OverclockedColors.TextMuted),
-                    maxLines = 1,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
+                Column {
+                    Text(greeting, style = riftTitle(20f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                    Text(
+                        greetingSubline ?: java.time.LocalDate.now().format(
+                            java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d")
+                        ),
+                        style = sans(11f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
             }
         } else if (title != null) {
             // 0.5.6 library polish (mockup B): one swapping title

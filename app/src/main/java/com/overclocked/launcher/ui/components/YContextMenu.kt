@@ -23,12 +23,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -115,13 +119,25 @@ fun YContextMenuContent(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
         rows.forEachIndexed { index, row ->
+            // Home refresh (Dec 19, 2026): rows match the Home
+            // sheets — radius 12, hairline .09 border, focused
+            // row takes the accent border and wash.
+            var rowFocused by remember { mutableStateOf(false) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xB824232B))
-                    .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
+                    .background(
+                        if (rowFocused) accent.copy(alpha = 0.10f)
+                        else Color.White.copy(alpha = 0.035f)
+                    )
+                    .border(
+                        1.dp,
+                        if (rowFocused) accent else Color.White.copy(alpha = 0.09f),
+                        RoundedCornerShape(12.dp)
+                    )
+                    .onFocusChanged { rowFocused = it.isFocused }
                     .then(if (index == 0) Modifier.focusRequester(firstRow) else Modifier)
                     .clickable {
                         if (row.enabled) {

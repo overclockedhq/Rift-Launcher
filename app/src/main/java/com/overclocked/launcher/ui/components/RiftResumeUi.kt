@@ -73,23 +73,50 @@ import kotlin.math.sin
  * Rift Resume UI (0.6.0 track): the Cracked Edge running
  * indicator, the Resume chip, and the Through the Tear dive
  * overlay — copied from the approved mockup
- * (rift-resume-portal-mockups, locked Dec 14, 2026): Rift
- * Purple, four corner cracks reaching toward the middle with
+ * (rift-resume-portal-mockups, locked Dec 14, 2026): four
+ * corner cracks reaching toward the middle with
  * the artwork center most intact, energy pulsing inward on a
  * 2.8 s loop, and a ~700 ms dive through the middle of the
  * artwork (seal ~650 ms on return). All geometry/timing math
  * lives in [ResumeMath]; this file only maps it to pixels.
  */
 
-/** Rift Purple, mockup colorway tokens. */
-object RiftResumeColors {
-    val Core = Color(0xFFFFFFFF)
-    val Hot = Color(0xFFE9D5FF)
-    val Energy = Color(0xFFA855F7)
-    val Edge = Color(0xFFC084FC)
-    val Deep = Color(0xFF6D28D9)
-    val Void = Color(0xFF150826)
-    val VoidFill = Color(0xFF0B0614)
+/**
+ * The Resume colorway, derived from the user's accent (Chris,
+ * Dec 19, 2026): Energy is the accent itself, Edge/Hot step
+ * toward white, Deep/Void/VoidFill step toward black, Core
+ * stays white. Every Resume surface — cracks, chip, dive
+ * portal, overlay veil — reads this palette, so switching the
+ * accent in Settings recolors the whole Resume system at
+ * once. Geometry and timing are untouched; only the paint
+ * follows the accent.
+ */
+data class RiftResumePalette(
+    val Core: Color,
+    val Hot: Color,
+    val Energy: Color,
+    val Edge: Color,
+    val Deep: Color,
+    val Void: Color,
+    val VoidFill: Color,
+)
+
+/** The accent-derived Resume palette for a plain accent color (View overlays use this too). */
+fun riftResumePalette(accent: Color): RiftResumePalette = RiftResumePalette(
+    Core = Color.White,
+    Hot = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.75f),
+    Energy = accent,
+    Edge = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.35f),
+    Deep = androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.45f),
+    Void = androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.88f),
+    VoidFill = androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.94f),
+)
+
+/** The live Resume palette, following [LocalAccentColor]. */
+@Composable
+fun rememberRiftResumeColors(): RiftResumePalette {
+    val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
+    return remember(accent) { riftResumePalette(accent) }
 }
 
 /**
@@ -450,6 +477,7 @@ fun RunningIndicator(
         label = "haze-drift",
     )
     val animated = !reduced && visible
+    val colors = rememberRiftResumeColors()
 
     Canvas(
         modifier = modifier.onGloballyPositioned { coords ->
@@ -482,7 +510,7 @@ fun RunningIndicator(
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0f to RiftResumeColors.Energy.copy(alpha = cornerAlpha),
+                        0f to colors.Energy.copy(alpha = cornerAlpha),
                         0.72f to Color.Transparent,
                     ),
                     center = corner,
@@ -500,7 +528,7 @@ fun RunningIndicator(
                 colorStops = arrayOf(
                     0f to Color.Transparent,
                     0.58f to Color.Transparent,
-                    1f to RiftResumeColors.Deep.copy(alpha = 0.15f),
+                    1f to colors.Deep.copy(alpha = 0.15f),
                 ),
             ),
         )
@@ -509,8 +537,8 @@ fun RunningIndicator(
             brush = Brush.linearGradient(
                 colorStops = arrayOf(
                     0f to Color.Transparent,
-                    0.42f to RiftResumeColors.Energy.copy(alpha = 0.13f),
-                    0.55f to RiftResumeColors.Hot.copy(alpha = 0.07f),
+                    0.42f to colors.Energy.copy(alpha = 0.13f),
+                    0.55f to colors.Hot.copy(alpha = 0.07f),
                     0.78f to Color.Transparent,
                 ),
                 start = Offset(w * (0.72f - 0.4f * bandShift), 0f),
@@ -529,8 +557,8 @@ fun RunningIndicator(
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0f to RiftResumeColors.Hot.copy(alpha = 0.34f),
-                        0.38f to RiftResumeColors.Energy.copy(alpha = 0.20f),
+                        0f to colors.Hot.copy(alpha = 0.34f),
+                        0.38f to colors.Energy.copy(alpha = 0.20f),
                         0.70f to Color.Transparent,
                     ),
                     center = center,
@@ -549,16 +577,16 @@ fun RunningIndicator(
         }) {
             // Fractured frame (mockup EDGE layers).
             val edge = polylinePath(ResumeMath.EDGE, sx, sy, close = true)
-            strokePath(edge, RiftResumeColors.Energy, 2.4f * u, 0.42f * breatheAlpha)
-            strokePath(edge, RiftResumeColors.Edge, 1f * u, breatheAlpha)
-            strokePath(edge, RiftResumeColors.Core, 0.42f * u, 0.9f * breatheAlpha)
+            strokePath(edge, colors.Energy, 2.4f * u, 0.42f * breatheAlpha)
+            strokePath(edge, colors.Edge, 1f * u, breatheAlpha)
+            strokePath(edge, colors.Core, 0.42f * u, 0.9f * breatheAlpha)
             if (animated) {
                 // Glint: 9-unit dashes on a 40-unit cycle (pathLength 280), 9 s travel.
                 val cycle = 40f / 280f
                 val segLen = 9f / 280f
                 var start = (glintPhase * cycle) % cycle
                 while (start < 1f) {
-                    strokeSegment(edge, start, start + segLen, RiftResumeColors.Hot, 0.85f * u, breatheAlpha)
+                    strokeSegment(edge, start, start + segLen, colors.Hot, 0.85f * u, breatheAlpha)
                     start += cycle
                 }
             }
@@ -571,8 +599,8 @@ fun RunningIndicator(
             if (!banner) {
                 val hairPaths = ResumeMath.CRACK_HAIR.map { crackPath(it) }
                 hairPaths.forEach { p ->
-                    strokePath(p, RiftResumeColors.Energy, 1f * u, 0.3f * seal * breatheAlpha)
-                    strokePath(p, RiftResumeColors.Edge, 0.4f * u, 0.72f * seal * breatheAlpha)
+                    strokePath(p, colors.Energy, 1f * u, 0.3f * seal * breatheAlpha)
+                    strokePath(p, colors.Edge, 0.4f * u, 0.72f * seal * breatheAlpha)
                 }
             }
             val branches = if (banner) {
@@ -580,10 +608,10 @@ fun RunningIndicator(
             } else ResumeMath.CRACK_BRANCH
             val branchPaths = branches.map { crackPath(it) }
             branchPaths.forEach { p ->
-                strokePath(p, RiftResumeColors.Energy, 1.7f * u, 0.38f * seal * breatheAlpha)
-                strokePath(p, RiftResumeColors.Void, 0.9f * u, 0.5f * seal * breatheAlpha)
-                strokePath(p, RiftResumeColors.Edge, 0.55f * u, 0.9f * seal * breatheAlpha)
-                strokePath(p, RiftResumeColors.Core, 0.24f * u, 0.75f * seal * breatheAlpha)
+                strokePath(p, colors.Energy, 1.7f * u, 0.38f * seal * breatheAlpha)
+                strokePath(p, colors.Void, 0.9f * u, 0.5f * seal * breatheAlpha)
+                strokePath(p, colors.Edge, 0.55f * u, 0.9f * seal * breatheAlpha)
+                strokePath(p, colors.Core, 0.24f * u, 0.75f * seal * breatheAlpha)
             }
 
             // Main cracks: during the seal they draw in from the
@@ -596,13 +624,13 @@ fun RunningIndicator(
                 if (seal >= 1f) strokePath(path, color, width, alpha)
                 else strokeSegment(path, 0f, seal, color, width, alpha)
             }
-            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 3.6f * u, 0.38f * breatheAlpha) }
-            rootPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 5.6f * u, 0.35f * breatheAlpha) }
-            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Void, 2f * u, 0.72f * breatheAlpha) }
-            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 1.2f * u, breatheAlpha) }
-            rootPaths.forEach { p -> strokeMain(p, RiftResumeColors.Energy, 1.55f * u, breatheAlpha) }
-            mainPaths.forEach { p -> strokeMain(p, RiftResumeColors.Core, 0.55f * u, breatheAlpha) }
-            rootPaths.forEach { p -> strokeMain(p, RiftResumeColors.Core, 0.72f * u, breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, colors.Energy, 3.6f * u, 0.38f * breatheAlpha) }
+            rootPaths.forEach { p -> strokeMain(p, colors.Energy, 5.6f * u, 0.35f * breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, colors.Void, 2f * u, 0.72f * breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, colors.Energy, 1.2f * u, breatheAlpha) }
+            rootPaths.forEach { p -> strokeMain(p, colors.Energy, 1.55f * u, breatheAlpha) }
+            mainPaths.forEach { p -> strokeMain(p, colors.Core, 0.55f * u, breatheAlpha) }
+            rootPaths.forEach { p -> strokeMain(p, colors.Core, 0.72f * u, breatheAlpha) }
 
             // Pulse: one soft packet of light per main crack, corner -> center.
             if (animated && seal >= 1f) {
@@ -610,8 +638,8 @@ fun RunningIndicator(
                 if (alpha > 0f) {
                     val start = ResumeMath.pulseSegmentStart(pulsePhase) / 100f
                     mainPaths.forEach { p ->
-                        strokeSegment(p, start, start + 0.20f, RiftResumeColors.Energy, 3.4f * u, 0.85f * alpha)
-                        strokeSegment(p, start, start + 0.20f, RiftResumeColors.Core, 1.15f * u, alpha)
+                        strokeSegment(p, start, start + 0.20f, colors.Energy, 3.4f * u, 0.85f * alpha)
+                        strokeSegment(p, start, start + 0.20f, colors.Core, 1.15f * u, alpha)
                     }
                 }
             }
@@ -634,7 +662,7 @@ fun RunningIndicator(
 
         // Inset frame line (mockup inset border + inner glow, approximated).
         drawRect(
-            color = RiftResumeColors.Energy.copy(alpha = 0.8f),
+            color = colors.Energy.copy(alpha = 0.8f),
             style = Stroke(width = 1.5f),
         )
     }
@@ -668,6 +696,7 @@ private val ResumeChipShape = object : Shape {
  */
 @Composable
 fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
+    val colors = rememberRiftResumeColors()
     BoxWithConstraints(modifier) {
         val bottomPad = maxHeight * 0.055f
         Row(
@@ -678,7 +707,7 @@ fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
                 .clip(ResumeChipShape)
                 .background(
                     Brush.horizontalGradient(
-                        listOf(RiftResumeColors.Deep, RiftResumeColors.Energy),
+                        listOf(colors.Deep, colors.Energy),
                     ),
                 )
                 .padding(
@@ -695,7 +724,7 @@ fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
             ) {
                 Text(
                     "A",
-                    color = RiftResumeColors.Deep,
+                    color = colors.Deep,
                     fontSize = if (compact) 8.sp else 11.sp,
                     fontWeight = FontWeight.Black,
                 )
@@ -729,6 +758,7 @@ fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
 @Composable
 fun ResumeDiveOverlay(state: ResumeUiState) {
     if (!state.diveActive) return
+    val colors = rememberRiftResumeColors()
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -746,12 +776,12 @@ fun ResumeDiveOverlay(state: ResumeUiState) {
             .onPreviewKeyEvent { true },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawDive(state)
+            drawDive(state, colors)
         }
     }
 }
 
-private fun DrawScope.drawDive(state: ResumeUiState) {
+private fun DrawScope.drawDive(state: ResumeUiState, colors: RiftResumePalette) {
     val t = state.diveProgress.value.coerceIn(0f, 1f)
     if (t <= 0f) return
     val w = size.width
@@ -796,9 +826,9 @@ private fun DrawScope.drawDive(state: ResumeUiState) {
     }
     val ringAlpha = ResumeMath.diveRingAlpha(t)
     if (ringAlpha > 0f) {
-        drawPath(ring, RiftResumeColors.VoidFill, alpha = ringAlpha)
+        drawPath(ring, colors.VoidFill, alpha = ringAlpha)
         drawPath(
-            ring, RiftResumeColors.Energy,
+            ring, colors.Energy,
             alpha = ResumeMath.diveFillAlpha(t), blendMode = BlendMode.Screen,
         )
     }
@@ -836,19 +866,19 @@ private fun DrawScope.drawDive(state: ResumeUiState) {
         val branchPath = linesPath(ResumeMath.CRACK_BRANCH + ResumeMath.CRACK_HAIR)
         val mainPath = linesPath(mains)
         clipPath(ring, androidx.compose.ui.graphics.ClipOp.Difference) {
-            strokePath(branchPath, RiftResumeColors.Energy, 0.28f * unit * scale, 0.5f * flareAlpha)
-            strokePath(branchPath, RiftResumeColors.Hot, 0.1f * unit * scale, 0.9f * flareAlpha)
-            strokePath(mainPath, RiftResumeColors.Energy, 0.55f * unit * scale, 0.6f * flareAlpha)
-            strokePath(mainPath, RiftResumeColors.Energy, 0.22f * unit * scale, flareAlpha)
-            strokePath(mainPath, RiftResumeColors.Core, 0.1f * unit * scale, flareAlpha)
+            strokePath(branchPath, colors.Energy, 0.28f * unit * scale, 0.5f * flareAlpha)
+            strokePath(branchPath, colors.Hot, 0.1f * unit * scale, 0.9f * flareAlpha)
+            strokePath(mainPath, colors.Energy, 0.55f * unit * scale, 0.6f * flareAlpha)
+            strokePath(mainPath, colors.Energy, 0.22f * unit * scale, flareAlpha)
+            strokePath(mainPath, colors.Core, 0.1f * unit * scale, flareAlpha)
         }
     }
 
     // Ring edge (mockup dive-ring strokes).
     if (ringAlpha > 0f) {
-        strokePath(ring, RiftResumeColors.Energy, 1.5f * unit, 0.45f * ringAlpha)
-        strokePath(ring, RiftResumeColors.Energy, 0.5f * unit, ringAlpha)
-        strokePath(ring, RiftResumeColors.Core, 0.2f * unit, ringAlpha)
+        strokePath(ring, colors.Energy, 1.5f * unit, 0.45f * ringAlpha)
+        strokePath(ring, colors.Energy, 0.5f * unit, ringAlpha)
+        strokePath(ring, colors.Core, 0.2f * unit, ringAlpha)
     }
 
     // Vignette closing in around the dive center.
@@ -875,8 +905,8 @@ private fun DrawScope.drawDive(state: ResumeUiState) {
         drawCircle(
             brush = Brush.radialGradient(
                 colorStops = arrayOf(
-                    0f to RiftResumeColors.Hot.copy(alpha = 0.85f),
-                    0.34f to RiftResumeColors.Energy.copy(alpha = 0.20f),
+                    0f to colors.Hot.copy(alpha = 0.85f),
+                    0.34f to colors.Energy.copy(alpha = 0.20f),
                     0.68f to Color.Transparent,
                 ),
                 center = center,

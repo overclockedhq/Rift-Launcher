@@ -84,7 +84,9 @@ class SettingsRedoLogicTest {
     }
 
     @Test fun lockWidgetToggleMatchesByTypeAndTarget() {
-        val battery = HomeWidget(id = "lock-battery", type = HomeWidgetType.STAT, label = "Battery", target = "battery", position = 4)
+        // Dec 19, 2026: the lock battery option is Battery
+        // Forecast (the plain Battery widget was removed).
+        val battery = HomeWidget(id = "lock-battery", type = HomeWidgetType.BATTERY_FORECAST, label = "Battery forecast", target = "", position = 4)
         val storage = HomeWidget(id = "lock-storage", type = HomeWidgetType.STAT, label = "Storage", target = "storage", position = 5)
         val on = toggledLockWidgets(emptyList(), battery, shown = true)
         assertEquals(1, on.size)

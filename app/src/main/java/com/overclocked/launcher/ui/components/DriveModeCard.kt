@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -37,7 +38,9 @@ import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
-import com.overclocked.launcher.ui.theme.tileCardColor
+import com.overclocked.launcher.ui.theme.HomeGlassBorder
+import com.overclocked.launcher.ui.theme.homeGlassBackground
+import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.readableOn
 
@@ -230,30 +233,36 @@ fun DriveModeCardBody(
     ui: DriveModeUi,
     compact: Boolean,
     effectiveSize: TileSize,
-    onLongPress: () -> Unit = {}
+    onLongPress: () -> Unit = {},
+    onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val small = effectiveSize.heightDp < 64f
     val tiny = effectiveSize.heightDp <= 56f
     Card(
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .onFocusChanged { if (it.isFocused) onFocused() }
             .focusOutline()
     ) {
+        Box(Modifier.fillMaxSize().homeGlassBackground()) {
         if (compact) {
             // Just the four mode options under a small
             // label — nothing else, unless ClusterTune
             // needs attention: then one short status line
             // (and its action) so the card stays honest
             // instead of going silent.
-            Column(modifier = Modifier.padding(if (small) 8.dp else 12.dp)) {
+            // Home refresh (Dec 19, 2026): tighter whitespace
+            // at every size — Cluster Tune is S/M only now.
+            Column(modifier = Modifier.padding(if (small) 6.dp else 8.dp)) {
                 if (!tiny) {
                     WidgetTitle("Performance ClusterTune")
-                    Spacer(modifier = Modifier.height(if (small) 4.dp else 8.dp))
+                    Spacer(modifier = Modifier.height(if (small) 3.dp else 5.dp))
                 }
                 // v0.3.0: the redesign's segmented track. The mode pills
                 // are only tappable when ClusterTune is actually ready —
@@ -286,7 +295,7 @@ fun DriveModeCardBody(
                         }
                     } else null
                 if (attention != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(attention, style = OverclockedTypography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 16.sp), color = OverclockedColors.TextMuted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 if (ui.showInstallAction || ui.showOpenAction) {
@@ -305,9 +314,9 @@ fun DriveModeCardBody(
                 }
             }
         } else {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(10.dp)) {
                 WidgetTitle("Performance ClusterTune")
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
                     text = when (val s = ui.status) {
@@ -331,9 +340,9 @@ fun DriveModeCardBody(
                     maxLines = 2,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ClusterTune.DriveMode.entries.forEach { mode ->
                         val selected = mode == ui.currentMode
                         Card(
@@ -349,7 +358,7 @@ fun DriveModeCardBody(
                         ) {
                             Text(
                                 text = mode.label,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 style = OverclockedTypography.labelMedium,
                                 color = if (selected) accent.readableOn() else OverclockedColors.TextPrimary
                             )
@@ -358,7 +367,7 @@ fun DriveModeCardBody(
                 }
 
                 ui.note?.let {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(5.dp))
                     Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
                 }
                 if (ui.showInstallAction || ui.showOpenAction) {
@@ -377,6 +386,7 @@ fun DriveModeCardBody(
                     }
                 }
             }
+        }
         }
     }
 }

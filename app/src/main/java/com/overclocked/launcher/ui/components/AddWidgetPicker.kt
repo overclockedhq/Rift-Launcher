@@ -1,5 +1,6 @@
 package com.overclocked.launcher.ui.components
 
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
@@ -113,14 +114,18 @@ import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.PinnedItem
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RecentCaptures
-import com.overclocked.launcher.data.ShowroomDevice
+import com.overclocked.launcher.data.friendlyDeviceName
 import com.overclocked.launcher.data.StockWallpaper
 import com.overclocked.launcher.data.StockWallpapers
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.clampGridCol
 import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.missingDualSourceTarget
+import com.overclocked.launcher.data.parseAchievementGameTarget
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.ui.theme.clickable
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.readableOn
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -159,16 +164,25 @@ import kotlin.math.roundToInt
  * the preview shows the closest real number instead of inventing one.
  */
 
+// Home refresh (Dec 19, 2026): the picker binds to the live
+// accent and glass surfaces instead of the mockup's fixed
+// coral palette. Mock* names stay for the preview primitives;
+// the coral tokens resolve through the accent helpers below.
 private val MockBg = Color(0xFF0D0C10)
-private val MockPanel = Color(0xFF121116)
-private val MockCard = Color(0xFF1C1B21)
-private val MockCard2 = Color(0xFF23222B)
+private val MockPanel = Color(0xF2141318)
+private val MockCard = Color.White.copy(alpha = 0.04f)
+private val MockCard2 = Color.White.copy(alpha = 0.07f)
 private val MockLine = Color.White.copy(alpha = 0.09f)
 private val MockText = Color(0xFFF4F2F7)
 private val MockMuted = Color(0xFFA49FB2)
 private val MockFaint = Color(0xFF6F6A7E)
-private val MockCoral = Color(0xFFE05C5C)
-private val MockCoralBright = Color(0xFFFF8585)
+
+@Composable
+private fun pickerAccent(): Color = LocalAccentColor.current
+
+@Composable
+private fun pickerAccentBright(): Color =
+    androidx.compose.ui.graphics.lerp(LocalAccentColor.current, Color.White, 0.35f)
 private val MockGreen = Color(0xFF4ADE80)
 private val MockYellow = Color(0xFFFACC15)
 private val MockRed = Color(0xFFF87171)
@@ -203,7 +217,10 @@ private class PickerEntry(
     val defaultSizeIndex: Int = 1,
     val enabled: Boolean = true,
     val disabledText: String? = null,
-    val step: PickerStep? = null
+    val step: PickerStep? = null,
+    // How many S/M/L stops this entry offers (Cluster Tune
+    // and Storage are S/M only since Dec 19, 2026).
+    val sizeCount: Int = 3
 ) {
     fun footprint(index: Int): String {
         val size = sizeFor(index)
@@ -217,7 +234,6 @@ private class PreviewData(
     val apps: List<InstalledApp>,
     val playtime: Map<String, PlaytimeEntry>,
     val jumpBackInGame: GameEntry?,
-    val device: ShowroomDevice,
     val driveModeUi: DriveModeUi?,
     val gameArtwork: Map<String, String>,
     val gameHeroArtwork: Map<String, String>,
@@ -226,7 +242,13 @@ private class PreviewData(
     val cpuHistory: List<Int>,
     // 0.5.6: the Updates preview reads the same Rift update state
     // the home card shows.
-    val updateState: AppUpdate.UpdateState = AppUpdate.UpdateState()
+    val updateState: AppUpdate.UpdateState = AppUpdate.UpdateState(),
+    // Phase 6: the shared milestone evaluation + the page's
+    // placed widgets, so dual-source previews show the source
+    // a placement would actually take (the second placement
+    // previews the other source).
+    val milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
+    val placedWidgets: List<HomeWidget> = emptyList()
 )
 
 @Composable
@@ -242,12 +264,15 @@ fun AddWidgetPickerSheet(
     controllerType: ControllerType = ControllerType.XBOX_360,
     playtime: Map<String, PlaytimeEntry> = emptyMap(),
     jumpBackInGame: GameEntry? = null,
-    device: ShowroomDevice = ShowroomDevice.ODIN_3,
     driveModeUi: DriveModeUi? = null,
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     batterySamples: List<BatterySample> = emptyList(),
     updateState: AppUpdate.UpdateState = AppUpdate.UpdateState(),
+    // Phase 6: the shared milestone evaluation for the
+    // dual-source previews (Rift points, milestones Next
+    // unlock, per-game milestones).
+    milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
     homeBackground: HomeBackground = HomeBackground(),
     // The layout the preview must mirror: mode + which page is
     // being edited. Without these the preview always showed the
@@ -270,7 +295,6 @@ fun AddWidgetPickerSheet(
     onPickPhoto: (TileSize, HomePlacement) -> Unit,
     onAddGame: (GameEntry, TileSize, HomePlacement) -> Unit,
     onAddHero: (GameEntry, TileSize, HomePlacement) -> Unit = { _, _, _ -> },
-    onAddDeviceVisual: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddJumpBackIn: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddFavorites: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddApp: (InstalledApp, TileSize, HomePlacement) -> Unit,
@@ -278,9 +302,12 @@ fun AddWidgetPickerSheet(
     onAddGames: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddDriveModes: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddQuickSettings: (TileSize, HomePlacement) -> Unit = { _, _ -> },
-    onAddBattery: (TileSize, HomePlacement) -> Unit = { _, _ -> },
-    onAddAchievementPoints: (TileSize, HomePlacement) -> Unit = { _, _ -> },
-    onAddAchievementGame: (GameEntry, TileSize, HomePlacement) -> Unit = { _, _, _ -> },
+    // Phase 6: dual-source adds carry the offered source —
+    // points/next-unlock as the widget target, per-game as a
+    // milestones flag (the picker offers the source the page
+    // is missing; both placed blocks the entry).
+    onAddAchievementPoints: (TileSize, HomePlacement, String) -> Unit = { _, _, _ -> },
+    onAddAchievementGame: (GameEntry, TileSize, HomePlacement, Boolean) -> Unit = { _, _, _, _ -> },
     onAddStorage: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddUpdates: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddBatteryForecast: (TileSize, HomePlacement) -> Unit = { _, _ -> },
@@ -288,7 +315,7 @@ fun AddWidgetPickerSheet(
     onAddThermals: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddQuickToggles: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddRecentCaptures: (TileSize, HomePlacement) -> Unit = { _, _ -> },
-    onAddRaNextUnlock: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddRaNextUnlock: (TileSize, HomePlacement, String) -> Unit = { _, _, _ -> },
     onAddUpNext: (List<String>, TileSize, HomePlacement) -> Unit = { _, _, _ -> },
     onAddPickForMe: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddFreeThisWeek: (TileSize, HomePlacement) -> Unit = { _, _ -> },
@@ -305,10 +332,6 @@ fun AddWidgetPickerSheet(
     val dedupWidgets = if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
         widgets.filter { it.page == pageIndex }
     } else widgets
-    fun statOnHome(stat: String) =
-        (statsStripVisible && stat in statOrder && stat !in hiddenStats) ||
-            dedupWidgets.any { it.type == HomeWidgetType.STAT && it.target == stat }
-
     val entries = remember(widgets, games, apps, statsStripVisible, hiddenStats, statOrder, driveModeVisible) {
         listOf(
             PickerEntry(
@@ -339,13 +362,8 @@ fun AddWidgetPickerSheet(
                 "performance", "Performance", "CPU, GPU and temps live — the cluster, without opening settings.",
                 ::wideSize,
                 enabled = !driveModeVisible && dedupWidgets.none { it.type == HomeWidgetType.DRIVE_MODES },
-                disabledText = "Already on home"
-            ),
-            PickerEntry(
-                "device", "Device", "Your handheld at a glance — battery, storage and what is connected.",
-                ::wideSize,
-                enabled = dedupWidgets.none { it.type == HomeWidgetType.DEVICE_VISUAL },
-                disabledText = "Already on home"
+                disabledText = "Already on home",
+                sizeCount = 2
             ),
             PickerEntry(
                 "hero", "Hero", "Now Playing hero card for a game — big art, one press to play.",
@@ -379,24 +397,23 @@ fun AddWidgetPickerSheet(
             // this page — the top stats strip showing the count
             // must not block re-adding the rolling card.
             PickerEntry(
-                "games", "All games", "Your library rolling by — covers, heroes and the count.",
+                "games", "All games", "Your library rolling by — covers, heroes and the count. Large becomes a scrolling cover wall.",
                 ::statSize,
                 enabled = dedupWidgets.none {
                     it.type == HomeWidgetType.STAT && it.target == "games"
                 },
                 disabledText = "Already on home"
             ),
-            PickerEntry(
-                "battery", "Battery", "Battery % and estimated hours left.",
-                ::statSize,
-                enabled = !statOnHome("battery"),
-                disabledText = "Already on home"
-            ),
+            // Dec 19, 2026: the plain Battery widget is removed
+            // — Battery forecast below is the only battery
+            // widget (placed battery stats migrate to it).
             PickerEntry(
                 "storage", "Storage", "Internal and SD card space, with a warning before a card fills up.",
                 ::wideSize,
                 enabled = widgets.none { it.type == HomeWidgetType.STORAGE },
-                disabledText = "Already on this page"
+                disabledText = "Already on this page",
+                // Phase 4: Storage lost its Large size.
+                sizeCount = 2
             ),
             PickerEntry(
                 "battery-forecast", "Battery forecast", "How long this charge lasts at your current draw.",
@@ -434,33 +451,70 @@ fun AddWidgetPickerSheet(
                 enabled = widgets.none { it.type == HomeWidgetType.RECENT_CAPTURES },
                 disabledText = "Already on this page"
             ),
+            // Phase 6: the dual-source entries stay enabled
+            // until BOTH sources sit on the page — the second
+            // placement offers the other source (mockup:
+            // place Achievements, then Milestones; only the
+            // third attempt reads "Already on your home").
             PickerEntry(
                 "ach-points", "Achievement points",
-                "RetroAchievements points this week and across your matched sets.",
+                when (missingDualSourceTarget(
+                    HomeWidgetType.ACHIEVEMENT_POINTS,
+                    dedupWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_POINTS }
+                        .map { it.target }
+                )) {
+                    com.overclocked.launcher.data.POINTS_RIFT_TARGET ->
+                        "Add the Rift points version — milestones and achievements, counted together. Large shows both sources."
+                    else ->
+                        "RetroAchievements or Rift points, this week and lifetime. Large shows both; place it twice for one of each."
+                },
                 ::wideSize,
-                enabled = dedupWidgets.none { it.type == HomeWidgetType.ACHIEVEMENT_POINTS },
-                disabledText = "Already on this page"
+                enabled = missingDualSourceTarget(
+                    HomeWidgetType.ACHIEVEMENT_POINTS,
+                    dedupWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_POINTS }
+                        .map { it.target }
+                ) != null,
+                disabledText = "Already on your home"
             ),
             PickerEntry(
                 "ach-game", "Achievements",
-                "One game's RetroAchievements progress and points.",
+                "One game's achievements or milestones. A game can carry both — place it twice, once per source.",
                 ::squareSize,
-                enabled = games.any {
-                    com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
+                enabled = games.any { g ->
+                    com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(g.system) &&
+                        missingDualSourceTarget(
+                            HomeWidgetType.ACHIEVEMENT_GAME,
+                            dedupWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_GAME }
+                                .map { it.target },
+                            g.id
+                        ) != null
                 },
                 disabledText = "No RetroAchievements games in your library",
                 step = PickerStep.ACHIEVEMENT
             ),
             PickerEntry(
                 "ra-next", "Next unlock",
-                "Your closest RetroAchievements unlock, with points and rank.",
+                when (missingDualSourceTarget(
+                    HomeWidgetType.RA_NEXT_UNLOCK,
+                    dedupWidgets.filter { it.type == HomeWidgetType.RA_NEXT_UNLOCK }
+                        .map { it.target }
+                )) {
+                    com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET ->
+                        "Add the Rift milestones version — your next milestones, 1, 2 or 5 by size."
+                    else ->
+                        "Your closest unlocks — 1, 2 or 5 by size. RetroAchievements or Rift milestones; place it twice for one of each."
+                },
                 ::wideSize,
-                enabled = widgets.none { it.type == HomeWidgetType.RA_NEXT_UNLOCK },
-                disabledText = "Already on this page"
+                enabled = missingDualSourceTarget(
+                    HomeWidgetType.RA_NEXT_UNLOCK,
+                    dedupWidgets.filter { it.type == HomeWidgetType.RA_NEXT_UNLOCK }
+                        .map { it.target }
+                ) != null,
+                disabledText = "Already on your home"
             ),
             PickerEntry(
                 "up-next", "Up next",
-                "Your backlog queue — pin up to 3 games to play next.",
+                "Your backlog queue — pin up to $UP_NEXT_MAX_GAMES games to play next.",
                 ::wideSize,
                 enabled = games.isNotEmpty() &&
                     widgets.none { it.type == HomeWidgetType.UP_NEXT },
@@ -496,13 +550,14 @@ fun AddWidgetPickerSheet(
     var selectedIndex by remember { mutableIntStateOf(0) }
     var sizeIndex by remember { mutableIntStateOf(entries[0].defaultSizeIndex) }
     var subIndex by remember { mutableIntStateOf(0) }
-    // 0.5.6: the up next queue being picked (max 3 game ids, in
-    // pin order). Pre-selected with the defaults on step entry.
+    // 0.5.6: the up next queue being picked (max
+    // UP_NEXT_MAX_GAMES game ids, in pin order). Pre-selected
+    // with the defaults on step entry.
     var upNextSelected by remember { mutableStateOf<List<String>>(emptyList()) }
     fun toggleUpNext(gameId: String) {
         upNextSelected = when {
             gameId in upNextSelected -> upNextSelected - gameId
-            upNextSelected.size >= 3 -> upNextSelected
+            upNextSelected.size >= UP_NEXT_MAX_GAMES -> upNextSelected
             else -> upNextSelected + gameId
         }
     }
@@ -625,8 +680,14 @@ fun AddWidgetPickerSheet(
     }
     fun setGhostSize(span: Int, rows: Int) {
         placing = true
-        customSpan = span.coerceIn(1, HOME_GRID_COLUMNS)
-        customRows = rows.coerceIn(1, 3)
+        // Cluster Tune and Storage lost their Large size
+        // (Dec 19, 2026): the corner drag clamps to the
+        // Medium footprint too.
+        val mediumCapped = entry.id == "performance" || entry.id == "storage"
+        val maxSpan = if (mediumCapped) 4 else HOME_GRID_COLUMNS
+        val maxRows = if (mediumCapped) 2 else 3
+        customSpan = span.coerceIn(1, maxSpan)
+        customRows = rows.coerceIn(1, maxRows)
         ghostCol = clampGhostCol(ghostCol, customSpan!!)
         ghostRow = clampGhostRow(ghostRow, customRows!!)
     }
@@ -637,12 +698,20 @@ fun AddWidgetPickerSheet(
             reflowHomeTiles(homeTiles, ghostCol, ghostRow, ghostSpan, ghostRows)
         }
     }
+    // Phase 6: the source a dual-source placement takes on a
+    // given page's widgets — the missing one, or null when
+    // both are placed (the entry blocks). Per-game needs the
+    // picked game, so it resolves at confirm time.
+    fun offeredDualTarget(type: HomeWidgetType, pageWidgets: List<HomeWidget>): String? =
+        missingDualSourceTarget(
+            type,
+            pageWidgets.filter { it.type == type }.map { it.target }
+        )
     val dedupBlocked = continuous && run {
         val oneMaxType = when (entry.id) {
             "clock" -> HomeWidgetType.CLOCK
             "jump" -> HomeWidgetType.JUMP_BACK_IN
             "playtime" -> HomeWidgetType.PLAYTIME
-            "device" -> HomeWidgetType.DEVICE_VISUAL
             else -> null
         }
         // Round 2: All games is one-per-page like the other
@@ -654,7 +723,19 @@ fun AddWidgetPickerSheet(
             it.type == HomeWidgetType.STAT && it.target == "games" &&
                 it.page == ghostCol / HOME_GRID_COLUMNS
         }
-        gamesBlocked || (oneMaxType != null && widgets.any {
+        // Phase 6: dual-source widgets block on a ghost page
+        // only when that page already carries both sources
+        // (per game + source for the per-game widget, resolved
+        // against the picked game).
+        val ghostPageWidgets = widgets.filter { it.page == ghostCol / HOME_GRID_COLUMNS }
+        val dualBlocked = when (entry.id) {
+            "ach-points" ->
+                offeredDualTarget(HomeWidgetType.ACHIEVEMENT_POINTS, ghostPageWidgets) == null
+            "ra-next" ->
+                offeredDualTarget(HomeWidgetType.RA_NEXT_UNLOCK, ghostPageWidgets) == null
+            else -> false
+        }
+        gamesBlocked || dualBlocked || (oneMaxType != null && widgets.any {
             it.type == oneMaxType && it.page == ghostCol / HOME_GRID_COLUMNS
         })
     }
@@ -690,9 +771,11 @@ fun AddWidgetPickerSheet(
     }
 
     val data = PreviewData(
-        games, apps, playtime, jumpBackInGame, device, driveModeUi,
+        games, apps, playtime, jumpBackInGame, driveModeUi,
         gameArtwork, gameHeroArtwork, batterySamples, stats, cpuHistory,
-        updateState
+        updateState,
+        milestoneStates = milestoneStates,
+        placedWidgets = dedupWidgets
     )
 
     val subGames = remember(step, games, widgets) {
@@ -703,11 +786,19 @@ fun AddWidgetPickerSheet(
             PickerStep.HERO -> games.filter { g ->
                 dedupWidgets.none { it.type == HomeWidgetType.HERO && it.target == g.id }
             }
+            // Phase 6: a game stays pickable until BOTH its
+            // sources are placed — the second pick places the
+            // milestones widget for the same game.
             PickerStep.ACHIEVEMENT -> games.filter { g ->
                 com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(g.system) &&
-                    dedupWidgets.none { it.type == HomeWidgetType.ACHIEVEMENT_GAME && it.target == g.id }
+                    missingDualSourceTarget(
+                        HomeWidgetType.ACHIEVEMENT_GAME,
+                        dedupWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_GAME }
+                            .map { it.target },
+                        g.id
+                    ) != null
             }
-            // 0.5.6: every game can join the queue (max 3 picked).
+            // 0.5.6: every game can join the queue (max UP_NEXT_MAX_GAMES picked).
             PickerStep.UP_NEXT -> games
             else -> emptyList()
         }
@@ -721,7 +812,7 @@ fun AddWidgetPickerSheet(
 
     fun selectEntry(index: Int) {
         selectedIndex = index
-        sizeIndex = entries[index].defaultSizeIndex
+        sizeIndex = entries[index].defaultSizeIndex.coerceAtMost(entries[index].sizeCount - 1)
         customSpan = null
         customRows = null
         placing = false
@@ -742,11 +833,31 @@ fun AddWidgetPickerSheet(
             TileSize(customSpan!! / HOME_GRID_COLUMNS.toFloat(), customRows!! * HOME_GRID_ROW_DP)
         } else entry.sizeFor(sizeIndex)
         val placement = currentPlacement()
+        // Phase 6: dual-source placements take the source the
+        // target page is missing (the ghost's page on the
+        // continuous canvas, the picker's page otherwise).
+        val targetPageWidgets = if (continuous) {
+            widgets.filter { it.page == ghostCol / HOME_GRID_COLUMNS }
+        } else {
+            dedupWidgets
+        }
         when (step) {
             PickerStep.GAME -> subGames.getOrNull(subIndex)?.let { onAddGame(it, size, placement); onDismiss() }
             PickerStep.HERO -> subGames.getOrNull(subIndex)?.let { onAddHero(it, size, placement); onDismiss() }
             PickerStep.APP -> subApps.getOrNull(subIndex)?.let { onAddApp(it, size, placement); onDismiss() }
-            PickerStep.ACHIEVEMENT -> subGames.getOrNull(subIndex)?.let { onAddAchievementGame(it, size, placement); onDismiss() }
+            PickerStep.ACHIEVEMENT -> subGames.getOrNull(subIndex)?.let { game ->
+                val offered = missingDualSourceTarget(
+                    HomeWidgetType.ACHIEVEMENT_GAME,
+                    targetPageWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_GAME }
+                        .map { it.target },
+                    game.id
+                ) ?: return
+                onAddAchievementGame(
+                    game, size, placement,
+                    parseAchievementGameTarget(offered).second
+                )
+                onDismiss()
+            }
             PickerStep.UP_NEXT -> { onAddUpNext(upNextSelected, size, placement); onDismiss() }
             PickerStep.MAIN -> {
                 if (!entry.enabled) return
@@ -756,12 +867,12 @@ fun AddWidgetPickerSheet(
                     "favorites" -> onAddFavorites(size, placement)
                     "playtime" -> onAddPlaytime(size, placement)
                     "performance" -> onAddDriveModes(size, placement)
-                    "device" -> onAddDeviceVisual(size, placement)
                     "photo" -> onPickPhoto(size, placement)
                     "games" -> onAddGames(size, placement)
-                    "battery" -> onAddBattery(size, placement)
                     "quick" -> onAddQuickSettings(size, placement)
-                    "ach-points" -> onAddAchievementPoints(size, placement)
+                    "ach-points" -> offeredDualTarget(
+                        HomeWidgetType.ACHIEVEMENT_POINTS, targetPageWidgets
+                    )?.let { onAddAchievementPoints(size, placement, it) }
                     "storage" -> onAddStorage(size, placement)
                     "updates" -> onAddUpdates(size, placement)
                     "battery-forecast" -> onAddBatteryForecast(size, placement)
@@ -769,7 +880,9 @@ fun AddWidgetPickerSheet(
                     "thermals" -> onAddThermals(size, placement)
                     "quick-toggles" -> onAddQuickToggles(size, placement)
                     "captures" -> onAddRecentCaptures(size, placement)
-                    "ra-next" -> onAddRaNextUnlock(size, placement)
+                    "ra-next" -> offeredDualTarget(
+                        HomeWidgetType.RA_NEXT_UNLOCK, targetPageWidgets
+                    )?.let { onAddRaNextUnlock(size, placement, it) }
                     "pick-for-me" -> onAddPickForMe(size, placement)
                     "free-week" -> onAddFreeThisWeek(size, placement)
                 }
@@ -847,7 +960,7 @@ fun AddWidgetPickerSheet(
                         }
                         Key.ButtonR1 -> {
                             if (!wallpaperOpen) {
-                                sizeIndex = (sizeIndex + 1).coerceAtMost(2)
+                                sizeIndex = (sizeIndex + 1).coerceAtMost(entry.sizeCount - 1)
                                 customSpan = null
                                 customRows = null
                             }
@@ -892,7 +1005,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.HERO -> "Pick a game"
                                     PickerStep.APP -> "Pick an app"
                                     PickerStep.ACHIEVEMENT -> "Pick a game"
-                                    PickerStep.UP_NEXT -> "Pick up to 3 games"
+                                    PickerStep.UP_NEXT -> "Pick up to $UP_NEXT_MAX_GAMES games"
                                 },
                                 style = riftTitle(21f, 700, MockText)
                             )
@@ -903,7 +1016,7 @@ fun AddWidgetPickerSheet(
                                     PickerStep.GAME -> "Pin it to your home screen, cover and all."
                                     PickerStep.HERO -> "The Now Playing hero card for this game."
                                     PickerStep.APP -> "Pin it to your home screen."
-                                    PickerStep.ACHIEVEMENT -> "Its achievement progress, on your home screen."
+                                    PickerStep.ACHIEVEMENT -> "Its achievements — or, once those are placed, its milestones — on your home screen."
                                     PickerStep.UP_NEXT -> "A pins or unpins — your backlog queue, in order."
                                 },
                                 style = sans(13f, 500, MockMuted)
@@ -938,7 +1051,7 @@ fun AddWidgetPickerSheet(
                                         when (step) {
                                             PickerStep.APP -> "Every app is already pinned."
                                             PickerStep.HERO -> "Every game already has a hero card."
-                                            PickerStep.ACHIEVEMENT -> "Every RetroAchievements game already has a widget."
+                                            PickerStep.ACHIEVEMENT -> "Every RetroAchievements game already has both widgets."
                                             PickerStep.UP_NEXT -> "No games yet. Link a ROM folder first."
                                             else -> "Every game is already pinned."
                                         },
@@ -1068,7 +1181,7 @@ fun AddWidgetPickerSheet(
                                             subGames.getOrNull(subIndex)?.title ?: entry.name
                                         PickerStep.APP ->
                                             subApps.getOrNull(subIndex)?.label ?: entry.name
-                                        PickerStep.UP_NEXT -> "Up next · ${upNextSelected.size}/3 pinned"
+                                        PickerStep.UP_NEXT -> "Up next · ${upNextSelected.size}/$UP_NEXT_MAX_GAMES pinned"
                                         PickerStep.MAIN -> entry.name
                                     },
                                     style = riftTitle(16f, 700, MockText),
@@ -1092,7 +1205,8 @@ fun AddWidgetPickerSheet(
                                     sizeIndex = it
                                     customSpan = null
                                     customRows = null
-                                }
+                                },
+                                sizeCount = entry.sizeCount
                             )
                             Spacer(Modifier.width(14.dp))
                             AddButton(
@@ -1125,7 +1239,7 @@ fun AddWidgetPickerSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    HintKey("D-pad ↑↓", if (placing) "Move widget" else "Browse widgets")
+                    HintKey("D-padUD", if (placing) "Move widget" else "Browse widgets")
                     if (placing) HintKey("Drag corner", "Resize")
                     HintKey(
                         "${controllerType.leftBumper} / ${controllerType.rightBumper}",
@@ -1174,19 +1288,22 @@ fun AddWidgetPickerSheet(
     }
 }
 
-/** The mockup's selected-card ring: coral border plus a soft outer ring. */
-private fun Modifier.selectedRing(selected: Boolean, radius: Float): Modifier =
-    if (!selected) this else this.drawWithContent {
+/** The mockup's selected-card ring: accent border plus a soft outer ring. */
+@Composable
+private fun Modifier.selectedRing(selected: Boolean, radius: Float): Modifier {
+    val ringColor = pickerAccent()
+    return if (!selected) this else this.drawWithContent {
         drawContent()
         val o = 3.dp.toPx()
         drawRoundRect(
-            color = MockCoral.copy(alpha = 0.25f),
+            color = ringColor.copy(alpha = 0.25f),
             topLeft = Offset(-o, -o),
             size = Size(size.width + 2 * o, size.height + 2 * o),
             cornerRadius = CornerRadius(radius.dp.toPx() + o),
             style = Stroke(3.dp.toPx())
         )
     }
+}
 
 @Composable
 private fun WidgetCard(
@@ -1210,7 +1327,7 @@ private fun WidgetCard(
             .selectedRing(selected, 16f)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) MockCard2 else MockCard)
-            .border(2.dp, if (selected) MockCoral else MockLine, RoundedCornerShape(16.dp))
+            .border(2.dp, if (selected) pickerAccent() else MockLine, RoundedCornerShape(16.dp))
             .then(if (autoFocus) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .clickable { onClick() }
@@ -1229,17 +1346,17 @@ private fun WidgetCard(
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(MockCoral.copy(alpha = 0.16f))
-                        .border(1.dp, MockCoral.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                        .background(pickerAccent().copy(alpha = 0.16f))
+                        .border(1.dp, pickerAccent().copy(alpha = 0.4f), RoundedCornerShape(999.dp))
                         .padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Text("On home", style = sans(10.5f, 800, MockCoralBright), maxLines = 1)
+                    Text("On home", style = sans(10.5f, 800, pickerAccentBright()), maxLines = 1)
                 }
             }
             Spacer(Modifier.weight(1f))
             if (selected) {
                 Box(
-                    Modifier.size(20.dp).clip(CircleShape).background(MockCoral),
+                    Modifier.size(20.dp).clip(CircleShape).background(pickerAccent()),
                     contentAlignment = Alignment.Center
                 ) {
                     Text("✓", style = sans(12f, 800, Color.White))
@@ -1279,7 +1396,7 @@ private fun SubCard(
             .selectedRing(selected, 16f)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) MockCard2 else MockCard)
-            .border(2.dp, if (selected) MockCoral else MockLine, RoundedCornerShape(16.dp))
+            .border(2.dp, if (selected) pickerAccent() else MockLine, RoundedCornerShape(16.dp))
             .then(if (autoFocus) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .clickable { onClick() }
@@ -1295,14 +1412,14 @@ private fun SubCard(
         }
         if (badgeText != null) {
             Box(
-                Modifier.size(20.dp).clip(CircleShape).background(MockCoral),
+                Modifier.size(20.dp).clip(CircleShape).background(pickerAccent()),
                 contentAlignment = Alignment.Center
             ) {
                 Text(badgeText, style = sans(11f, 800, Color.White))
             }
         } else if (selected) {
             Box(
-                Modifier.size(20.dp).clip(CircleShape).background(MockCoral),
+                Modifier.size(20.dp).clip(CircleShape).background(pickerAccent()),
                 contentAlignment = Alignment.Center
             ) {
                 Text("✓", style = sans(12f, 800, Color.White))
@@ -1331,7 +1448,11 @@ private fun HintKey(keys: String, label: String) {
                 .border(1.dp, MockLine, RoundedCornerShape(6.dp))
                 .padding(horizontal = 7.dp, vertical = 2.dp)
         ) {
-            Text(keys, style = mono(11.5f, 700, MockText))
+            // D-pad hints use the canonical glyph keys
+            // (ControllerGlyphs: "D-pad" / "D-padLR" / "D-padUD")
+            // and draw the glyph, like the #167 surfaces.
+            if (isDpadKey(keys)) HintGlyph(keys, null, size = 18.dp, fontSp = 11.5f)
+            else Text(keys, style = mono(11.5f, 700, MockText))
         }
         Spacer(Modifier.width(6.dp))
         Text(label, style = sans(12.5f, 500, MockMuted))
@@ -1386,27 +1507,33 @@ private fun WallpaperSettingsButton(refocus: Boolean, onFocused: () -> Unit, onC
 }
 
 @Composable
-private fun SizeSegmented(sizeIndex: Int, onFocused: () -> Unit, onSelect: (Int) -> Unit) {
+private fun SizeSegmented(
+    sizeIndex: Int,
+    onFocused: () -> Unit,
+    onSelect: (Int) -> Unit,
+    sizeCount: Int = 3
+) {
+    val accent = pickerAccent()
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(MockCard)
+            .background(Color.White.copy(alpha = 0.05f))
             .border(1.dp, MockLine, RoundedCornerShape(999.dp))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        listOf("S", "M", "L").forEachIndexed { index, label ->
+        listOf("S", "M", "L").take(sizeCount).forEachIndexed { index, label ->
             val active = index == sizeIndex
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (active) Color.White else Color.Transparent)
+                    .background(if (active) accent else Color.Transparent)
                     .onFocusChanged { if (it.isFocused) onFocused() }
                     .clickable { onSelect(index) }
                     .padding(horizontal = 14.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(label, style = sans(13f, 700, if (active) Color(0xFF14131A) else MockMuted))
+                Text(label, style = sans(13f, 700, if (active) accent.readableOn() else MockMuted))
             }
         }
     }
@@ -1423,7 +1550,7 @@ private fun AddButton(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (enabled) MockCoral else MockCard2)
+            .background(if (enabled) pickerAccent() else MockCard2)
             .onFocusChanged { if (it.isFocused) onFocused() }
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 22.dp, vertical = 11.dp),
@@ -1832,7 +1959,7 @@ private fun HomePreview(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape((12f * scale + 4f).dp))
-                                    .background(MockCard.copy(alpha = 0.92f))
+                                    .background(Color.White.copy(alpha = 0.05f))
                                     .border(1.dp, MockLine, RoundedCornerShape((12f * scale + 4f).dp))
                                     .padding(horizontal = (12f * scale).dp, vertical = (9f * scale).dp)
                             ) {
@@ -1948,19 +2075,21 @@ private fun HomePreview(
                         }
                         .padding((4f * scale).dp)
                 ) {
+                    val ghostAccent = pickerAccent()
+                    val ghostAccentBright = pickerAccentBright()
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(16.dp))
                             .background(
-                                if (placementValid) MockCoral.copy(alpha = 0.10f)
+                                if (placementValid) ghostAccent.copy(alpha = 0.10f)
                                 else MockRed.copy(alpha = 0.12f)
                             )
                             .drawWithContent {
                                 drawContent()
                                 val sw = 2.dp.toPx()
                                 drawRoundRect(
-                                    color = if (placementValid) MockCoralBright else MockRed,
+                                    color = if (placementValid) ghostAccentBright else MockRed,
                                     topLeft = Offset(sw / 2, sw / 2),
                                     size = Size(size.width - sw, size.height - sw),
                                     cornerRadius = CornerRadius(16.dp.toPx()),
@@ -1980,7 +2109,7 @@ private fun HomePreview(
                         modifier = Modifier
                             .offset(x = 12.dp, y = (-11).dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(if (placementValid) MockCoral else MockRed)
+                            .background(if (placementValid) ghostAccent else MockRed)
                             .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
@@ -2002,7 +2131,7 @@ private fun HomePreview(
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
                                 .background(MockCard2.copy(alpha = 0.95f))
-                                .border(1.dp, MockCoralBright, RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+                                .border(1.dp, pickerAccentBright(), RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
                                 .pointerInput(cellWidthDp, rowHeightDp) {
                                     detectDragGestures(
                                         onDragStart = {
@@ -2035,7 +2164,7 @@ private fun HomePreview(
                                 for (i in 0..2) {
                                     val offset = step * i
                                     drawLine(
-                                        color = MockCoralBright,
+                                        color = ghostAccentBright,
                                         start = Offset(end.x - offset, end.y),
                                         end = Offset(end.x, end.y - offset),
                                         strokeWidth = 2.5.dp.toPx(),
@@ -2101,7 +2230,7 @@ private fun HomePreview(
                             .fillMaxWidth()
                             .height(dockBandDp.dp)
                             .background(Color.Black.copy(alpha = 0.35f))
-                            .border(1.dp, MockCoral.copy(alpha = 0.35f), RoundedCornerShape(0.dp))
+                            .border(1.dp, pickerAccent().copy(alpha = 0.35f), RoundedCornerShape(0.dp))
                             .padding(horizontal = (10f * scale).dp, vertical = (4f * scale).dp)
                     ) {
                         Text(
@@ -2125,7 +2254,7 @@ private fun HomePreview(
                     .width(pageWidthDp.dp)
                     .height(pageHeightDp.dp)
                     .padding(8.dp)
-                    .border(1.5.dp, MockCoral.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .border(1.5.dp, pickerAccent().copy(alpha = 0.45f), RoundedCornerShape(18.dp))
             )
             Row(
                 modifier = Modifier
@@ -2139,7 +2268,7 @@ private fun HomePreview(
                             .size(if (index == pageIndex) 8.dp else 6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (index == pageIndex) MockCoral
+                                if (index == pageIndex) pickerAccent()
                                 else Color.White.copy(alpha = 0.35f)
                             )
                     )
@@ -2249,10 +2378,16 @@ private fun SlotWidget(
         step == PickerStep.APP && subApp != null ->
             AppPreview(subApp, fs)
         step == PickerStep.ACHIEVEMENT && subGame != null ->
-            AchievementGamePreview(subGame, fs, fillHeight = true)
+            AchievementGamePreview(
+                subGame, fs, fillHeight = true,
+                milestones = offeredPreviewTarget(
+                    data, HomeWidgetType.ACHIEVEMENT_GAME, subGame.id
+                )?.let { parseAchievementGameTarget(it).second } ?: false,
+                playtime = data.playtime
+            )
         step == PickerStep.UP_NEXT ->
             UpNextPreview(upNextGames, data, fs, fillHeight = true)
-        else -> WidgetPreview(entry.id, data, fs = fs, fillHeight = true)
+        else -> WidgetPreview(entry.id, data, fs = fs, fillHeight = true, sizeIndex = sizeIndex)
     }
 }
 
@@ -2272,7 +2407,10 @@ private fun MockWidgetCard(
             .clip(RoundedCornerShape((fs * 1.8f).dp))
             .background(
                 Brush.linearGradient(
-                    listOf(Color(0xF5262430), Color(0xF518171F))
+                    listOf(
+                        pickerAccent().copy(alpha = 0.14f),
+                        Color(0xF518171F)
+                    )
                 )
             )
             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
@@ -2291,7 +2429,7 @@ private fun MockWidgetCard(
             if (titleRight != null) {
                 Text(
                     titleRight,
-                    style = mono(fs * 1.05f, 700, MockCoralBright),
+                    style = mono(fs * 1.05f, 700, pickerAccentBright()),
                     maxLines = 1
                 )
             }
@@ -2302,14 +2440,13 @@ private fun MockWidgetCard(
 }
 
 @Composable
-private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: Boolean = false) {
+private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: Boolean = false, sizeIndex: Int = 1) {
     when (id) {
         "clock" -> ClockPreview(fs, fillHeight)
         "jump" -> JumpPreview(data, fs, fillHeight)
         "favorites" -> FavoritesPreview(data, fs, fillHeight)
         "playtime" -> PlaytimePreview(data, fs, fillHeight)
         "performance" -> PerformancePreview(data, fs, fillHeight)
-        "device" -> DevicePreview(data, fs, fillHeight)
         "hero" -> {
             val game = data.jumpBackInGame ?: data.games.firstOrNull()
             if (game != null) HeroPreview(game, data, fs)
@@ -2390,8 +2527,7 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
                 drawPath(mountains, Color(0xFF121116).copy(alpha = 0.72f))
             }
         }
-        "games" -> GamesPreview(data, fs, fillHeight)
-        "battery" -> BatteryPreview(data, fs, fillHeight)
+        "games" -> GamesPreview(data, fs, fillHeight, sizeIndex)
         "storage" -> StoragePreview(data, fs, fillHeight)
         "updates" -> UpdatesPreview(data, fs, fillHeight)
         "battery-forecast" -> BatteryForecastPreview(data, fs, fillHeight)
@@ -2400,16 +2536,28 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
         "quick-toggles" -> QuickTogglesPreview(data, fs, fillHeight)
         "captures" -> CapturesPreview(fs, fillHeight)
         "quick" -> QuickPreview(fs, fillHeight)
-        "ach-points" -> AchievementPointsPreview(data, fs, fillHeight)
+        "ach-points" -> AchievementPointsPreview(data, fs, fillHeight, sizeIndex)
         "ra-next" -> RaNextPreview(data, fs, fillHeight)
         "up-next" -> UpNextPreview(upNextDefaults(data.games, data.playtime), data, fs, fillHeight)
         "pick-for-me" -> PickForMePreview(data, fs, fillHeight)
         "free-week" -> FreeThisWeekPreview(fs, fillHeight)
         "ach-game" -> {
-            val game = data.games.firstOrNull {
+            // Phase 6: preview the first game a placement
+            // would actually offer (both sources placed = the
+            // game no longer previews as pickable).
+            val game = data.games.firstOrNull { g ->
+                com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(g.system) &&
+                    offeredPreviewTarget(data, HomeWidgetType.ACHIEVEMENT_GAME, g.id) != null
+            } ?: data.games.firstOrNull {
                 com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
             }
-            if (game != null) AchievementGamePreview(game, fs, fillHeight)
+            if (game != null) AchievementGamePreview(
+                game, fs, fillHeight,
+                milestones = offeredPreviewTarget(
+                    data, HomeWidgetType.ACHIEVEMENT_GAME, game.id
+                )?.let { parseAchievementGameTarget(it).second } ?: false,
+                playtime = data.playtime
+            )
             else MockWidgetCard("Achievements", null, fs, fillHeight) {
                 Text(
                     "No RetroAchievements games yet.",
@@ -2422,12 +2570,69 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
 }
 
 /**
+ * Phase 6: the dual-source target a preview should show —
+ * the source the page is missing, computed from the placed
+ * widgets the picker was opened with.
+ */
+private fun offeredPreviewTarget(
+    data: PreviewData,
+    type: HomeWidgetType,
+    gameId: String? = null
+): String? = missingDualSourceTarget(
+    type,
+    data.placedWidgets.filter { it.type == type }.map { it.target },
+    gameId
+)
+
+/**
  * Live preview of the per-game achievements widget: same
  * RetroAchievements resolve the home card uses, so the numbers
- * here are the numbers the tile will show.
+ * here are the numbers the tile will show. Phase 6: the
+ * milestones placement previews this game's per-game
+ * milestones instead (Milestones.forGame, as on the card).
  */
 @Composable
-private fun AchievementGamePreview(game: GameEntry, fs: Float, fillHeight: Boolean) {
+private fun AchievementGamePreview(
+    game: GameEntry,
+    fs: Float,
+    fillHeight: Boolean,
+    milestones: Boolean = false,
+    playtime: Map<String, PlaytimeEntry> = emptyMap()
+) {
+    if (milestones) {
+        val states = remember(game.id, playtime) {
+            com.overclocked.launcher.data.Milestones.forGame(
+                playtime["game:${game.id}"], game.title
+            ).filter { it.def.id != "backlog-breaker" }
+        }
+        val earned = states.count { it.unlocked }
+        val next = com.overclocked.launcher.data.Milestones.nextMilestone(states)
+        MockWidgetCard("Milestones", null, fs, fillHeight) {
+            Text(
+                game.title,
+                style = sans(fs * 2f, 800, MockText),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height((fs * 0.4f).dp))
+            Text(
+                "$earned of ${states.size} milestones · " +
+                    "${com.overclocked.launcher.data.Milestones.totalPoints(states)} pts" +
+                    (next?.let { " · Next: ${it.def.title}" } ?: " · All earned"),
+                style = sans(fs * 1.5f, 600, MockMuted),
+                maxLines = 2
+            )
+            if (states.isNotEmpty()) {
+                Spacer(Modifier.height((fs * 0.8f).dp))
+                ProgressBar(
+                    earned.toFloat() / states.size.toFloat(),
+                    fs,
+                    Modifier.fillMaxWidth()
+                )
+            }
+        }
+        return
+    }
     val context = LocalContext.current
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
     var result by remember(game.id, username) {
@@ -2470,17 +2675,29 @@ private fun AchievementGamePreview(game: GameEntry, fs: Float, fillHeight: Boole
 /**
  * Live preview of the achievement-points widget: earned/total and
  * this week's points across matched sets, same aggregation as the
- * home card.
+ * home card. Phase 6: the preview follows the offered source —
+ * the Rift placement previews Rift points, and Large previews
+ * both sources with the combined totals, like the card.
  */
 @Composable
-private fun AchievementPointsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun AchievementPointsPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    sizeIndex: Int = 1
+) {
     val context = LocalContext.current
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    val raRiftPoints by com.overclocked.launcher.data.RiftPoints.raPoints.collectAsState()
+    LaunchedEffect(Unit) { com.overclocked.launcher.data.RiftPoints.init(context) }
+    val offered = offeredPreviewTarget(data, HomeWidgetType.ACHIEVEMENT_POINTS)
+    val riftOffered = offered == com.overclocked.launcher.data.POINTS_RIFT_TARGET
+    val large = sizeIndex == 2
     var earned by remember(username) { mutableStateOf<Int?>(null) }
     var total by remember(username) { mutableStateOf<Int?>(null) }
     var weekPoints by remember(username) { mutableStateOf(0) }
-    LaunchedEffect(username, data.games) {
-        if (username == null) return@LaunchedEffect
+    LaunchedEffect(username, data.games, riftOffered, large) {
+        if (username == null || (riftOffered && !large)) return@LaunchedEffect
         var e = 0
         var t = 0
         var week = 0
@@ -2504,23 +2721,116 @@ private fun AchievementPointsPreview(data: PreviewData, fs: Float, fillHeight: B
         total = t
         weekPoints = week
     }
-    MockWidgetCard("Achievement points", null, fs, fillHeight) {
-        Text(
-            when {
-                username == null -> "Sign in to RetroAchievements"
-                earned == null -> "Checking…"
-                else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
-            },
-            style = sans(fs * 2f, 800, MockText),
-            maxLines = 1
-        )
-        Spacer(Modifier.height((fs * 0.4f).dp))
-        Text(
-            if (earned != null) "%,d / %,d pts across your matched sets".format(java.util.Locale.US, earned, total)
-            else "Across your matched sets",
-            style = sans(fs * 1.5f, 600, MockMuted),
-            maxLines = 2
-        )
+    // Rift side, same math as the home card (phase 6).
+    val weekStartMs = remember { com.overclocked.launcher.data.riftWeekStartMs() }
+    val milestonePoints = com.overclocked.launcher.data.Milestones
+        .totalPoints(data.milestoneStates)
+    val riftLifetime = com.overclocked.launcher.data.Milestones.riftPointsTotal(
+        data.milestoneStates, raRiftPoints
+    )
+    val riftWeekPoints = remember(data.milestoneStates, raRiftPoints, username, weekStartMs) {
+        com.overclocked.launcher.data.Milestones.weeklyPoints(
+            data.milestoneStates,
+            com.overclocked.launcher.data.MilestoneTracker.earnedAtMs(context),
+            weekStartMs
+        ) + (username?.let { user ->
+            com.overclocked.launcher.data.RiftPoints.weeklyRaRiftPoints(
+                context, user, weekStartMs
+            )
+        } ?: 0)
+    }
+    MockWidgetCard(
+        if (large) "Points" else if (riftOffered) "Rift points" else "Achievement points",
+        null, fs, fillHeight
+    ) {
+        if (large) {
+            Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "RETROACHIEVEMENTS",
+                        style = sans(fs * 1.1f, 700, MockMuted),
+                        maxLines = 1
+                    )
+                    Text(
+                        when {
+                            username == null -> "Sign in"
+                            earned == null -> "Checking…"
+                            else -> "+%,d".format(java.util.Locale.US, weekPoints)
+                        },
+                        style = sans(fs * 2f, 800, MockText),
+                        maxLines = 1
+                    )
+                    Text(
+                        if (earned != null) {
+                            "this week · %,d lifetime".format(java.util.Locale.US, earned)
+                        } else {
+                            "this week"
+                        },
+                        style = sans(fs * 1.3f, 600, MockMuted),
+                        maxLines = 2
+                    )
+                }
+                Spacer(Modifier.width((fs * 1.2f).dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "RIFT POINTS",
+                        style = sans(fs * 1.1f, 700, MockMuted),
+                        maxLines = 1
+                    )
+                    Text(
+                        "+%,d".format(java.util.Locale.US, riftWeekPoints),
+                        style = sans(fs * 2f, 800, MockText),
+                        maxLines = 1
+                    )
+                    Text(
+                        "this week · %,d lifetime".format(java.util.Locale.US, riftLifetime),
+                        style = sans(fs * 1.3f, 600, MockMuted),
+                        maxLines = 2
+                    )
+                }
+            }
+            Spacer(Modifier.height((fs * 0.6f).dp))
+            Text(
+                "Combined +%,d this week · %,d lifetime".format(
+                    java.util.Locale.US,
+                    weekPoints + riftWeekPoints,
+                    (earned ?: 0) + riftLifetime
+                ),
+                style = sans(fs * 1.5f, 800, MockText),
+                maxLines = 1
+            )
+        } else if (riftOffered) {
+            Text(
+                "+%,d pts this week".format(java.util.Locale.US, riftWeekPoints),
+                style = sans(fs * 2f, 800, MockText),
+                maxLines = 1
+            )
+            Spacer(Modifier.height((fs * 0.4f).dp))
+            Text(
+                "%,d Rift points · %,d milestones · %,d achievements".format(
+                    java.util.Locale.US, riftLifetime, milestonePoints, raRiftPoints
+                ),
+                style = sans(fs * 1.5f, 600, MockMuted),
+                maxLines = 2
+            )
+        } else {
+            Text(
+                when {
+                    username == null -> "Sign in to RetroAchievements"
+                    earned == null -> "Checking…"
+                    else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
+                },
+                style = sans(fs * 2f, 800, MockText),
+                maxLines = 1
+            )
+            Spacer(Modifier.height((fs * 0.4f).dp))
+            Text(
+                if (earned != null) "%,d / %,d pts across your matched sets".format(java.util.Locale.US, earned, total)
+                else "Across your matched sets",
+                style = sans(fs * 1.5f, 600, MockMuted),
+                maxLines = 2
+            )
+        }
     }
 }
 
@@ -2540,7 +2850,7 @@ private fun ClockPreview(fs: Float, fillHeight: Boolean) {
     MockWidgetCard("Clock", amPm, fs, fillHeight) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(hour, style = sans(fs * 5.2f, 800, MockText), maxLines = 1)
-            Text(":", style = sans(fs * 5.2f, 800, MockCoralBright), maxLines = 1)
+            Text(":", style = sans(fs * 5.2f, 800, pickerAccentBright()), maxLines = 1)
             Text(minute, style = sans(fs * 5.2f, 800, MockText), maxLines = 1)
         }
         Spacer(Modifier.height((fs * 0.35f).dp))
@@ -2573,7 +2883,7 @@ private fun ProgressBar(fraction: Float, fs: Float, modifier: Modifier = Modifie
                 .fillMaxHeight()
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .clip(RoundedCornerShape(999.dp))
-                .background(Brush.horizontalGradient(listOf(MockCoral, MockCoralBright)))
+                .background(Brush.horizontalGradient(listOf(pickerAccent(), pickerAccentBright())))
         )
     }
 }
@@ -2768,7 +3078,7 @@ private fun PlaytimePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                         .fillMaxHeight(fraction)
                         .clip(RoundedCornerShape(topStart = (fs * 0.5f).dp, topEnd = (fs * 0.5f).dp))
                         .background(
-                            Brush.verticalGradient(listOf(MockCoralBright, MockCoral))
+                            Brush.verticalGradient(listOf(pickerAccentBright(), pickerAccent()))
                         )
                         .alpha(if (count == maxCount && count > 0) 1f else 0.55f)
                 )
@@ -2812,6 +3122,7 @@ private fun PerfStat(label: String, value: String, unit: String, sub: String, fs
 
 @Composable
 private fun PerformancePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val accentBright = pickerAccentBright()
     val stats = data.stats
     val mode = data.driveModeUi?.currentMode?.label ?: "ClusterTune"
     val fps = stats.fps?.let { "$it FPS" } ?: mode
@@ -2828,7 +3139,7 @@ private fun PerformancePreview(data: PreviewData, fs: Float, fillHeight: Boolean
             val temp = stats.cpuTemp ?: stats.gpuTemp
             PerfStat(
                 "TEMP", temp?.toString() ?: "—", if (temp != null) "°C" else "",
-                data.device.label, fs, Modifier.weight(1f)
+                friendlyDeviceName(Build.MANUFACTURER, Build.MODEL, Build.DEVICE), fs, Modifier.weight(1f)
             )
         }
         Spacer(Modifier.height((fs * 1.1f).dp))
@@ -2842,90 +3153,10 @@ private fun PerformancePreview(data: PreviewData, fs: Float, fillHeight: Boolean
                 if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
             drawPath(
-                path, MockCoralBright,
+                path, accentBright,
                 style = Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
             )
         }
-    }
-}
-
-@Composable
-private fun DevicePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val context = LocalContext.current
-    val battery = batteryPercent(context)
-    val (total, free, _) = storageStats()
-    val usedFraction = if (total > 0) 1f - free.toFloat() / total else 0f
-    MockWidgetCard("Device", data.device.label, fs, fillHeight) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // The mockup handheld: dark shell, gradient screen, two sticks.
-            Box(
-                modifier = Modifier
-                    .weight(0.46f)
-                    .aspectRatio(16f / 7.6f)
-                    .clip(RoundedCornerShape((fs * 1.6f).dp))
-                    .background(Color(0xFF0A0A0D))
-                    .border((fs * 0.45f).dp, Color(0xFF33313E), RoundedCornerShape((fs * 1.6f).dp))
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.66f)
-                        .fillMaxHeight(0.82f)
-                        .align(Alignment.Center)
-                        .clip(RoundedCornerShape((fs * 0.6f).dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF3B0764), MockCoral, Color(0xFFF59E0B))
-                            )
-                        )
-                )
-                Box(
-                    Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = (fs * 0.7f).dp)
-                        .size((fs * 2.1f).dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF26242F))
-                        .border((fs * 0.35f).dp, Color(0xFF17161D), CircleShape)
-                )
-                Box(
-                    Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = (fs * 0.7f).dp)
-                        .size((fs * 2.1f).dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF26242F))
-                        .border((fs * 0.35f).dp, Color(0xFF17161D), CircleShape)
-                )
-            }
-            Spacer(Modifier.width((fs * 1.6f).dp))
-            Column(
-                modifier = Modifier.weight(0.54f),
-                verticalArrangement = Arrangement.spacedBy((fs * 1f).dp)
-            ) {
-                DeviceRow("Battery", battery / 100f, "$battery%", fs)
-                DeviceRow("Storage", usedFraction, "${formatGb(free)} free", fs)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Controller", style = sans(fs * 1.45f, 500, MockMuted), modifier = Modifier.weight(1f))
-                    val connected = bluetoothConnected(context)
-                    Text(
-                        if (connected) "Connected" else "Not connected",
-                        style = mono(fs * 1.35f, 700, if (connected) MockGreen else MockMuted),
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DeviceRow(label: String, fraction: Float, value: String, fs: Float) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = sans(fs * 1.45f, 500, MockMuted))
-        Spacer(Modifier.width((fs * 1f).dp))
-        ProgressBar(fraction, fs, Modifier.weight(1f))
-        Spacer(Modifier.width((fs * 1f).dp))
-        Text(value, style = mono(fs * 1.35f, 700, MockText), maxLines = 1)
     }
 }
 
@@ -2997,7 +3228,7 @@ private fun HeroPreview(game: GameEntry, data: PreviewData, fs: Float) {
                 .padding((fs * 1.4f).dp)
                 .size((fs * 3.4f).dp)
                 .clip(CircleShape)
-                .background(MockCoral),
+                .background(pickerAccent()),
             contentAlignment = Alignment.Center
         ) {
             Text("▶", style = sans(fs * 1.5f, 800, Color.White))
@@ -3026,7 +3257,7 @@ private fun AppPreview(app: InstalledApp, fs: Float) {
  * box-art row). Live covers from the real library.
  */
 @Composable
-private fun GamesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun GamesPreview(data: PreviewData, fs: Float, fillHeight: Boolean, sizeIndex: Int = 1) {
     MockWidgetCard("Games", "${data.games.size} in library", fs, fillHeight) {
         if (data.games.isEmpty()) {
             Text(
@@ -3034,6 +3265,26 @@ private fun GamesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                 style = sans(fs * 1.5f, 600, MockMuted),
                 maxLines = 2
             )
+        } else if (sizeIndex >= 2) {
+            // Dec 19, 2026: Large is the cover wall — four
+            // tight columns (static here; the home card's
+            // columns glide upward at varied speeds).
+            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)) {
+                for (column in 0 until 4) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)
+                    ) {
+                        for (row in 0 until 2) {
+                            val game = data.games[(column + row * 4) % data.games.size]
+                            CoverArt(
+                                game, data.gameArtwork[game.id],
+                                Modifier.fillMaxWidth().aspectRatio(2f / 3f), fs
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
                 data.games.take(4).forEach { game ->
@@ -3042,72 +3293,6 @@ private fun GamesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                         Modifier.weight(1f).aspectRatio(3f / 4.1f), fs
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BatteryPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val context = LocalContext.current
-    val battery = batteryPercent(context)
-    val charging = isBatteryCharging(context)
-    val hoursLeft = if (!charging) estimateBatteryHoursLeft(data.batterySamples, battery) else null
-    MockWidgetCard(
-        "Battery",
-        when {
-            charging -> "Charging"
-            hoursLeft != null -> "≈ %.1f h left".format(hoursLeft)
-            else -> null
-        },
-        fs, fillHeight
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // The mockup ring: colored arc, dark core, percent inside.
-            Box(
-                modifier = Modifier.size((fs * 9.5f).dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    val sw = size.minDimension * 0.14f
-                    drawCircle(
-                        Color.White.copy(alpha = 0.12f),
-                        radius = size.minDimension / 2 - sw / 2,
-                        style = Stroke(sw)
-                    )
-                    drawArc(
-                        color = if (battery <= 20) MockRed else MockGreen,
-                        startAngle = -90f,
-                        sweepAngle = 360f * battery.coerceIn(0, 100) / 100f,
-                        useCenter = false,
-                        topLeft = Offset(sw / 2, sw / 2),
-                        size = Size(size.width - sw, size.height - sw),
-                        style = Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    )
-                    drawCircle(
-                        Color(0xFF211F29),
-                        radius = size.minDimension / 2 - sw - 1f
-                    )
-                }
-                Text("$battery%", style = sans(fs * 2f, 800, MockText))
-            }
-            Spacer(Modifier.width((fs * 1.6f).dp))
-            Column {
-                Text(
-                    when {
-                        charging -> "Charging"
-                        hoursLeft != null -> "About %.1f hours left".format(hoursLeft)
-                        else -> "Battery"
-                    },
-                    style = sans(fs * 2.2f, 800, MockText),
-                    maxLines = 1
-                )
-                Spacer(Modifier.height((fs * 0.35f).dp))
-                Text(
-                    "Tap opens the battery sheet",
-                    style = sans(fs * 1.5f, 500, MockMuted),
-                    maxLines = 1
-                )
             }
         }
     }
@@ -3137,7 +3322,7 @@ private fun QuickPreview(fs: Float, fillHeight: Boolean) {
                         Modifier
                             .size((fs * 2.8f).dp)
                             .clip(CircleShape)
-                            .background(if (on) MockCoral else Color(0xFF2C2B33)),
+                            .background(if (on) pickerAccent() else Color(0xFF2C2B33)),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
@@ -3265,7 +3450,7 @@ private fun WallpaperSettingsPanel(
           item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("LIVE WALLPAPERS ", style = mono(11f, 500, MockMuted, 0.16f))
-                Text("· animated", style = mono(11f, 700, MockCoralBright))
+                Text("· animated", style = mono(11f, 700, pickerAccentBright()))
                 Spacer(Modifier.weight(1f))
                 Text(StockWallpapers.CREDIT, style = sans(11.5f, 500, MockFaint))
             }
@@ -3320,7 +3505,7 @@ private fun WallpaperSettingsPanel(
                                 .background(Color(bg.argb))
                                 .border(
                                     2.dp,
-                                    if (selected) MockCoral else Color.White.copy(alpha = 0.18f),
+                                    if (selected) pickerAccent() else Color.White.copy(alpha = 0.18f),
                                     RoundedCornerShape(12.dp)
                                 )
                                 .onFocusChanged { if (it.isFocused) onFocused() }
@@ -3370,7 +3555,7 @@ private fun LiveWallpaperTile(
             .background(Color.Black)
             .border(
                 2.dp,
-                if (applied) MockCoral else MockLine,
+                if (applied) pickerAccent() else MockLine,
                 RoundedCornerShape(16.dp)
             )
             .then(if (autoFocus) Modifier.focusRequester(focusRequester) else Modifier)
@@ -3404,7 +3589,7 @@ private fun LiveWallpaperTile(
                     .padding(10.dp)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(MockCoral),
+                    .background(pickerAccent()),
                 contentAlignment = Alignment.Center
             ) {
                 Text("✓", style = sans(13f, 800, Color.White))
@@ -3439,7 +3624,7 @@ private fun LiveWallpaperTile(
         if (progress != null) {
             LinearProgressIndicator(
                 progress = { progress },
-                color = MockCoral,
+                color = pickerAccent(),
                 trackColor = Color.White.copy(alpha = 0.15f),
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp)
             )
@@ -3700,7 +3885,7 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
                 if (charging) {
                     Text(
                         "Charging",
-                        style = mono(fs * 1.05f, 700, MockCoralBright),
+                        style = mono(fs * 1.05f, 700, pickerAccentBright()),
                         maxLines = 1
                     )
                 }
@@ -3770,6 +3955,9 @@ private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
     val longestToday = data.playtime.values.filter { it.dayEpochDay == today }
         .maxOfOrNull { it.dayLongestMinutes } ?: 0
     val fraction = minutes.toFloat() / goal.toFloat()
+    // Hoisted: the ring's Canvas draw lambda is not a
+    // composable context, so the accent read happens here.
+    val accentBright = pickerAccentBright()
     MockWidgetCard("Today", if (fraction >= 1f) "Goal reached" else null, fs, fillHeight) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -3784,7 +3972,7 @@ private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                         style = Stroke(sw)
                     )
                     drawArc(
-                        color = MockCoralBright,
+                        color = accentBright,
                         startAngle = -90f,
                         sweepAngle = 360f * fraction.coerceIn(0f, 1f),
                         useCenter = false,
@@ -3872,6 +4060,15 @@ private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
             PreviewThermalStat("BATTERY", batteryTemp, fs, Modifier.weight(1f))
         }
         Spacer(Modifier.height((fs * 0.9f).dp))
+        // Phase 5 (Dec 19, 2026): the peak reads on the same
+        // scale as the card — fill = temp/100 (100 °C max, no
+        // lower cap), colored by the 50/70 bands.
+        val peakColor = when {
+            peak == null -> MockMuted
+            peak > 70 -> MockRed
+            peak >= 50 -> MockYellow
+            else -> Color(0xFF6BA8E8)
+        }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Peak this session",
@@ -3881,7 +4078,7 @@ private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
             )
             Text(
                 peak?.let { "$it°C" } ?: "—",
-                style = mono(fs * 1.4f, 700, MockYellow),
+                style = mono(fs * 1.4f, 700, peakColor),
                 maxLines = 1
             )
         }
@@ -3896,9 +4093,9 @@ private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
             Box(
                 Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(((peak ?: 0) / 100f).coerceIn(0f, 1f))
+                    .fillMaxWidth(thermalTempFraction(peak) ?: 0f)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(MockYellow)
+                    .background(peakColor)
             )
         }
     }
@@ -3906,11 +4103,13 @@ private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
 
 @Composable
 private fun PreviewThermalStat(label: String, temp: Int?, fs: Float, modifier: Modifier) {
+    // Phase 4 temp colors, matching the home card:
+    // blue under 50 °C, yellow 50–70, red over 70.
     val color = when {
         temp == null -> MockMuted
-        temp >= 95 -> MockRed
-        temp >= 85 -> MockYellow
-        else -> MockText
+        temp > 70 -> MockRed
+        temp >= 50 -> MockYellow
+        else -> Color(0xFF6BA8E8)
     }
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -3971,10 +4170,10 @@ private fun PreviewChip(label: String, on: Boolean, fs: Float, modifier: Modifie
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (on) MockCoral else Color.White.copy(alpha = 0.05f))
+            .background(if (on) pickerAccent() else Color.White.copy(alpha = 0.05f))
             .border(
                 1.dp,
-                if (on) MockCoral else Color.White.copy(alpha = 0.08f),
+                if (on) pickerAccent() else Color.White.copy(alpha = 0.08f),
                 RoundedCornerShape(999.dp)
             )
             .padding(horizontal = (fs * 0.8f).dp, vertical = (fs * 0.7f).dp),
@@ -4115,9 +4314,63 @@ private fun CapturesPreview(fs: Float, fillHeight: Boolean) {
  * resolve and closest-unlock heuristic the home card uses, so
  * the preview names the real next unlock. Signed out (or no
  * matched sets) shows the same honest states as the card.
+ * Phase 6: when the milestones source is the offered
+ * placement, the preview shows the next milestones from the
+ * shared evaluation instead.
  */
 @Composable
 private fun RaNextPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+    val milestonesOffered = offeredPreviewTarget(data, HomeWidgetType.RA_NEXT_UNLOCK) ==
+        com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
+    if (milestonesOffered) {
+        val next = com.overclocked.launcher.data.Milestones
+            .nextMilestones(data.milestoneStates, 2)
+        val earned = data.milestoneStates.count { it.unlocked }
+        MockWidgetCard(
+            "Milestones",
+            "%,d pts".format(
+                java.util.Locale.US,
+                com.overclocked.launcher.data.Milestones.totalPoints(data.milestoneStates)
+            ),
+            fs, fillHeight
+        ) {
+            when {
+                data.milestoneStates.isEmpty() -> Text(
+                    "Milestones start with your first session.",
+                    style = sans(fs * 1.6f, 600, MockMuted)
+                )
+                next.isEmpty() -> Text(
+                    "Every milestone earned. Rift legend.",
+                    style = sans(fs * 1.6f, 600, MockMuted)
+                )
+                else -> {
+                    next.forEachIndexed { index, state ->
+                        if (index > 0) Spacer(Modifier.height((fs * 0.6f).dp))
+                        Text(
+                            "${state.def.title} · ${state.def.points} pts",
+                            style = sans(fs * 1.9f, 800, MockText),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            state.progressText,
+                            style = sans(fs * 1.4f, 500, MockMuted),
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height((fs * 0.5f).dp))
+                        ProgressBar(state.progressFraction, fs, Modifier.fillMaxWidth())
+                    }
+                    Spacer(Modifier.height((fs * 0.6f).dp))
+                    Text(
+                        "$earned of ${data.milestoneStates.size} milestones earned",
+                        style = sans(fs * 1.3f, 600, MockMuted),
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+        return
+    }
     val context = LocalContext.current
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
     var next by remember(username) {
@@ -4199,7 +4452,7 @@ private fun UpNextPreview(
     MockWidgetCard("Up next", "${queue.size} pinned", fs, fillHeight) {
         if (queue.isEmpty()) {
             Text(
-                "Pin up to 3 games for your backlog queue.",
+                "Pin up to $UP_NEXT_MAX_GAMES games for your backlog queue.",
                 style = sans(fs * 1.6f, 600, MockMuted)
             )
         } else {
@@ -4302,7 +4555,7 @@ private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
                         .padding((fs * 0.8f).dp)
                         .size((fs * 3f).dp)
                         .clip(CircleShape)
-                        .background(MockCoral),
+                        .background(pickerAccent()),
                     contentAlignment = Alignment.Center
                 ) {
                     androidx.compose.material3.Icon(
@@ -4318,7 +4571,7 @@ private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
                 Box(
                     Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(MockCoral)
+                        .background(pickerAccent())
                         .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
                 ) {
                     Text("▶ Play this", style = sans(fs * 1.4f, 800, Color.White), maxLines = 1)

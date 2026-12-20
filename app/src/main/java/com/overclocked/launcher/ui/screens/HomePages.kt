@@ -50,6 +50,7 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
+import com.overclocked.launcher.ui.components.dashedBorder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -207,17 +208,30 @@ fun HomePagesHost(
 
 @Composable
 private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // Home refresh (Dec 19, 2026): the active page is an
+    // accent pill, the rest quiet dots.
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         repeat(count) { index ->
-            Box(
-                modifier = Modifier
-                    .size(if (index == current) 8.dp else 6.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (index == current) LocalAccentColor.current
-                        else Color.White.copy(alpha = 0.35f)
-                    )
-            )
+            if (index == current) {
+                Box(
+                    modifier = Modifier
+                        .width(18.dp)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(LocalAccentColor.current)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.35f))
+                )
+            }
         }
     }
 }
@@ -230,10 +244,16 @@ private fun PageDots(count: Int, current: Int, modifier: Modifier = Modifier) {
 @Composable
 private fun AddPageGhost(onAddPage: (HomePageKind) -> Unit) {
     Box(modifier = Modifier.fillMaxSize().padding(20.dp), contentAlignment = Alignment.Center) {
+        // Home refresh (Dec 19, 2026): dashed accent ghost.
         Card(
             shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = OverclockedColors.Card),
-            modifier = Modifier.fillMaxWidth(0.86f)
+            colors = CardDefaults.cardColors(containerColor = Color.White.copy(alpha = 0.04f)),
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .dashedBorder(
+                    LocalAccentColor.current.copy(alpha = 0.6f),
+                    RoundedCornerShape(20.dp)
+                )
         ) {
             Column(modifier = Modifier.padding(24.dp)) {
                 Text(

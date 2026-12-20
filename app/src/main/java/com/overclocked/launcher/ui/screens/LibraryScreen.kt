@@ -216,6 +216,10 @@ fun LibraryScreen(
     onPickParentFolder: () -> Unit,
     onUnlinkParentFolder: () -> Unit,
     onLaunchGame: (GameEntry) -> Unit,
+    // Home refresh: an external request (the home hero's Game
+    // details action) to open this game's detail on arrival.
+    externalDetailGame: GameEntry? = null,
+    onExternalDetailConsumed: () -> Unit = {},
     onChangeEmulator: (GameEntry) -> Unit,
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
     onConsoleDriveModeSelected: (GameSystem, ClusterTune.DriveMode?) -> Unit = { _, _ -> },
@@ -378,6 +382,16 @@ fun LibraryScreen(
     // which surface asked; [detailContextLabel] is the spine
     // label ("SWITCH · EDEN" / "PLAYLIST · RPG NIGHT").
     var detailFromCoverFlow by remember { mutableStateOf(false) }
+    // Home refresh: consume an external detail request (home
+    // hero -> Game details) by opening the Shelf Shift detail
+    // for that game, exactly as a console-menu Y press does.
+    LaunchedEffect(externalDetailGame) {
+        if (externalDetailGame != null) {
+            detailFromCoverFlow = false
+            detailGame = externalDetailGame
+            onExternalDetailConsumed()
+        }
+    }
     var detailContextLabel by remember { mutableStateOf("") }
     val shelfProgress = remember { Animatable(0f) }
     val libraryScope = rememberCoroutineScope()

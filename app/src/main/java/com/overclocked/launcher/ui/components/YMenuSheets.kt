@@ -47,6 +47,8 @@ import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomePage
 import com.overclocked.launcher.data.HomePageKind
 import com.overclocked.launcher.data.InstalledApp
+import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
@@ -75,15 +77,25 @@ data class CtxRow(
     val enabled: Boolean = true,
     /** Toggles and steppers stay in the sheet; navigation dismisses. */
     val dismissOnClick: Boolean = true,
+    /** Home refresh: destructive row styling + a key-cap badge. */
+    val danger: Boolean = false,
+    val badge: String? = null,
     val onClick: () -> Unit
 )
 
 /**
- * The Home Y menu. [contextualWhere]/[contextualTitle]/[contextualRows]
- * are the band for whatever holds focus (a widget's own rows, a
- * focused game or app's rows, or nothing — the empty-home variant
- * omits the band entirely); Build, Layout and Pages sit below it.
- * One sheet serves both Y entry points.
+ * Home refresh (Dec 19, 2026): the Home Y sheets as right-side
+ * panels (see [HomeRightPanel]). One sheet composable serves
+ * the three Y targets, shaped by its parameters:
+ * - Y on a widget: Size segmented + the widget's own rows +
+ *   Arrange (move / move to page / remove); [showHomeSections]
+ *   is false.
+ * - Y on a pinned game/app: its rows + pin style picker + pin
+ *   size + organize rows; [showHomeSections] is false.
+ * - Y on Home itself: Add / Look / Layout / Pages.
+ * The [CtxRow] API is unchanged, so MainActivity's row
+ * construction keeps working; rows render through
+ * [HomeSheetRow] now.
  */
 @Composable
 fun HomeMenuSheet(
@@ -101,7 +113,26 @@ fun HomeMenuSheet(
     onPagesOverview: () -> Unit,
     onAddWidget: () -> Unit,
     onEditHome: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    headerKicker: String? = null,
+    headerTitle: String? = null,
+    headerSub: String? = null,
+    headerThumb: (@Composable () -> Unit)? = null,
+    showHomeSections: Boolean = true,
+    sizeLabel: String = "Size",
+    sizeOptions: List<String>? = null,
+    sizeSelectedIndex: Int = 1,
+    onSizeSelected: ((Int) -> Unit)? = null,
+    pinStyleSection: (@Composable () -> Unit)? = null,
+    arrangeLabel: String = "Arrange",
+    arrangeRows: List<CtxRow> = emptyList(),
+    moveToPageCurrent: Int? = null,
+    onMoveToPage: ((Int) -> Unit)? = null,
+    addRows: List<CtxRow> = emptyList(),
+    wallpaperLabel: String? = null,
+    onWallpaper: (() -> Unit)? = null,
+    tileTransparencyIndex: Int = 1,
+    onTileTransparency: ((Int) -> Unit)? = null
 ) {
     val accent = LocalAccentColor.current
     val firstFocus = remember { FocusRequester() }
@@ -112,8 +143,11 @@ fun HomeMenuSheet(
     // Delete-this-page two-tap confirm, armed in the sheet.
     var deleteArmed by remember { mutableStateOf(false) }
     LaunchedEffect(currentPage) { deleteArmed = false }
+    // First focus lands on the first contextual row when there
+    // is one, else the size segmented, else Add widget.
+    val sizeFirst = contextualRows.isEmpty() && sizeOptions != null
 
-    MenuSheet(
+    HomeRightPanel(
         onDismiss = onDismiss,
         footerHints = listOf(
             ControllerHint("A", "Select", MenuSheetColors.Green),
@@ -128,21 +162,18 @@ fun HomeMenuSheet(
                 Spacer(Modifier.width(7.dp))
                 Text(
                     "cycle the bottom dock — never home pages",
-                    style = sans(12f, 600, MenuSheetColors.Faint),
-                    maxLines = 1
+                    style = sans(11.5f, 600, MenuSheetColors.Faint),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         },
         header = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(accent)
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(15.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
+            HomePanelHeader(
+                kicker = headerKicker ?: contextualWhere ?: "Home options",
+                title = headerTitle ?: contextualTitle ?: "Home",
+                sub = headerSub ?: "Page ${currentPage + 1} of ${pages.size}",
+                thumb = headerThumb ?: {
                     Icon(
                         CcIcons.Home,
                         contentDescription = null,
@@ -150,206 +181,243 @@ fun HomeMenuSheet(
                         modifier = Modifier.size(26.dp)
                     )
                 }
-                Spacer(modifier = Modifier.width(16.dp))
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // Size: S/M/L segmented wired to the real grid resize.
+            if (sizeOptions != null && onSizeSelected != null) {
                 Column {
-                    Text(
-                        "Home",
-                        style = riftTitle(25f, 700, MenuSheetColors.Text),
-                        maxLines = 1
-                    )
-                    Text(
-                        "Page ${currentPage + 1} of ${pages.size}",
-                        style = mono(12f, 600, MenuSheetColors.Muted),
-                        maxLines = 1
+                    HomeSectionLabel(sizeLabel, sizeOptions.getOrNull(sizeSelectedIndex))
+                    Spacer(Modifier.height(10.dp))
+                    HomeSegmented(
+                        options = sizeOptions,
+                        selectedIndex = sizeSelectedIndex,
+                        onSelect = onSizeSelected,
+                        firstFocus = if (sizeFirst) firstFocus else null
                     )
                 }
             }
-        }
-    ) {
-        // Contextual band: why you pressed Y, at the top.
-        if (contextualRows.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 24.dp)
-                    .padding(top = 18.dp)
-                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(18.dp))
-                    .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(18.dp))
-                    .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 18.dp)
-            ) {
-                contextualWhere?.let {
-                    Text(
-                        it.uppercase(),
-                        style = mono(10f, 700, accent, 0.19f),
-                        maxLines = 1
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-                contextualTitle?.let {
-                    Text(
-                        it,
-                        style = riftTitle(17f, 700, MenuSheetColors.Text),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                }
-                if (contextualRows.size == 1) {
-                    val row = contextualRows.single()
-                    MenuActionRow(
-                        icon = row.icon,
-                        label = row.label,
-                        sublabel = row.sublabel,
-                        chevron = row.chevron,
-                        toggle = row.toggle,
-                        monoValue = row.monoValue,
-                        primary = row.primary,
-                        enabled = row.enabled,
-                        firstFocus = firstFocus,
-                        onClick = {
-                            row.onClick()
-                            if (row.dismissOnClick) onDismiss()
-                        }
-                    )
-                } else {
+
+            // The focused item's own rows.
+            if (contextualRows.isNotEmpty()) {
+                Column {
+                    HomeSectionLabel(contextualWhere ?: "Options")
+                    Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        contextualRows.chunked(2).forEachIndexed { rowIndex, pair ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                pair.forEachIndexed { colIndex, row ->
-                                    MenuActionRow(
-                                        icon = row.icon,
-                                        label = row.label,
-                                        sublabel = row.sublabel,
-                                        chevron = row.chevron,
-                                        toggle = row.toggle,
-                                        monoValue = row.monoValue,
-                                        primary = row.primary,
-                                        enabled = row.enabled,
-                                        modifier = Modifier.weight(1f),
-                                        firstFocus = if (rowIndex == 0 && colIndex == 0) firstFocus else null,
-                                        onClick = {
-                                            row.onClick()
-                                            if (row.dismissOnClick) onDismiss()
-                                        }
-                                    )
+                        contextualRows.forEachIndexed { index, row ->
+                            HomeSheetRow(
+                                icon = row.icon,
+                                label = row.label,
+                                sublabel = row.sublabel,
+                                badge = row.badge,
+                                chevron = row.chevron,
+                                toggle = row.toggle,
+                                monoValue = row.monoValue,
+                                primary = row.primary,
+                                enabled = row.enabled,
+                                danger = row.danger,
+                                firstFocus = if (index == 0) firstFocus else null,
+                                onClick = {
+                                    row.onClick()
+                                    if (row.dismissOnClick) onDismiss()
                                 }
-                                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Pin style picker (Y on a pinned game/app).
+            pinStyleSection?.invoke()
+
+            // Arrange / Organize rows + Move to page chips.
+            if (arrangeRows.isNotEmpty() || onMoveToPage != null) {
+                Column {
+                    HomeSectionLabel(arrangeLabel)
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        arrangeRows.forEach { row ->
+                            HomeSheetRow(
+                                icon = row.icon,
+                                label = row.label,
+                                sublabel = row.sublabel,
+                                badge = row.badge,
+                                chevron = row.chevron,
+                                toggle = row.toggle,
+                                monoValue = row.monoValue,
+                                primary = row.primary,
+                                enabled = row.enabled,
+                                danger = row.danger,
+                                onClick = {
+                                    row.onClick()
+                                    if (row.dismissOnClick) onDismiss()
+                                }
+                            )
+                        }
+                    }
+                    if (onMoveToPage != null && pages.size > 1) {
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "MOVE TO PAGE",
+                            style = mono(10f, 700, MenuSheetColors.Faint, 0.19f)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pages.forEachIndexed { index, page ->
+                                SheetPill(
+                                    label = page.name,
+                                    selected = index == moveToPageCurrent,
+                                    enabled = index != moveToPageCurrent,
+                                    onClick = { onMoveToPage(index); onDismiss() }
+                                )
                             }
                         }
                     }
                 }
             }
-        }
 
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val twoColumns = maxWidth >= 840.dp
-            val buildAndLayout: @Composable () -> Unit = {
-                SheetSection(
-                    title = "Build",
-                    note = "What sits on this home.",
-                    first = true
-                ) {
-                    SheetButton(
-                        "Add widget", CcIcons.Plus,
-                        onClick = { onAddWidget(); onDismiss() },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
-                            .then(
-                                if (contextualRows.isEmpty()) Modifier.focusRequester(firstFocus)
-                                else Modifier
-                            ),
-                        primary = true
+            if (showHomeSections) {
+                // Add: widget / app or game / picture / edit.
+                Column {
+                    HomeSectionLabel("Add")
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HomeSheetRow(
+                            icon = CcIcons.Plus,
+                            label = "Add widget",
+                            sublabel = "Every widget previews itself",
+                            primary = true,
+                            firstFocus = if (contextualRows.isEmpty() && !sizeFirst) firstFocus else null,
+                            onClick = { onAddWidget(); onDismiss() }
+                        )
+                        addRows.forEach { row ->
+                            HomeSheetRow(
+                                icon = row.icon,
+                                label = row.label,
+                                sublabel = row.sublabel,
+                                badge = row.badge,
+                                chevron = row.chevron,
+                                toggle = row.toggle,
+                                monoValue = row.monoValue,
+                                primary = row.primary,
+                                enabled = row.enabled,
+                                danger = row.danger,
+                                onClick = {
+                                    row.onClick()
+                                    if (row.dismissOnClick) onDismiss()
+                                }
+                            )
+                        }
+                        HomeSheetRow(
+                            icon = CcIcons.Pencil,
+                            label = "Edit tiles",
+                            sublabel = "Move, resize and remove tiles",
+                            chevron = true,
+                            onClick = { onEditHome(); onDismiss() }
+                        )
+                    }
+                }
+
+                // Look: wallpaper + tile transparency.
+                Column {
+                    HomeSectionLabel("Look")
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HomeSheetRow(
+                            icon = CcIcons.ImageIcon,
+                            label = "Wallpaper",
+                            sublabel = "Behind the whole launcher",
+                            monoValue = wallpaperLabel,
+                            chevron = true,
+                            onClick = { onWallpaper?.invoke(); onDismiss() }
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "TILE TRANSPARENCY",
+                        style = mono(10f, 700, MenuSheetColors.Faint, 0.19f)
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    MenuActionRow(
-                        icon = CcIcons.Pencil,
-                        label = "Edit home",
-                        sublabel = "Move, resize and remove tiles",
-                        chevron = true,
-                        onClick = { onEditHome(); onDismiss() }
+                    Spacer(Modifier.height(8.dp))
+                    HomeSegmented(
+                        options = listOf("Solid", "Glass", "Clear"),
+                        selectedIndex = tileTransparencyIndex,
+                        onSelect = { onTileTransparency?.invoke(it) }
                     )
                 }
-                SheetSection(
-                    title = "Layout",
-                    value = layoutMode.label,
-                    note = "How Home moves when it outgrows the screen."
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                // Layout: all three modes preserved (Chris,
+                // Dec 19) — Down / Right / Pages segmented with
+                // the mini diagrams under it.
+                Column {
+                    HomeSectionLabel("Layout", layoutMode.label)
+                    Spacer(Modifier.height(10.dp))
+                    HomeSegmented(
+                        options = listOf("Down", "Right", "Pages"),
+                        selectedIndex = when (layoutMode) {
+                            HomeLayoutMode.SCROLL_DOWN -> 0
+                            HomeLayoutMode.SCROLL_RIGHT -> 1
+                            HomeLayoutMode.PAGES -> 2
+                        },
+                        onSelect = { index ->
+                            onLayoutModeSelected(
+                                when (index) {
+                                    0 -> HomeLayoutMode.SCROLL_DOWN
+                                    1 -> HomeLayoutMode.SCROLL_RIGHT
+                                    else -> HomeLayoutMode.PAGES
+                                }
+                            )
+                        }
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         HomeLayoutMode.entries.forEach { mode ->
                             val selected = mode == layoutMode
-                            Row(
+                            Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 66.dp)
+                                    .weight(1f)
                                     .background(
-                                        if (selected) accent.copy(alpha = 0.16f) else MenuSheetColors.Row,
-                                        RoundedCornerShape(15.dp)
+                                        if (selected) accent.copy(alpha = 0.10f)
+                                        else Color.White.copy(alpha = 0.035f),
+                                        RoundedCornerShape(12.dp)
                                     )
                                     .border(
                                         1.dp,
-                                        if (selected) accent.copy(alpha = 0.72f) else MenuSheetColors.Line,
-                                        RoundedCornerShape(15.dp)
+                                        if (selected) accent
+                                        else Color.White.copy(alpha = 0.09f),
+                                        RoundedCornerShape(12.dp)
                                     )
-                                    .clip(RoundedCornerShape(15.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable { onLayoutModeSelected(mode) }
                                     .focusOutline()
-                                    .padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 LayoutDiagram(mode, selected)
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        mode.label,
-                                        style = sans(15f, 800, MenuSheetColors.Text),
-                                        maxLines = 1
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        when (mode) {
-                                            HomeLayoutMode.SCROLL_DOWN -> "One long home — rows keep going"
-                                            HomeLayoutMode.SCROLL_RIGHT -> "Columns run sideways"
-                                            HomeLayoutMode.PAGES -> "Separate pages, each with its own tiles"
-                                        },
-                                        style = sans(11.5f, 600, MenuSheetColors.Faint),
-                                        maxLines = 1
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .background(
-                                            if (selected) accent else Color.Transparent,
-                                            CircleShape
-                                        )
-                                        .border(
-                                            1.5.dp,
-                                            if (selected) accent else MenuSheetColors.DashBorder,
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            CcIcons.Check,
-                                            contentDescription = null,
-                                            tint = accent.readableOn(),
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    when (mode) {
+                                        HomeLayoutMode.SCROLL_DOWN -> "One long home"
+                                        HomeLayoutMode.SCROLL_RIGHT -> "Columns run sideways"
+                                        HomeLayoutMode.PAGES -> "Separate pages"
+                                    },
+                                    style = sans(10.5f, 700, MenuSheetColors.Faint),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
-            }
-            val pagesColumn: @Composable (Boolean) -> Unit = { pagesFirst ->
-                SheetSection(
-                    title = "Pages",
-                    value = "${currentPage + 1} / ${pages.size}",
-                    note = "Tap a page to jump to it.",
-                    first = pagesFirst
-                ) {
-                    // Thumbnails: a 4x3 mini-grid per page, filled
-                    // cells = its tile count (capped at 12).
+
+                // Pages: mini-grids (coral cell = hero), add-page
+                // templates, delete (Page 1 locked).
+                Column {
+                    HomeSectionLabel("Pages", "${currentPage + 1} / ${pages.size}")
+                    Spacer(Modifier.height(10.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                         pages.chunked(3).forEach { rowPages ->
                             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -361,16 +429,17 @@ fun HomeMenuSheet(
                                         modifier = Modifier
                                             .weight(1f)
                                             .background(
-                                                if (isCurrent) accent.copy(alpha = 0.16f)
-                                                else MenuSheetColors.Row,
-                                                RoundedCornerShape(15.dp)
+                                                if (isCurrent) accent.copy(alpha = 0.10f)
+                                                else Color.White.copy(alpha = 0.035f),
+                                                RoundedCornerShape(12.dp)
                                             )
                                             .border(
                                                 if (isCurrent) 2.dp else 1.dp,
-                                                if (isCurrent) accent else MenuSheetColors.Line,
-                                                RoundedCornerShape(15.dp)
+                                                if (isCurrent) accent
+                                                else Color.White.copy(alpha = 0.09f),
+                                                RoundedCornerShape(12.dp)
                                             )
-                                            .clip(RoundedCornerShape(15.dp))
+                                            .clip(RoundedCornerShape(12.dp))
                                             .clickable { onSelectPage(index); onDismiss() }
                                             .focusOutline()
                                             .padding(10.dp)
@@ -427,62 +496,6 @@ fun HomeMenuSheet(
                         )
                     }
                     Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        "MANAGE PAGES",
-                        style = mono(10f, 700, MenuSheetColors.Faint, 0.19f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pages.forEachIndexed { index, page ->
-                            val isCurrent = index == currentPage
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 44.dp)
-                                    .background(MenuSheetColors.Row, RoundedCornerShape(12.dp))
-                                    .border(1.dp, MenuSheetColors.Line, RoundedCornerShape(12.dp))
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onSelectPage(index); onDismiss() }
-                                    .focusOutline()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    CcIcons.Dots,
-                                    contentDescription = null,
-                                    tint = MenuSheetColors.Faint,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    page.name,
-                                    style = sans(13.5f, 800, MenuSheetColors.Text),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (isCurrent) {
-                                    Box(
-                                        modifier = Modifier
-                                            .background(accent, RoundedCornerShape(999.dp))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    ) {
-                                        Text(
-                                            "Current",
-                                            style = sans(10.5f, 800, accent.readableOn())
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                }
-                                Text(
-                                    "${tileCounts.getOrElse(index) { 0 }} tiles",
-                                    style = mono(11.5f, 600, MenuSheetColors.Faint),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
                     // Delete this page: two-tap confirm; Page 1's
                     // button stays visible, disabled, with its reason.
                     val canDelete = currentPage > 0 && pages.size > 1
@@ -498,7 +511,7 @@ fun HomeMenuSheet(
                             .border(
                                 1.dp,
                                 if (canDelete) MenuSheetColors.Danger.copy(alpha = 0.45f)
-                                else MenuSheetColors.Line,
+                                else Color.White.copy(alpha = 0.09f),
                                 RoundedCornerShape(12.dp)
                             )
                             .clip(RoundedCornerShape(12.dp))
@@ -539,30 +552,278 @@ fun HomeMenuSheet(
                     }
                 }
             }
-            if (twoColumns) {
-                Row(modifier = Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.94f)
-                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)
-                    ) { buildAndLayout() }
+        }
+    }
+}
+
+/** S/M/L options for a widget type (Cluster Tune and Storage stop at M). */
+fun homeSizeOptionsFor(type: com.overclocked.launcher.data.HomeWidgetType): List<String> =
+    if (type == com.overclocked.launcher.data.HomeWidgetType.DRIVE_MODES ||
+        type == com.overclocked.launcher.data.HomeWidgetType.STORAGE
+    ) {
+        listOf("S", "M")
+    } else {
+        listOf("S", "M", "L")
+    }
+
+/** The picker's size class for a widget type. */
+fun homeSizeClassLabel(type: com.overclocked.launcher.data.HomeWidgetType): String = when (type) {
+    com.overclocked.launcher.data.HomeWidgetType.GAME,
+    com.overclocked.launcher.data.HomeWidgetType.APP,
+    com.overclocked.launcher.data.HomeWidgetType.BATTERY_FORECAST,
+    com.overclocked.launcher.data.HomeWidgetType.TODAY_SESSION,
+    com.overclocked.launcher.data.HomeWidgetType.UPDATES,
+    com.overclocked.launcher.data.HomeWidgetType.ACHIEVEMENT_GAME,
+    com.overclocked.launcher.data.HomeWidgetType.PICK_FOR_ME -> "Square"
+    com.overclocked.launcher.data.HomeWidgetType.STAT -> "Stat"
+    else -> "Wide"
+}
+
+/** The S/M/L grid preset for a widget type (picker presets). */
+fun homeSizePreset(
+    type: com.overclocked.launcher.data.HomeWidgetType,
+    index: Int
+): com.overclocked.launcher.data.TileSize = when (homeSizeClassLabel(type)) {
+    "Square" -> when (index) {
+        0 -> com.overclocked.launcher.data.TileSize(1f / 6f, 96f)
+        2 -> com.overclocked.launcher.data.TileSize(3f / 6f, 288f)
+        else -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
+    }
+    "Stat" -> when (index) {
+        0 -> com.overclocked.launcher.data.TileSize(1f / 6f, 96f)
+        2 -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
+        else -> com.overclocked.launcher.data.TileSize(2f / 6f, 96f)
+    }
+    else -> when (index) {
+        0 -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
+        2 -> com.overclocked.launcher.data.TileSize(4f / 6f, 288f)
+        else -> com.overclocked.launcher.data.TileSize(4f / 6f, 192f)
+    }
+}
+
+/** The nearest S/M/L index for a widget's stored footprint. */
+fun homeSizeIndexFor(widget: com.overclocked.launcher.data.HomeWidget): Int {
+    val options = homeSizeOptionsFor(widget.type)
+    val span = widget.size.spanCols()
+    val rows = widget.size.gridRows()
+    var best = 0
+    var bestDist = Int.MAX_VALUE
+    options.indices.forEach { index ->
+        val preset = homeSizePreset(widget.type, index)
+        val dist = kotlin.math.abs(span - preset.spanCols()) +
+            kotlin.math.abs(rows - preset.gridRows())
+        if (dist < bestDist) {
+            bestDist = dist
+            best = index
+        }
+    }
+    return best
+}
+
+/**
+ * The pin style picker (home refresh): Box art / Hero / Logo
+ * preview cards with live art from the real slots and a
+ * CURRENT badge on the selected look. Selecting applies live
+ * through the caller's setGameHomeLook / setAppHomeLook.
+ */
+@Composable
+fun HomePinStyleSection(
+    current: com.overclocked.launcher.data.GameHomeLook,
+    coverPath: String?,
+    heroPath: String?,
+    logoPath: String?,
+    onSelect: (com.overclocked.launcher.data.GameHomeLook) -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column {
+        HomeSectionLabel("Pin style", current.label)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            com.overclocked.launcher.data.GameHomeLook.entries.forEach { look ->
+                val selected = look == current
+                val artPath = when (look) {
+                    com.overclocked.launcher.data.GameHomeLook.COVER -> coverPath
+                    com.overclocked.launcher.data.GameHomeLook.HERO -> heroPath ?: coverPath
+                    com.overclocked.launcher.data.GameHomeLook.LOGO -> heroPath ?: coverPath
+                }
+                val art = rememberArtworkBitmap(context, artPath, maxDim = 320)
+                val logo = rememberArtworkBitmap(
+                    context,
+                    if (look == com.overclocked.launcher.data.GameHomeLook.LOGO) logoPath else null,
+                    maxDim = 320
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(
+                            if (selected) accent.copy(alpha = 0.10f)
+                            else Color.White.copy(alpha = 0.035f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .border(
+                            if (selected) 2.dp else 1.dp,
+                            if (selected) accent else Color.White.copy(alpha = 0.09f),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelect(look) }
+                        .focusOutline()
+                        .padding(8.dp)
+                ) {
                     Box(
-                        Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(MenuSheetColors.Line)
-                    )
-                    Column(
                         modifier = Modifier
-                            .weight(1.06f)
-                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)
-                    ) { pagesColumn(true) }
+                            .fillMaxWidth()
+                            .height(72.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920))
+                                )
+                            )
+                    ) {
+                        if (art != null) {
+                            androidx.compose.foundation.Image(
+                                bitmap = art,
+                                contentDescription = look.label,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                            )
+                        }
+                        if (logo != null) {
+                            Box(Modifier.fillMaxWidth().fillMaxHeight().background(Color.Black.copy(alpha = 0.35f)))
+                            androidx.compose.foundation.Image(
+                                bitmap = logo,
+                                contentDescription = look.label,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth().fillMaxHeight().padding(10.dp)
+                            )
+                        }
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(5.dp)
+                                    .background(Color(0xFFF2D06B), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "CURRENT",
+                                    style = mono(8.5f, 800, Color(0xFF2A1D04)),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        when (look) {
+                            com.overclocked.launcher.data.GameHomeLook.COVER -> "Box art"
+                            com.overclocked.launcher.data.GameHomeLook.HERO -> "Hero"
+                            com.overclocked.launcher.data.GameHomeLook.LOGO -> "Logo"
+                        },
+                        style = sans(12.5f, 800, MenuSheetColors.Text),
+                        maxLines = 1
+                    )
+                    Text(
+                        when (look) {
+                            com.overclocked.launcher.data.GameHomeLook.COVER -> "Cover art fills the pin"
+                            com.overclocked.launcher.data.GameHomeLook.HERO -> "Wide key art"
+                            com.overclocked.launcher.data.GameHomeLook.LOGO -> "Logo over hero art"
+                        },
+                        style = sans(10.5f, 600, MenuSheetColors.Faint),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-            } else {
-                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
-                    buildAndLayout()
-                    pagesColumn(false)
+            }
+        }
+    }
+}
+
+/**
+ * Add-to-playlist picker (home refresh): the user's playlists
+ * plus a New playlist field, in the Home panel language.
+ */
+@Composable
+fun HomePlaylistPickerSheet(
+    gameTitle: String,
+    gameId: String,
+    playlists: List<com.overclocked.launcher.data.Playlist>,
+    onPick: (com.overclocked.launcher.data.Playlist) -> Unit,
+    onCreate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { firstFocus.requestFocus() }
+    }
+    var newName by remember { mutableStateOf("") }
+    HomeRightPanel(
+        onDismiss = onDismiss,
+        header = {
+            HomePanelHeader(
+                kicker = "Add to playlist",
+                title = gameTitle,
+                sub = "${playlists.size} ${if (playlists.size == 1) "playlist" else "playlists"}",
+                thumb = {
+                    Icon(
+                        CcIcons.ListIcon,
+                        contentDescription = null,
+                        tint = LocalAccentColor.current.readableOn(),
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            Column {
+                HomeSectionLabel("Playlists")
+                Spacer(Modifier.height(10.dp))
+                if (playlists.isEmpty()) {
+                    Text(
+                        "No playlists yet — create one below.",
+                        style = sans(12.5f, 600, MenuSheetColors.Muted)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        playlists.forEachIndexed { index, playlist ->
+                            val contains = gameId in playlist.gameIds
+                            HomeSheetRow(
+                                icon = CcIcons.ListIcon,
+                                label = playlist.name,
+                                sublabel = "${playlist.gameIds.size} ${if (playlist.gameIds.size == 1) "game" else "games"}",
+                                monoValue = if (contains) "In playlist" else null,
+                                enabled = !contains,
+                                firstFocus = if (index == 0) firstFocus else null,
+                                onClick = { onPick(playlist); onDismiss() }
+                            )
+                        }
+                    }
+                }
+            }
+            Column {
+                HomeSectionLabel("New playlist")
+                Spacer(Modifier.height(10.dp))
+                StableTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = "Playlist name"
+                )
+                Spacer(Modifier.height(10.dp))
+                HomeSheetRow(
+                    icon = CcIcons.Plus,
+                    label = "Create and add",
+                    sublabel = "Adds $gameTitle to the new playlist",
+                    primary = true,
+                    enabled = newName.isNotBlank(),
+                    onClick = { onCreate(newName.trim()); onDismiss() }
+                )
             }
         }
     }
@@ -681,7 +942,12 @@ private fun PageThumbGrid(tileCount: Int) {
                             .background(
                                 when {
                                     !isFilled -> Color(0xFF17161D)
-                                    fillIndex % 4 == 3 -> OverclockedColors.Pink.copy(alpha = 0.38f)
+                                    // Home refresh: the first
+                                    // filled cell is the coral
+                                    // hero cell; the rest read
+                                    // as glass tiles.
+                                    fillIndex == 0 -> accent
+                                    fillIndex % 4 == 3 -> accent.copy(alpha = 0.38f)
                                     else -> MenuSheetColors.RowAlt
                                 },
                                 RoundedCornerShape(3.5.dp)
