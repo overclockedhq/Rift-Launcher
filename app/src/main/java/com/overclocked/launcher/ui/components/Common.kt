@@ -105,6 +105,7 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.HomeGlassBorder
 import com.overclocked.launcher.ui.theme.homeGlassBackground
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.darker
@@ -899,7 +900,7 @@ fun StatsStrip(
 /**
  * Resolve a drop point below a section into a widgets-grid row
  * (v0.1.10, item 4): [dropY] and [sectionTopY] are in the same root
- * coordinate space; rows are [HOME_GRID_ROW_DP]dp tall ([rowHeightPx]
+ * coordinate space; rows are one square cell tall ([rowHeightPx]
  * in pixels), so the row is the distance down the section in row
  * units. The column comes from the tile being dropped (its own grid
  * column), never from Y. Replaces the old slot-index helper, which
@@ -971,6 +972,27 @@ private fun StatTile(
     val accent = LocalAccentColor.current
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
+    // Note 3 (Dec 19): a press-and-hold pickup claims this
+    // tile's focus deterministically (bounded retry, logged),
+    // the same claim discipline the widget frames use — the
+    // outline lands on the grabbed stat once, immediately.
+    val statFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var statFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(pickedUp) {
+        if (pickedUp) {
+            repeat(10) { attempt ->
+                if (statFocused) return@LaunchedEffect
+                val ok = runCatching { statFocus.requestFocus() }.getOrNull()
+                RiftEditFocus.log(
+                    "stat claim $statKey try $attempt req=$ok focused=$statFocused"
+                )
+                kotlinx.coroutines.delay(100)
+            }
+            if (!statFocused) {
+                RiftEditFocus.log("stat claim $statKey FAILED")
+            }
+        }
+    }
     val tileWidthDp = (size.widthFraction * availableWidth.value).dp
         .coerceIn(0.dp, availableWidth)
     val tileHeightPx = with(density) { size.heightDp.dp.toPx() }.coerceAtLeast(1f)
@@ -1072,8 +1094,12 @@ private fun StatTile(
                     .fillMaxWidth()
                     .height(size.heightDp.dp)
                     .clip(RoundedCornerShape(16.dp))
+                    .focusRequester(statFocus)
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-                    .onFocusChanged { if (it.hasFocus) onFocused() else onFocusLost() }
+                    .onFocusChanged {
+                        statFocused = it.isFocused
+                        if (it.hasFocus) onFocused() else onFocusLost()
+                    }
                     .focusOutline()
             )
         } else {
@@ -1110,8 +1136,12 @@ private fun StatTile(
                     .fillMaxWidth()
                     .height(size.heightDp.dp)
                     .clip(RoundedCornerShape(16.dp))
+                    .focusRequester(statFocus)
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-                    .onFocusChanged { if (it.hasFocus) onFocused() else onFocusLost() }
+                    .onFocusChanged {
+                        statFocused = it.isFocused
+                        if (it.hasFocus) onFocused() else onFocusLost()
+                    }
                     .focusOutline()
             )
         }

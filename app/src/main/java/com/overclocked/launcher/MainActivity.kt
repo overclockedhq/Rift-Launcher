@@ -186,6 +186,7 @@ import com.overclocked.launcher.data.PinnedItem
 import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.SteamGridDb
 import com.overclocked.launcher.data.TileSize
+import com.overclocked.launcher.data.tileSizeForCells
 import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
 import com.overclocked.launcher.ui.components.FOCUS_LOST_PREFIX
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
@@ -1528,26 +1529,51 @@ fun LauncherApp(
         pickedUpDriveMode = false
     }
 
+    // Note 3 (Dec 19): pickups clear the OTHER pickup slots
+    // directly instead of round-tripping through exitHomeEdit()
+    // (which toggled homeEditing false->true). The grabbed frame
+    // is then the only focus claimant from the first frame of
+    // the pickup — no edit-mode flicker for focus effects to
+    // race against. Pickup/drop transitions log through
+    // RiftEditFocus so Chris's Odin run shows the claim order.
+    fun clearOtherPickups() {
+        pickedUpWidgetId = null
+        pickedUpPinned = null
+        pickedUpStat = null
+        pickedUpDriveMode = false
+    }
+
     /** Long-press on any home item: enter edit mode with that item picked up. */
     fun pickUpWidget(widget: HomeWidget) {
-        exitHomeEdit()
+        val wasEditing = homeEditing
+        clearOtherPickups()
         homeEditing = true
         pickedUpWidgetId = widget.id
+        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+            "pickup widget ${widget.id} (wasEditing=$wasEditing)"
+        )
     }
     fun pickUpPinned(item: PinnedItem) {
-        exitHomeEdit()
+        clearOtherPickups()
         homeEditing = true
         pickedUpPinned = item.packageName
+        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+            "pickup pinned ${item.packageName}"
+        )
     }
     fun pickUpStat(statKey: String) {
-        exitHomeEdit()
+        clearOtherPickups()
         homeEditing = true
         pickedUpStat = statKey
+        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+            "pickup stat $statKey"
+        )
     }
     fun pickUpDriveMode() {
-        exitHomeEdit()
+        clearOtherPickups()
         homeEditing = true
         pickedUpDriveMode = true
+        com.overclocked.launcher.ui.components.RiftEditFocus.log("pickup drive mode")
     }
 
     // Cross-section drag (v0.1.7, item 7): every tile can move anywhere.
@@ -1583,7 +1609,7 @@ fun LauncherApp(
                     label = "Battery forecast",
                     target = "",
                     position = current.size,
-                    size = TileSize(2f / 6f, 192f),
+                    size = tileSizeForCells(4, 2),
                     gridCol = gridCol,
                     gridRow = gridRow
                 )
@@ -1898,7 +1924,7 @@ fun LauncherApp(
     LaunchedEffect(dockVisible) {
         if (dockVisible && restoreDockFocusHome) {
             restoreDockFocusHome = false
-            homeFocusRequester.requestFocus()
+            runCatching { homeFocusRequester.requestFocus() }
         }
     }
     LaunchedEffect(dockAutoHide) {
@@ -1993,6 +2019,40 @@ fun LauncherApp(
         if (!dockHasFocus && !homeContentHasFocus) {
             runCatching { homeFocusRequester.requestFocus() }
         }
+    }
+
+    // Note 10 (Dec 19, crash-class): when a Pages-mode page
+    // settles, focus must land on the INCOMING page — the old
+    // behavior left focus on the disposed page's tile (lost) or
+    // requested into an uncomposed page (crash). The request
+    // goes to the current page's content group (only that page
+    // attaches the requester now), guarded and retried until
+    // the content reports focus, so it can only ever land on a
+    // composed tile of the settled page. Edit mode is exempt:
+    // the edit frames claim focus themselves. The add-a-page
+    // ghost (currentHomePage == homePages.size) is exempt too:
+    // its template cards take focus by search.
+    LaunchedEffect(currentHomePage, homeLayoutMode, screen, homeEditing) {
+        if (screen != Screen.HOME || homeLayoutMode != HomeLayoutMode.PAGES || homeEditing) {
+            return@LaunchedEffect
+        }
+        if (currentHomePage !in homePages.indices) return@LaunchedEffect
+        RiftEditFocus.log("pages landing: page=$currentHomePage contentFocus=$homeContentHasFocus")
+        // Let the pager finish settling and the incoming page
+        // attach the content requester before asking.
+        delay(150)
+        repeat(8) { attempt ->
+            if (homeContentHasFocus) {
+                RiftEditFocus.log("pages landing ok: page=$currentHomePage after $attempt tries")
+                return@LaunchedEffect
+            }
+            val ok = runCatching { homeContentFocusRequester.requestFocus() }.getOrNull()
+            RiftEditFocus.log(
+                "pages landing try $attempt: page=$currentHomePage req=$ok contentFocus=$homeContentHasFocus"
+            )
+            delay(90)
+        }
+        RiftEditFocus.log("pages landing FAILED: page=$currentHomePage contentFocus=$homeContentHasFocus")
     }
 
     // True fullscreen (v0.1.5, item 21 — status bar; v0.1.6: the
@@ -2544,6 +2604,17 @@ fun LauncherApp(
         // ordering rule as the Device pass: before repair,
         // whose filtered reads would erase the stored stat.
         repository.migrateRemoveBatteryStatWidget()
+        // Note 16 (Dec 19, 2026): the 6-column grid becomes 12
+        // columns of true square cells. Runs after the
+        // standard-grid pass and the two removal passes above
+        // (its input is the settled 6-column layout — the
+        // removal passes measure gaps in old units, and this
+        // pass rewrites the widget JSON through the filtering
+        // decoder, which would erase a stored Device widget
+        // before its gap could be measured). Before repair,
+        // which then sanitizes in square units. One-time,
+        // versioned in the repository.
+        repository.migrateSquareGrid()
         // Self-heal any home layout an older build mangled (tiles
         // on a nonexistent page, off-grid, or overlapping) — writes
         // back only when something actually changed.
@@ -2767,7 +2838,7 @@ fun LauncherApp(
     // permission is persistable and the photo survives restarts).
     // The size picked in the add-widget picker, applied when the
     // photo lands (the system picker runs in between).
-    var pendingPhotoSize by remember { mutableStateOf(TileSize(1f, 120f)) }
+    var pendingPhotoSize by remember { mutableStateOf(TileSize(1f, 192f)) }
     // The placement chosen in the picker, applied when the photo lands;
     // cancelling the system picker writes nothing (no reflow either).
     var pendingPhotoPlacement by remember { mutableStateOf<HomePlacement?>(null) }
@@ -2816,7 +2887,7 @@ fun LauncherApp(
             pendingPhotoRetargetId = null
         }
     }
-    fun pickPhoto(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
+    fun pickPhoto(size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         pendingPhotoSize = size
         pendingPhotoPlacement = placement
         pendingPhotoRetargetId = null
@@ -4401,7 +4472,7 @@ fun LauncherApp(
     }
 
     // Home-widget adds (from the add-widgets picker).
-    fun addClockWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
+    fun addClockWidget(size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4416,7 +4487,7 @@ fun LauncherApp(
             )
         }
     }
-    fun addGameWidget(game: GameEntry, size: TileSize = TileSize(0.12f, 96f), placement: HomePlacement? = null) {
+    fun addGameWidget(game: GameEntry, size: TileSize = tileSizeForCells(2, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4434,7 +4505,7 @@ fun LauncherApp(
             )
         }
     }
-    fun addAppWidget(app: InstalledApp, size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
+    fun addAppWidget(app: InstalledApp, size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4449,7 +4520,7 @@ fun LauncherApp(
             )
         }
     }
-    fun addPlaytimeWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
+    fun addPlaytimeWidget(size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4464,7 +4535,7 @@ fun LauncherApp(
             )
         }
     }
-    fun addDriveModesWidget(size: TileSize = TileSize(1f, 96f), placement: HomePlacement? = null) {
+    fun addDriveModesWidget(size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4481,7 +4552,7 @@ fun LauncherApp(
     }
     // Big PR: Quick Settings retired — this add path (kept for
     // the picker's wiring) now adds Quick toggles.
-    fun addQuickSettingsWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
+    fun addQuickSettingsWidget(size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4498,7 +4569,7 @@ fun LauncherApp(
     }
     // Hero widget (v0.1.8, item 12a): the Now Playing hero card for
     // one game, addable on ANY home style. Full-width, hero-sized.
-    fun addHeroWidget(game: GameEntry, size: TileSize = TileSize(1f, 160f), placement: HomePlacement? = null) {
+    fun addHeroWidget(game: GameEntry, size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4516,7 +4587,7 @@ fun LauncherApp(
 
     // v0.1.12, item 1: the Showroom signature element as a widget.
     // One at most — addHomeWidget dedups it.
-    fun addJumpBackInWidget(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
+    fun addJumpBackInWidget(size: TileSize = TileSize(1f, 192f), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4534,7 +4605,7 @@ fun LauncherApp(
 
     // The Favorites widget (favorite games and apps on one shelf).
     // One at most, like the clock: addHomeWidget dedups by target.
-    fun addFavoritesWidget(size: TileSize = TileSize(4f / 6f, 288f), placement: HomePlacement? = null) {
+    fun addFavoritesWidget(size: TileSize = tileSizeForCells(8, 3), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4557,7 +4628,7 @@ fun LauncherApp(
      * the widget can sit on a page twice, once per source.
      */
     fun addAchievementPointsWidget(
-        size: TileSize = TileSize(0.5f, 192f),
+        size: TileSize = tileSizeForCells(6, 2),
         placement: HomePlacement? = null,
         target: String = ""
     ) {
@@ -4587,7 +4658,7 @@ fun LauncherApp(
      */
     fun addAchievementGameWidget(
         game: GameEntry,
-        size: TileSize = TileSize(1f / 3f, 192f),
+        size: TileSize = tileSizeForCells(4, 2),
         placement: HomePlacement? = null,
         milestones: Boolean = false
     ) {
@@ -4608,7 +4679,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: storage space per volume (one per page). */
-    fun addStorageWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addStorageWidget(size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4625,7 +4696,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: Rift + emulator update status (one per page). */
-    fun addUpdatesWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addUpdatesWidget(size: TileSize = tileSizeForCells(4, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4642,7 +4713,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: battery level + time-left forecast (one per page). */
-    fun addBatteryForecastWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addBatteryForecastWidget(size: TileSize = tileSizeForCells(4, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4659,7 +4730,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: today's playtime vs a daily goal (one per page). */
-    fun addTodaySessionWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addTodaySessionWidget(size: TileSize = tileSizeForCells(4, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4677,7 +4748,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: CPU / GPU / battery temps + throttling status (one per page). */
-    fun addThermalsWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addThermalsWidget(size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4694,7 +4765,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: profile / fan / radios / brightness toggled in place (one per page). */
-    fun addQuickTogglesWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addQuickTogglesWidget(size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4711,7 +4782,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: latest screenshots and clips (one per page). */
-    fun addRecentCapturesWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addRecentCapturesWidget(size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4733,7 +4804,7 @@ fun LauncherApp(
      * or "milestones", whichever the page is missing.
      */
     fun addRaNextUnlockWidget(
-        size: TileSize = TileSize(4f / 6f, 192f),
+        size: TileSize = tileSizeForCells(8, 2),
         placement: HomePlacement? = null,
         target: String = ""
     ) {
@@ -4753,7 +4824,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: the backlog queue — up to UP_NEXT_MAX_GAMES game ids in the target. */
-    fun addUpNextWidget(gameIds: List<String>, size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addUpNextWidget(gameIds: List<String>, size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4770,7 +4841,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: one weighted-random pick, drawn now and persisted. */
-    fun addPickForMeWidget(size: TileSize = TileSize(2f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addPickForMeWidget(size: TileSize = tileSizeForCells(4, 2), placement: HomePlacement? = null) {
         val firstPick = com.overclocked.launcher.ui.components.pickForMeGame(
             visibleGames, playtime, unplayedOnly = false,
             excludeId = null, random = kotlin.random.Random.Default
@@ -4792,7 +4863,7 @@ fun LauncherApp(
     }
 
     /** 0.5.6: Overclocked Weekly's FreeGG picks (one per page). */
-    fun addFreeThisWeekWidget(size: TileSize = TileSize(4f / 6f, 192f), placement: HomePlacement? = null) {
+    fun addFreeThisWeekWidget(size: TileSize = tileSizeForCells(8, 2), placement: HomePlacement? = null) {
         scope.launch {
             repository.addHomeWidget(
                 HomeWidget(
@@ -4864,7 +4935,8 @@ fun LauncherApp(
      * 0.5.5 home pages: add a page from the ghost page. Templates
      * pre-load ordinary widgets on the new page — every tile can be
      * removed in edit mode, and the page itself can be deleted.
-     * Tile sizes/cells use the existing home grid unchanged.
+     * Tile sizes/cells use the square home grid (Note 16:
+     * 12 columns; the old 6-column template coordinates doubled).
      */
     fun addHomePage(kind: HomePageKind) {
         scope.launch {
@@ -4875,7 +4947,7 @@ fun LauncherApp(
                     tiles += HomeWidget(
                         id = "ach-points-$page", type = HomeWidgetType.ACHIEVEMENT_POINTS,
                         label = "Achievement points", target = "", position = 0,
-                        size = TileSize(0.5f, 192f), gridCol = 0, gridRow = 0, page = page
+                        size = tileSizeForCells(6, 2), gridCol = 0, gridRow = 0, page = page
                     )
                     val raGames = visibleGames.filter {
                         com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system)
@@ -4885,8 +4957,8 @@ fun LauncherApp(
                             id = "ach-game-$page-${game.id}",
                             type = HomeWidgetType.ACHIEVEMENT_GAME,
                             label = game.title, target = game.id, position = 0,
-                            size = TileSize(1f / 3f, 192f),
-                            gridCol = if (i == 0) 3 else (i - 1) % 3 * 2,
+                            size = tileSizeForCells(4, 2),
+                            gridCol = if (i == 0) 6 else (i - 1) % 3 * 4,
                             gridRow = if (i == 0) 0 else 2 + (i - 1) / 3 * 2,
                             page = page
                         )
@@ -4899,27 +4971,27 @@ fun LauncherApp(
                     tiles += HomeWidget(
                         id = "page-battery-forecast-$page", type = HomeWidgetType.BATTERY_FORECAST,
                         label = "Battery forecast", target = "", position = 0,
-                        size = TileSize(1f / 3f, 192f), gridCol = 0, gridRow = 0, page = page
+                        size = tileSizeForCells(4, 2), gridCol = 0, gridRow = 0, page = page
                     )
                     tiles += HomeWidget(
                         id = "page-stat-storage-$page", type = HomeWidgetType.STAT,
                         label = "Storage", target = "storage", position = 0,
-                        size = TileSize(1f / 3f, 192f), gridCol = 2, gridRow = 0, page = page
+                        size = tileSizeForCells(4, 2), gridCol = 4, gridRow = 0, page = page
                     )
                     tiles += HomeWidget(
                         id = "page-stat-games-$page", type = HomeWidgetType.STAT,
                         label = "Games", target = "games", position = 0,
-                        size = TileSize(1f / 3f, 192f), gridCol = 4, gridRow = 0, page = page
+                        size = tileSizeForCells(4, 2), gridCol = 8, gridRow = 0, page = page
                     )
                     tiles += HomeWidget(
                         id = "page-quick-toggles-$page", type = HomeWidgetType.QUICK_TOGGLES,
                         label = "Quick toggles", target = "", position = 0,
-                        size = TileSize(0.5f, 192f), gridCol = 0, gridRow = 2, page = page
+                        size = tileSizeForCells(6, 2), gridCol = 0, gridRow = 2, page = page
                     )
                     tiles += HomeWidget(
                         id = "page-favorites-$page", type = HomeWidgetType.FAVORITES,
                         label = "Favorites", target = "", position = 0,
-                        size = TileSize(0.5f, 192f), gridCol = 3, gridRow = 2, page = page
+                        size = tileSizeForCells(6, 2), gridCol = 6, gridRow = 2, page = page
                     )
                 }
                 else -> Unit
@@ -5118,8 +5190,14 @@ fun LauncherApp(
         )
     }
 
+    val rootHomeCellDp = com.overclocked.launcher.data.homeCellDp(
+        ((if (homeViewportWidthDp > 0f) homeViewportWidthDp
+        else androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat() /
+            uiScale.coerceAtLeast(0.1f)) - 40f).coerceAtLeast(0f)
+    )
     CompositionLocalProvider(
         LocalDensity provides scaledDensity,
+        com.overclocked.launcher.ui.components.LocalHomeCellDp provides rootHomeCellDp,
         LocalAccentColor provides accent,
         com.overclocked.launcher.ui.components.LocalAppArtwork provides appArtwork,
         com.overclocked.launcher.ui.theme.LocalReduceEffects provides reduceEffects,
@@ -5254,7 +5332,7 @@ fun LauncherApp(
                         // a second stop for the same press.
                         if (!focusManager.moveFocus(FocusDirection.Down)) {
                             restoreDockFocusHome = true
-                            stripFocusRequester.requestFocus()
+                            runCatching { stripFocusRequester.requestFocus() }
                         }
                         true
                     }
@@ -5286,7 +5364,7 @@ fun LauncherApp(
                         if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
                         if (dockHasFocus || !homeContentHasFocus) {
-                            homeFocusRequester.requestFocus()
+                            runCatching { homeFocusRequester.requestFocus() }
                             if (!focusManager.moveFocus(FocusDirection.Up) && screen == Screen.HOME) {
                                 // Spatial search found nothing above
                                 // the dock — on home the free-placement
@@ -5322,7 +5400,7 @@ fun LauncherApp(
                         if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
                         if (!homeContentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
-                        homeFocusRequester.requestFocus()
+                        runCatching { homeFocusRequester.requestFocus() }
                         true
                     }
                     // Signature toast A/B (0.5.6): while a Blade First
@@ -5431,7 +5509,7 @@ fun LauncherApp(
                             // Scroll right passes ALL tiles with
                             // global columns on one wide canvas;
                             // Pages / Scroll down pass one page's
-                            // tiles on the 6-column grid.
+                            // tiles on the 12-column square grid.
                             val continuousCanvas = homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT
                             val canvasCols = HOME_GRID_COLUMNS * (homePages.size + 1)
                             val homeConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -5476,7 +5554,15 @@ fun LauncherApp(
                                     repository.movePinnedItemToGrid(item.packageName, localCol, row, targetPage)
                                 }
                             }
-                            val homeScreenContent: @Composable (Int) -> Unit = { homePage ->
+                            val homeScreenContent: @Composable (Int) -> Unit = { rawHomePage ->
+                            // Note 10 (Dec 19): clamp the page index
+                            // the pager hands us — a deletion can
+                            // shrink the page list under a composed
+                            // page, and an out-of-range page must
+                            // never reach the tile filters.
+                            val homePage = rawHomePage.coerceIn(
+                                0, (homePages.size - 1).coerceAtLeast(0)
+                            )
                             UnifiedHomeScreen(
                                 editChromeFocusRequester = editChromeFocus,
                                 onEditFrameFocused = { lastEditFrameFocus = it },
@@ -5614,7 +5700,17 @@ fun LauncherApp(
                                 },
                                 onOpenWidgetDetail = { detailWidgetId = it.id },
                                 quickTogglesPickerTick = quickTogglesPickerTick,
-                                contentFocusRequester = homeContentFocusRequester,
+                                // Note 10: ONLY the current page
+                                // attaches the shared content focus
+                                // requester. The pager composes
+                                // neighboring pages too; one
+                                // requester on several pages' focus
+                                // groups meant a request could hit a
+                                // disposing node (crash) or land on
+                                // the wrong page (focus desync).
+                                contentFocusRequester = if (homePage == currentHomePage) {
+                                    homeContentFocusRequester
+                                } else null,
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
@@ -6380,21 +6476,19 @@ fun LauncherApp(
                         // library tab with real counts; the old
                         // "Tap a console" hint moved to the
                         // Consoles heading inside the Games view.
+                        // System Note 13 (Dec 19): the "Game Library ·
+                        // N games · N consoles" header is removed from
+                        // the Games pages (Console / Cover Flow /
+                        // Playlist) — unused space; people know they
+                        // are in their library. Milestones and
+                        // Achievements keep their titles.
                         title = if (screen == Screen.LIBRARY) when (librarySubTab) {
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> "Game Library"
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> null
                             com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Milestones"
                             com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS -> "Achievements"
                         } else null,
                         subtitle = if (screen == Screen.LIBRARY) when (librarySubTab) {
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> {
-                                val gameCount = visibleGames.size
-                                if (!libraryPlaylistsView && libraryViewMode == com.overclocked.launcher.data.GamesViewMode.COVER_FLOW) {
-                                    "$gameCount ${if (gameCount == 1) "game" else "games"} · A to Z"
-                                } else {
-                                    val consoleCount = visibleGames.map { it.system }.distinct().size
-                                    "$gameCount ${if (gameCount == 1) "game" else "games"} · $consoleCount ${if (consoleCount == 1) "console" else "consoles"}"
-                                }
-                            }
+                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> null
                             com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Rift-native · earned from how you play"
                             com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS ->
                                 if (raUsername == null) "RetroAchievements" else "RetroAchievements · $raUsername"
@@ -7076,7 +7170,9 @@ fun LauncherApp(
                 )
             }
             // v0.2.4: swipe in from the right edge opens the control center.
-            Box(Modifier.fillMaxSize()) { ControlCenterEdgeZone() }
+            // Note 19: while editing home, tile drags/resizes own the
+            // right edge — the CC pull stands down (see EdgeZone).
+            Box(Modifier.fillMaxSize()) { ControlCenterEdgeZone(gestureBlocked = homeEditing) }
             // Home layout & pages (Y over nothing, Y menu row, or the
             // edit-mode pill): layout mode, add a page, manage/delete
             // pages — from home, where Chris looks for it. Settings >
@@ -7855,7 +7951,7 @@ private fun GameXPanel(
                     com.overclocked.launcher.ui.components
                         .homeSizeOptionsFor(HomeWidgetType.GAME)[
                         com.overclocked.launcher.ui.components
-                            .homeSizeIndexFor(gameWidget)
+                            .homeSizeIndexFor(gameWidget, com.overclocked.launcher.ui.components.LocalHomeCellDp.current)
                     ]
                 )
             }
@@ -7887,15 +7983,16 @@ private fun GameXPanel(
             else -> null
         },
         sizeSelectedIndex = (gameWidget ?: heroWidget)?.let {
-            com.overclocked.launcher.ui.components.homeSizeIndexFor(it)
+            com.overclocked.launcher.ui.components.homeSizeIndexFor(it, com.overclocked.launcher.ui.components.LocalHomeCellDp.current)
         } ?: 1,
         onSizeSelected = (gameWidget ?: heroWidget)?.let { sized ->
+            val menuCellDp = com.overclocked.launcher.ui.components.LocalHomeCellDp.current
             { index: Int ->
                 scope.launch {
                     repository.resizeHomeWidget(
                         sized.id,
                         com.overclocked.launcher.ui.components
-                            .homeSizePreset(sized.type, index)
+                            .homeSizePreset(sized.type, index, menuCellDp)
                     )
                 }
             }
@@ -7986,10 +8083,10 @@ private fun AppXPanel(
     val appLook = com.overclocked.launcher.data.GameHomeLook.of(appHomeLook[packageName])
     val pinSizeIndex = when {
         appWidget != null ->
-            com.overclocked.launcher.ui.components.homeSizeIndexFor(appWidget)
+            com.overclocked.launcher.ui.components.homeSizeIndexFor(appWidget, com.overclocked.launcher.ui.components.LocalHomeCellDp.current)
         pinnedItem != null -> (0..2).minByOrNull { idx ->
             val preset = com.overclocked.launcher.ui.components
-                .homeSizePreset(HomeWidgetType.APP, idx)
+                .homeSizePreset(HomeWidgetType.APP, idx, com.overclocked.launcher.ui.components.LocalHomeCellDp.current)
             kotlin.math.abs(preset.spanCols() - pinnedItem.size.spanCols()) +
                 kotlin.math.abs(preset.gridRows() - pinnedItem.size.gridRows())
         } ?: 1
@@ -8140,9 +8237,10 @@ private fun AppXPanel(
         } else null,
         sizeSelectedIndex = pinSizeIndex,
         onSizeSelected = if (appWidget != null || pinnedItem != null) {
+            val menuCellDp = com.overclocked.launcher.ui.components.LocalHomeCellDp.current
             { index: Int ->
                 val preset = com.overclocked.launcher.ui.components
-                    .homeSizePreset(HomeWidgetType.APP, index)
+                    .homeSizePreset(HomeWidgetType.APP, index, menuCellDp)
                 scope.launch {
                     if (appWidget != null) {
                         repository.resizeHomeWidget(appWidget.id, preset)
@@ -9350,15 +9448,16 @@ private fun HomeLayoutMenuSheetHost(
                     com.overclocked.launcher.ui.components.homeSizeOptionsForWidget(it)
                 },
                 sizeSelectedIndex = focusedWidget?.let {
-                    com.overclocked.launcher.ui.components.homeSizeIndexFor(it)
+                    com.overclocked.launcher.ui.components.homeSizeIndexFor(it, com.overclocked.launcher.ui.components.LocalHomeCellDp.current)
                 } ?: 1,
                 onSizeSelected = focusedWidget?.let { widget ->
+                    val menuCellDp = com.overclocked.launcher.ui.components.LocalHomeCellDp.current
                     { index: Int ->
                         scope.launch {
                             repository.resizeHomeWidget(
                                 widget.id,
                                 com.overclocked.launcher.ui.components
-                                    .homeSizePreset(widget.type, index)
+                                    .homeSizePreset(widget.type, index, menuCellDp)
                             )
                         }
                     }

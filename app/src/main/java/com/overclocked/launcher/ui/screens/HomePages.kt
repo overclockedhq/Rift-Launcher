@@ -38,7 +38,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
@@ -112,22 +116,134 @@ fun HomePagesHost(
             // the page on screen after the first add.
             val currentPageState by rememberUpdatedState(currentPage)
             val onPageChangeState by rememberUpdatedState(onPageChange)
+            val editingState by rememberUpdatedState(editing)
             LaunchedEffect(pagerState) {
                 snapshotFlow { pagerState.settledPage }
                     .distinctUntilChanged()
                     .collect { settled ->
-                        if (settled != currentPageState) onPageChangeState(settled)
+                        // Clamp: a page deletion can shrink the
+                        // count under a settled index; never report
+                        // a page the host no longer has (the ghost
+                        // at pageCount is the one valid overflow).
+                        val clamped = settled.coerceIn(0, pageCount)
+                        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                            "pages settled=$settled clamped=$clamped current=$currentPageState"
+                        )
+                        if (clamped != currentPageState) onPageChangeState(clamped)
                     }
             }
-            Box(modifier = modifier) {
+            // Note 10 (Dec 19, crash-class): stick/D-pad page
+            // flips. Focus search alone desynced from the pager —
+            // it could target a tile on a page that was not
+            // composed yet (crash) or land nowhere (focus stuck
+            // on the old page). Now: the pager composes one page
+            // beyond the viewport so a neighbor tile always
+            // exists before focus can target it, and a directional
+            // press at the page edge flips the page explicitly
+            // when focus search finds nothing further that way.
+            // When search DOES cross into the composed neighbor
+            // page, the pager is scrolled to the page focus
+            // actually landed on (tracked per page below), so
+            // focus and pager can never disagree. MainActivity
+            // then lands focus on the incoming page's content
+            // once the page settles. The handler only acts while
+            // focus is inside the pager (a sheet or dialog owning
+            // focus never flips pages behind it) and stands down
+            // in edit mode, where the frame navigation owns
+            // directions. Directional repeats are rate-limited
+            // like UnifiedHomeScreen's (Note 3): this handler
+            // consumes left/right before that limiter sees them,
+            // so it applies the same 110ms pacing itself.
+            var pagerHasFocus by remember { mutableStateOf(false) }
+            var focusedPage by remember { mutableStateOf(-1) }
+            var lastPagerMoveMs by remember { mutableStateOf(0L) }
+            val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+            val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
+            Box(
+                modifier = modifier
+                    .onFocusChanged { pagerHasFocus = it.hasFocus }
+                    .onPreviewKeyEvent { event ->
+                        if (editingState || !pagerHasFocus) return@onPreviewKeyEvent false
+                        if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                            return@onPreviewKeyEvent false
+                        }
+                        val direction = when (event.nativeKeyEvent.keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
+                                androidx.compose.ui.focus.FocusDirection.Right
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT ->
+                                androidx.compose.ui.focus.FocusDirection.Left
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        // Note 3 pacing: first presses always
+                        // pass; held-stick repeats move at most
+                        // once per 110ms so focus settles visibly
+                        // instead of overshooting across pages.
+                        val nowMs = event.nativeKeyEvent.eventTime
+                        if (event.nativeKeyEvent.repeatCount > 0 &&
+                            nowMs - lastPagerMoveMs < 110L
+                        ) {
+                            return@onPreviewKeyEvent true
+                        }
+                        lastPagerMoveMs = nowMs
+                        if (focusManager.moveFocus(direction)) {
+                            // Focus may have crossed into the
+                            // composed neighbor page. Sync the
+                            // pager to the page focus landed on
+                            // (checked after a beat in case the
+                            // focus-change callbacks land async).
+                            pagerScope.launch {
+                                kotlinx.coroutines.delay(50)
+                                val landed = focusedPage
+                                if (landed in 0..pageCount &&
+                                    landed != pagerState.currentPage &&
+                                    !pagerState.isScrollInProgress
+                                ) {
+                                    com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                                        "pages $direction focus crossed to page $landed; pager follows"
+                                    )
+                                    pagerState.animateScrollToPage(landed)
+                                }
+                            }
+                            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                                "pages $direction moved (pager on ${pagerState.currentPage})"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        val target = (pagerState.currentPage +
+                            if (direction == androidx.compose.ui.focus.FocusDirection.Right) 1 else -1)
+                            .coerceIn(0, pageCount)
+                        if (target == pagerState.currentPage) {
+                            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                                "pages $direction at edge of ${pagerState.currentPage} (no page that way)"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                            "pages $direction flips ${pagerState.currentPage} -> $target"
+                        )
+                        pagerScope.launch { pagerState.animateScrollToPage(target) }
+                        true
+                    }
+            ) {
                 HorizontalPager(
                     state = pagerState,
+                    // Compose the neighboring page before focus can
+                    // target its tiles (Note 10 guard).
+                    beyondViewportPageCount = 1,
                     modifier = Modifier.fillMaxSize()
                 ) { page ->
-                    if (page < pageCount) {
-                        pageContent(page)
-                    } else {
-                        AddPageGhost(onAddPage = onAddPage)
+                    // Track which page holds focus so a focus
+                    // crossing can pull the pager with it.
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .onFocusChanged { if (it.hasFocus) focusedPage = page }
+                    ) {
+                        if (page < pageCount) {
+                            pageContent(page)
+                        } else {
+                            AddPageGhost(onAddPage = onAddPage)
+                        }
                     }
                 }
                 PageDots(
@@ -472,7 +588,7 @@ fun PagesOverviewDialog(
                                         Box(
                                             modifier = Modifier
                                                 .padding(
-                                                    start = (col.coerceIn(0, 5) * 30).dp,
+                                                    start = (col.coerceIn(0, 11) * 15).dp,
                                                     top = (row.coerceIn(0, 5) * 13).dp
                                                 )
                                                 .size(width = 26.dp, height = 10.dp)

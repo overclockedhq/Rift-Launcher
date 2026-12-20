@@ -19,12 +19,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
-import com.overclocked.launcher.data.HOME_GRID_ROW_DP
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.boxQuantized
 import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.homeCellDp
 import com.overclocked.launcher.data.spanCols
+import com.overclocked.launcher.data.tileSizeForCells
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import kotlin.math.roundToInt
@@ -103,24 +104,34 @@ fun ResizeHandle(
             .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
             .background(OverclockedColors.CardElevated.copy(alpha = 0.85f))
             .pointerInput(Unit) {
-                // `raw` accumulates the unsnapped finger position so
+                // Square grid (Note 16): boxes are 1/HOME_GRID_COLUMNS
+                // of the available width in BOTH axes — the row
+                // height is the cell width ([homeCellDp]), so the
+                // vertical drag accumulates in rendered dp and snaps
+                // to whole square rows. `rawWidthPx` / `rawHeightDp`
+                // accumulate the unsnapped finger position so
                 // sub-box movement is not lost between drag events;
-                // `current` is the box-snapped size actually shown
-                // and persisted. Box geometry: 1/HOME_GRID_COLUMNS
-                // of the available width wide, HOME_GRID_ROW_DP tall
-                // (v0.2.0: 6 columns, 96dp rows).
-                var raw = latestSize
+                // `current` is the box-snapped size (storage
+                // encoding) actually shown and persisted.
+                var rawWidthPx = 0f
+                var rawHeightDp = 0f
                 var current = latestSize.boxQuantized()
                 // Box-clamped limits: the min/max sizes in whole boxes.
                 val minCols = effectiveMin.spanCols()
                 val minRows = effectiveMin.gridRows()
                 val maxCols = maxSize.boxQuantized().spanCols()
                 val maxRows = maxSize.boxQuantized().gridRows()
+                fun resetRaw() {
+                    val availPx = with(density) { latestAvailableWidth.toPx() }
+                        .coerceAtLeast(1f)
+                    val cellDp = homeCellDp(latestAvailableWidth.value)
+                    rawWidthPx = latestSize.spanCols() * (availPx / HOME_GRID_COLUMNS)
+                    rawHeightDp = latestSize.gridRows() * cellDp
+                    current = latestSize.boxQuantized()
+                }
+                resetRaw()
                 detectDragGestures(
-                    onDragStart = {
-                        raw = latestSize
-                        current = latestSize.boxQuantized()
-                    },
+                    onDragStart = { resetRaw() },
                     onDragEnd = {
                         // Already box-snapped live — just persist it.
                         latestLive(current)
@@ -131,25 +142,20 @@ fun ResizeHandle(
                         change.consume()
                         val availPx = with(density) { latestAvailableWidth.toPx() }
                             .coerceAtLeast(1f)
-                        // Accumulate the free (unsnapped) size, then
-                        // snap to whole boxes for display.
-                        raw = TileSize(
-                            widthFraction = (
-                                (raw.widthFraction * availPx + dragAmount.x) / availPx
-                                ).coerceIn(effectiveMin.widthFraction, maxSize.widthFraction),
-                            heightDp = (
-                                raw.heightDp + with(density) { dragAmount.y.toDp().value }
-                                ).coerceIn(effectiveMin.heightDp, maxSize.heightDp)
-                        )
-                        current = TileSize(
-                            widthFraction = (
-                                (raw.widthFraction * HOME_GRID_COLUMNS).roundToInt()
-                                    .coerceIn(minCols, maxCols)
-                                ) / HOME_GRID_COLUMNS.toFloat(),
-                            heightDp = (
-                                (raw.heightDp / HOME_GRID_ROW_DP).roundToInt()
-                                    .coerceIn(minRows, maxRows)
-                                ) * HOME_GRID_ROW_DP
+                        val cellPx = availPx / HOME_GRID_COLUMNS
+                        val cellDp = homeCellDp(latestAvailableWidth.value)
+                        // Accumulate the free (unsnapped) size in
+                        // rendered units, then snap to whole
+                        // square boxes for display.
+                        rawWidthPx = (rawWidthPx + dragAmount.x)
+                            .coerceIn(minCols * cellPx, maxCols * cellPx)
+                        rawHeightDp = (rawHeightDp + with(density) { dragAmount.y.toDp().value })
+                            .coerceIn(minRows * cellDp, maxRows * cellDp)
+                        current = tileSizeForCells(
+                            spanCols = (rawWidthPx / cellPx).roundToInt()
+                                .coerceIn(minCols, maxCols),
+                            spanRows = (rawHeightDp / cellDp).roundToInt()
+                                .coerceIn(minRows, maxRows)
                         )
                         latestLive(current)
                     }

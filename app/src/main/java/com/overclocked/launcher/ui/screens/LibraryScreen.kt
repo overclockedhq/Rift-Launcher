@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -195,7 +196,77 @@ enum class LibrarySubTab(val label: String) {
     ACHIEVEMENTS("Achievements")
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * 0.5.9 system PR (Notes 1/2/4/9): focus-owner diagnostics
+ * for the library focus audit. Flip to true to log entry
+ * targets, Y routing and back-restore landings; never
+ * renders UI.
+ */
+private const val LIBRARY_FOCUS_DEBUG = false
+
+private fun libFocusLog(message: String) {
+    if (LIBRARY_FOCUS_DEBUG) android.util.Log.d("RiftLibFocus", message)
+}
+
+/** Variant A toolbar sort for the opened-console games grid. */
+internal enum class LibrarySortMode(val label: String) {
+    RECENT("Recent"),
+    NEWEST("Newest"),
+    AZ("A–Z")
+}
+
+/** Variant A tile size: fixed 4-column grid, aspect varies (mockup ratios). */
+internal enum class LibraryTileSize(val label: String, val aspectRatio: Float) {
+    BOX_RATIO("Box ratio", 3f / 3.55f),
+    SMALL("Small", 1.0f),
+    WIDE("Wide", 16f / 9.5f)
+}
+
+/** NEW badge window for recently added games (Variant A). */
+private const val NEW_GAME_WINDOW_MS = 7L * 86_400_000L
+
+/** "Last played today/yesterday/Nd ago" or "Never played" for one game. */
+private fun gameLastPlayedText(entry: PlaytimeEntry?): String {
+    val ms = entry?.lastPlayedEpochMs ?: 0L
+    if (ms <= 0L || (entry?.sessions ?: 0) <= 0) return "Never played"
+    val days = ((System.currentTimeMillis() - ms) / 86_400_000L).toInt()
+    return when {
+        days <= 0 -> "Last played today"
+        days == 1 -> "Last played yesterday"
+        else -> "Last played ${days}d ago"
+    }
+}
+
+/** Whether [firstSeenMs] falls inside the Variant A NEW window. */
+private fun isNewGame(firstSeenMs: Long): Boolean =
+    firstSeenMs > 0L && System.currentTimeMillis() - firstSeenMs <= NEW_GAME_WINDOW_MS
+
+/**
+ * Variant A tile/row meta (mockup): a just-added unplayed game
+ * reads "Just added · never played"; a played game pairs its
+ * hours with the short last-played ("12h · today"); anything
+ * else falls back to the plain last-played wording.
+ */
+private fun gameMetaText(entry: PlaytimeEntry?, firstSeenMs: Long): String {
+    val playedMinutes = entry?.totalMinutes ?: 0
+    val sessions = entry?.sessions ?: 0
+    if (isNewGame(firstSeenMs) && sessions <= 0) return "Just added · never played"
+    if (playedMinutes > 0) {
+        val ms = entry?.lastPlayedEpochMs ?: 0L
+        val days = if (ms > 0L) ((System.currentTimeMillis() - ms) / 86_400_000L).toInt() else -1
+        val short = when {
+            days < 0 -> null
+            days <= 0 -> "today"
+            days == 1 -> "yesterday"
+            else -> "${days}d ago"
+        }
+        val hours = com.overclocked.launcher.ui.components.formatPlaytime(playedMinutes)
+        return if (short != null) "$hours · $short" else "$hours played"
+    }
+    return gameLastPlayedText(entry)
+}
+
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun LibraryScreen(
     games: List<GameEntry>,
@@ -346,13 +417,27 @@ fun LibraryScreen(
     var overlaySystem by remember { mutableStateOf<GameSystem?>(null) }
     var lastOpenedSystem by remember { mutableStateOf<GameSystem?>(null) }
     val consoleFocusRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    // Variant A landing state: toolbar sort/art/tile choices,
+    // the last game that held focus (back-restore target),
+    // and session counters that re-land focus / reset the
+    // hidden section when layers close.
+    var sortMode by remember { mutableStateOf(LibrarySortMode.RECENT) }
+    var tileSize by remember { mutableStateOf(LibraryTileSize.BOX_RATIO) }
+    var lastFocusedGameId by remember { mutableStateOf<String?>(null) }
+    var focusRestoreKey by remember { mutableStateOf(0) }
+    var pickerSession by remember { mutableStateOf(0) }
     LaunchedEffect(overlaySystem) {
         if (overlaySystem == null && lastOpenedSystem != null) {
+            // Note 2: back from an opened console restores
+            // focus to that console; Note 3: the picker's
+            // hidden section resets on re-entry.
+            pickerSession++
+            libFocusLog("console closed -> restore picker focus ${lastOpenedSystem?.name}")
             kotlinx.coroutines.delay(50)
             runCatching { consoleFocusRequesters[lastOpenedSystem?.name]?.requestFocus() }
         }
     }
-    var artMode by remember { mutableStateOf(LibraryArtMode.BOXART) }
+    var artMode by remember { mutableStateOf(LibraryArtMode.AUTO) }
     // v0.4.5 (wave 1): the All Games tab has two pages inside it —
     // Games and Milestones — switched by the top bar or a swipe.
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
@@ -440,6 +525,37 @@ fun LibraryScreen(
     var consoleLibraryCoverFlow by remember { mutableStateOf(false) }
     var menuGame by remember { mutableStateOf<GameEntry?>(null) }
     var showHidden by remember { mutableStateOf(false) }
+    var hiddenToggled by remember { mutableStateOf(false) }
+    var unhideFocusPending by remember { mutableStateOf(false) }
+    val showHiddenFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val firstHiddenFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // Note 3: leaving the games page (tab/view/console
+    // change) resets the legacy grid's hidden section.
+    LaunchedEffect(subTab, playlistsView, libraryViewMode, overlaySystem) {
+        showHidden = false
+        hiddenToggled = false
+    }
+    LaunchedEffect(showHidden) {
+        if (!hiddenToggled) return@LaunchedEffect
+        kotlinx.coroutines.delay(60)
+        runCatching {
+            if (showHidden) firstHiddenFocus.requestFocus() else showHiddenFocus.requestFocus()
+        }
+        libFocusLog("grid hidden ${if (showHidden) "shown -> first hidden game" else "hidden -> Show control"}")
+    }
+    // Notes 2/9: when the topmost layer (Shelf Shift detail,
+    // full detail, game menu) closes, focus returns to the
+    // game that invoked it — the body re-lands it via
+    // focusRestoreKey.
+    var layerWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(detailGame, fullDetailGame, menuGame) {
+        val layerOpen = detailGame != null || fullDetailGame != null || menuGame != null
+        if (layerWasOpen && !layerOpen) {
+            focusRestoreKey++
+            libFocusLog("layer closed -> restore game focus $lastFocusedGameId")
+        }
+        layerWasOpen = layerOpen
+    }
 
     /** The emulator a game launches with: per-game override, else console default, else built-in. */
     fun emulatorLabelFor(game: GameEntry): String =
@@ -460,9 +576,27 @@ fun LibraryScreen(
     val systemsWithGames = linkedSystems.filter { system ->
         games.any { it.system == system }
     }
+    // Note 2/3: unhiding removes the focused row — land focus
+    // on the next hidden row, or back on a console when the
+    // section empties, instead of losing it.
+    LaunchedEffect(hiddenGames.size) {
+        if (!unhideFocusPending) return@LaunchedEffect
+        unhideFocusPending = false
+        kotlinx.coroutines.delay(60)
+        runCatching {
+            if (showHidden && hiddenGames.isNotEmpty()) {
+                firstHiddenFocus.requestFocus()
+            } else {
+                val target = lastOpenedSystem?.takeIf { it in systemsWithGames }
+                    ?: systemsWithGames.firstOrNull()
+                consoleFocusRequesters[target?.name]?.requestFocus()
+            }
+        }
+        libFocusLog("grid unhide -> focus landed (hidden left: ${hiddenGames.size})")
+    }
 
     // Back inside an open console is stepped by ConsoleShelfDetail
-    // (library -> detail -> picker), so no tab-level handler here.
+    // (options -> landing -> picker), so no tab-level handler here.
     // Back closes an open collection menu first, too.
     BackHandler(enabled = openCollection != null) { openCollection = null }
     // Top-left of this screen in root coordinates (v0.1.9, item 7):
@@ -493,6 +627,20 @@ fun LibraryScreen(
     // Flow (hoisted out of the grid); the SegPill header is
     // an overlay sibling and survives untouched.
     val playlistsActive = subTab == LibrarySubTab.GAMES && playlistsView && games.isNotEmpty()
+    // Note 1: the legacy console-tile grid (shown when the
+    // shelf picker is inactive) also lands entry focus on
+    // the restored/first console instead of nowhere.
+    LaunchedEffect(pickerActive, coverFlowActive, playlistsView, subTab, overlaySystem, systemsWithGames.size) {
+        if (!pickerActive && !coverFlowActive && !playlistsView &&
+            subTab == LibrarySubTab.GAMES && overlaySystem == null && systemsWithGames.isNotEmpty()
+        ) {
+            kotlinx.coroutines.delay(100)
+            val target = lastOpenedSystem?.takeIf { it in systemsWithGames } ?: systemsWithGames.firstOrNull()
+            libFocusLog("grid entry -> focus ${target?.name}")
+            runCatching { consoleFocusRequesters[target?.name]?.requestFocus() }
+        }
+    }
+
     val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
@@ -556,6 +704,19 @@ fun LibraryScreen(
                 )
             }
     ) {
+        // Note 9: the topmost layer owns focus. While a
+        // console, collection, game detail or menu sits
+        // above, the library beneath (tabs, picker, grids)
+        // cannot take focus; closing the layer restores it.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup()
+                .focusProperties {
+                    canFocus = overlaySystem == null && openCollection == null &&
+                        detailGame == null && fullDetailGame == null && menuGame == null
+                }
+        ) {
         if (coverFlowActive) {
             com.overclocked.launcher.ui.components.CoverFlowLibrary(
                 games = coverFlowGames,
@@ -621,6 +782,7 @@ fun LibraryScreen(
                 initialFocusSystem = lastOpenedSystem,
                 hiddenGames = hiddenGames,
                 onUnhideGame = onUnhideGame,
+                pickerSession = pickerSession,
                 topPadding = 96.dp,
                 bottomClearance = bottomClearance,
                 onTileBounds = { system, rect ->
@@ -873,6 +1035,9 @@ fun LibraryScreen(
                                 .onPreviewKeyEvent { e ->
                                     if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
                                     if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                                        // Note 4: Y on a console tile =
+                                        // console options.
+                                        libFocusLog("Y on grid console ${system.name} -> console options")
                                         lastOpenedSystem = system
                                         consoleOptionsInitially = true
                                         overlaySystem = system
@@ -1004,7 +1169,10 @@ fun LibraryScreen(
                                         style = OverclockedTypography.titleMedium,
                                         color = OverclockedColors.TextPrimary
                                     )
-                                    TextButton(onClick = { showHidden = !showHidden }) {
+                                    TextButton(
+                                        onClick = { hiddenToggled = true; showHidden = !showHidden },
+                                        modifier = Modifier.focusRequester(showHiddenFocus)
+                                    ) {
                                         Text(
                                             if (showHidden) "Hide" else "Show",
                                             style = OverclockedTypography.labelMedium,
@@ -1012,9 +1180,11 @@ fun LibraryScreen(
                                         )
                                     }
                                 }
+                                // Note 3: hidden rows compose only
+                                // while shown (unfocusable collapsed).
                                 if (showHidden) {
                                     Spacer(modifier = Modifier.height(8.dp))
-                                    hiddenGames.forEach { game ->
+                                    hiddenGames.forEachIndexed { index, game ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1026,7 +1196,10 @@ fun LibraryScreen(
                                                 color = OverclockedColors.TextPrimary,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            TextButton(onClick = { onUnhideGame(game) }) {
+                                            TextButton(
+                                                onClick = { unhideFocusPending = true; onUnhideGame(game) },
+                                                modifier = if (index == 0) Modifier.focusRequester(firstHiddenFocus) else Modifier
+                                            ) {
                                                 Text("Unhide", style = OverclockedTypography.labelMedium, color = accent)
                                             }
                                         }
@@ -1105,24 +1278,21 @@ fun LibraryScreen(
                     .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-            val noTabChipFocus = Modifier.focusProperties { canFocus = false }
-            // Tab chips are tap / bumper only: not controller focus stops, so a chip
-            // visited earlier never keeps a focus ring next to the active chip.
+            // Note 1: tab chips are real focus stops — D-pad /
+            // stick movement is free between the tab rows and
+            // the consoles/games below, with no dead zones.
             com.overclocked.launcher.ui.components.SegTrack {
                 com.overclocked.launcher.ui.components.SegPill(
                     "Games", subTab == LibrarySubTab.GAMES,
-                    onClick = { subTab = LibrarySubTab.GAMES },
-                    modifier = noTabChipFocus
+                    onClick = { subTab = LibrarySubTab.GAMES }
                 )
                 com.overclocked.launcher.ui.components.SegPill(
                     "Milestones", subTab == LibrarySubTab.MILESTONES,
-                    onClick = { subTab = LibrarySubTab.MILESTONES },
-                    modifier = noTabChipFocus
+                    onClick = { subTab = LibrarySubTab.MILESTONES }
                 )
                 com.overclocked.launcher.ui.components.SegPill(
                     "Achievements", subTab == LibrarySubTab.ACHIEVEMENTS,
-                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS },
-                    modifier = noTabChipFocus
+                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
@@ -1180,9 +1350,12 @@ fun LibraryScreen(
         }
         }
 
-        // Console Shelf detail (0.5.9): opening a console lands
-        // on its detail (Jump back in + setup); Open library
-        // swaps the panel to the shared games body, Y to options.
+        } // end focus-gated library layer (Note 9)
+
+        // Console Shelf detail (0.5.9, Variant A): opening a
+        // console lands on the merged games-first screen —
+        // shared games body + setup rail; Y on a game opens
+        // Shelf Shift V2, setup rows open console options.
         overlaySystem?.let { system ->
             val systemGames = games.filter { it.system == system }
             val systemEmulator = system.offeredOrNull(consoleDefaultEmulators[system.name])
@@ -1208,6 +1381,10 @@ fun LibraryScreen(
                 libraryCoverFlow = consoleLibraryCoverFlow,
                 onLaunchGame = onLaunchGame,
                 onYPressGame = { game ->
+                    // Note 4: Y on a game inside an opened
+                    // console always opens Shelf Shift V2 for
+                    // that exact game.
+                    libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift V2")
                     detailFromCoverFlow = false
                     detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
                     detailGame = game
@@ -1236,6 +1413,21 @@ fun LibraryScreen(
                     consoleOptionsInitially = false
                     consoleLibraryCoverFlow = false
                 },
+                hiddenGames = hiddenGames.filter { it.system == system },
+                // Mockup unhide: the game returns to the grid
+                // and focus lands on it there.
+                onUnhideGame = { game ->
+                    onUnhideGame(game)
+                    lastFocusedGameId = game.id
+                    focusRestoreKey++
+                },
+                driversContent = {
+                    RecommendedDriverChips(
+                        system = system,
+                        consoleDefaultEmulator = systemEmulator,
+                        showLabel = true
+                    )
+                },
                 libraryBody = {
                     ConsoleGamesBody(
                         system = system,
@@ -1254,12 +1446,22 @@ fun LibraryScreen(
                         onArtSizeSelected = onConsoleGamesArtSizeSelected,
                         artMode = artMode,
                         onArtModeSelected = { artMode = it },
+                        variantA = true,
+                        sortMode = sortMode,
+                        onSortModeSelected = { sortMode = it },
+                        tileSize = tileSize,
+                        onTileSizeSelected = { tileSize = it },
+                        gameFirstSeen = gameFirstSeen,
+                        initialFocusGameId = lastFocusedGameId,
+                        onGameFocused = { lastFocusedGameId = it },
+                        focusRestoreKey = focusRestoreKey,
                         coverFlowHere = consoleLibraryCoverFlow,
                         onCoverFlowHereChanged = { consoleLibraryCoverFlow = it },
                         onPickFolder = { if (system.isRomSystem) onPickFolder(system) else onAddPcGame() },
                         onLaunchGame = onLaunchGame,
                         onLongPressGame = { game -> menuGame = game },
                         onYPressGame = { game ->
+                            libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift V2")
                             detailFromCoverFlow = false
                             detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
                             detailGame = game
@@ -1374,7 +1576,34 @@ fun LibraryScreen(
                 onOpenFullDetails = { clearShelfNow(); fullDetailGame = game },
                 onChangeEmulator = { clearShelfNow(); onChangeEmulator(game) },
                 onPinGame = { clearShelfNow(); onPinGame(game) },
-                onHideGame = { clearShelfNow(); onHideGame(game) },
+                // System Note 6: hide keeps the detail mounted so its
+                // Undo bar can show; the detail closes itself after.
+                onHideGame = { onHideGame(game) },
+                hidden = hiddenGames.any { it.id == game.id },
+                onUnhideGame = { onUnhideGame(game) },
+                // System Note 9: edge paging swaps to the neighbouring
+                // visible game of the same console; focus re-lands on
+                // the new game's detail (ShelfShiftDetail effect).
+                onNextGame = {
+                    val siblings = games.filter { candidate ->
+                        candidate.system == game.system &&
+                            hiddenGames.none { it.id == candidate.id }
+                    }
+                    val index = siblings.indexOfFirst { it.id == game.id }
+                    if (index >= 0 && index < siblings.lastIndex) {
+                        detailGame = siblings[index + 1]
+                    }
+                },
+                onPrevGame = {
+                    val siblings = games.filter { candidate ->
+                        candidate.system == game.system &&
+                            hiddenGames.none { it.id == candidate.id }
+                    }
+                    val index = siblings.indexOfFirst { it.id == game.id }
+                    if (index > 0) {
+                        detailGame = siblings[index - 1]
+                    }
+                },
                 onChangeArtwork = { clearShelfNow(); onChangeGameArtwork(game) },
                 onScrapeArtwork = { clearShelfNow(); onScrapeGameArtwork(game) },
                 onBrowseArtwork = { clearShelfNow(); onBrowseGameArtwork(game) },
@@ -1649,6 +1878,116 @@ internal fun ConsoleGamesMenu(
 }
 
 /**
+ * Recommended-driver chips for one console (B65–B68): the
+ * picks for [system], each a one-tap GitHub download showing
+ * progress, then a green check once the asset sits in
+ * Downloads/Rift. Shared by the legacy games body (inline in
+ * its controls row) and the Variant A landing rail. Renders
+ * nothing when the system has no picks.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RecommendedDriverChips(
+    system: GameSystem?,
+    consoleDefaultEmulator: String,
+    showLabel: Boolean = true
+) {
+    val menuContext = LocalContext.current
+    val menuDriversCache by DownloadsHub.drivers(menuContext)
+        .collectAsState(initial = DriversCache(null, null, 0L, false))
+    var menuGpu by remember { mutableStateOf<DetectedGpu?>(null) }
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val handledDriverDownloads = remember { mutableMapOf<String, Long>() }
+    LaunchedEffect(system) {
+        if (system != null && DownloadsHub.recommendedDrivers(system).isNotEmpty()) {
+            menuGpu = GpuDetect.detect()
+            DownloadsHub.refreshIfStale(menuContext)
+        }
+    }
+    var downloadedDriverIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(system, menuDriversCache.drivers, menuGpu) {
+        if (system == null) return@LaunchedEffect
+        val picks = DownloadsHub.recommendedDrivers(system).mapNotNull { rec ->
+            val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+            val asset = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
+            if (asset != null) rec.driverId to asset.name else null
+        }
+        downloadedDriverIds = withContext(Dispatchers.IO) {
+            picks.filter { (_, name) -> DownloadsHub.isDriverAssetDownloaded(menuContext, name) }
+                .map { it.first }.toSet()
+        }
+    }
+    // Per-chip completion: a finished recommended-driver
+    // download flips its chip to the green check and toasts
+    // once, however many chips are fetching at the same time.
+    LaunchedEffect(downloadTasks, system, menuDriversCache.drivers, menuGpu) {
+        if (system == null) return@LaunchedEffect
+        DownloadsHub.recommendedDrivers(system).forEach { rec ->
+            val asset = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+                ?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
+                ?: return@forEach
+            val task = downloadTasks[DownloadManager.driverTaskId(asset.url)] ?: return@forEach
+            val finished = task.status == DownloadManager.Status.DONE ||
+                task.status == DownloadManager.Status.FAILED
+            if (finished && handledDriverDownloads[task.id] != task.finishedAtMs) {
+                handledDriverDownloads[task.id] = task.finishedAtMs
+                if (task.status == DownloadManager.Status.DONE) {
+                    downloadedDriverIds = downloadedDriverIds + rec.driverId
+                }
+                Toast.makeText(
+                    menuContext,
+                    if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
+                    else "Download failed — check the connection and try again",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+    if (system == null) return
+    val recommended = DownloadsHub.recommendedDrivers(system)
+    if (recommended.isEmpty()) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+    ) {
+        if (showLabel) {
+            Text(
+                "Recommended drivers",
+                style = com.overclocked.launcher.controlcenter.sans(11f, 800, OverclockedColors.TextMuted),
+                modifier = Modifier.padding(start = 4.dp)
+            )
+        }
+        recommended.forEach { rec ->
+            val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+            val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
+            val isDownloaded = downloadedDriverIds.contains(rec.driverId)
+            val task = resolved?.let { downloadTasks[DownloadManager.driverTaskId(it.second.url)] }
+            DriveModeChip(
+                label = when (task?.status) {
+                    DownloadManager.Status.DOWNLOADING ->
+                        if (task.progress >= 0f) "${rec.shortName} ${(task.progress * 100).toInt()}%" else "${rec.shortName} …"
+                    DownloadManager.Status.QUEUED -> "${rec.shortName} Queued"
+                    else -> rec.shortName
+                },
+                selected = false,
+                leadingIcon = if (task?.isActive == true) null
+                    else if (isDownloaded) Icons.Filled.CheckCircle
+                    else Icons.Filled.KeyboardArrowDown,
+                leadingIconTint = if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok
+                    else OverclockedColors.TextMuted,
+                onClick = {
+                    if (resolved != null) {
+                        // Tap again cancels just this chip's download.
+                        if (task?.isActive == true) DownloadManager.cancel(task.id)
+                        else DownloadManager.enqueueDriver(menuContext, resolved.second)
+                    }
+                }
+            )
+        }
+    }
+}
+
+/**
  * The shared console/collection games body (0.5.9 Console
  * Shelf extraction): the controls row (Grid/List/session
  * Cover Flow, Size, Art mode, recommended-driver chips, Add
@@ -1676,6 +2015,19 @@ internal fun ConsoleGamesBody(
     onArtSizeSelected: (ConsoleGridArtSize) -> Unit = {},
     artMode: LibraryArtMode = LibraryArtMode.BOXART,
     onArtModeSelected: (LibraryArtMode) -> Unit = {},
+    // Variant A (opened console landing): Sort + Tile size
+    // toolbar, fixed 4-column grid, NEW badges, last-played
+    // meta, and focus restore to the invoking game. The
+    // collections menu keeps the legacy body (variantA=false).
+    variantA: Boolean = false,
+    sortMode: LibrarySortMode = LibrarySortMode.RECENT,
+    onSortModeSelected: (LibrarySortMode) -> Unit = {},
+    tileSize: LibraryTileSize = LibraryTileSize.BOX_RATIO,
+    onTileSizeSelected: (LibraryTileSize) -> Unit = {},
+    gameFirstSeen: Map<String, Long> = emptyMap(),
+    initialFocusGameId: String? = null,
+    onGameFocused: (String) -> Unit = {},
+    focusRestoreKey: Int = 0,
     coverFlowHere: Boolean,
     onCoverFlowHereChanged: (Boolean) -> Unit,
     emptyText: String? = null,
@@ -1693,69 +2045,84 @@ internal fun ConsoleGamesBody(
     val gridState: LazyGridState = rememberLazyGridState()
     val listState: LazyListState = rememberLazyListState()
 
-    // B65: recommended drivers for this console — the section below
-    // only renders when the system has picks. The drivers list is
-    // collected unconditionally (a DataStore read) and warmed on
-    // open when stale, so the picks resolve without a trip to
-    // Settings first.
-    val menuContext = LocalContext.current
-    val menuDriversCache by DownloadsHub.drivers(menuContext)
-        .collectAsState(initial = DriversCache(null, null, 0L, false))
-    var menuGpu by remember { mutableStateOf<DetectedGpu?>(null) }
-    // Concurrent downloads: chips render their own DownloadManager
-    // task; several recommended drivers can fetch side by side.
-    val downloadTasks by DownloadManager.tasks.collectAsState()
-    val handledDriverDownloads = remember { mutableMapOf<String, Long>() }
-    LaunchedEffect(system) {
-        if (system != null && DownloadsHub.recommendedDrivers(system).isNotEmpty()) {
-            menuGpu = GpuDetect.detect()
-            DownloadsHub.refreshIfStale(menuContext)
+    // Variant A: sorted view of the console's games. Recent
+    // carries the old Jump Back In value and pins just-added
+    // (NEW) games first, then last played, newest-added and
+    // A–Z tie-breaks — opening a console lands focus on the
+    // NEW game under Recent (mockup). Newest is purely
+    // added-date; A–Z is alphabetical. The legacy
+    // collections body keeps the caller's order.
+    val displayGames = remember(games, variantA, sortMode, playtime, gameFirstSeen) {
+        if (!variantA) games else when (sortMode) {
+            LibrarySortMode.RECENT -> games.sortedWith(
+                compareByDescending<GameEntry> { isNewGame(gameFirstSeen[it.id] ?: 0L) }
+                    .thenByDescending { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+                    .thenByDescending { gameFirstSeen[it.id] ?: 0L }
+                    .thenBy { it.title.lowercase() }
+            )
+            LibrarySortMode.NEWEST -> games.sortedWith(
+                compareByDescending<GameEntry> { gameFirstSeen[it.id] ?: 0L }
+                    .thenBy { it.title.lowercase() }
+            )
+            LibrarySortMode.AZ -> games.sortedBy { it.title.lowercase() }
         }
     }
-    // B68: which recommended drivers are already in Downloads/Rift —
-    // a downloaded pick shows a green check instead of the download
-    // arrow (same pattern as the B67 emulator installed checkmarks).
-    // Re-checked whenever the resolved assets change (driver list or
-    // GPU detection landing), and marked right after a download in
-    // this menu succeeds.
-    var downloadedDriverIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(system, menuDriversCache.drivers, menuGpu) {
-        if (system == null) return@LaunchedEffect
-        val picks = DownloadsHub.recommendedDrivers(system).mapNotNull { rec ->
-            val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
-            val asset = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
-            if (asset != null) rec.driverId to asset.name else null
+    // Art Auto adapts to the tile aspect; a manual Art pick
+    // sticks across tile-size changes.
+    val effectiveAspect = if (variantA) tileSize.aspectRatio else artMode.aspectRatio
+    val effectiveArtMode = if (artMode == LibraryArtMode.AUTO) {
+        if (effectiveAspect < 1f) LibraryArtMode.BOXART else LibraryArtMode.HERO
+    } else artMode
+
+    // Notes 2/9: per-game focus requesters so entry, layout
+    // switches and layer closes land focus on the restored
+    // game (or the first) instead of nowhere.
+    val gameFocusRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    fun focusRequesterFor(gameId: String): androidx.compose.ui.focus.FocusRequester =
+        gameFocusRequesters.getOrPut(gameId) { androidx.compose.ui.focus.FocusRequester() }
+    suspend fun landGameFocus(reason: String, forceFirst: Boolean = false) {
+        if (displayGames.isEmpty() || effectiveLayout == GamesViewMode.COVER_FLOW) return
+        val targetId = if (forceFirst) displayGames.first().id
+            else initialFocusGameId?.takeIf { id -> displayGames.any { it.id == id } }
+                ?: displayGames.first().id
+        val idx = displayGames.indexOfFirst { it.id == targetId }
+        when (effectiveLayout) {
+            GamesViewMode.GRID -> runCatching { gridState.scrollToItem(idx) }
+            GamesViewMode.LIST -> runCatching { listState.scrollToItem(idx) }
+            else -> Unit
         }
-        downloadedDriverIds = withContext(Dispatchers.IO) {
-            picks.filter { (_, name) -> DownloadsHub.isDriverAssetDownloaded(menuContext, name) }
-                .map { it.first }.toSet()
+        kotlinx.coroutines.delay(60)
+        libFocusLog("body focus ($reason) -> $targetId")
+        runCatching { focusRequesterFor(targetId).requestFocus() }
+    }
+    LaunchedEffect(sessionKey) {
+        kotlinx.coroutines.delay(120)
+        landGameFocus("entry")
+    }
+    LaunchedEffect(focusRestoreKey) {
+        if (focusRestoreKey > 0) {
+            kotlinx.coroutines.delay(80)
+            landGameFocus("restore")
         }
     }
-    // Per-chip completion: a finished recommended-driver download
-    // flips its chip to the green check and toasts once, however
-    // many chips are fetching at the same time.
-    LaunchedEffect(downloadTasks, system, menuDriversCache.drivers, menuGpu) {
-        if (system == null) return@LaunchedEffect
-        DownloadsHub.recommendedDrivers(system).forEach { rec ->
-            val asset = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
-                ?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
-                ?: return@forEach
-            val task = downloadTasks[DownloadManager.driverTaskId(asset.url)] ?: return@forEach
-            val finished = task.status == DownloadManager.Status.DONE ||
-                task.status == DownloadManager.Status.FAILED
-            if (finished && handledDriverDownloads[task.id] != task.finishedAtMs) {
-                handledDriverDownloads[task.id] = task.finishedAtMs
-                if (task.status == DownloadManager.Status.DONE) {
-                    downloadedDriverIds = downloadedDriverIds + rec.driverId
-                }
-                Toast.makeText(
-                    menuContext,
-                    if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
-                    else "Download failed — check the connection and try again",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
+    LaunchedEffect(effectiveLayout, sessionKey) {
+        kotlinx.coroutines.delay(80)
+        landGameFocus("layout")
+    }
+    // Variant A (mockup): picking a sort lands focus on the
+    // first game of the new order. The first composition is
+    // the entry landing's job, so only real changes refocus.
+    var landedSortMode by remember { mutableStateOf<LibrarySortMode?>(null) }
+    LaunchedEffect(sortMode) {
+        if (!variantA) return@LaunchedEffect
+        if (landedSortMode == null) {
+            landedSortMode = sortMode
+            return@LaunchedEffect
         }
+        if (landedSortMode == sortMode) return@LaunchedEffect
+        landedSortMode = sortMode
+        kotlinx.coroutines.delay(80)
+        landGameFocus("sort", forceFirst = true)
     }
     // B63: favorited games wear a star badge on their artwork tile /
     // row — the flag lives in the DataStore favorite sets (games by
@@ -1805,11 +2172,31 @@ internal fun ConsoleGamesBody(
                 com.overclocked.launcher.ui.components.SegPill("List", effectiveLayout == GamesViewMode.LIST, onClick = { onCoverFlowHereChanged(false); onLayoutSelected(GamesViewMode.LIST) })
                 com.overclocked.launcher.ui.components.SegPill("Cover Flow", effectiveLayout == GamesViewMode.COVER_FLOW, onClick = { onCoverFlowHereChanged(true) })
             }
+            // Variant A toolbar (mockup): segmented SORT /
+            // ART / TILE groups beside the view switch, every
+            // option a direct focus stop. Sort applies to
+            // every view of the opened console.
+            if (variantA) {
+                Text(
+                    "SORT",
+                    style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted, 0.18f),
+                    maxLines = 1
+                )
+                com.overclocked.launcher.ui.components.SegTrack {
+                    LibrarySortMode.entries.forEach { mode ->
+                        com.overclocked.launcher.ui.components.SegPill(
+                            mode.label, sortMode == mode,
+                            onClick = { onSortModeSelected(mode) }
+                        )
+                    }
+                }
+            }
             // Box-art size (v0.1.10, item 2): grid only.
             // A big library means a lot of scrolling at
             // the current size; smaller art fits more
             // games on screen. The choice persists.
-            if (effectiveLayout == GamesViewMode.GRID) {
+            // Variant A replaces it with Tile size below.
+            if (!variantA && effectiveLayout == GamesViewMode.GRID) {
                 Box {
                     DriveModeChip(
                         label = "Size: ${artSize.label}",
@@ -1840,7 +2227,22 @@ internal fun ConsoleGamesBody(
                     }
                 }
             }
-            if (effectiveLayout == GamesViewMode.GRID) {
+            if (variantA) {
+                Text(
+                    "ART",
+                    style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted, 0.18f),
+                    maxLines = 1
+                )
+                com.overclocked.launcher.ui.components.SegTrack {
+                    LibraryArtMode.entries.forEach { mode ->
+                        com.overclocked.launcher.ui.components.SegPill(
+                            mode.label, artMode == mode,
+                            onClick = { onArtModeSelected(mode) }
+                        )
+                    }
+                }
+            }
+            if (!variantA && effectiveLayout == GamesViewMode.GRID) {
                 var artModeMenuOpen by remember { mutableStateOf(false) }
                 Box {
                     DriveModeChip(
@@ -1871,62 +2273,40 @@ internal fun ConsoleGamesBody(
                     }
                 }
             }
-            // B67: "Recommended drivers" moved IN the controls
-            // row, between the art picker and Add folder —
-            // compact chips instead of the full-width block
-            // B65 put below the controls, so the games list
-            // gets the room back. Same picks, same one-tap
-            // GitHub download; a chip shows the download %
-            // while one is fetching, and does nothing until
-            // its driver list has resolved.
-            if (system != null) {
-                val recommended = DownloadsHub.recommendedDrivers(system)
-                if (recommended.isNotEmpty()) {
-                    // B68: label says what these are — picks,
-                    // not the full drivers list — and each chip
-                    // carries a download arrow, or a green
-                    // check when that driver is already in
-                    // Downloads/Rift (same pattern as the B67
-                    // emulator installed checkmarks).
-                    Text(
-                        "Recommended drivers",
-                        style = com.overclocked.launcher.controlcenter.sans(11f, 800, OverclockedColors.TextMuted),
-                        modifier = Modifier.padding(start = 4.dp)
-                    )
-                    recommended.forEach { rec ->
-                        val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
-                        val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
-                        val isDownloaded = downloadedDriverIds.contains(rec.driverId)
-                        val task = resolved?.let { downloadTasks[DownloadManager.driverTaskId(it.second.url)] }
-                        DriveModeChip(
-                            label = when (task?.status) {
-                                DownloadManager.Status.DOWNLOADING ->
-                                    if (task.progress >= 0f) "${rec.shortName} ${(task.progress * 100).toInt()}%" else "${rec.shortName} …"
-                                DownloadManager.Status.QUEUED -> "${rec.shortName} Queued"
-                                else -> rec.shortName
-                            },
-                            selected = false,
-                            leadingIcon = if (task?.isActive == true) null
-                                else if (isDownloaded) Icons.Filled.CheckCircle
-                                else Icons.Filled.KeyboardArrowDown,
-                            leadingIconTint = if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok
-                                else OverclockedColors.TextMuted,
-                            onClick = {
-                                if (resolved != null) {
-                                    // Tap again cancels just this chip's download.
-                                    if (task?.isActive == true) DownloadManager.cancel(task.id)
-                                    else DownloadManager.enqueueDriver(menuContext, resolved.second)
-                                }
-                            }
+            // Variant A tile size: the grid stays 4 columns;
+            // Box ratio / Small / Wide change the tile aspect
+            // (and Auto art follows it).
+            if (variantA) {
+                Text(
+                    "TILE",
+                    style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted, 0.18f),
+                    maxLines = 1
+                )
+                com.overclocked.launcher.ui.components.SegTrack {
+                    LibraryTileSize.entries.forEach { size ->
+                        com.overclocked.launcher.ui.components.SegPill(
+                            size.label, tileSize == size,
+                            onClick = { onTileSizeSelected(size) }
                         )
                     }
                 }
             }
+            // B67: recommended drivers stay in the controls
+            // row for the legacy body; Variant A moves them
+            // to the landing rail.
+            if (!variantA) {
+                RecommendedDriverChips(
+                    system = system,
+                    consoleDefaultEmulator = consoleDefaultEmulator,
+                    showLabel = true
+                )
+            }
             Spacer(modifier = Modifier.weight(1f))
             // v0.4.6: Add folder is a console thing only —
             // collections pass onPickFolder = null and the
-            // button disappears entirely.
-            if (onPickFolder != null && system != null) {
+            // button disappears entirely. Variant A carries
+            // it in the landing rail instead.
+            if (!variantA && onPickFolder != null && system != null) {
                 // QoL (Dec 19, 2026): a real chip button like
                 // its neighbors in this row (Size / Art /
                 // driver chips), not bare accent text.
@@ -1940,13 +2320,6 @@ internal fun ConsoleGamesBody(
             }
         }
         Spacer(modifier = Modifier.height(12.dp))
-        val firstItemFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
-        LaunchedEffect(sessionKey, games.size) {
-            if (games.isNotEmpty()) {
-                kotlinx.coroutines.delay(140)
-                runCatching { firstItemFocusRequester.requestFocus() }
-            }
-        }
         if (games.isEmpty()) {
             Text(
                 emptyText ?: if (system?.isRomSystem != false) "No games scanned from this folder yet."
@@ -1956,36 +2329,46 @@ internal fun ConsoleGamesBody(
             )
         } else if (effectiveLayout == GamesViewMode.GRID) {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(artSize.columns),
+                // Variant A: the all-games grid is 4 columns;
+                // tile size changes the aspect, not the count.
+                columns = GridCells.Fixed(if (variantA) 4 else artSize.columns),
                 state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
-                items(games.size, key = { games[it].id }, contentType = { "game" }) { idx ->
-                    val game = games[idx]
-                    val displayArt = when (artMode) {
+                items(displayGames.size, key = { displayGames[it].id }, contentType = { "game" }) { idx ->
+                    val game = displayGames[idx]
+                    val displayArt = when (effectiveArtMode) {
                         LibraryArtMode.BOXART -> gameArtwork[game.id]
                         LibraryArtMode.HERO -> gameHeroArtwork[game.id] ?: gameArtwork[game.id]
                         LibraryArtMode.LOGO -> gameHeroArtwork[game.id] ?: gameArtwork[game.id]
+                        LibraryArtMode.AUTO -> gameArtwork[game.id]
                     }
-                    val overlayLogo = if (artMode == LibraryArtMode.LOGO) gameLogoArtwork[game.id] else null
+                    val overlayLogo = if (effectiveArtMode == LibraryArtMode.LOGO) gameLogoArtwork[game.id] else null
+                    val firstSeen = gameFirstSeen[game.id] ?: 0L
                     ConsoleGameGridTile(
                         game = game,
                         artworkPath = displayArt,
                         logoPath = overlayLogo,
                         artworkFit = gameArtworkFit[game.id]
                             ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
-                        aspectRatio = artMode.aspectRatio,
+                        aspectRatio = effectiveAspect,
                         // v0.4.5 (wave 1): hours played on the tile.
                         playedMinutes = playtime["game:${game.id}"]?.totalMinutes ?: 0,
                         isFavorite = isFavorite(game),
+                        // Variant A: NEW badge on recently added
+                        // games; mockup meta under the title.
+                        isNew = variantA && isNewGame(firstSeen),
+                        metaText = if (variantA) gameMetaText(playtime["game:${game.id}"], firstSeen) else null,
                         onClick = { onLaunchGame(game) },
                         onLongClick = { onLongPressGame(game) },
                         onYPress = { onYPressGame(game) },
-                        modifier = (if (idx == 0) Modifier.focusRequester(firstItemFocusRequester) else Modifier)
+                        modifier = Modifier
+                            .focusRequester(focusRequesterFor(game.id))
                             .onFocusChanged {
                                 if (it.hasFocus) {
+                                    onGameFocused(game.id)
                                     val pt = playtime["game:" + game.id]
                                     com.overclocked.launcher.data.DualScreenBus.hover(
                                         com.overclocked.launcher.data.DualHero(
@@ -2010,7 +2393,7 @@ internal fun ConsoleGamesBody(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(games, key = { it.id }, contentType = { "game" }) { game ->
+                items(displayGames, key = { it.id }, contentType = { "game" }) { game ->
                     val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(modifier = Modifier.weight(1f)) {
@@ -2018,6 +2401,12 @@ internal fun ConsoleGamesBody(
                                 game = game,
                                 emulatorLabel = emulatorLabelFor(game),
                                 playedMinutes = played,
+                                // Variant A list parity: NEW tag +
+                                // mockup meta under the title.
+                                metaText = if (variantA) gameMetaText(
+                                    playtime["game:${game.id}"], gameFirstSeen[game.id] ?: 0L
+                                ) else null,
+                                isNew = variantA && isNewGame(gameFirstSeen[game.id] ?: 0L),
                                 isFavorite = isFavorite(game),
                                 artworkPath = gameArtwork[game.id],
                                 artworkFit = gameArtworkFit[game.id]
@@ -2025,7 +2414,10 @@ internal fun ConsoleGamesBody(
                                 onClick = { onLaunchGame(game) },
                                 onLongClick = { onLongPressGame(game) },
                                 // v0.4.5 (wave 1): Y opens the detail menu.
-                                onYPress = { onYPressGame(game) }
+                                onYPress = { onYPressGame(game) },
+                                modifier = Modifier
+                                    .focusRequester(focusRequesterFor(game.id))
+                                    .onFocusChanged { if (it.hasFocus) onGameFocused(game.id) }
                             )
                         }
                         // v0.4.6: user playlists keep their
@@ -2046,10 +2438,17 @@ internal fun ConsoleGamesBody(
             // carousel. Tap opens the detail screen; it
             // never launches straight into the emulator.
             CoverFlowGames(
-                games = games,
+                games = displayGames,
                 gameArtwork = gameArtwork,
                 gameHeroArtwork = gameHeroArtwork,
                 isFavorite = ::isFavorite,
+                initialFocusGameId = initialFocusGameId,
+                onGameFocused = onGameFocused,
+                focusRestoreKey = focusRestoreKey,
+                playtime = playtime,
+                gameFirstSeen = gameFirstSeen,
+                variantA = variantA,
+                sortMode = sortMode,
                 onOpenDetails = onOpenDetails,
                 onLongPressGame = onLongPressGame,
                 onYPressGame = onYPressGame,
@@ -2084,11 +2483,20 @@ private fun CoverFlowGames(
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String> = emptyMap(),
     isFavorite: (GameEntry) -> Boolean,
+    // Notes 2/9: entry/restore lands on the restored game.
+    initialFocusGameId: String? = null,
+    onGameFocused: (String) -> Unit = {},
+    focusRestoreKey: Int = 0,
+    playtime: Map<String, PlaytimeEntry> = emptyMap(),
+    gameFirstSeen: Map<String, Long> = emptyMap(),
+    variantA: Boolean = false,
+    sortMode: LibrarySortMode = LibrarySortMode.RECENT,
     onOpenDetails: (GameEntry) -> Unit,
     onLongPressGame: (GameEntry) -> Unit,
     onYPressGame: (GameEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val accent = LocalAccentColor.current
     val state = rememberLazyListState()
     // Reading these snapshot values subscribes the composition to
     // scroll changes, so the centre scale tracks the carousel.
@@ -2108,10 +2516,38 @@ private fun CoverFlowGames(
             }
         }
     }
-    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(140)
-        runCatching { firstFocus.requestFocus() }
+    // Notes 2/9: per-game requesters so entry and layer-close
+    // restore land on the restored cover, not nowhere. The
+    // restore key bumps when a detail/menu above closes.
+    val gameFocusRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    fun focusRequesterFor(gameId: String): androidx.compose.ui.focus.FocusRequester =
+        gameFocusRequesters.getOrPut(gameId) { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit, focusRestoreKey) {
+        if (games.isNotEmpty()) {
+            val targetIndex = games.indexOfFirst { it.id == initialFocusGameId }.coerceAtLeast(0)
+            runCatching { state.scrollToItem(targetIndex) }
+            kotlinx.coroutines.delay(140)
+            libFocusLog("coverflow ${if (focusRestoreKey > 0) "restore" else "entry"} -> ${games.getOrNull(targetIndex)?.id}")
+            runCatching { focusRequesterFor(games[targetIndex].id).requestFocus() }
+        }
+    }
+    // Variant A (mockup): picking a sort lands on the first
+    // cover of the new order (first composition is entry's job).
+    var landedSortMode by remember { mutableStateOf<LibrarySortMode?>(null) }
+    LaunchedEffect(sortMode) {
+        if (!variantA) return@LaunchedEffect
+        if (landedSortMode == null) {
+            landedSortMode = sortMode
+            return@LaunchedEffect
+        }
+        if (landedSortMode == sortMode) return@LaunchedEffect
+        landedSortMode = sortMode
+        if (games.isNotEmpty()) {
+            runCatching { state.scrollToItem(0) }
+            kotlinx.coroutines.delay(140)
+            libFocusLog("coverflow sort -> ${games.first().id}")
+            runCatching { focusRequesterFor(games.first().id).requestFocus() }
+        }
     }
     BoxWithConstraints(modifier = modifier) {
         // B73: size the covers to the height actually available, so
@@ -2176,6 +2612,7 @@ private fun CoverFlowGames(
                                 .fillMaxWidth()
                                 .aspectRatio(0.67f)
                                 .clip(RoundedCornerShape(12.dp))
+                                .focusRequester(focusRequesterFor(game.id))
                                 .onPreviewKeyEvent { e ->
                                     if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
                                     if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
@@ -2187,8 +2624,8 @@ private fun CoverFlowGames(
                                     onClick = { onOpenDetails(game) },
                                     onLongClick = { onLongPressGame(game) }
                                 )
-                                .focusOutline()
-                                .then(if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier),
+                                .onFocusChanged { if (it.isFocused) onGameFocused(game.id) }
+                                .focusOutline(),
                             colors = CardDefaults.cardColors(containerColor = tileCardColor()),
                             border = com.overclocked.launcher.ui.theme.TileBorder
                         ) {
@@ -2249,16 +2686,53 @@ private fun CoverFlowGames(
                     }
                 }
             }
-            // Caption for the centred game.
+            // Caption for the centred game. Variant A (mockup):
+            // title + NEW tag, then meta · Y for Shelf Shift V2.
             val centered = games.getOrNull(centeredIndex)
             if (centered != null) {
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    "${centered.system.label} · tap for details · ${controllerKeyName("Y", LocalControllerType.current)} for options",
-                    style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, OverclockedColors.TextMuted),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (variantA) {
+                    val centeredFirstSeen = gameFirstSeen[centered.id] ?: 0L
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            centered.title,
+                            style = com.overclocked.launcher.controlcenter.sans(13f, 800, OverclockedColors.TextPrimary),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (isNewGame(centeredFirstSeen)) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                Modifier
+                                    .background(accent, RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    "NEW",
+                                    style = com.overclocked.launcher.controlcenter.mono(8.5f, 800, accent.readableOn(), 0.08f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "${gameMetaText(playtime["game:${centered.id}"], centeredFirstSeen)} · ${controllerKeyName("Y", LocalControllerType.current)} for Shelf Shift V2",
+                        style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, OverclockedColors.TextMuted),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        "${centered.system.label} · tap for details · ${controllerKeyName("Y", LocalControllerType.current)} for options",
+                        style = com.overclocked.launcher.controlcenter.sans(11.5f, 600, OverclockedColors.TextMuted),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
             }
         }
@@ -2267,7 +2741,12 @@ private fun CoverFlowGames(
 
 /** One game square in the console menu's Grid view: artwork tile, tap to launch, long-press for options. */
 internal enum class LibraryArtMode(val label: String, val aspectRatio: Float) {
-    BOXART("Boxart", 0.67f),
+    // Variant A: Auto adapts to the tile aspect (portrait ->
+    // Box, square/wide -> Hero); a manual pick sticks across
+    // tile-size changes. AUTO's aspectRatio is unused — the
+    // tile size supplies it.
+    AUTO("Auto", 0.67f),
+    BOXART("Box", 0.67f),
     HERO("Hero", 1.77f),
     LOGO("Logo", 1.5f),
 }
@@ -2285,6 +2764,10 @@ private fun ConsoleGameGridTile(
     // B63: favorited games wear a star badge on the bottom right of
     // their artwork (box art, hero or logo).
     isFavorite: Boolean = false,
+    // Variant A: NEW badge (recently added) and a last-played
+    // meta line replacing the hours line when present.
+    isNew: Boolean = false,
+    metaText: String? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     // v0.4.5 (wave 1): Y opens the game's detail menu.
@@ -2365,7 +2848,21 @@ private fun ConsoleGameGridTile(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (playedMinutes > 0) {
+                    if (metaText != null) {
+                        Text(
+                            metaText,
+                            style = com.overclocked.launcher.controlcenter.sans(10.5f, 700, Color.White).copy(
+                                shadow = Shadow(
+                                    color = Color.Black.copy(alpha = 0.75f),
+                                    offset = Offset(0f, 2f),
+                                    blurRadius = 6f
+                                )
+                            ),
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (playedMinutes > 0) {
                         Text(
                             "${com.overclocked.launcher.ui.components.formatPlaytime(playedMinutes)} played",
                             style = com.overclocked.launcher.controlcenter.sans(10.5f, 700, Color.White).copy(
@@ -2389,6 +2886,21 @@ private fun ConsoleGameGridTile(
                 )
                 if (resumeFocused) {
                     com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
+                }
+            }
+            if (isNew) {
+                // Variant A: NEW badge on recently added games.
+                val badgeAccent = LocalAccentColor.current
+                Box(
+                    Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .background(badgeAccent, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        "NEW",
+                        style = com.overclocked.launcher.controlcenter.mono(8.5f, 800, badgeAccent.readableOn(), 0.08f),
+                        maxLines = 1
+                    )
                 }
             }
             if (isFavorite) {

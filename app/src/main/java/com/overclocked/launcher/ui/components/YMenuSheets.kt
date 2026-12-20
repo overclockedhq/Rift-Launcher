@@ -602,37 +602,28 @@ fun homeSizeClassLabel(type: com.overclocked.launcher.data.HomeWidgetType): Stri
     else -> "Wide"
 }
 
-/** The S/M/L grid preset for a widget type (picker presets). */
+/** The S/M/L grid preset for a widget type — the same
+ * migration-equivalent presets the picker places with
+ * (Note 16: Square is true squares). */
 fun homeSizePreset(
     type: com.overclocked.launcher.data.HomeWidgetType,
-    index: Int
+    index: Int,
+    cellDp: Float
 ): com.overclocked.launcher.data.TileSize = when (homeSizeClassLabel(type)) {
-    "Square" -> when (index) {
-        0 -> com.overclocked.launcher.data.TileSize(1f / 6f, 96f)
-        2 -> com.overclocked.launcher.data.TileSize(3f / 6f, 288f)
-        else -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
-    }
-    "Stat" -> when (index) {
-        0 -> com.overclocked.launcher.data.TileSize(1f / 6f, 96f)
-        2 -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
-        else -> com.overclocked.launcher.data.TileSize(2f / 6f, 96f)
-    }
-    else -> when (index) {
-        0 -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
-        2 -> com.overclocked.launcher.data.TileSize(4f / 6f, 288f)
-        else -> com.overclocked.launcher.data.TileSize(4f / 6f, 192f)
-    }
+    "Square" -> com.overclocked.launcher.data.squarePresetSize(index)
+    "Stat" -> com.overclocked.launcher.data.statPresetSize(index, cellDp)
+    else -> com.overclocked.launcher.data.widePresetSize(index, cellDp)
 }
 
 /** The nearest S/M/L index for a widget's stored footprint. */
-fun homeSizeIndexFor(widget: com.overclocked.launcher.data.HomeWidget): Int {
+fun homeSizeIndexFor(widget: com.overclocked.launcher.data.HomeWidget, cellDp: Float): Int {
     val options = homeSizeOptionsForWidget(widget)
     val span = widget.size.spanCols()
     val rows = widget.size.gridRows()
     var best = 0
     var bestDist = Int.MAX_VALUE
     options.indices.forEach { index ->
-        val preset = homeSizePreset(widget.type, index)
+        val preset = homeSizePreset(widget.type, index, cellDp)
         val dist = kotlin.math.abs(span - preset.spanCols()) +
             kotlin.math.abs(rows - preset.gridRows())
         if (dist < bestDist) {
