@@ -198,14 +198,55 @@ enum class LibrarySubTab(val label: String) {
 
 /**
  * 0.5.9 system PR (Notes 1/2/4/9): focus-owner diagnostics
- * for the library focus audit. Flip to true to log entry
- * targets, Y routing and back-restore landings; never
- * renders UI.
+ * for the library focus audit — entry targets, Y routing,
+ * back-restore landings, claim results; never renders UI.
+ * Bug 17 retest (Dec 20): ON so Chris's release-build Odin
+ * run produces RiftLibFocus lines. Re-gate (false) once
+ * the focus verdicts pass.
  */
-private const val LIBRARY_FOCUS_DEBUG = false
+private const val LIBRARY_FOCUS_DEBUG = true
 
 private fun libFocusLog(message: String) {
     if (LIBRARY_FOCUS_DEBUG) android.util.Log.d("RiftLibFocus", message)
+}
+
+/**
+ * Bug 17 claim discipline (Dec 20): the Shelf Shift
+ * retrying pattern for library landings. Requests focus
+ * on a short schedule until [verify] observes the landing
+ * (the target's own focus-gain report), then logs the
+ * result — a single-shot request after a guessed delay
+ * used to fail silently and leave focus nowhere.
+ */
+private suspend fun requestFocusRetrying(
+    requester: androidx.compose.ui.focus.FocusRequester?,
+    label: String,
+    verify: () -> Boolean
+) {
+    if (requester == null) {
+        libFocusLog("claim $label FAILED (no requester attached)")
+        return
+    }
+    repeat(6) { attempt ->
+        runCatching { requester.requestFocus() }
+        kotlinx.coroutines.delay(80)
+        if (verify()) {
+            libFocusLog("claim $label ok attempt=${attempt + 1}")
+            return
+        }
+    }
+    libFocusLog("claim $label FAILED after 6 attempts")
+}
+
+/**
+ * Bug 14 (Dec 20): download-completion lifecycle logging,
+ * debug builds only, tag "RiftDl" — Chris's retest greps
+ * logcat for armed / consumed / seeded lines to confirm a
+ * completion notice fires exactly once and console entry
+ * never re-emits it.
+ */
+private fun dlLog(message: String) {
+    if (com.overclocked.launcher.BuildConfig.DEBUG) android.util.Log.d("RiftDl", message)
 }
 
 /** Variant A toolbar sort for the opened-console games grid. */
@@ -215,12 +256,16 @@ internal enum class LibrarySortMode(val label: String) {
     AZ("A–Z")
 }
 
-/** Variant A tile size: fixed 4-column grid, aspect varies (mockup ratios). */
-internal enum class LibraryTileSize(val label: String, val aspectRatio: Float) {
-    BOX_RATIO("Box ratio", 3f / 3.55f),
-    SMALL("Small", 1.0f),
-    WIDE("Wide", 16f / 9.5f)
-}
+/**
+ * Bug 16 (Dec 20): the Variant A Tile selector is gone —
+ * tile ratio derives from Art. Box keeps the former
+ * Box-ratio tile; Hero and Logo (hero + logo) take the
+ * former Wide tile; Auto picks per game (box ratio when
+ * box art exists, hero ratio otherwise). The grid stays
+ * 4 columns; only the tile aspect follows the art.
+ */
+private const val BOX_TILE_RATIO = 3f / 3.55f
+private const val HERO_TILE_RATIO = 16f / 9.5f
 
 /** NEW badge window for recently added games (Variant A). */
 private const val NEW_GAME_WINDOW_MS = 7L * 86_400_000L
@@ -411,30 +456,54 @@ fun LibraryScreen(
     onPlaylistsViewChanged: (Boolean) -> Unit = {},
     achievementsFocusGameId: String? = null,
     onAchievementsFocusConsumed: () -> Unit = {},
+    /**
+     * Bug 19: activity-level Y-press counter, forwarded to
+     * CoverFlowLibrary so its detail Y works even when
+     * focus has been stolen from the detail subtree.
+     */
+    yPressRequests: Int = 0,
+    /**
+     * Bug 19: reports whether a library modal layer owns
+     * focus (Shelf Shift detail, Cover Flow detail, binder,
+     * console options, full detail) so MainActivity's dock
+     * interceptors can stand down instead of stealing focus
+     * past a detail's exit trap.
+     */
+    onModalFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
     var overlaySystem by remember { mutableStateOf<GameSystem?>(null) }
     var lastOpenedSystem by remember { mutableStateOf<GameSystem?>(null) }
     val consoleFocusRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
-    // Variant A landing state: toolbar sort/art/tile choices,
+    // Variant A landing state: toolbar sort/art choices
+    // (Bug 16: no tile choice — ratio derives from Art),
     // the last game that held focus (back-restore target),
     // and session counters that re-land focus / reset the
-    // hidden section when layers close.
+    // hidden section when layers close. All session-scoped
+    // remember state; nothing here persists.
     var sortMode by remember { mutableStateOf(LibrarySortMode.RECENT) }
-    var tileSize by remember { mutableStateOf(LibraryTileSize.BOX_RATIO) }
     var lastFocusedGameId by remember { mutableStateOf<String?>(null) }
     var focusRestoreKey by remember { mutableStateOf(0) }
+    // Bug 17: the console (picker row or legacy tile) that
+    // last reported a focus gain — the verification signal
+    // for the picker-restore and grid-entry claims.
+    var focusedConsoleName by remember { mutableStateOf<String?>(null) }
     var pickerSession by remember { mutableStateOf(0) }
     LaunchedEffect(overlaySystem) {
         if (overlaySystem == null && lastOpenedSystem != null) {
             // Note 2: back from an opened console restores
             // focus to that console; Note 3: the picker's
-            // hidden section resets on re-entry.
+            // hidden section resets on re-entry. Bug 17: the
+            // claim retries until the console reports focus
+            // gain (was single-shot, silent).
             pickerSession++
-            libFocusLog("console closed -> restore picker focus ${lastOpenedSystem?.name}")
             kotlinx.coroutines.delay(50)
-            runCatching { consoleFocusRequesters[lastOpenedSystem?.name]?.requestFocus() }
+            focusedConsoleName = null
+            requestFocusRetrying(
+                consoleFocusRequesters[lastOpenedSystem?.name],
+                "picker restore -> ${lastOpenedSystem?.name}"
+            ) { focusedConsoleName == lastOpenedSystem?.name }
         }
     }
     var artMode by remember { mutableStateOf(LibraryArtMode.AUTO) }
@@ -460,19 +529,18 @@ fun LibraryScreen(
     var detailGame by remember { mutableStateOf<GameEntry?>(null) }
     // 0.5.9 Shelf Shift: console-view and playlist-view Y
     // opens the Shelf Shift detail (the grid collapses to a
-    // spine, the panel takes the right three quarters);
-    // Cover Flow browsing Y keeps the GameDetailSheet, whose
-    // job there is different (Cover Flow's own detail owns
-    // the browsing surface). [detailFromCoverFlow] records
-    // which surface asked; [detailContextLabel] is the spine
-    // label ("SWITCH · EDEN" / "PLAYLIST · RPG NIGHT").
-    var detailFromCoverFlow by remember { mutableStateOf(false) }
+    // spine, the panel takes the right three quarters).
+    // Bug 18 (Dec 20): Cover Flow browsing Y no longer opens
+    // the legacy GameDetailSheet — Y while browsing does
+    // nothing, A opens Cover Flow's own detail, and Y inside
+    // that detail opens its manage layer. Every detailGame
+    // route is Shelf Shift now; [detailContextLabel] is the
+    // spine label ("SWITCH · EDEN" / "PLAYLIST · RPG NIGHT").
     // Home refresh: consume an external detail request (home
     // hero -> Game details) by opening the Shelf Shift detail
     // for that game, exactly as a console-menu Y press does.
     LaunchedEffect(externalDetailGame) {
         if (externalDetailGame != null) {
-            detailFromCoverFlow = false
             detailGame = externalDetailGame
             onExternalDetailConsumed()
         }
@@ -480,7 +548,7 @@ fun LibraryScreen(
     var detailContextLabel by remember { mutableStateOf("") }
     val shelfProgress = remember { Animatable(0f) }
     val libraryScope = rememberCoroutineScope()
-    val shelfOpen = detailGame != null && !detailFromCoverFlow
+    val shelfOpen = detailGame != null
     LaunchedEffect(shelfOpen) {
         if (shelfOpen) {
             shelfProgress.animateTo(1f, tween(600, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
@@ -522,6 +590,9 @@ fun LibraryScreen(
     // Cover Flow flag is hoisted so the detail's A hint can read
     // Launch vs Details.
     var consoleOptionsInitially by remember { mutableStateOf(false) }
+    // Bug 19: ConsoleShelfDetail reports its OPTIONS state
+    // up so the modal-focus derivation below can include it.
+    var consoleOptionsOpen by remember { mutableStateOf(false) }
     var consoleLibraryCoverFlow by remember { mutableStateOf(false) }
     var menuGame by remember { mutableStateOf<GameEntry?>(null) }
     var showHidden by remember { mutableStateOf(false) }
@@ -546,7 +617,10 @@ fun LibraryScreen(
     // Notes 2/9: when the topmost layer (Shelf Shift detail,
     // full detail, game menu) closes, focus returns to the
     // game that invoked it — the body re-lands it via
-    // focusRestoreKey.
+    // focusRestoreKey. (Bug 18 removed the Cover Flow
+    // browsing-Y sheet, so no Cover Flow restore signal is
+    // needed here: Cover Flow's own detail close already
+    // re-requests carouselFocus.)
     var layerWasOpen by remember { mutableStateOf(false) }
     LaunchedEffect(detailGame, fullDetailGame, menuGame) {
         val layerOpen = detailGame != null || fullDetailGame != null || menuGame != null
@@ -636,8 +710,12 @@ fun LibraryScreen(
         ) {
             kotlinx.coroutines.delay(100)
             val target = lastOpenedSystem?.takeIf { it in systemsWithGames } ?: systemsWithGames.firstOrNull()
-            libFocusLog("grid entry -> focus ${target?.name}")
-            runCatching { consoleFocusRequesters[target?.name]?.requestFocus() }
+            // Bug 17: retrying claim, verified by the tile's
+            // focus-gain report (was single-shot, silent).
+            focusedConsoleName = null
+            requestFocusRetrying(consoleFocusRequesters[target?.name], "grid entry -> ${target?.name}") {
+                focusedConsoleName == target?.name
+            }
         }
     }
 
@@ -653,6 +731,20 @@ fun LibraryScreen(
     // 0.5.9: the Shelf Shift takeover hides the title too.
     LaunchedEffect(coverDetailOpen, shelfOpen, overlaySystem) {
         onCoverDetailOpenChanged(coverDetailOpen || shelfOpen || overlaySystem != null)
+    }
+    // Bug 19: a modal layer owns focus while the Shelf Shift
+    // detail, the Cover Flow detail, the playlist binder,
+    // the console options layer, or the full detail screen
+    // is open. MainActivity stands its dock interceptors
+    // down on this signal — their requestFocus rescue
+    // bypasses a detail's exit=Cancel trap and steals focus
+    // to the dock, after which the detail's Y handler never
+    // sees the key.
+    val modalFocusOwned = shelfOpen || coverDetailOpen || openCollection != null ||
+        (overlaySystem != null && consoleOptionsOpen) || fullDetailGame != null
+    LaunchedEffect(modalFocusOwned) {
+        libFocusLog("modal focus owned=$modalFocusOwned (shelf=$shelfOpen coverDetail=$coverDetailOpen binder=${openCollection != null} consoleOptions=$consoleOptionsOpen fullDetail=${fullDetailGame != null})")
+        onModalFocusChanged(modalFocusOwned)
     }
     LaunchedEffect(coverFlowActive) { if (!coverFlowActive) coverDetailOpen = false }
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
@@ -731,8 +823,9 @@ fun LibraryScreen(
                 onLaunchGame = onLaunchGame,
                 onToggleFavorite = onToggleFavorite,
                 onFetchMetadata = onFetchGameMetadata,
-                // Cover Flow browsing Y keeps the GameDetailSheet.
-                onYPressGame = { detailFromCoverFlow = true; detailGame = it },
+                // Bug 18: no onYPressGame — Y while browsing
+                // Cover Flow does nothing (A opens its detail,
+                // Y inside the detail opens the manage layer).
                 // Dec 19: Cover Flow detail carries its own Y
                 // manage layer, wired to the same actions as the
                 // old Y sheet (which browsing Y still opens).
@@ -752,6 +845,9 @@ fun LibraryScreen(
                 onScrapeArtwork = onScrapeGameArtwork,
                 onBrowseArtwork = onBrowseGameArtwork,
                 onDetailOpenChanged = { coverDetailOpen = it },
+                // Bug 19: focus-independent Y for the Cover
+                // Flow detail (activity-level counter).
+                yPressRequests = yPressRequests,
                 detailBottomClearance = detailBottomClearance,
                 // B77: Cover Flow reaches down to just above the dock. bottomClearance
                 // carries a 24dp scroll gap meant for lists; the caption only needs a
@@ -799,7 +895,10 @@ fun LibraryScreen(
                     consoleOptionsInitially = true
                     consoleLibraryCoverFlow = false
                     overlaySystem = system
-                }
+                },
+                // Bug 17: picker row focus gains verify the
+                // restore claim above.
+                onRowFocused = { system -> focusedConsoleName = system.name }
             )
         } else if (playlistsActive) {
             com.overclocked.launcher.ui.components.PlaylistsSection(
@@ -1058,6 +1157,11 @@ fun LibraryScreen(
                                     }
                                 )
                                 .focusOutline()
+                                // Bug 17: report focus gains so the
+                                // grid-entry claim can verify.
+                                .onFocusChanged {
+                                    if (it.isFocused) focusedConsoleName = system.name
+                                }
                                 .onGloballyPositioned {
                                     tileBounds = tileBounds + (system.name to it.boundsInRoot())
                                 },
@@ -1385,7 +1489,6 @@ fun LibraryScreen(
                     // console always opens Shelf Shift V2 for
                     // that exact game.
                     libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift V2")
-                    detailFromCoverFlow = false
                     detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
                     detailGame = game
                 },
@@ -1411,8 +1514,12 @@ fun LibraryScreen(
                 onClose = {
                     overlaySystem = null
                     consoleOptionsInitially = false
+                    consoleOptionsOpen = false
                     consoleLibraryCoverFlow = false
                 },
+                // Bug 19: OPTIONS-state report for the
+                // modal-focus derivation.
+                onOptionsOpenChanged = { consoleOptionsOpen = it },
                 hiddenGames = hiddenGames.filter { it.system == system },
                 // Mockup unhide: the game returns to the grid
                 // and focus lands on it there.
@@ -1449,8 +1556,6 @@ fun LibraryScreen(
                         variantA = true,
                         sortMode = sortMode,
                         onSortModeSelected = { sortMode = it },
-                        tileSize = tileSize,
-                        onTileSizeSelected = { tileSize = it },
                         gameFirstSeen = gameFirstSeen,
                         initialFocusGameId = lastFocusedGameId,
                         onGameFocused = { lastFocusedGameId = it },
@@ -1462,7 +1567,6 @@ fun LibraryScreen(
                         onLongPressGame = { game -> menuGame = game },
                         onYPressGame = { game ->
                             libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift V2")
-                            detailFromCoverFlow = false
                             detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
                             detailGame = game
                         },
@@ -1502,7 +1606,6 @@ fun LibraryScreen(
                 suspended = shelfOpen || fullDetailGame != null || menuGame != null,
                 onSelectCollection = { openCollection = it },
                 onOpenGame = { game ->
-                    detailFromCoverFlow = false
                     detailContextLabel = (
                         if (userPlaylist != null) "PLAYLIST · ${collection.title}"
                         else "COLLECTION · ${collection.title}"
@@ -1553,70 +1656,11 @@ fun LibraryScreen(
 
     // Y game detail (v0.4.5, wave 1): metadata, milestones,
     // performance profile, beaten mark, playlists, and actions.
-    // 0.5.9: console/playlist Y renders Shelf Shift; Cover Flow
-    // browsing Y keeps the GameDetailSheet.
+    // 0.5.9: console/playlist Y renders Shelf Shift. Bug 18:
+    // Cover Flow browsing Y opens nothing (its own detail
+    // owns Y there), so Shelf Shift is the only Y detail.
     detailGame?.let { game ->
-        if (!detailFromCoverFlow) {
-            com.overclocked.launcher.ui.components.ShelfShiftDetail(
-                game = game,
-                metadata = gameMetadata[game.id],
-                emulatorLabel = emulatorLabelFor(game),
-                playtime = playtime["game:${game.id}"],
-                gameDriveMode = gameDriveModes[game.id],
-                gameFanMode = gameFanModes[game.id],
-                beaten = game.id in beatenGameIds,
-                playlists = playlists,
-                artworkPath = gameArtwork[game.id],
-                spineArtworkPath = gameSpineArtwork[game.id],
-                contextLabel = detailContextLabel.ifBlank {
-                    "${game.system.label} · ${emulatorLabelFor(game)}".uppercase()
-                },
-                progress = shelfProgress.value,
-                onPlay = { clearShelfNow(); onLaunchGame(game) },
-                onOpenFullDetails = { clearShelfNow(); fullDetailGame = game },
-                onChangeEmulator = { clearShelfNow(); onChangeEmulator(game) },
-                onPinGame = { clearShelfNow(); onPinGame(game) },
-                // System Note 6: hide keeps the detail mounted so its
-                // Undo bar can show; the detail closes itself after.
-                onHideGame = { onHideGame(game) },
-                hidden = hiddenGames.any { it.id == game.id },
-                onUnhideGame = { onUnhideGame(game) },
-                // System Note 9: edge paging swaps to the neighbouring
-                // visible game of the same console; focus re-lands on
-                // the new game's detail (ShelfShiftDetail effect).
-                onNextGame = {
-                    val siblings = games.filter { candidate ->
-                        candidate.system == game.system &&
-                            hiddenGames.none { it.id == candidate.id }
-                    }
-                    val index = siblings.indexOfFirst { it.id == game.id }
-                    if (index >= 0 && index < siblings.lastIndex) {
-                        detailGame = siblings[index + 1]
-                    }
-                },
-                onPrevGame = {
-                    val siblings = games.filter { candidate ->
-                        candidate.system == game.system &&
-                            hiddenGames.none { it.id == candidate.id }
-                    }
-                    val index = siblings.indexOfFirst { it.id == game.id }
-                    if (index > 0) {
-                        detailGame = siblings[index - 1]
-                    }
-                },
-                onChangeArtwork = { clearShelfNow(); onChangeGameArtwork(game) },
-                onScrapeArtwork = { clearShelfNow(); onScrapeGameArtwork(game) },
-                onBrowseArtwork = { clearShelfNow(); onBrowseGameArtwork(game) },
-                onDriveModeSelected = { mode -> onGameDriveModeSelected(game, mode) },
-                onFanModeSelected = { mode -> onGameFanModeSelected(game, mode) },
-                onToggleBeaten = { onToggleGameBeaten(game) },
-                onAddToPlaylist = { playlistId -> onAddGameToPlaylist(playlistId, game) },
-                onCreatePlaylist = { name -> onCreatePlaylistWithGame(name, game) },
-                onFetchMetadata = { onFetchGameMetadata(game) },
-                onToggleFavorite = { onToggleFavorite(game) },
-                onCloseRequest = { closeShelfDetail() }
-            )
-        } else com.overclocked.launcher.ui.components.GameDetailSheet(
+        com.overclocked.launcher.ui.components.ShelfShiftDetail(
             game = game,
             metadata = gameMetadata[game.id],
             emulatorLabel = emulatorLabelFor(game),
@@ -1626,25 +1670,54 @@ fun LibraryScreen(
             beaten = game.id in beatenGameIds,
             playlists = playlists,
             artworkPath = gameArtwork[game.id],
-            onPlay = { onLaunchGame(game) },
-            onChangeEmulator = { detailGame = null; onChangeEmulator(game) },
-            onPinGame = { detailGame = null; onPinGame(game) },
-            onHideGame = { detailGame = null; onHideGame(game) },
-            onChangeArtwork = { detailGame = null; onChangeGameArtwork(game) },
-            onScrapeArtwork = { detailGame = null; onScrapeGameArtwork(game) },
-            onBrowseArtwork = { detailGame = null; onBrowseGameArtwork(game) },
+            spineArtworkPath = gameSpineArtwork[game.id],
+            contextLabel = detailContextLabel.ifBlank {
+                "${game.system.label} · ${emulatorLabelFor(game)}".uppercase()
+            },
+            progress = shelfProgress.value,
+            onPlay = { clearShelfNow(); onLaunchGame(game) },
+            onOpenFullDetails = { clearShelfNow(); fullDetailGame = game },
+            onChangeEmulator = { clearShelfNow(); onChangeEmulator(game) },
+            onPinGame = { clearShelfNow(); onPinGame(game) },
+            // System Note 6: hide keeps the detail mounted so its
+            // Undo bar can show; the detail closes itself after.
+            onHideGame = { onHideGame(game) },
+            hidden = hiddenGames.any { it.id == game.id },
+            onUnhideGame = { onUnhideGame(game) },
+            // System Note 9: edge paging swaps to the neighbouring
+            // visible game of the same console; focus re-lands on
+            // the new game's detail (ShelfShiftDetail effect).
+            onNextGame = {
+                val siblings = games.filter { candidate ->
+                    candidate.system == game.system &&
+                        hiddenGames.none { it.id == candidate.id }
+                }
+                val index = siblings.indexOfFirst { it.id == game.id }
+                if (index >= 0 && index < siblings.lastIndex) {
+                    detailGame = siblings[index + 1]
+                }
+            },
+            onPrevGame = {
+                val siblings = games.filter { candidate ->
+                    candidate.system == game.system &&
+                        hiddenGames.none { it.id == candidate.id }
+                }
+                val index = siblings.indexOfFirst { it.id == game.id }
+                if (index > 0) {
+                    detailGame = siblings[index - 1]
+                }
+            },
+            onChangeArtwork = { clearShelfNow(); onChangeGameArtwork(game) },
+            onScrapeArtwork = { clearShelfNow(); onScrapeGameArtwork(game) },
+            onBrowseArtwork = { clearShelfNow(); onBrowseGameArtwork(game) },
             onDriveModeSelected = { mode -> onGameDriveModeSelected(game, mode) },
             onFanModeSelected = { mode -> onGameFanModeSelected(game, mode) },
             onToggleBeaten = { onToggleGameBeaten(game) },
             onAddToPlaylist = { playlistId -> onAddGameToPlaylist(playlistId, game) },
             onCreatePlaylist = { name -> onCreatePlaylistWithGame(name, game) },
             onFetchMetadata = { onFetchGameMetadata(game) },
-            // B63: the star next to the title — toggles this game's
-            // (or app's, for "app:" entries) favorite flag.
             onToggleFavorite = { onToggleFavorite(game) },
-            // B72: the Y sheet links out to the fuller detail screen.
-            onOpenFullDetails = { detailGame = null; fullDetailGame = game },
-            onDismiss = { detailGame = null }
+            onCloseRequest = { closeShelfDetail() }
         )
     }
 
@@ -1897,7 +1970,14 @@ internal fun RecommendedDriverChips(
         .collectAsState(initial = DriversCache(null, null, 0L, false))
     var menuGpu by remember { mutableStateOf<DetectedGpu?>(null) }
     val downloadTasks by DownloadManager.tasks.collectAsState()
-    val handledDriverDownloads = remember { mutableMapOf<String, Long>() }
+    // Bug 14: task ids this composition has seen active (or
+    // tapped to start). Only an armed task may toast its
+    // completion here; a DONE first observed on console
+    // entry is a past download and stays silent. The
+    // process-wide once-only gate in DownloadManager is the
+    // second lock (the old composition-local handled map
+    // died on console close, so every re-entry re-toasted).
+    val armedDriverTasks = remember { mutableSetOf<String>() }
     LaunchedEffect(system) {
         if (system != null && DownloadsHub.recommendedDrivers(system).isNotEmpty()) {
             menuGpu = GpuDetect.detect()
@@ -1917,9 +1997,15 @@ internal fun RecommendedDriverChips(
                 .map { it.first }.toSet()
         }
     }
-    // Per-chip completion: a finished recommended-driver
-    // download flips its chip to the green check and toasts
-    // once, however many chips are fetching at the same time.
+    // Per-chip completion (Bug 14): a finished
+    // recommended-driver download flips its chip to the
+    // green check and toasts exactly once — only when this
+    // composition armed the task (saw it active, or the tap
+    // that started it) AND DownloadManager's gate consumes
+    // the run. A DONE/FAILED first observed on console
+    // entry is seeded silently: entering a console never
+    // re-emits a past download's notice (the Blade toast
+    // already fired at commit time in DownloadsHub).
     LaunchedEffect(downloadTasks, system, menuDriversCache.drivers, menuGpu) {
         if (system == null) return@LaunchedEffect
         DownloadsHub.recommendedDrivers(system).forEach { rec ->
@@ -1927,28 +2013,56 @@ internal fun RecommendedDriverChips(
                 ?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }?.second
                 ?: return@forEach
             val task = downloadTasks[DownloadManager.driverTaskId(asset.url)] ?: return@forEach
-            val finished = task.status == DownloadManager.Status.DONE ||
-                task.status == DownloadManager.Status.FAILED
-            if (finished && handledDriverDownloads[task.id] != task.finishedAtMs) {
-                handledDriverDownloads[task.id] = task.finishedAtMs
-                if (task.status == DownloadManager.Status.DONE) {
-                    downloadedDriverIds = downloadedDriverIds + rec.driverId
+            when {
+                task.isActive -> {
+                    if (armedDriverTasks.add(task.id)) {
+                        dlLog("armed ${task.id} (${task.status}) on ${system.name}")
+                    }
                 }
-                Toast.makeText(
-                    menuContext,
-                    if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
-                    else "Download failed — check the connection and try again",
-                    Toast.LENGTH_LONG
-                ).show()
+                task.status == DownloadManager.Status.CANCELLED -> {
+                    if (armedDriverTasks.remove(task.id)) {
+                        dlLog("cancelled ${task.id}; disarmed, no notice")
+                    }
+                    DownloadManager.markCompletionSeen(task.id, task.finishedAtMs)
+                }
+                task.status == DownloadManager.Status.DONE ||
+                    task.status == DownloadManager.Status.FAILED -> {
+                    if (task.status == DownloadManager.Status.DONE) {
+                        downloadedDriverIds = downloadedDriverIds + rec.driverId
+                    }
+                    val wasArmed = armedDriverTasks.remove(task.id)
+                    if (!wasArmed) {
+                        DownloadManager.markCompletionSeen(task.id, task.finishedAtMs)
+                        dlLog("seeded pre-existing ${task.status} ${task.id} finishedAt=${task.finishedAtMs} on ${system.name} entry; no toast")
+                    } else if (DownloadManager.consumeCompletionNotice(task.id, task.finishedAtMs)) {
+                        dlLog("consumed ${task.status} ${task.id} finishedAt=${task.finishedAtMs}; toast fired")
+                        Toast.makeText(
+                            menuContext,
+                            if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
+                            else "Download failed — check the connection and try again",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    } else {
+                        dlLog("suppressed duplicate ${task.status} ${task.id} finishedAt=${task.finishedAtMs}; gate already consumed")
+                    }
+                }
             }
         }
     }
     if (system == null) return
     val recommended = DownloadsHub.recommendedDrivers(system)
     if (recommended.isEmpty()) return
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+    // Bug 13 (Dec 20): the GameCube arrangement for every
+    // console — the label on its own line, the driver chips
+    // grouped together right beneath it. The old single
+    // FlowRow put the label and the first chip on one line
+    // whenever the first label was short (Switch: "Apex"
+    // beside the label, Mister Purple hanging below), while
+    // GameCube's long labels wrapped tidy by accident. One
+    // code path now: Column, label, chips.
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (showLabel) {
             Text(
@@ -1957,32 +2071,48 @@ internal fun RecommendedDriverChips(
                 modifier = Modifier.padding(start = 4.dp)
             )
         }
-        recommended.forEach { rec ->
-            val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
-            val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
-            val isDownloaded = downloadedDriverIds.contains(rec.driverId)
-            val task = resolved?.let { downloadTasks[DownloadManager.driverTaskId(it.second.url)] }
-            DriveModeChip(
-                label = when (task?.status) {
-                    DownloadManager.Status.DOWNLOADING ->
-                        if (task.progress >= 0f) "${rec.shortName} ${(task.progress * 100).toInt()}%" else "${rec.shortName} …"
-                    DownloadManager.Status.QUEUED -> "${rec.shortName} Queued"
-                    else -> rec.shortName
-                },
-                selected = false,
-                leadingIcon = if (task?.isActive == true) null
-                    else if (isDownloaded) Icons.Filled.CheckCircle
-                    else Icons.Filled.KeyboardArrowDown,
-                leadingIconTint = if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok
-                    else OverclockedColors.TextMuted,
-                onClick = {
-                    if (resolved != null) {
-                        // Tap again cancels just this chip's download.
-                        if (task?.isActive == true) DownloadManager.cancel(task.id)
-                        else DownloadManager.enqueueDriver(menuContext, resolved.second)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            recommended.forEach { rec ->
+                val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+                val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
+                val isDownloaded = downloadedDriverIds.contains(rec.driverId)
+                val task = resolved?.let { downloadTasks[DownloadManager.driverTaskId(it.second.url)] }
+                // Bug 15: the label carries the live version
+                // of the exact release this chip downloads.
+                val displayName = DownloadsHub.recommendedDisplayName(rec, driver, menuGpu?.gen)
+                DriveModeChip(
+                    label = when (task?.status) {
+                        DownloadManager.Status.DOWNLOADING ->
+                            if (task.progress >= 0f) "$displayName ${(task.progress * 100).toInt()}%" else "$displayName …"
+                        DownloadManager.Status.QUEUED -> "$displayName Queued"
+                        else -> displayName
+                    },
+                    selected = false,
+                    leadingIcon = if (task?.isActive == true) null
+                        else if (isDownloaded) Icons.Filled.CheckCircle
+                        else Icons.Filled.KeyboardArrowDown,
+                    leadingIconTint = if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok
+                        else OverclockedColors.TextMuted,
+                    onClick = {
+                        if (resolved != null) {
+                            // Tap again cancels just this chip's download.
+                            if (task?.isActive == true) {
+                                DownloadManager.cancel(task.id)
+                            } else {
+                                // Bug 14: arm at the tap so even a
+                                // fast completion toasts once.
+                                val taskId = DownloadManager.driverTaskId(resolved.second.url)
+                                armedDriverTasks.add(taskId)
+                                dlLog("armed $taskId at tap on ${system.name}; enqueueing ${resolved.second.name}")
+                                DownloadManager.enqueueDriver(menuContext, resolved.second)
+                            }
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 }
@@ -2015,15 +2145,14 @@ internal fun ConsoleGamesBody(
     onArtSizeSelected: (ConsoleGridArtSize) -> Unit = {},
     artMode: LibraryArtMode = LibraryArtMode.BOXART,
     onArtModeSelected: (LibraryArtMode) -> Unit = {},
-    // Variant A (opened console landing): Sort + Tile size
-    // toolbar, fixed 4-column grid, NEW badges, last-played
+    // Variant A (opened console landing): Sort + Art
+    // toolbar (Bug 16: no Tile group — ratio derives from
+    // Art), fixed 4-column grid, NEW badges, last-played
     // meta, and focus restore to the invoking game. The
     // collections menu keeps the legacy body (variantA=false).
     variantA: Boolean = false,
     sortMode: LibrarySortMode = LibrarySortMode.RECENT,
     onSortModeSelected: (LibrarySortMode) -> Unit = {},
-    tileSize: LibraryTileSize = LibraryTileSize.BOX_RATIO,
-    onTileSizeSelected: (LibraryTileSize) -> Unit = {},
     gameFirstSeen: Map<String, Long> = emptyMap(),
     initialFocusGameId: String? = null,
     onGameFocused: (String) -> Unit = {},
@@ -2067,12 +2196,25 @@ internal fun ConsoleGamesBody(
             LibrarySortMode.AZ -> games.sortedBy { it.title.lowercase() }
         }
     }
-    // Art Auto adapts to the tile aspect; a manual Art pick
-    // sticks across tile-size changes.
-    val effectiveAspect = if (variantA) tileSize.aspectRatio else artMode.aspectRatio
-    val effectiveArtMode = if (artMode == LibraryArtMode.AUTO) {
-        if (effectiveAspect < 1f) LibraryArtMode.BOXART else LibraryArtMode.HERO
-    } else artMode
+    // Bug 16: tile ratio derives from Art — no separate
+    // Tile selector. Variant A: Box -> box ratio, Hero ->
+    // hero ratio, Logo -> hero ratio (hero + logo), Auto ->
+    // per game (box ratio when box art exists, hero ratio
+    // otherwise; the art follows the same per-game pick).
+    // The legacy collections body keeps the art mode's own
+    // aspect and its Auto -> Box resolution, unchanged.
+    fun tileArtModeFor(game: GameEntry): LibraryArtMode = when (artMode) {
+        LibraryArtMode.AUTO -> if (variantA) {
+            if (gameArtwork[game.id] != null) LibraryArtMode.BOXART else LibraryArtMode.HERO
+        } else LibraryArtMode.BOXART
+        else -> artMode
+    }
+    fun tileAspectFor(game: GameEntry): Float = if (!variantA) {
+        artMode.aspectRatio
+    } else when (tileArtModeFor(game)) {
+        LibraryArtMode.BOXART -> BOX_TILE_RATIO
+        else -> HERO_TILE_RATIO
+    }
 
     // Notes 2/9: per-game focus requesters so entry, layout
     // switches and layer closes land focus on the restored
@@ -2080,6 +2222,11 @@ internal fun ConsoleGamesBody(
     val gameFocusRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
     fun focusRequesterFor(gameId: String): androidx.compose.ui.focus.FocusRequester =
         gameFocusRequesters.getOrPut(gameId) { androidx.compose.ui.focus.FocusRequester() }
+    // Bug 17: the game whose tile/row last reported a focus
+    // gain inside this body — landGameFocus's verification
+    // signal (cleared at each claim so a stale gain from
+    // before the claim cannot fake a landing).
+    var bodyFocusedGameId by remember { mutableStateOf<String?>(null) }
     suspend fun landGameFocus(reason: String, forceFirst: Boolean = false) {
         if (displayGames.isEmpty() || effectiveLayout == GamesViewMode.COVER_FLOW) return
         val targetId = if (forceFirst) displayGames.first().id
@@ -2092,8 +2239,12 @@ internal fun ConsoleGamesBody(
             else -> Unit
         }
         kotlinx.coroutines.delay(60)
-        libFocusLog("body focus ($reason) -> $targetId")
-        runCatching { focusRequesterFor(targetId).requestFocus() }
+        // Bug 17: retrying claim, verified by the target's
+        // focus-gain report, result logged (was single-shot).
+        bodyFocusedGameId = null
+        requestFocusRetrying(focusRequesterFor(targetId), "body focus ($reason) -> $targetId") {
+            bodyFocusedGameId == targetId
+        }
     }
     LaunchedEffect(sessionKey) {
         kotlinx.coroutines.delay(120)
@@ -2172,10 +2323,11 @@ internal fun ConsoleGamesBody(
                 com.overclocked.launcher.ui.components.SegPill("List", effectiveLayout == GamesViewMode.LIST, onClick = { onCoverFlowHereChanged(false); onLayoutSelected(GamesViewMode.LIST) })
                 com.overclocked.launcher.ui.components.SegPill("Cover Flow", effectiveLayout == GamesViewMode.COVER_FLOW, onClick = { onCoverFlowHereChanged(true) })
             }
-            // Variant A toolbar (mockup): segmented SORT /
-            // ART / TILE groups beside the view switch, every
-            // option a direct focus stop. Sort applies to
-            // every view of the opened console.
+            // Variant A toolbar (mockup, Bug 16 amended):
+            // segmented SORT / ART groups beside the view
+            // switch, every option a direct focus stop. Sort
+            // applies to every view of the opened console;
+            // tile ratio derives from Art, no Tile group.
             if (variantA) {
                 Text(
                     "SORT",
@@ -2195,7 +2347,8 @@ internal fun ConsoleGamesBody(
             // A big library means a lot of scrolling at
             // the current size; smaller art fits more
             // games on screen. The choice persists.
-            // Variant A replaces it with Tile size below.
+            // Variant A derives tile ratio from Art instead
+            // (Bug 16), so it shows no size control.
             if (!variantA && effectiveLayout == GamesViewMode.GRID) {
                 Box {
                     DriveModeChip(
@@ -2273,24 +2426,6 @@ internal fun ConsoleGamesBody(
                     }
                 }
             }
-            // Variant A tile size: the grid stays 4 columns;
-            // Box ratio / Small / Wide change the tile aspect
-            // (and Auto art follows it).
-            if (variantA) {
-                Text(
-                    "TILE",
-                    style = com.overclocked.launcher.controlcenter.mono(10f, 700, OverclockedColors.TextMuted, 0.18f),
-                    maxLines = 1
-                )
-                com.overclocked.launcher.ui.components.SegTrack {
-                    LibraryTileSize.entries.forEach { size ->
-                        com.overclocked.launcher.ui.components.SegPill(
-                            size.label, tileSize == size,
-                            onClick = { onTileSizeSelected(size) }
-                        )
-                    }
-                }
-            }
             // B67: recommended drivers stay in the controls
             // row for the legacy body; Variant A moves them
             // to the landing rail.
@@ -2330,7 +2465,8 @@ internal fun ConsoleGamesBody(
         } else if (effectiveLayout == GamesViewMode.GRID) {
             LazyVerticalGrid(
                 // Variant A: the all-games grid is 4 columns;
-                // tile size changes the aspect, not the count.
+                // Art mode changes the tile aspect, not the
+                // count (Bug 16).
                 columns = GridCells.Fixed(if (variantA) 4 else artSize.columns),
                 state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2339,13 +2475,17 @@ internal fun ConsoleGamesBody(
             ) {
                 items(displayGames.size, key = { displayGames[it].id }, contentType = { "game" }) { idx ->
                     val game = displayGames[idx]
-                    val displayArt = when (effectiveArtMode) {
+                    // Bug 16: Auto resolves per game, so the
+                    // art pick (and the tile aspect below) is
+                    // computed per tile, not once for the grid.
+                    val gameArtMode = tileArtModeFor(game)
+                    val displayArt = when (gameArtMode) {
                         LibraryArtMode.BOXART -> gameArtwork[game.id]
                         LibraryArtMode.HERO -> gameHeroArtwork[game.id] ?: gameArtwork[game.id]
                         LibraryArtMode.LOGO -> gameHeroArtwork[game.id] ?: gameArtwork[game.id]
                         LibraryArtMode.AUTO -> gameArtwork[game.id]
                     }
-                    val overlayLogo = if (effectiveArtMode == LibraryArtMode.LOGO) gameLogoArtwork[game.id] else null
+                    val overlayLogo = if (gameArtMode == LibraryArtMode.LOGO) gameLogoArtwork[game.id] else null
                     val firstSeen = gameFirstSeen[game.id] ?: 0L
                     ConsoleGameGridTile(
                         game = game,
@@ -2353,7 +2493,7 @@ internal fun ConsoleGamesBody(
                         logoPath = overlayLogo,
                         artworkFit = gameArtworkFit[game.id]
                             ?: com.overclocked.launcher.data.ArtworkFit.DEFAULT,
-                        aspectRatio = effectiveAspect,
+                        aspectRatio = tileAspectFor(game),
                         // v0.4.5 (wave 1): hours played on the tile.
                         playedMinutes = playtime["game:${game.id}"]?.totalMinutes ?: 0,
                         isFavorite = isFavorite(game),
@@ -2368,6 +2508,7 @@ internal fun ConsoleGamesBody(
                             .focusRequester(focusRequesterFor(game.id))
                             .onFocusChanged {
                                 if (it.hasFocus) {
+                                    bodyFocusedGameId = game.id
                                     onGameFocused(game.id)
                                     val pt = playtime["game:" + game.id]
                                     com.overclocked.launcher.data.DualScreenBus.hover(
@@ -2417,7 +2558,12 @@ internal fun ConsoleGamesBody(
                                 onYPress = { onYPressGame(game) },
                                 modifier = Modifier
                                     .focusRequester(focusRequesterFor(game.id))
-                                    .onFocusChanged { if (it.hasFocus) onGameFocused(game.id) }
+                                    .onFocusChanged {
+                                        if (it.hasFocus) {
+                                            bodyFocusedGameId = game.id
+                                            onGameFocused(game.id)
+                                        }
+                                    }
                             )
                         }
                         // v0.4.6: user playlists keep their
@@ -2741,10 +2887,11 @@ private fun CoverFlowGames(
 
 /** One game square in the console menu's Grid view: artwork tile, tap to launch, long-press for options. */
 internal enum class LibraryArtMode(val label: String, val aspectRatio: Float) {
-    // Variant A: Auto adapts to the tile aspect (portrait ->
-    // Box, square/wide -> Hero); a manual pick sticks across
-    // tile-size changes. AUTO's aspectRatio is unused — the
-    // tile size supplies it.
+    // Bug 16: on Variant A the tile ratio derives from the
+    // art pick (Box -> box ratio, Hero/Logo -> hero ratio,
+    // Auto -> per game), so these aspectRatios serve only
+    // the legacy collections body. AUTO's aspectRatio is
+    // unused there too — legacy Auto resolves to Box.
     AUTO("Auto", 0.67f),
     BOXART("Box", 0.67f),
     HERO("Hero", 1.77f),

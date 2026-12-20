@@ -668,12 +668,19 @@ object GpuDetect {
     }
 }
 
-/** One per-console driver recommendation: which driver, its short display name, and the exact source it came from. */
+/**
+ * One per-console driver recommendation: which driver, its
+ * version-less base display name, and the exact source it
+ * came from. Bug 15 (Dec 20): [shortName] never carries a
+ * version — the displayed version is derived live from the
+ * resolved release by [DownloadsHub.recommendedDisplayName],
+ * so a label can never sit stale (T30) over a newer
+ * download (T31v2).
+ */
 data class RecommendedDriver(
     val driverId: String,
     val shortName: String,
-    val source: String,
-    val preferredTag: String? = null
+    val source: String
 )
 
 /**
@@ -1295,6 +1302,14 @@ object DownloadsHub {
         }
         val committed = RiftStorage.commit(context, RiftStorage.Folder.DRIVERS, fileName, staged) != null
         if (committed) {
+            // Bug 14 lifecycle (debug only): the completion
+            // moment. The Blade notice below fires here, at
+            // commit; the console rail's Android toast is
+            // gated to this same run by DownloadManager's
+            // completion gate and must never replay on entry.
+            if (com.overclocked.launcher.BuildConfig.DEBUG) {
+                Log.d("RiftDl", "driver committed: $fileName (Blade notice enqueued)")
+            }
             RiftToastBus.enqueue(
                 kind = RiftToastKind.DOWNLOAD,
                 kicker = "DOWNLOAD COMPLETE",
@@ -1345,81 +1360,80 @@ object DownloadsHub {
             RecommendedDriver(
                 driverId = "balemuni",
                 shortName = "Apex",
-                source = "Chris's Dec 8 seed + drivers.json: Apex + Mister Purple T30 both listed under Eden in apps"
+                source = "Chris's Dec 8 seed + drivers.json: Apex + Mister Purple both listed under Eden in apps"
             ),
             RecommendedDriver(
                 driverId = "purple",
-                shortName = "Mister Purple T30",
-                source = "Chris's Dec 8 seed + drivers.json: Apex + Mister Purple T30 both listed under Eden in apps"
+                shortName = "Mister Purple",
+                source = "Chris's Dec 8 seed + drivers.json: Apex + Mister Purple both listed under Eden in apps"
             ),
         )
         GameSystem.XBOX360 -> listOf(
             RecommendedDriver(
                 driverId = "whitebelyash",
-                shortName = "Mainline Turnip v32",
-                source = "Turnip guide overclockedhq.com/guides/gpu-drivers-turnip — whitebelyash Mainline Turnip v32/v31 as 8xx options; Chris's Dec 8 seed",
-                preferredTag = "tu_v32"
+                shortName = "Mainline Turnip",
+                source = "Turnip guide overclockedhq.com/guides/gpu-drivers-turnip — whitebelyash Mainline Turnip as the 8xx option; Chris's Dec 8 seed"
             ),
         )
         GameSystem.N3DS -> listOf(
             RecommendedDriver(
                 driverId = "purple",
-                shortName = "Mister Purple T30",
+                shortName = "Mister Purple",
                 source = "purple-turnip site note — 3DS reports on Thor Max (8 Gen 2), Retroid Pocket 6 and Odin 3; drivers.json Azahar apps: stevenmxz, k11mch1, purple"
             ),
             RecommendedDriver(
                 driverId = "stevenmxz",
-                shortName = "Turnip Gen8 (latest)",
+                shortName = "Turnip Gen8",
                 source = "purple-turnip site note — 3DS reports on Thor Max (8 Gen 2), Retroid Pocket 6 and Odin 3; drivers.json Azahar apps: stevenmxz, k11mch1, purple"
             ),
         )
         GameSystem.PSVITA -> listOf(
             RecommendedDriver(
                 driverId = "purple",
-                shortName = "Mister Purple T30",
+                shortName = "Mister Purple",
                 source = "purple-turnip site note — Vita; drivers.json Vita3K apps: stevenmxz, k11mch1, purple"
             ),
             RecommendedDriver(
                 driverId = "stevenmxz",
-                shortName = "Turnip Gen8 (latest)",
+                shortName = "Turnip Gen8",
                 source = "purple-turnip site note — Vita; drivers.json Vita3K apps: stevenmxz, k11mch1, purple"
             ),
         )
         GameSystem.PSP -> listOf(
             RecommendedDriver(
                 driverId = "k11mch1",
-                shortName = "AdrenoToolsDrivers (latest)",
+                shortName = "AdrenoToolsDrivers",
                 source = "drivers.json PPSSPP apps: only k11mch1"
             ),
         )
         GameSystem.GAMECUBE -> listOf(
             RecommendedDriver(
                 driverId = "stevenmxz",
-                shortName = "Turnip Gen8 (latest)",
+                shortName = "Turnip Gen8",
                 source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
             ),
             RecommendedDriver(
                 driverId = "k11mch1",
-                shortName = "AdrenoToolsDrivers (latest)",
+                shortName = "AdrenoToolsDrivers",
                 source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
             ),
         )
         GameSystem.WII -> listOf(
             RecommendedDriver(
                 driverId = "stevenmxz",
-                shortName = "Turnip Gen8 (latest)",
+                shortName = "Turnip Gen8",
                 source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
             ),
             RecommendedDriver(
                 driverId = "k11mch1",
-                shortName = "AdrenoToolsDrivers (latest)",
+                shortName = "AdrenoToolsDrivers",
                 source = "drivers.json Dolphin apps: stevenmxz, k11mch1"
             ),
         )
         GameSystem.PC -> listOf(
             RecommendedDriver(
                 driverId = "dd-turnip",
-                shortName = "DD-Turnip (latest)",
+                shortName = "DD-Turnip",
                 source = "drivers.json DroidDeck apps: only dd-turnip; site DroidDeck driver-install guide"
             ),
         )
@@ -1434,9 +1448,11 @@ object DownloadsHub {
      * - balemuni (Apex): latest release (tag V2); 7xx prefers the
      *   SD8Gen2 asset, otherwise prefer UNIVERSAL, else first.
      * - purple: latest release; its single asset.
-     * - whitebelyash: release tu_v32 (the [RecommendedDriver]
-     *   preferredTag), fallback tu_v31, else the newest release
-     *   named "Mainline…"; asset prefers the baseline (no "-sync").
+     * - whitebelyash: the newest tu_vNN release (Bug 15: the
+     *   Dec 8 tu_v32 pin is gone — the download tracks the
+     *   live Mainline line), fallback tu_v32, tu_v31, else the
+     *   newest release named "Mainline…"; asset prefers the
+     *   baseline (no "-sync").
      * - stevenmxz (Turnip Gen8): first release whose name starts
      *   with "Turnip" — this skips the Qualcomm-driver releases and
      *   lands on v40 "Turnip v27.0.0-R3" (Nov 23, 2026); asset
@@ -1457,7 +1473,10 @@ object DownloadsHub {
         val releases = driver.releases.ifEmpty { driver.latest }
         if (releases.isEmpty()) return null
         val release: DriverRelease = when (driver.id) {
-            "whitebelyash" -> releases.firstOrNull { it.tag == "tu_v32" }
+            "whitebelyash" -> releases
+                .mapNotNull { r -> TU_VERSION.find(r.tag)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { r to it } }
+                .maxByOrNull { it.second }?.first
+                ?: releases.firstOrNull { it.tag == "tu_v32" }
                 ?: releases.firstOrNull { it.tag == "tu_v31" }
                 ?: releases.firstOrNull { it.name.startsWith("Mainline", ignoreCase = true) }
                 ?: releases.first()
@@ -1471,6 +1490,60 @@ object DownloadsHub {
         }
         val asset = pickDriverAsset(driver.id, release, gpuGen) ?: return null
         return release to asset
+    }
+
+    /** whitebelyash Mainline tags: tu_v32, tu_v33, … */
+    private val TU_VERSION = Regex("""tu_v(\d+)""", RegexOption.IGNORE_CASE)
+
+    /** A tag that is itself a version: v41, V2, v26.0.0-rc08, v1.2. */
+    private val VERSION_TAG = Regex("""v\d+(\.\d+)*([-.][A-Za-z0-9.]+)?""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Bug 15 (Dec 20): the recommended-driver label shown in
+     * the console rail, derived from the same live-merged
+     * catalog the download resolves against — base name plus
+     * the resolved release's version token ("Mister Purple
+     * T31v2"). When no driver/resolution/token exists (never
+     * fetched, offline, unparseable tag) the label falls
+     * back to the version-less catalog base name; a version
+     * is never invented.
+     */
+    fun recommendedDisplayName(rec: RecommendedDriver, driver: DriverEntry?, gpuGen: String?): String {
+        val resolved = driver?.let { resolveRecommendedAsset(it, gpuGen) } ?: return rec.shortName
+        val token = driverVersionToken(rec.driverId, resolved.first, resolved.second)
+            ?: return rec.shortName
+        return "${rec.shortName} $token"
+    }
+
+    /**
+     * The version token of a resolved (release, asset), in
+     * the form each driver's own tags use. Pure: tag first,
+     * then release name, then asset name. Null when nothing
+     * parseable exists — the caller shows the base name.
+     */
+    internal fun driverVersionToken(driverId: String, release: DriverRelease, asset: DriverAsset): String? {
+        val haystacks = listOf(release.tag, release.name, asset.name)
+        fun firstMatch(regex: Regex): String? =
+            haystacks.firstNotNullOfOrNull { regex.find(it)?.groupValues?.getOrNull(1) }
+        return when (driverId) {
+            // vturnip_mrpurple_T31v2-toasted.adpkg -> T31v2
+            "purple" -> firstMatch(Regex("""mrpurple[_-](T\d+[A-Za-z0-9]*)""", RegexOption.IGNORE_CASE))
+            // tu_v33 -> v33; "Mainline Turnip v33" -> v33
+            "whitebelyash" -> firstMatch(TU_VERSION)?.let { "v$it" }
+                ?: firstMatch(Regex("""turnip\s*(v\d+)""", RegexOption.IGNORE_CASE))
+            // "Turnip v27.0.0-R4" -> v27.0.0-R4; bare tag v41 -> v41
+            "stevenmxz" -> firstMatch(Regex("""turnip\s*(v\d+(?:\.\d+)*(?:-R\d+)?)""", RegexOption.IGNORE_CASE))
+                ?: release.tag.takeIf { VERSION_TAG.matches(it) }
+            // Tag v26.0.0-rc08 is the version; the name's
+            // leading v26.0.0 is the fallback.
+            "k11mch1" -> release.tag.takeIf { VERSION_TAG.matches(it) }
+                ?: firstMatch(Regex("""^(v\d+(?:\.\d+)*)""", RegexOption.IGNORE_CASE))
+            // balemuni (Apex V2), dd-turnip, any future pick:
+            // the tag when it is a version, else a vNN token
+            // from the name/asset.
+            else -> release.tag.takeIf { VERSION_TAG.matches(it) && it.length <= 16 }
+                ?: firstMatch(Regex("""\b(v\d+(?:\.\d+)*)\b""", RegexOption.IGNORE_CASE))
+        }
     }
 
     private fun pickDriverAsset(driverId: String, release: DriverRelease, gpuGen: String?): DriverAsset? {

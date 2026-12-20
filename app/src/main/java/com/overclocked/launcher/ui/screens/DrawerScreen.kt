@@ -35,6 +35,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import com.overclocked.launcher.ui.components.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -161,6 +162,16 @@ fun AppDrawerTab(
     var category by remember { mutableStateOf(AppCategory.ALL) }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
     var focusedApp by remember { mutableStateOf<InstalledApp?>(null) }
+    // Bug 17 (Dec 20): entry focus lands on the last-focused
+    // app (or the first), claimed with retry + log. The drawer
+    // previously had no entry claim at all — focus arrived by
+    // spatial search from the dock, or nowhere.
+    var lastFocusedPkg by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf<String?>(null)
+    }
+    val appFocusRequesters = remember {
+        mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>()
+    }
 
     androidx.compose.runtime.LaunchedEffect(yPressRequests) {
         if (yPressRequests > 0 && focusedApp != null) {
@@ -174,6 +185,30 @@ fun AppDrawerTab(
 
     // Scroll state for the (only) grid.
     val gridState: LazyGridState = rememberLazyGridState()
+
+    // Bug 17: entry claim — scroll the target app into view,
+    // then claim its requester (retrying; lazy items attach
+    // after the scroll lands).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val targetPkg = lastFocusedPkg?.takeIf { pkg -> filtered.any { it.packageName == pkg } }
+            ?: filtered.firstOrNull()?.packageName
+            ?: return@LaunchedEffect
+        val index = filtered.indexOfFirst { it.packageName == targetPkg }
+        if (index > 0) gridState.scrollToItem(index)
+        kotlinx.coroutines.delay(120)
+        repeat(6) { attempt ->
+            val ok = runCatching {
+                appFocusRequesters.getOrPut(targetPkg) {
+                    androidx.compose.ui.focus.FocusRequester()
+                }.requestFocus(); true
+            }.getOrDefault(false)
+            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                "drawer entry try $attempt req=$ok target=$targetPkg"
+            )
+            if (ok == true) return@LaunchedEffect
+            kotlinx.coroutines.delay(90)
+        }
+    }
 
     // A–Z fast-scroll (v0.1.12, item 4): the first index in the
     // filtered list for each initial ('#' = starts with a digit or
@@ -309,7 +344,18 @@ fun AppDrawerTab(
                         app = app,
                         onClick = { onLaunchApp(app) },
                         onLongClick = { menuApp = app },
-                        modifier = Modifier.onFocusChanged { if (it.isFocused) focusedApp = app }
+                        modifier = Modifier
+                            .focusRequester(
+                                appFocusRequesters.getOrPut(app.packageName) {
+                                    androidx.compose.ui.focus.FocusRequester()
+                                }
+                            )
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    focusedApp = app
+                                    lastFocusedPkg = app.packageName
+                                }
+                            }
                     )
                 }
             }

@@ -2,6 +2,7 @@ package com.overclocked.launcher.ui.screens
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -102,12 +104,6 @@ fun HomePagesHost(
                 initialPage = currentPage.coerceIn(0, pageCount),
                 pageCount = { pageCount + 1 }
             )
-            // Template adds / overview jumps move currentPage; follow
-            // it. Swipes report back through settledPage.
-            LaunchedEffect(currentPage, pageCount) {
-                val target = currentPage.coerceIn(0, pageCount)
-                if (pagerState.currentPage != target) pagerState.animateScrollToPage(target)
-            }
             // rememberUpdatedState: keying this effect on pagerState
             // alone captured the FIRST currentPage forever, so after
             // an external jump the tracker compared against a stale
@@ -117,6 +113,60 @@ fun HomePagesHost(
             val currentPageState by rememberUpdatedState(currentPage)
             val onPageChangeState by rememberUpdatedState(onPageChange)
             val editingState by rememberUpdatedState(editing)
+            val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
+            // B1 (Dec 20 retest, crash-class): rapid page bouncing
+            // froze and crashed. Root causes found in this host:
+            // (1) every flip launched its own animateScrollToPage
+            // while the follow-effect launched another, so two
+            // animations fought and the pager never settled;
+            // (2) edge flips were computed from pagerState.
+            // currentPage mid-animation, so a fast second press
+            // stepped from the in-flight page and skipped one
+            // (Chris: 1→3, never landing on 2); (3) focus search
+            // ran against half-scrolled pages. The fix is one
+            // transition controller: every programmatic page move
+            // goes through requestPage, which cancels the previous
+            // animation and coalesces to the latest target — one
+            // page per press from the last intent, never stacked
+            // animations. While a transition runs, directional
+            // keys only adjust the target; focus search waits for
+            // the settle. Every transition logs through
+            // RiftEditFocus so Chris's retest names any survivor.
+            var transitionTarget by remember { mutableStateOf<Int?>(null) }
+            var transitionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+            var lastReportedPage by remember { mutableStateOf(currentPage.coerceIn(0, pageCount)) }
+            fun requestPage(targetRaw: Int, source: String) {
+                val target = targetRaw.coerceIn(0, pageCount)
+                if (transitionTarget == null && target == pagerState.settledPage) return
+                if (transitionTarget == target) return
+                transitionTarget = target
+                transitionJob?.cancel()
+                com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                    "pages transition -> $target ($source) settled=${pagerState.settledPage}"
+                )
+                transitionJob = pagerScope.launch {
+                    try {
+                        pagerState.animateScrollToPage(target)
+                    } finally {
+                        if (transitionTarget == target) transitionTarget = null
+                        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                            "pages transition done target=$target settled=${pagerState.settledPage}"
+                        )
+                    }
+                }
+            }
+            // Template adds / overview jumps move currentPage; follow
+            // it. Swipes report back through settledPage. The echo
+            // guard: a currentPage equal to the last page this host
+            // itself reported is our own settle echo, not an
+            // external jump — animating for it was half of the B1
+            // fight.
+            LaunchedEffect(currentPage, pageCount) {
+                val target = currentPage.coerceIn(0, pageCount)
+                if (target != lastReportedPage && target != transitionTarget) {
+                    requestPage(target, "external")
+                }
+            }
             LaunchedEffect(pagerState) {
                 snapshotFlow { pagerState.settledPage }
                     .distinctUntilChanged()
@@ -126,6 +176,8 @@ fun HomePagesHost(
                         // a page the host no longer has (the ghost
                         // at pageCount is the one valid overflow).
                         val clamped = settled.coerceIn(0, pageCount)
+                        lastReportedPage = clamped
+                        if (transitionTarget == clamped) transitionTarget = null
                         com.overclocked.launcher.ui.components.RiftEditFocus.log(
                             "pages settled=$settled clamped=$clamped current=$currentPageState"
                         )
@@ -158,7 +210,6 @@ fun HomePagesHost(
             var focusedPage by remember { mutableStateOf(-1) }
             var lastPagerMoveMs by remember { mutableStateOf(0L) }
             val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-            val pagerScope = androidx.compose.runtime.rememberCoroutineScope()
             Box(
                 modifier = modifier
                     .onFocusChanged { pagerHasFocus = it.hasFocus }
@@ -167,12 +218,31 @@ fun HomePagesHost(
                         if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
                         }
-                        val direction = when (event.nativeKeyEvent.keyCode) {
-                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
-                                androidx.compose.ui.focus.FocusDirection.Right
-                            android.view.KeyEvent.KEYCODE_DPAD_LEFT ->
-                                androidx.compose.ui.focus.FocusDirection.Left
-                            else -> return@onPreviewKeyEvent false
+                        val keyCode = event.nativeKeyEvent.keyCode
+                        val horizontal = keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
+                            keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                        val vertical = keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP ||
+                            keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                        if (!horizontal && !vertical) return@onPreviewKeyEvent false
+                        // B1: while a page transition runs, no focus
+                        // search against the moving layout. Left/
+                        // right adjust the coalesced target by
+                        // exactly one page from the last intent;
+                        // up/down are consumed until the settle
+                        // lands focus on the incoming page.
+                        val inFlight = transitionTarget
+                        if (inFlight != null || pagerState.isScrollInProgress) {
+                            if (horizontal) {
+                                val step = if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) 1 else -1
+                                requestPage((inFlight ?: pagerState.settledPage) + step, "step-in-flight")
+                            }
+                            return@onPreviewKeyEvent true
+                        }
+                        if (!horizontal) return@onPreviewKeyEvent false
+                        val direction = if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                            androidx.compose.ui.focus.FocusDirection.Right
+                        } else {
+                            androidx.compose.ui.focus.FocusDirection.Left
                         }
                         // Note 3 pacing: first presses always
                         // pass; held-stick repeats move at most
@@ -191,37 +261,36 @@ fun HomePagesHost(
                             // pager to the page focus landed on
                             // (checked after a beat in case the
                             // focus-change callbacks land async).
+                            // With every grid cell focusable
+                            // (Bug 17), a crossing means the edge
+                            // cell was focused — one page, never
+                            // a leap over a sparse page.
                             pagerScope.launch {
                                 kotlinx.coroutines.delay(50)
                                 val landed = focusedPage
                                 if (landed in 0..pageCount &&
-                                    landed != pagerState.currentPage &&
-                                    !pagerState.isScrollInProgress
+                                    landed != pagerState.settledPage
                                 ) {
-                                    com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                                        "pages $direction focus crossed to page $landed; pager follows"
-                                    )
-                                    pagerState.animateScrollToPage(landed)
+                                    requestPage(landed, "focus-crossed")
                                 }
                             }
                             com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                                "pages $direction moved (pager on ${pagerState.currentPage})"
+                                "pages $direction moved (settled ${pagerState.settledPage})"
                             )
                             return@onPreviewKeyEvent true
                         }
-                        val target = (pagerState.currentPage +
-                            if (direction == androidx.compose.ui.focus.FocusDirection.Right) 1 else -1)
-                            .coerceIn(0, pageCount)
-                        if (target == pagerState.currentPage) {
+                        // Edge flip: exactly one page from the
+                        // SETTLED page (never the mid-animation
+                        // currentPage — that was the 1→3 skip).
+                        val step = if (direction == androidx.compose.ui.focus.FocusDirection.Right) 1 else -1
+                        val target = (pagerState.settledPage + step).coerceIn(0, pageCount)
+                        if (target == pagerState.settledPage) {
                             com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                                "pages $direction at edge of ${pagerState.currentPage} (no page that way)"
+                                "pages $direction at edge of ${pagerState.settledPage} (no page that way)"
                             )
                             return@onPreviewKeyEvent true
                         }
-                        com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                            "pages $direction flips ${pagerState.currentPage} -> $target"
-                        )
-                        pagerScope.launch { pagerState.animateScrollToPage(target) }
+                        requestPage(target, "edge-flip")
                         true
                     }
             ) {
@@ -234,9 +303,23 @@ fun HomePagesHost(
                 ) { page ->
                     // Track which page holds focus so a focus
                     // crossing can pull the pager with it.
+                    // B1/Bug 8: neighbor pages are composed for
+                    // the swipe, but their tiles must not be
+                    // focus-search targets — a crossing into a
+                    // neighbor let bring-into-view scroll the
+                    // pager and write the wrong page back as
+                    // current (the page-1 jump, and half the
+                    // rapid-bounce feedback loop). Only the
+                    // settled page's group can take focus;
+                    // stepping to a neighbor goes through the
+                    // transition controller, one page per press.
                     Box(
                         Modifier
                             .fillMaxSize()
+                            .focusGroup()
+                            .focusProperties {
+                                canFocus = page == pagerState.settledPage
+                            }
                             .onFocusChanged { if (it.hasFocus) focusedPage = page }
                     ) {
                         if (page < pageCount) {

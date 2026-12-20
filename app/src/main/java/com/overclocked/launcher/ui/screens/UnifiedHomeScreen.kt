@@ -217,6 +217,9 @@ fun UnifiedHomeScreen(
     // dock finds nothing (sparse free-placement grid), so stick-up
     // can never trap focus in the dock.
     contentFocusRequester: FocusRequester? = null,
+    // Bug 17: tile to re-focus when the section (re)composes
+    // after a tab round-trip — the origin tile, restored.
+    restoreTileId: String? = null,
     // Scroll right continuous canvas: one wide column instead of
     // a screen-width page. gridColumns grows past 12 and the
     // column takes the full canvas width; cell size, spacing and
@@ -363,13 +366,13 @@ fun UnifiedHomeScreen(
     )
     BoxWithConstraints(modifier = modifier) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
-        val measuredCellPx = with(density) { ((maxWidth - 40.dp) / gridColumns).toPx() }
-            .coerceAtLeast(1f)
-        SideEffect { gridCellPx = measuredCellPx }
         // Fixed-height modes: drag drops clamp to the rows that
         // fit the page, same bound the add-widget preview uses —
         // a tile can never be dropped into the clipped zone.
-        val maxGridRow = if (!verticalScrollEnabled) {
+        // Bug 12 (Dec 20): fixed-height metrics derive the cell
+        // from both constraints so the full 12×6 fits; the grid
+        // section renders at that cell and centers horizontally.
+        val fixedGridMetrics = if (!verticalScrollEnabled) {
             com.overclocked.launcher.data.homeGridMetrics(
                 viewportWidthDp = maxWidth.value,
                 viewportHeightDp = maxHeight.value,
@@ -381,9 +384,16 @@ fun UnifiedHomeScreen(
                 driveModeAtTop = driveModeAtTop,
                 driveModeSize = driveModeSize,
                 bottomClearanceDp = bottomClearance.value,
-                dockHidden = dockHidden
-            ).rowCapacity
-        } else Int.MAX_VALUE
+                dockHidden = dockHidden,
+                fixedHeight = true
+            )
+        } else null
+        val maxGridRow = fixedGridMetrics?.rowCapacity ?: Int.MAX_VALUE
+        val measuredCellPx = fixedGridMetrics?.let {
+            with(density) { it.cellWidthDp.dp.toPx() }
+        } ?: with(density) { ((maxWidth - 40.dp) / gridColumns).toPx() }
+            .coerceAtLeast(1f)
+        SideEffect { gridCellPx = measuredCellPx }
         // A large initial value is clamped to the real max once the
         // column is measured, so Paparazzi can show the last row
         // without waiting on a LaunchedEffect.
@@ -542,7 +552,8 @@ fun UnifiedHomeScreen(
             // since v0.2.2, item 26 (no pinned section any more).
             // Nothing renders here until one is added (unless editing).
             if (displayWidgets.isNotEmpty() || editing) {
-                Spacer(modifier = Modifier.height(16.dp))
+                // Bug 12: 8dp (was 16) — raised top limit.
+                Spacer(modifier = Modifier.height(8.dp))
                 HomeWidgetsSection(
                     onFocusedItem = onFocusedItem, // v0.2.3, bug 48
                     onOpenWidgetDetail = onOpenWidgetDetail,
@@ -592,6 +603,8 @@ fun UnifiedHomeScreen(
                     dragScrollCompPx = autoScroll.compensationPx,
                     gridColumns = gridColumns,
                     maxGridRow = maxGridRow,
+                    fixedCellDp = fixedGridMetrics?.cellWidthDp,
+                    restoreTileId = restoreTileId,
                     modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
                 )
             }

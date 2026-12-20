@@ -2,8 +2,8 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.background
-import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -29,7 +29,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.ui.theme.OverclockedColors
-import com.overclocked.launcher.ui.theme.focusOutline
 import kotlinx.coroutines.launch
 
 /**
@@ -84,13 +83,23 @@ fun OverlaySheet(
             )
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Scrim — tap outside the panel to close.
+        // Bug 17: the sheet is a modal layer — focus is pulled
+        // in on open and trapped (exit = Cancel), so D-pad can
+        // never wander onto the tiles behind it. Before this,
+        // the scrim itself was a focusable stop and the home
+        // tiles stayed searchable under the sheet.
+        Box(modifier = Modifier.fillMaxSize().modalOverlay(rememberModalFocus())) {
+            // Scrim — tap outside the panel to close. Pointer
+            // only: the scrim must never be a focus stop.
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(ModalVeil)
-                    .clickable(onClick = onClose).focusOutline()
+                    .pointerInput(Unit) {
+                        detectTapGestures {
+                            latestOnClose.value()
+                        }
+                    }
             )
             // v0.3.0: an inset glass panel in the control center style.
             val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current

@@ -68,7 +68,7 @@ fun PlaylistsSection(
     gameMetadata: Map<String, com.overclocked.launcher.data.GameMetadata> = emptyMap(),
     /** Playlist V3: subscriber name printed on the front cover. */
     userName: String = "",
-    /** Playlist V3: key of the collection open in the binder (rack follows binder flips). */
+    /** Playlist V3: key of the collection open in the binder (rack follows binder tab changes). */
     selectedCollectionKey: String? = null,
     /** Playlist V3: reports the ordered collections (Favorites first) for the binder rail. */
     onCollectionsChanged: (List<PlaylistCollection>) -> Unit = {},
@@ -135,8 +135,9 @@ fun PlaylistsSection(
     }
 
     // Playlist V3: the binder (rendered by LibraryScreen)
-    // flips between these without backing out, so report the
-    // ordered list whenever it changes. Note 11: the binder
+    // switches between these without backing out (Bug 4:
+    // by rail-tab focus), so report the ordered list
+    // whenever it changes. The binder
     // rail lists every tab in rack order — Favorites,
     // Surprise me, Continue Playing, Most Played, user
     // playlists — so Surprise me rides in the reported list

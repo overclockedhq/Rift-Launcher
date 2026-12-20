@@ -316,6 +316,26 @@ fun MilestonesTab(
     }
     val detail = summaries.firstOrNull { it.game.id == detailId }
 
+    // Bug 17 (Dec 20): first entry claims the first card —
+    // switching to this tab used to leave focus wherever the
+    // previous tab put it.
+    LaunchedEffect(Unit) {
+        delay(220)
+        if (detailId == null && restoreFocusId == null) {
+            val firstId = summaries.firstOrNull()?.game?.id ?: return@LaunchedEffect
+            repeat(5) { attempt ->
+                val ok = runCatching {
+                    cardFocus.getOrPut(firstId) { FocusRequester() }.requestFocus(); true
+                }.getOrDefault(false)
+                com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                    "milestones entry try $attempt req=$ok target=$firstId"
+                )
+                if (ok == true) return@LaunchedEffect
+                delay(90)
+            }
+        }
+    }
+
     // Dual screen, list view: the games list (then the category milestones)
     // stays on the main screen and the Milestone Map goes to the secondary
     // screen. Selecting a game opens the dual game view: pre-screen on main,

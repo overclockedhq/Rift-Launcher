@@ -106,7 +106,14 @@ const val HOME_GRID_LEGACY_ROW_DP = 96f
  * screenshot — gaining vertical room in scroll and page modes
  * alike. On-device proof: top-row focus ring and greeting text
  * must stay clear of each other. */
-const val HOME_TOP_PADDING_DP = 40f
+// Dec 20 retest (Bug 12): the raised top limit. Content rests
+// close under the greeting/status zone with a small clean gap
+// (Chris's target shot), permanently — the old 40dp left Pages
+// mode a row short. Every mode uses this top limit.
+const val HOME_TOP_PADDING_DP = 14f
+
+/** Fixed-height home pages hold this many square rows (12×6 lock). */
+const val HOME_GRID_ROWS = 6
 
 /** The square cell size for [availableWidthDp] of grid width. */
 fun homeCellDp(availableWidthDp: Float): Float =
@@ -324,7 +331,7 @@ fun homePageRowCapacity(
     val chrome = HOME_TOP_PADDING_DP +
         (if (statsStripVisible) 88f else 0f) +
         (if (driveModeVisible) 96f else 0f) +
-        16f + 20f + bottomClearanceDp
+        8f + 20f + bottomClearanceDp
     return ((screenHeightDp - chrome) / cellDp.coerceAtLeast(1f)).toInt().coerceAtLeast(1)
 }
 
@@ -368,7 +375,14 @@ fun homeGridMetrics(
     driveModeAtTop: Boolean = false,
     driveModeSize: TileSize = TileSize(1f, 64f),
     bottomClearanceDp: Float,
-    dockHidden: Boolean = false
+    dockHidden: Boolean = false,
+    // Dec 20 retest (Bug 12): fixed-height modes (Pages / Scroll
+    // right) must fit the full 12×6. The width-derived square
+    // cell is a few dp too tall for six rows once the top chrome
+    // and dock reserve are paid, so the cell derives from BOTH
+    // constraints and the grid centers horizontally — squares
+    // stay square, all six rows fit by construction.
+    fixedHeight: Boolean = false
 ): HomeGridMetrics {
     val gap = 8f + if (dockHidden) 8f else 0f
     val visibleStats = if (statsStripVisible) statOrder.filter { it !in hiddenStats } else emptyList()
@@ -392,23 +406,41 @@ fun homeGridMetrics(
         preceding += 16f
         preceding += driveHeight
     }
-    preceding += 16f
+    // Bug 12: the spacer above the widgets flow is 8dp (was 16) —
+    // part of raising the top limit so six rows fit.
+    preceding += 8f
     val widgetsTop = HOME_TOP_PADDING_DP + preceding.sum() + gap * preceding.size
 
     // Tiles must end above the floating dock (bottomClearance is
     // dock height + 10dp offset + 24dp gap, so the dock top sits
     // bottomClearance - 24 above the bottom edge), and above the
-    // drive-mode card when it lives under the widgets flow.
-    val dockReserve = (bottomClearanceDp - 24f).coerceAtLeast(20f)
+    // drive-mode card when it lives under the widgets flow. In
+    // fixed-height modes the reserve is the full clearance, so
+    // the sixth row ends at the clearance line instead of
+    // tucking behind the dock pill.
+    val dockReserve = if (fixedHeight) {
+        bottomClearanceDp.coerceAtLeast(20f)
+    } else {
+        (bottomClearanceDp - 24f).coerceAtLeast(20f)
+    }
     val driveBottomZone = if (driveBottom) 16f + driveHeight + gap * 2f else 0f
     val bottomReserve = dockReserve + driveBottomZone
 
     // Square cells (Note 16): the row height IS the cell width,
     // derived from the viewport width the grid actually gets
     // (viewport minus the column's 20dp side padding each side).
-    val cellDp = homeCellDp((viewportWidthDp - 40f).coerceAtLeast(0f))
-    val rowCapacity = ((viewportHeightDp - widgetsTop - bottomReserve) / cellDp)
-        .toInt().coerceAtLeast(1)
+    // Fixed-height modes (Bug 12) take the smaller of the width
+    // cell and the height cell that fits HOME_GRID_ROWS rows in
+    // the available height, so 12×6 fits by construction; the
+    // grid centers horizontally in the reclaimed margin.
+    val widthCellDp = homeCellDp((viewportWidthDp - 40f).coerceAtLeast(0f))
+    val availableHeightDp = (viewportHeightDp - widgetsTop - bottomReserve).coerceAtLeast(0f)
+    val cellDp = if (fixedHeight) {
+        minOf(widthCellDp, availableHeightDp / HOME_GRID_ROWS).coerceAtLeast(1f)
+    } else {
+        widthCellDp
+    }
+    val rowCapacity = (availableHeightDp / cellDp).toInt().coerceAtLeast(1)
     return HomeGridMetrics(
         viewportWidthDp = viewportWidthDp,
         viewportHeightDp = viewportHeightDp,

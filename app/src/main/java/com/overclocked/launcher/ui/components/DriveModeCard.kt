@@ -153,11 +153,15 @@ fun DriveModeCard(
     val effectiveSize = dragSize ?: size
     // v0.1.8, item 13: buttons scale down with the tile — at the
     // smallest sizes the label hides and the buttons get tighter.
-    val small = effectiveSize.heightDp < 64f
-    // v0.1.11: the kicker hides at one row (56dp) too — a 1-row
-    // (56dp) card holds padding + buttons only, and the kicker
-    // would clip the buttons.
-    val tiny = effectiveSize.heightDp <= 56f
+    // Bug 7 (Dec 20): thresholds re-derived for square-grid
+    // rows (~77-86dp per row) — the old 56/64dp cutoffs were
+    // tuned to the pre-grid row height and missed 1-row
+    // tiles, which then rendered the full layout and clipped.
+    val small = effectiveSize.heightDp < 120f
+    // v0.1.11: the kicker hides at one row too — a 1-row card
+    // holds padding + slim pills only, and the kicker would
+    // clip them.
+    val tiny = effectiveSize.heightDp <= 90f
     BoxWithConstraints(modifier = modifier) {
         val availableWidth = maxWidth
         val width = (effectiveSize.widthFraction * availableWidth.value).dp
@@ -292,8 +296,9 @@ fun DriveModeCardBody(
     onFocusChanged: (Boolean) -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
-    val small = effectiveSize.heightDp < 64f
-    val tiny = effectiveSize.heightDp <= 56f
+    // Bug 7: square-grid row thresholds (see DriveModeCard).
+    val small = effectiveSize.heightDp < 120f
+    val tiny = effectiveSize.heightDp <= 90f
     val ready = ui.status is ClusterTune.Status.Ready
     val statusText = when {
         ui.applying -> "Applying…"
@@ -469,7 +474,8 @@ fun DriveModePlaceholderCard(
     onLongPress: () -> Unit = {},
     onFocused: () -> Unit = {}
 ) {
-    val tiny = effectiveSize.heightDp <= 56f
+    // Bug 7: square-grid row thresholds (see DriveModeCard).
+    val tiny = effectiveSize.heightDp <= 90f
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp),

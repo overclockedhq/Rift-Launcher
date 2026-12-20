@@ -80,6 +80,33 @@ object DownloadManager {
     private val _tasks = MutableStateFlow<Map<String, TaskState>>(emptyMap())
     val tasks: StateFlow<Map<String, TaskState>> = _tasks.asStateFlow()
 
+    // Bug 14 (Dec 20): completion notices fire exactly once.
+    // Finished tasks stay in [tasks] for the process lifetime,
+    // so a screen that re-composes (re-entering a console) must
+    // not treat an old DONE as news. The gate lives here, next
+    // to the state it guards, instead of in a composition-local
+    // "handled" set that dies with the screen.
+    private val completionGate = DownloadCompletionGate()
+
+    /**
+     * Consumes the completion notice for the run of [taskId]
+     * that finished at [finishedAtMs]: true exactly once per
+     * run, false on every later observation (console re-entry
+     * included). Callers toast only on true.
+     */
+    fun consumeCompletionNotice(taskId: String, finishedAtMs: Long): Boolean =
+        completionGate.consume(taskId, finishedAtMs)
+
+    /**
+     * Marks a finished run as already seen without firing its
+     * notice — for a completion a screen first observes long
+     * after it happened (it was never armed in that screen, so
+     * the notice belongs to the moment of completion, which
+     * the Blade toast already covered).
+     */
+    fun markCompletionSeen(taskId: String, finishedAtMs: Long) =
+        completionGate.seed(taskId, finishedAtMs)
+
     fun emulatorTaskId(entryId: String): String = "emu:$entryId"
 
     fun driverTaskId(url: String): String = "drv:$url"
@@ -117,6 +144,10 @@ object DownloadManager {
     ): String {
         val existing = _tasks.value[id]
         if (existing != null && existing.isActive) return id
+        // A fresh run of this id earns a fresh completion
+        // notice (Bug 14): forget the previous run's
+        // consumption so its DONE/FAILED can fire once.
+        completionGate.reset(id)
         _tasks.update { it + (id to TaskState(id, kind, label, Status.QUEUED)) }
         val job = scope.launch {
             try {
@@ -179,6 +210,7 @@ object DownloadManager {
     fun dismiss(id: String) {
         val task = _tasks.value[id] ?: return
         if (task.isActive) return
+        completionGate.reset(id)
         _tasks.update { it - id }
     }
 
@@ -203,5 +235,41 @@ object DownloadManager {
             val current = map[id] ?: return@update map
             map + (id to transform(current))
         }
+    }
+}
+
+/**
+ * Once-only gate for download-completion notices (Bug 14,
+ * Dec 20, 2026). Pure logic, no Android types, so the
+ * fire-once contract is unit-testable.
+ *
+ * A run is identified by (taskId, finishedAtMs): the same id
+ * re-downloaded later finishes at a new timestamp and earns
+ * a new notice. [consume] returns true for a run exactly
+ * once; [seed] records a run as seen without firing (a
+ * screen that first observes a long-finished task must not
+ * replay its notice); [reset] forgets an id entirely when
+ * a new run starts or the task is dismissed.
+ */
+internal class DownloadCompletionGate {
+    private val seen = HashMap<String, Long>()
+
+    @Synchronized
+    fun consume(taskId: String, finishedAtMs: Long): Boolean {
+        if (finishedAtMs <= 0L) return false
+        if (seen[taskId] == finishedAtMs) return false
+        seen[taskId] = finishedAtMs
+        return true
+    }
+
+    @Synchronized
+    fun seed(taskId: String, finishedAtMs: Long) {
+        if (finishedAtMs <= 0L) return
+        if (seen[taskId] != finishedAtMs) seen[taskId] = finishedAtMs
+    }
+
+    @Synchronized
+    fun reset(taskId: String) {
+        seen.remove(taskId)
     }
 }
