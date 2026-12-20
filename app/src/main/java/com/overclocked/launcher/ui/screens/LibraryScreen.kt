@@ -855,7 +855,7 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        top = if (coverDetailOpen) 56.dp else 96.dp,
+                        top = if (coverDetailOpen) 56.dp else 54.dp,
                         bottom = if (coverDetailOpen) 12.dp else (bottomClearance - 20.dp).coerceAtLeast(8.dp)
                     )
             )
@@ -879,7 +879,7 @@ fun LibraryScreen(
                 hiddenGames = hiddenGames,
                 onUnhideGame = onUnhideGame,
                 pickerSession = pickerSession,
-                topPadding = 96.dp,
+                topPadding = 54.dp,
                 bottomClearance = bottomClearance,
                 onTileBounds = { system, rect ->
                     tileBounds = tileBounds + (system.name to rect)
@@ -922,7 +922,7 @@ fun LibraryScreen(
                 fullPage = true,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance)
+                    .padding(start = 20.dp, end = 20.dp, top = 54.dp, bottom = bottomClearance)
             )
         } else {
         LazyVerticalGrid(
@@ -935,7 +935,7 @@ fun LibraryScreen(
             // pill (Milestones / Achievements / empty library).
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = 20.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 54.dp, bottom = 20.dp)
         ) {
             // v0.4.5 (wave 1): the Milestones page — the second tab
             // inside this page. The Games page below stays untouched.
@@ -1371,10 +1371,19 @@ fun LibraryScreen(
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
         ) {
+            // R2 Bug 10 (Dec 20): the tab pills move up into
+            // the top-bar band, level with the status pill
+            // (the bar's left slot is empty on every
+            // library tab now — the pills ARE the tab
+            // switcher, the old bar title just repeated
+            // them). Content top paddings drop 96 → 54dp
+            // to match, so the art column starts right
+            // under the pills instead of floating below
+            // dead space.
             Spacer(
                 Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(8.dp)
             )
             Row(
                 modifier = Modifier
@@ -1717,6 +1726,10 @@ fun LibraryScreen(
             onCreatePlaylist = { name -> onCreatePlaylistWithGame(name, game) },
             onFetchMetadata = { onFetchGameMetadata(game) },
             onToggleFavorite = { onToggleFavorite(game) },
+            // R2 Bugs 2–3: Y counter fallback for the Shelf
+            // Shift manage toggle (same contract as Cover
+            // Flow's yPressRequests wiring above).
+            yPressRequests = yPressRequests,
             onCloseRequest = { closeShelfDetail() }
         )
     }

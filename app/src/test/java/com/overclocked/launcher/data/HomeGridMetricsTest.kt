@@ -52,7 +52,11 @@ class HomeGridMetricsTest {
     @Test fun raisedTopLimit() {
         // Bug 12: content rests at the raised top limit in
         // every mode (was 40dp, which cost Pages its sixth row).
-        assertEquals(14f, HOME_TOP_PADDING_DP, 0.001f)
+        // R2 Bug 7 (Dec 20): 14dp overshot — the top row rode
+        // over the greeting/status pill on Chris's Odin; 26dp
+        // restores the small clean gap from his target shot
+        // and the fixed-height metrics still fit 12×6.
+        assertEquals(26f, HOME_TOP_PADDING_DP, 0.001f)
         assertEquals(HOME_TOP_PADDING_DP, metrics(fixedHeight = true).topPaddingDp, 0.001f)
     }
 }

@@ -24,7 +24,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import com.overclocked.launcher.controlcenter.sans
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -558,15 +563,76 @@ fun GamesDetailSheet(
     var menuGame by remember { mutableStateOf<GameEntry?>(null) }
     // One flat list: every game from every console together, A–Z.
     val allGames = games.sortedBy { it.title.lowercase() }
+    // R2 Bug 15 (Dec 20): gaming-side menu language —
+    // coral kicker + Rift title header, glass count chip,
+    // Shelf Shift-era cover tiles (12dp corners, white
+    // hairline, accent focus ring, title + console meta).
+    // Grid layout unchanged. Entry focus lands on the
+    // first game (verified claim); B closes through
+    // MainActivity's BackHandler and the home group's
+    // origin restore puts focus back on the widget.
+    val accent = LocalAccentColor.current
+    val firstCoverFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var firstCoverFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(allGames.size) {
+        if (allGames.isEmpty()) return@LaunchedEffect
+        for (attempt in 0 until 20) {
+            if (firstCoverFocused) break
+            runCatching { firstCoverFocus.requestFocus() }
+            kotlinx.coroutines.delay(80)
+        }
+        RiftEditFocus.log("all-games entry claim landed=$firstCoverFocused")
+    }
 
     OverlaySheet(
         onClose = onClose,
         header = {
-            SheetHeader(
-                title = "All games",
-                subtitle = if (allGames.isEmpty()) "No games yet" else "${allGames.size} games · every console",
-                onClose = onClose
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "LIBRARY",
+                        style = com.overclocked.launcher.controlcenter.mono(10f, 800, accent, 0.22f),
+                        maxLines = 1
+                    )
+                    Text(
+                        "All games",
+                        style = com.overclocked.launcher.controlcenter.riftTitle(24f, 800, OverclockedColors.TextPrimary),
+                        maxLines = 1
+                    )
+                    Text(
+                        if (allGames.isEmpty()) "No games yet"
+                        else "${allGames.size} games · every console",
+                        style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
+                if (allGames.isNotEmpty()) {
+                    Row(
+                        Modifier
+                            .background(accent.copy(alpha = 0.17f), RoundedCornerShape(999.dp))
+                            .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        Box(Modifier.size(8.dp).background(accent, CircleShape))
+                        Text(
+                            "${allGames.size}",
+                            style = sans(13.5f, 800, OverclockedColors.TextPrimary),
+                            maxLines = 1
+                        )
+                        Text(
+                            "in library",
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
     ) {
         if (allGames.isEmpty()) {
@@ -588,7 +654,8 @@ fun GamesDetailSheet(
             ) {
                 items(allGames.size, key = { allGames[it].id }) { i ->
                     val game = allGames[i]
-                    val shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
+                    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+                    var tileFocused by remember(game.id) { mutableStateOf(false) }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         GameCoverArt(
                             game = game,
@@ -597,15 +664,26 @@ fun GamesDetailSheet(
                                 .height(coverH)
                                 .aspectRatio(2f / 3f)
                                 .clip(shape)
-                                .border(1.dp, androidx.compose.ui.graphics.Color(0x22FFFFFF), shape)
+                                .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f), shape)
+                                .then(if (i == 0) Modifier.focusRequester(firstCoverFocus) else Modifier)
                                 .combinedClickable(onClick = { onLaunchGame(game) }, onLongClick = { menuGame = game })
-                                .focusOutline()
+                                .onFocusChanged {
+                                    tileFocused = it.isFocused
+                                    if (i == 0 && it.isFocused) firstCoverFocused = true
+                                }
+                                .focusOutline(12.dp)
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
                         Text(
                             game.title,
-                            style = OverclockedTypography.labelMedium,
-                            color = OverclockedColors.TextMuted,
+                            style = sans(11.5f, 700, if (tileFocused) OverclockedColors.TextPrimary else OverclockedColors.TextMuted),
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.width(coverH * 2f / 3f)
+                        )
+                        Text(
+                            game.system.label.uppercase(),
+                            style = com.overclocked.launcher.controlcenter.mono(8.5f, 700, if (tileFocused) accent else OverclockedColors.TextMuted, 0.1f),
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                             modifier = Modifier.width(coverH * 2f / 3f)
@@ -613,6 +691,13 @@ fun GamesDetailSheet(
                     }
                 }
             }
+            ModalHints(
+                hints = listOf(
+                    ControllerHint("A", "Play", MenuSheetColors.Green),
+                    ControllerHint("Hold A", "Options", androidx.compose.ui.graphics.Color(0xFFF2D38A)),
+                    ControllerHint("B", "Back", OverclockedColors.Bad)
+                )
+            )
         }
     }
 

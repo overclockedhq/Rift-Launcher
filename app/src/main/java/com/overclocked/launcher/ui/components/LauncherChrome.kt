@@ -359,16 +359,22 @@ fun LauncherTopBar(
                     .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPressGreeting() }) },
                 verticalAlignment = Alignment.Bottom
             ) {
-                Column {
-                    Text(greeting, style = riftTitle(20f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-                    Text(
-                        greetingSubline ?: java.time.LocalDate.now().format(
-                            java.time.format.DateTimeFormatter.ofPattern("EEEE, MMMM d")
-                        ),
-                        style = sans(11f, 600, OverclockedColors.TextMuted),
-                        maxLines = 1
-                    )
-                }
+                // R2 Bug 8 (Dec 20): one-line header. The
+                // date sits inline after the name in muted
+                // type on the greeting's baseline; the old
+                // subline ("Sunday, Dec 20 · Home · Page 1
+                // of 2") is gone — page dots already carry
+                // the page position.
+                Text(greeting, style = riftTitle(20f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    greetingSubline ?: java.time.LocalDate.now().format(
+                        java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d")
+                    ),
+                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    modifier = Modifier.padding(bottom = 3.dp)
+                )
             }
         } else if (title != null) {
             // 0.5.6 library polish (mockup B): one swapping title

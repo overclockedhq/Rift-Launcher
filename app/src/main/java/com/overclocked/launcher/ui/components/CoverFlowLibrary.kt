@@ -351,9 +351,13 @@ fun CoverFlowLibrary(
         )
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
-    // Bug 19: focus-independent Y. Baseline guards the stale
-    // count on first composition; the toggle only acts while
-    // a detail is open (browsing Y stays a no-op, Bug 18).
+    // Bug 19 + R2 Bug 1: focus-independent Y fallback.
+    // Baseline guards the stale count on first composition;
+    // the toggle only acts while a detail is open (browsing
+    // Y stays a no-op, Bug 18). This path only fires when
+    // focus is outside the detail panel — inside, the
+    // panel's preview handler toggles and consumes, so the
+    // counter never increments (one toggle per press).
     var lastYPress by remember { mutableIntStateOf(yPressRequests) }
     LaunchedEffect(yPressRequests) {
         if (yPressRequests != lastYPress) {
@@ -463,13 +467,14 @@ fun CoverFlowLibrary(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            // Bug 19 (Dec 20): Y no longer routes through key
-            // delivery at all — preview handlers only fire for
-            // the focused node's ancestors, so when focus
-            // escaped the detail (dock rescue after metadata
-            // scroll) Y went dead. The activity Y counter
-            // (yPressRequests) owns the toggle now; the panel
-            // keeps its trap + self-heal as the focus line.
+            // Bug 19 + R2 Bug 1 (Dec 20): Y has exactly one
+            // toggle path per press. Focus inside the detail
+            // panel: the panel preview handler toggles and
+            // consumes. Focus escaped the detail (dock rescue
+            // after metadata scroll): the key reaches the
+            // activity and the yPressRequests counter toggles.
+            // The panel keeps its trap + self-heal as the
+            // focus line.
     ) {
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
@@ -1307,11 +1312,24 @@ internal fun CoverFlowDetailPanel(
                 val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
                 val key = e.key
                 when {
-                    // Bug 19: Y is owned by the activity counter
-                    // (see yPressRequests) — handling it here too
-                    // would double-toggle. Consume so nothing
-                    // else acts on it.
-                    down && key == Key.ButtonY -> true
+                    // R2 Bug 1 (Dec 20): ONE toggle path. While
+                    // focus is inside this panel, the preview
+                    // handler toggles the manage layer itself
+                    // and consumes the key — consuming here is
+                    // what starved the activity counter in the
+                    // #172 build (the counter only increments
+                    // when the focused view declines the key,
+                    // so Y died whenever focus was in the
+                    // panel, the normal case). When focus is
+                    // OUTSIDE the panel this handler never runs,
+                    // the key falls through to the activity,
+                    // and the counter effect toggles instead.
+                    // Exactly one of the two paths can fire per
+                    // press, so no double-toggle.
+                    down && key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
+                        onMenuOpenChange(!menuOpen)
+                        true
+                    }
                     down && key == Key.ButtonB -> {
                         when {
                             playlistOpen -> playlistOpen = false
@@ -1378,7 +1396,12 @@ internal fun CoverFlowDetailPanel(
                     metadata?.developer?.let { it to false },
                     (metadata?.genres?.takeIf { it.isNotEmpty() }?.take(2)?.joinToString(", ") ?: metadata?.genre)?.let { it to false },
                     metadata?.players?.let { it to false },
-                    playedLabel?.let { it to true }
+                    playedLabel?.let { it to true },
+                    // R2 Bug 17: folded DLC/update presence.
+                    if (game.dlcCount > 0) {
+                        "DLC · ${game.dlcTitles.joinToString(", ").ifEmpty { "${game.dlcCount} pack${if (game.dlcCount == 1) "" else "s"}" }}" to true
+                    } else null,
+                    if (game.hasUpdate) "Update installed" to true else null
                 )
                 if (metaParts.isNotEmpty()) {
                     Spacer(Modifier.height(7.dp))

@@ -110,7 +110,14 @@ const val HOME_GRID_LEGACY_ROW_DP = 96f
 // close under the greeting/status zone with a small clean gap
 // (Chris's target shot), permanently — the old 40dp left Pages
 // mode a row short. Every mode uses this top limit.
-const val HOME_TOP_PADDING_DP = 14f
+// R2 Bug 7 (Dec 20): 14dp overshot — the top row's card edge
+// and focus ring rode over the greeting subline and the
+// status pill (Chris's 12:59 PM shot vs his 11:41 AM target,
+// where the card rests just below the header with a small
+// clean gap). 26dp restores that gap; the fixed-height
+// metrics derive the cell from the remaining height, so the
+// 12×6 still fits by construction.
+const val HOME_TOP_PADDING_DP = 26f
 
 /** Fixed-height home pages hold this many square rows (12×6 lock). */
 const val HOME_GRID_ROWS = 6
@@ -1129,7 +1136,20 @@ data class GameEntry(
      * "steam:<appId>" (manual entry, launched through the folder's front-end),
      * or null (opens the front-end itself).
      */
-    val launchSpec: String? = null
+    val launchSpec: String? = null,
+    /**
+     * R2 Bug 17 (Dec 20, 2026): DLC/update packages found
+     * beside this game at scan time, folded into this
+     * entry instead of listing as separate games (Switch
+     * title-id conventions — see RomScanner). [dlcCount]
+     * counts folded DLC packages, [dlcTitles] carries
+     * their cleaned names for the detail display, and
+     * [hasUpdate] marks a folded update package.
+     * Scan-derived only; never persisted.
+     */
+    val dlcCount: Int = 0,
+    val hasUpdate: Boolean = false,
+    val dlcTitles: List<String> = emptyList()
 )
 
 /** v0.3.4: a PC game the user added by hand to the Steam / PC folder. */
