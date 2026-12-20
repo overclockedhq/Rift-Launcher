@@ -11,7 +11,7 @@ import org.junit.Test
  *    this constant only ever applies when no accent pref is
  *    stored — an upgraded install keeps its saved accent.
  *  - the SHOWROOM seed places Jump Back In at the Large
- *    footprint (6 cols x 3 rows) so the hero + Also-recent
+ *    footprint (12 cols x 4 square rows) so the hero + Also-recent
  *    2x2 rail shows out of the box. The seed only runs when
  *    no JUMP_BACK_IN widget exists yet, so existing layouts
  *    keep their JBI size.
@@ -25,11 +25,13 @@ class FreshInstallDefaultsTest {
     @Test fun jumpBackInSeedIsLargeFootprint() {
         val seed = TileSize(1f, LauncherRepository.JUMP_BACK_IN_SEED_HEIGHT_DP)
         // Large face conditions (JumpBackInHeroCard): 3+ rows
-        // and at least 4 columns wide for the 2x2 rail.
-        assertEquals(3, seed.gridRows())
-        assertEquals(6, seed.spanCols())
+        // and at least 4 columns wide for the 2x2 rail. Square
+        // grid (Note 16): the seed is 12 cols x 4 rows — 4
+        // square rows keep the old Large physical height.
+        assertEquals(4, seed.gridRows())
+        assertEquals(12, seed.spanCols())
         assertTrue(seed.gridRows() >= 3 && seed.spanCols() >= 4)
-        // The seed quantizes to exactly 3 rows (no drift).
-        assertEquals(288f, seed.boxQuantized().heightDp, 0.001f)
+        // The seed quantizes to exactly 4 rows (no drift).
+        assertEquals(384f, seed.boxQuantized().heightDp, 0.001f)
     }
 }

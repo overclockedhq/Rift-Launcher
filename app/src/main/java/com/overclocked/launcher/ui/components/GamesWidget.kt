@@ -62,6 +62,7 @@ import com.overclocked.launcher.ui.theme.homeGlassBackground
 import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
 import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.data.TileSize
+import com.overclocked.launcher.data.cellRows
 import com.overclocked.launcher.data.gridRows
 import com.overclocked.launcher.data.spanCols
 
@@ -144,10 +145,18 @@ fun GamesLibraryWidgetCard(
                     // dead space). Small/Medium keep the row. The
                     // wall is the Large presentation of the box-art
                     // face only; HERO/COLLAGE are unchanged.
-                    if (size.gridRows() >= 3) {
+                    // Square-grid re-derivation: the wall is the
+                    // stat Large presentation (4x3 cells); Medium
+                    // (4x2) and Small keep the row.
+                    if (size.cellRows(LocalHomeCellDp.current) >= 3 && size.spanCols() >= 4) {
                         BoxArtWall(
                             entries = ordered, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork,
-                            columns = 4,
+                            // Square grid (Note 16): one wall column
+                            // per grid column keeps the cover density
+                            // the old preview's span*2 rule produced
+                            // (the stat Large footprint, 4 columns,
+                            // reads as the mockup's 4-column wall).
+                            columns = size.spanCols().coerceIn(4, 12),
                             focused = cardFocused,
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )

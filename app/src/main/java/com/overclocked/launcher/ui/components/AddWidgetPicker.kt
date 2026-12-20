@@ -108,7 +108,11 @@ import com.overclocked.launcher.data.BuiltInBackground
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
-import com.overclocked.launcher.data.HOME_GRID_ROW_DP
+import com.overclocked.launcher.data.homeCellDp
+import com.overclocked.launcher.data.squarePresetSize
+import com.overclocked.launcher.data.statPresetSize
+import com.overclocked.launcher.data.tileSizeForCells
+import com.overclocked.launcher.data.widePresetSize
 import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomeWidget
@@ -218,8 +222,8 @@ private fun previewFsForScale(scale: Float): Float =
 
 /** S/M/L index a footprint reads as, for previews keyed by size class. */
 private fun previewSizeIndex(span: Int, rows: Int): Int = when {
-    rows >= 3 -> 2
-    span <= 2 && rows <= 1 -> 0
+    rows >= 5 || (span >= 6 && rows >= 4) -> 2
+    span <= 2 || (span <= 4 && rows <= 2) -> 0
     else -> 1
 }
 
@@ -236,24 +240,15 @@ private val MockRed = Color(0xFFF87171)
 private enum class PickerStep { MAIN, GAME, HERO, APP, ACHIEVEMENT, UP_NEXT }
 private enum class FocusZone { LIST, WALLPAPER, SIZE, ADD, PANEL }
 
-/** S / M / L as grid footprints: the mockup labels (2 x 2, 4 x 2, 4 x 3). */
-private fun wideSize(index: Int): TileSize = when (index) {
-    0 -> TileSize(2f / 6f, 192f)
-    2 -> TileSize(4f / 6f, 288f)
-    else -> TileSize(4f / 6f, 192f)
-}
+/** S / M / L as square-grid footprints (Note 16, 12 columns):
+ * the Models presets map each pre-0.5.9 physical footprint
+ * through the migration's edge scaling at the real cell size,
+ * so a new placement matches a migrated tile exactly. */
+private fun wideSize(index: Int, cellDp: Float): TileSize = widePresetSize(index, cellDp)
 
-private fun squareSize(index: Int): TileSize = when (index) {
-    0 -> TileSize(1f / 6f, 96f)
-    2 -> TileSize(3f / 6f, 288f)
-    else -> TileSize(2f / 6f, 192f)
-}
+private fun squareSize(index: Int): TileSize = squarePresetSize(index)
 
-private fun statSize(index: Int): TileSize = when (index) {
-    0 -> TileSize(1f / 6f, 96f)
-    2 -> TileSize(2f / 6f, 192f)
-    else -> TileSize(2f / 6f, 96f)
-}
+private fun statSize(index: Int, cellDp: Float): TileSize = statPresetSize(index, cellDp)
 
 private class PickerEntry(
     val id: String,
@@ -376,6 +371,13 @@ fun AddWidgetPickerSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    // The real square-cell size: presets and previews derive
+    // from it so picker footprints match migrated tiles.
+    val pickerCellDp = homeGridMetrics?.cellWidthDp
+        ?: homeCellDp(
+            (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40f)
+                .coerceAtLeast(0f)
+        )
     var step by remember { mutableStateOf(PickerStep.MAIN) }
     var wallpaperOpen by remember { mutableStateOf(false) }
     var focusZone by remember { mutableStateOf(FocusZone.LIST) }
@@ -386,42 +388,42 @@ fun AddWidgetPickerSheet(
     val dedupWidgets = if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
         widgets.filter { it.page == pageIndex }
     } else widgets
-    val entries = remember(widgets, games, apps, statsStripVisible, hiddenStats, statOrder, driveModeVisible) {
+    val entries = remember(widgets, games, apps, statsStripVisible, hiddenStats, statOrder, driveModeVisible, pickerCellDp) {
         listOf(
             PickerEntry(
                 "clock", "Clock", "Time and date, big enough to read across the room.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.CLOCK },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "jump", "Jump Back In", "Your last game, one press from resuming where you left off.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.JUMP_BACK_IN },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "favorites", "Favorites", "Your favorite games and apps on one shelf.",
-                ::wideSize, defaultSizeIndex = 2,
+                { idx -> wideSize(idx, pickerCellDp) }, defaultSizeIndex = 2,
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.FAVORITES },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "playtime", "Most Played", "Your most-played games and apps, ranked — with this week at a glance.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.PLAYTIME },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "cluster-tune", "Cluster Tune", "Performance profiles for the cluster — switch modes without opening settings.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = !driveModeVisible && dedupWidgets.none { it.type == HomeWidgetType.DRIVE_MODES },
                 disabledText = "Already on home",
                 sizeCount = 2
             ),
             PickerEntry(
                 "hero", "Hero", "Now Playing hero card for a game — big art, one press to play.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = games.isNotEmpty(),
                 disabledText = if (games.isEmpty()) "No games. Link a ROM folder first" else null,
                 step = PickerStep.HERO
@@ -442,7 +444,7 @@ fun AddWidgetPickerSheet(
             ),
             PickerEntry(
                 "photo", "Photo", "A picture from your storage, framed on your home screen.",
-                ::wideSize
+                { idx -> wideSize(idx, pickerCellDp) }
             ),
             // Round 2: the bundled Stats strip entry is retired
             // (storage and battery have dedicated widgets). The
@@ -452,7 +454,7 @@ fun AddWidgetPickerSheet(
             // must not block re-adding the rolling card.
             PickerEntry(
                 "games", "All games", "Your library rolling by — covers, heroes and the count. Large becomes a scrolling cover wall.",
-                ::statSize,
+                { idx -> statSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none {
                     it.type == HomeWidgetType.STAT && it.target == "games"
                 },
@@ -460,7 +462,7 @@ fun AddWidgetPickerSheet(
             ),
             PickerEntry(
                 "storage-stat", "Storage stat", "Free space at a glance, with the same warning before it fills.",
-                ::statSize,
+                { idx -> statSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none {
                     it.type == HomeWidgetType.STAT && it.target == "storage"
                 },
@@ -472,7 +474,7 @@ fun AddWidgetPickerSheet(
             // widget (placed battery stats migrate to it).
             PickerEntry(
                 "storage", "Storage", "Internal and SD card space, with a warning before a card fills up.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.STORAGE },
                 disabledText = "Already on this page",
                 // Phase 4: Storage lost its Large size.
@@ -498,19 +500,19 @@ fun AddWidgetPickerSheet(
             ),
             PickerEntry(
                 "thermals", "Thermals", "CPU, GPU and battery temps with throttling status and session peak.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.THERMALS },
                 disabledText = "Already on this page"
             ),
             PickerEntry(
                 "quick-toggles", "Quick toggles", "Performance profile, fan, radios and brightness — toggled in place.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.QUICK_TOGGLES },
                 disabledText = "Already on this page"
             ),
             PickerEntry(
                 "captures", "Recent captures", "Your latest screenshots and clips, one tap to open or share.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.RECENT_CAPTURES },
                 disabledText = "Already on this page"
             ),
@@ -531,7 +533,7 @@ fun AddWidgetPickerSheet(
                     else ->
                         "RetroAchievements or Rift points, this week and lifetime. Large shows both; place it twice for one of each."
                 },
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = missingDualSourceTarget(
                     HomeWidgetType.ACHIEVEMENT_POINTS,
                     dedupWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_POINTS }
@@ -567,7 +569,7 @@ fun AddWidgetPickerSheet(
                     else ->
                         "Your closest unlocks — 1, 2 or 5 by size. RetroAchievements or Rift milestones; place it twice for one of each."
                 },
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = missingDualSourceTarget(
                     HomeWidgetType.RA_NEXT_UNLOCK,
                     dedupWidgets.filter { it.type == HomeWidgetType.RA_NEXT_UNLOCK }
@@ -578,7 +580,7 @@ fun AddWidgetPickerSheet(
             PickerEntry(
                 "up-next", "Up next",
                 "Your backlog queue — pin up to $UP_NEXT_MAX_GAMES games to play next.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = games.isNotEmpty() &&
                     widgets.none { it.type == HomeWidgetType.UP_NEXT },
                 disabledText = if (games.isEmpty()) {
@@ -603,7 +605,7 @@ fun AddWidgetPickerSheet(
             PickerEntry(
                 "free-week", "Free this week",
                 "Free-to-keep PC games from Overclocked Weekly × FreeGG.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.FREE_THIS_WEEK },
                 disabledText = "Already on this page"
             )
@@ -747,8 +749,11 @@ fun AddWidgetPickerSheet(
         // (Dec 19, 2026): the corner drag clamps to the
         // Medium footprint too.
         val mediumCapped = entry.id == "cluster-tune" || entry.id == "storage"
-        val maxSpan = if (mediumCapped) 4 else HOME_GRID_COLUMNS
-        val maxRows = if (mediumCapped) 2 else 3
+        // Square-grid Medium is the migration-equivalent
+        // footprint; the corner drag may grow other widgets
+        // to 6 rows (the frame's resize ceiling).
+        val maxSpan = if (mediumCapped) 8 else HOME_GRID_COLUMNS
+        val maxRows = if (mediumCapped) widePresetSize(1, pickerCellDp).gridRows() else 6
         customSpan = span.coerceIn(1, maxSpan)
         customRows = rows.coerceIn(1, maxRows)
         ghostCol = clampGhostCol(ghostCol, customSpan!!)
@@ -895,7 +900,7 @@ fun AddWidgetPickerSheet(
         // off the page never confirms — existing tiles stay put.
         if (!placementValid) return
         val size = if (customSpan != null && customRows != null) {
-            TileSize(customSpan!! / HOME_GRID_COLUMNS.toFloat(), customRows!! * HOME_GRID_ROW_DP)
+            tileSizeForCells(customSpan!!, customRows!!)
         } else entry.sizeFor(sizeIndex)
         val placement = currentPlacement()
         // Phase 6: dual-source placements take the source the
@@ -995,6 +1000,9 @@ fun AddWidgetPickerSheet(
         onDismissRequest = { back() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+      androidx.compose.runtime.CompositionLocalProvider(
+        LocalHomeCellDp provides pickerCellDp
+      ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1351,6 +1359,7 @@ fun AddWidgetPickerSheet(
                 )
             }
         }
+      }
     }
 }
 
@@ -2680,10 +2689,11 @@ private fun GamePinPreview(
     span: Int,
     rows: Int
 ) {
-    // Same Auto rule the placed pin uses (coordinator
-    // resolvedFace): column pitch ~160dp, row 96dp.
+    // Same Auto rule the placed pin uses (resolvedFace on
+    // the real square-cell footprint).
+    val cellDp = LocalHomeCellDp.current
     val face = com.overclocked.launcher.data.GameHomeLook.AUTO
-        .resolvedFace(span * 160f, rows.coerceAtLeast(1) * 96f)
+        .resolvedFace(span * cellDp, rows.coerceAtLeast(1) * cellDp)
     val context = LocalContext.current
     val gradient = CoverGradients[(game.title.hashCode() and 0x7fffffff) % CoverGradients.size]
     if (face != com.overclocked.launcher.data.HomeArtFace.HERO_LOGO) {
@@ -3079,9 +3089,9 @@ private fun AchievementGamePreview(
     // the logo; the picker data carries no logo map) — and
     // an explicit X-panel pick sticks across resizes.
     val faceKind = face ?: when {
-        rows <= 1 -> "icon"
-        rows == 2 -> "box"
-        else -> "hero"
+        rows <= 2 && span <= 2 -> "icon"
+        rows >= 5 || (rows >= 3 && span >= 6) -> "hero"
+        else -> "box"
     }
     val identityColor = if (milestones) null else Color(0xFFE8B84B)
     if (milestones) {
@@ -3180,11 +3190,15 @@ private fun AchievementPointsPreview(
     val offered = offeredPreviewTarget(data, HomeWidgetType.ACHIEVEMENT_POINTS)
     val riftOffered = offered == com.overclocked.launcher.data.POINTS_RIFT_TARGET
     val effectiveRift = riftSource ?: riftOffered
-    // Fix round (Note 26): placed Large is 3+ rows — only
-    // there do both sources, the combined line and the
-    // latest unlocks fit; smaller tiles show the chosen
-    // source alone.
-    val large = rows >= 3
+    // Square-grid re-derivation (Note 26): mirror the placed
+    // card — both sources fit from ~160dp tall at 4+ columns,
+    // the combined strip joins at ~175dp, recent unlocks
+    // fill the height left under it.
+    val cellDp = LocalHomeCellDp.current
+    val tileH = rows * cellDp
+    val large = tileH >= 160f && span >= 4
+    val showCombined = large && tileH >= 175f
+    val recentCap = if (showCombined) ((tileH - 225f) / 22f).toInt().coerceIn(0, 3) else 0
     var earned by remember(username) { mutableStateOf<Int?>(null) }
     var total by remember(username) { mutableStateOf<Int?>(null) }
     var weekPoints by remember(username) { mutableStateOf(0) }
@@ -3301,6 +3315,7 @@ private fun AchievementPointsPreview(
                     )
                 }
             }
+            if (showCombined) {
             Spacer(Modifier.height((fs * 0.8f).dp))
             Row(
                 modifier = Modifier
@@ -3328,9 +3343,10 @@ private fun AchievementPointsPreview(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            if (recentUnlocks.isNotEmpty()) {
+            }
+            if (recentCap > 0 && recentUnlocks.isNotEmpty()) {
                 Spacer(Modifier.height((fs * 0.7f).dp))
-                recentUnlocks.forEach { (gameTitle, ach) ->
+                recentUnlocks.take(recentCap).forEach { (gameTitle, ach) ->
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = (fs * 0.2f).dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -3400,14 +3416,14 @@ private fun ClockPreview(
     rows: Int = 2,
     twelveHour: Boolean = false
 ) {
-    // Fix round (Note 26): placed size classes — Small is
-    // one row OR two columns (time only); Large (3+ rows,
-    // wider than Small) adds seconds, the 12H/24H chip and
-    // the day-of-year calendar line. New placements default
-    // to 24-hour (addClockWidget writes target ""); existing
-    // tiles pass their stored format through.
-    val small = rows <= 1 || span <= 2
-    val large = !small && rows >= 3
+    // Square-grid re-derivation (Note 26): placed size
+    // classes — Small is narrow or short (time only); Large
+    // adds seconds, the 12H/24H chip and the day-of-year
+    // calendar line. New placements default to 24-hour
+    // (addClockWidget writes target ""); existing tiles pass
+    // their stored format through.
+    val small = rows <= 2 || span <= 4
+    val large = !small && (rows >= 5 || rows * LocalHomeCellDp.current >= 260f)
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(large) {
         while (true) {
@@ -3524,16 +3540,22 @@ private fun JumpPreview(
     } else {
         (phase * alsoRecent.size).toInt().coerceIn(0, alsoRecent.lastIndex)
     }
-    // Fix round (Note 26): placed size classes — compact is
-    // one row OR two columns (art, title, Play); Medium is
-    // the banner only; the Also-recent 2x2 rail appears
-    // only at 3+ rows and 4+ columns. No progress bar: the
-    // placed card carries ago / hours-in / caption instead.
-    // (The logo art column is omitted — PreviewData has no
-    // logo map; the caption at its base still shows.)
-    val compact = rows <= 1 || span <= 2
-    val medium = rows == 2 && !compact
-    val showRail = rows >= 3 && span >= 4 && alsoRecent.isNotEmpty()
+    // Square-grid re-derivation (Note 26): mirror the placed
+    // card's measured shape rules in cell units — tiny drops
+    // the recents, square-ish tall tiles stack hero over the
+    // 2x2, wide tiles rail it on the side. No progress bar:
+    // the placed card carries ago / hours-in / caption
+    // instead. (The logo art column is omitted — PreviewData
+    // has no logo map; the caption at its base still shows.)
+    val cellDp = LocalHomeCellDp.current
+    val tileW = span * cellDp
+    val tileH = rows * cellDp
+    val tiny = tileH < 110f || tileW < 200f
+    val stacked = !tiny && tileW / tileH.coerceAtLeast(1f) < 1.5f && tileH >= 200f
+    val railFitsWide = tileW * 0.30f >= 108f && tileH >= 96f
+    val showRail = !tiny && alsoRecent.isNotEmpty() && (stacked || railFitsWide)
+    val compact = tiny
+    val medium = !showRail && !compact
     if (game == null) {
         MockWidgetCard("Jump back in", null, fs, fillHeight) {
             Text("No games yet. Link a ROM folder.", style = sans(fs * 1.6f, 600, MockMuted))
@@ -3561,12 +3583,8 @@ private fun JumpPreview(
             )
             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
     ) {
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier
-                    .weight(if (showRail) 0.73f else 1f)
-                    .fillMaxHeight()
-            ) {
+        @Composable
+        fun HeroPreviewContent() {
                 if (heroBitmap != null) {
                     Image(
                         bitmap = heroBitmap,
@@ -3682,18 +3700,11 @@ private fun JumpPreview(
                         }
                     }
                 }
-            }
-            if (showRail) {
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .fillMaxHeight()
-                        .background(Color.White.copy(alpha = 0.08f))
-                )
-                Column(
-                    Modifier
-                        .weight(0.27f)
-                        .fillMaxHeight()
+        }
+        @Composable
+        fun RailPreviewContent(modifier: Modifier) {
+            Column(
+                modifier
                         .padding(horizontal = (fs * 1f).dp, vertical = (fs * 1.2f).dp)
                 ) {
                     Text(
@@ -3765,6 +3776,38 @@ private fun JumpPreview(
                             }
                         }
                     }
+                }
+        }
+        if (stacked) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(0.58f).fillMaxWidth()) {
+                    HeroPreviewContent()
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+                RailPreviewContent(Modifier.weight(0.42f).fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .weight(if (showRail) 0.73f else 1f)
+                        .fillMaxHeight()
+                ) {
+                    HeroPreviewContent()
+                }
+                if (showRail) {
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                    RailPreviewContent(Modifier.weight(0.27f).fillMaxHeight())
                 }
             }
         }
@@ -3847,22 +3890,18 @@ private fun FavoritesPreview(
     val favGames = data.games.filter { it.id in favGameIds }
     val favApps = data.apps.filter { it.packageName in favAppPkgs }
     val total = favGames.size + favApps.size
-    // Fix round (Notes 9/26): Auto follows the placed
-    // chip's aspect — 92dp wide over (height - 58): hero
-    // at 1 and 3 rows, box art at 2. Capacity follows the
-    // 92dp + 8dp chip pitch across the span.
+    // Square-grid re-derivation (Notes 9/26): Auto follows
+    // the placed chip's art height — hero under 62dp of art,
+    // box art above it. Capacity follows the 100dp chip
+    // pitch across the tile's real width.
+    val cellDp = LocalHomeCellDp.current
+    val artH = ((rows * cellDp - 84f) - 16f).coerceIn(36f, 98f)
     val faceKind = when (faceTarget) {
         "box" -> "box"
         "hero" -> "hero"
-        else -> if (rows == 2) "box" else "hero"
+        else -> if (artH < 62f) "hero" else "box"
     }
-    val capacity = when {
-        span >= 6 -> 9
-        span == 5 -> 7
-        span == 4 -> 6
-        span == 3 -> 4
-        else -> 3
-    }
+    val capacity = ((span * cellDp + 8f) / 100f).toInt().coerceIn(3, 9)
     val phase = rememberPreviewPhase(7000)
     val drift = if (total > capacity) (phase * total).toInt() else 0
     val shownGames = if (favGames.isEmpty()) {
@@ -3940,11 +3979,11 @@ private fun PlaytimePreview(
         .take(10)
     val topMax = ranked.maxOfOrNull { it.value.totalMinutes }?.coerceAtLeast(1) ?: 1
     val capacity = when {
-        rows >= 3 -> 4
-        span >= 4 -> 3
+        rows >= 5 -> 4
+        span >= 8 -> 3
         else -> 2
     }
-    val showWeek = rows >= 2
+    val showWeek = rows >= 5
     // Fix round (Note 26): a placed tile with auto-scroll
     // off previews still; new placements scroll.
     val rawPhase = rememberPreviewPhase(8000)
@@ -4405,10 +4444,10 @@ private fun GamesPreview(
         com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART -> {
             val phase = rememberPreviewPhase(8000)
             MockWidgetCard("Games", "${data.games.size} in library", fs, fillHeight) {
-                if (rows >= 2) {
-                    // The dense cover wall: columns follow
-                    // the placed span rule.
-                    val columns = (span * 2).coerceIn(4, 12)
+                if (rows >= 3 && span >= 4) {
+                    // The dense cover wall: one column per
+                    // grid column, the placed span rule.
+                    val columns = span.coerceIn(4, 12)
                     val perColumn = if (rows >= 3) 3 else 2
                     Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)) {
                         for (column in 0 until columns) {
@@ -4433,8 +4472,8 @@ private fun GamesPreview(
                     }
                 } else {
                     val capacity = when {
-                        span >= 4 -> 5
-                        span == 3 -> 4
+                        span >= 8 -> 5
+                        span >= 6 -> 4
                         else -> 3
                     }
                     val start = (phase * ordered.size).toInt()
@@ -4850,7 +4889,7 @@ private fun StoragePreview(
                 fs
             )
         }
-        if (rows >= 2 && external == null) {
+        if (rows * LocalHomeCellDp.current >= 140f && external == null) {
             Spacer(Modifier.height((fs * 0.5f).dp))
             Text("No SD card", style = sans(fs * 1.35f, 500, MockMuted), maxLines = 1)
         }
@@ -4979,13 +5018,10 @@ private fun UpdatesPreview(
             if (state.available) MockGreen else MockMuted,
             fs
         )
-        // Placed density: one row hides the emulator
-        // section; Medium lists 2, Large 5.
-        val emuTake = when {
-            rows <= 1 -> 0
-            rows == 2 -> 2
-            else -> 5
-        }
+        // Placed density: the same rowsFit math the card
+        // uses on its real height (the Rift row takes one).
+        val emuTake = ((((rows * LocalHomeCellDp.current - 78f) / 47f).toInt()
+            .coerceIn(1, 10)) - 1).coerceAtLeast(0)
         if (emuUpdates.isNotEmpty() && emuTake > 0) {
             emuUpdates.take(emuTake).forEach { update ->
                 Spacer(Modifier.height((fs * 0.5f).dp))
@@ -5004,7 +5040,7 @@ private fun UpdatesPreview(
                     maxLines = 1
                 )
             }
-        } else if (rows >= 2) {
+        } else if (emuTake > 0) {
             Spacer(Modifier.height((fs * 0.5f).dp))
             PreviewUpdateRow(
                 "Emulators",
@@ -5162,7 +5198,7 @@ private fun BatteryForecastPreview(
                     maxLines = 2
                 )
             }
-            if (rows >= 2) {
+            if (rows >= 3) {
             Spacer(Modifier.height((fs * 0.7f).dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val wattsText = data.stats.batteryWatts?.let {
@@ -5192,7 +5228,7 @@ private fun BatteryForecastPreview(
             // Fix round (Note 26): Large adds the measured
             // rate and battery temperature row, like the
             // placed card.
-            if (rows >= 3) {
+            if (rows >= 5) {
                 Spacer(Modifier.height((fs * 0.7f).dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     val rateText = when {
@@ -5249,10 +5285,10 @@ private fun TodayPreview(
     val longestToday = data.playtime.values.filter { it.dayEpochDay == today }
         .maxOfOrNull { it.dayLongestMinutes } ?: 0
     val fraction = minutes.toFloat() / goal.toFloat()
-    // Fix round (Note 26): placed density — one row hides
-    // the detail line entirely; Large grows the ring and
-    // adds the last-7-days strip.
-    val large = rows >= 3
+    // Square-grid re-derivation (Note 26): placed density —
+    // a short tile hides the detail line entirely; Large
+    // (square 6x6) grows the ring and adds the strip.
+    val large = rows >= 5
     val weekPlayed = (6 downTo 0).map { offset ->
         val day = today - offset
         data.playtime.values.any { day in it.playedDays || it.dayEpochDay == day }
@@ -5302,7 +5338,7 @@ private fun TodayPreview(
                     style = mono(fs * 2.8f, 700, MockText),
                     maxLines = 1
                 )
-                if (rows >= 2) {
+                if (rows * LocalHomeCellDp.current >= 140f) {
                     Spacer(Modifier.height((fs * 0.3f).dp))
                     Text(
                         buildString {
@@ -5409,8 +5445,8 @@ private fun ThermalsPreview(
     // four (no header), Small (2 cols, 2 rows) a 2x2 grid,
     // Medium a row of four, Large adds subs and the
     // RAM / load / power / fan row.
-    val large = rows >= 3
-    val small = !large && span <= 2
+    val large = rows >= 5
+    val small = !large && span <= 4
     val oneRow = rows <= 1
     @Composable
     fun cpuTile(modifier: Modifier) = PreviewThermalTile(
@@ -5620,32 +5656,57 @@ private fun QuickTogglesPreview(
     val currentMode = data.driveModeUi?.currentMode
     val fan = OdinControl.readInt(context, OdinControl.Key.FAN_MODE)
     val brightness = readBrightnessPct(context)
+    // Placed density: caps 4 / 6 / 12 by size class, 3
+    // columns at Large, width-wrapped below it; the chip
+    // pool yields profiles first when it overflows.
+    val cellDp = LocalHomeCellDp.current
+    val large = rows >= 5
+    val small = span <= 4 || rows <= 2
+    val cap = when {
+        large -> 12
+        small -> 4
+        else -> 6
+    }
+    val chipPool = buildList<Pair<String, Boolean>> {
+        add("Wi-Fi" to wifiEnabled(context))
+        add("Bluetooth" to bluetoothEnabled(context))
+        add((brightness?.let { "$it%" } ?: "—") to false)
+        add("DND" to false)
+        add((if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}") to (fan != null && fan != 0))
+        add("Battery" to false)
+        add("Airplane" to airplaneEnabled(context))
+        add("Location" to false)
+        add("NFC" to false)
+        add("Rotate" to false)
+        add("Torch" to false)
+        ClusterTune.DriveMode.entries.forEach { add(it.label to (it == currentMode)) }
+    }
+    val pooled = if (chipPool.size > cap) {
+        chipPool.filter { (label, _) -> ClusterTune.DriveMode.entries.none { it.label == label } }
+            .ifEmpty { chipPool }
+    } else chipPool
+    val visible = pooled.take(cap)
+    val cols = if (large) 3 else (span * cellDp / 150f).toInt().coerceIn(2, 3)
     MockWidgetCard("Quick toggles", null, fs, fillHeight) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
-        ) {
-            ClusterTune.DriveMode.entries.forEach { mode ->
-                PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f))
+        visible.chunked(cols).forEachIndexed { rowIndex, rowChips ->
+            if (rowIndex > 0) Spacer(Modifier.height((fs * 0.7f).dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
+            ) {
+                rowChips.forEach { (label, on) ->
+                    PreviewChip(label, on, fs, Modifier.weight(1f))
+                }
+                repeat(cols - rowChips.size) { Spacer(Modifier.weight(1f)) }
             }
-            PreviewChip(
-                if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
-                fan != null && fan != 0, fs, Modifier.weight(1.2f)
-            )
         }
-        if (rows >= 2) {
-        Spacer(Modifier.height((fs * 0.7f).dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
-        ) {
-            PreviewChip("Wi-Fi", wifiEnabled(context), fs, Modifier.weight(1f))
-            PreviewChip("Bluetooth", bluetoothEnabled(context), fs, Modifier.weight(1f))
-            PreviewChip("Airplane", airplaneEnabled(context), fs, Modifier.weight(1f))
-            PreviewChip(
-                brightness?.let { "$it%" } ?: "—", false, fs, Modifier.weight(1f)
+        if (chipPool.size > visible.size) {
+            Spacer(Modifier.height((fs * 0.7f).dp))
+            Text(
+                "${chipPool.size - visible.size} more at Large",
+                style = sans(fs * 1.25f, 600, MockMuted),
+                maxLines = 1
             )
-        }
         }
     }
 }
@@ -5688,10 +5749,14 @@ private fun CapturesPreview(
 ) {
     val context = LocalContext.current
     val granted = Permissions.hasMediaAccess(context)
-    // Placed density: always 4 columns; 8 captures at
-    // 3+ rows, else 4.
-    val columns = 4
-    val cellCount = if (rows >= 3) 8 else 4
+    // Placed density: 2 columns on narrow tiles, else 4;
+    // as many 16:10 rows as the real height fits.
+    val cellDp = LocalHomeCellDp.current
+    val columns = if (span * cellDp < 340f || span <= 4) 2 else 4
+    val thumbH = ((span * cellDp - (columns - 1) * 8f) / columns) * (10f / 16f)
+    val rowsFit = ((rows * cellDp - 62f - if (rows >= 5) 30f else 0f) / (thumbH + 8f))
+        .toInt().coerceIn(1, 3)
+    val cellCount = columns * rowsFit
     val captures by produceState(
         initialValue = emptyList<RecentCaptures.Capture>(), granted, cellCount
     ) {
@@ -5829,13 +5894,9 @@ private fun RaNextPreview(
         offeredPreviewTarget(data, HomeWidgetType.RA_NEXT_UNLOCK) ==
             com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
         )
-    // Placed density: narrow tiles are Small even at two
-    // rows — 1 unlock; Medium 2; Large 5.
-    val unlockCount = when {
-        rows >= 3 -> 5
-        span <= 2 -> 1
-        else -> 2
-    }
+    // Placed density (Note 21): the row count comes from
+    // the tile's real height, same function as the card.
+    val unlockCount = nextUnlockRowCount(rows * LocalHomeCellDp.current)
     if (milestonesOffered) {
         val next = com.overclocked.launcher.data.Milestones
             .nextMilestones(data.milestoneStates, unlockCount)
@@ -6020,14 +6081,12 @@ private fun UpNextPreview(
     rows: Int = 2,
     autoScroll: Boolean = true
 ) {
-    // Placed density: 44dp rows in a scrolling column —
-    // about 1 / 3 / 5 visible at 1 / 2 / 3+ rows. A placed
-    // tile with auto-scroll off previews still.
-    val capacity = when {
-        rows >= 3 -> 5
-        rows == 2 -> 3
-        else -> 1
-    }
+    // Placed density: the same height-fit capacity the card
+    // uses. A placed tile with auto-scroll off previews
+    // still.
+    val tileH = rows * LocalHomeCellDp.current
+    val pitch = (if (tileH >= 260f) 46f else 38f) + 8f
+    val capacity = (((tileH - 92f) + 8f) / pitch).toInt().coerceIn(2, 5)
     val rawPhase = rememberPreviewPhase(9000)
     val phase = if (autoScroll) rawPhase else 0f
     val start = if (queue.size > capacity) (phase * queue.size).toInt() else 0
@@ -6104,9 +6163,9 @@ private fun PickForMePreview(
             (phase * candidates.size).toInt().coerceIn(0, (candidates.size - 1).coerceAtLeast(0))
         ) ?: drawn
     val faceKind = placedFace ?: when {
-        rows <= 1 -> "icon"
-        rows == 2 -> "box"
-        else -> "hero"
+        rows * LocalHomeCellDp.current < 150f -> "icon"
+        rows * LocalHomeCellDp.current >= 260f && span >= 6 -> "hero"
+        else -> "box"
     }
     val context = LocalContext.current
     val heroBitmap = rememberArtworkBitmap(
@@ -6289,13 +6348,13 @@ private fun FreeThisWeekPreview(
     // columns) drops the letter tile, subtitle and FREE
     // chip so full names show; the storefront chip stays
     // from 2 columns up.
-    val namesOnly = rows <= 1 || span <= 3
+    val namesOnly = rows * LocalHomeCellDp.current < 170f || span <= 6
     MockWidgetCard(
         "Free this week",
         if (sample) "Sample" else com.overclocked.launcher.data.FreeThisWeek.endsLabel(shown),
         fs, fillHeight
     ) {
-        shown.take(if (rows <= 1) 2 else 3).forEachIndexed { index, pick ->
+        shown.take(if (rows * LocalHomeCellDp.current < 140f) 2 else 3).forEachIndexed { index, pick ->
             if (index > 0) Spacer(Modifier.height((fs * 0.7f).dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!namesOnly) {
@@ -6341,7 +6400,7 @@ private fun FreeThisWeekPreview(
                 }
                 val storefront = com.overclocked.launcher.data.FreeThisWeek
                     .storefrontLabel(pick)
-                if (storefront != null && span >= 2) {
+                if (storefront != null && span >= 4) {
                     Spacer(Modifier.width((fs * 0.8f).dp))
                     Box(
                         Modifier

@@ -45,6 +45,7 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.HomeGlassBorder
 import com.overclocked.launcher.ui.theme.homeGlassBackground
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.readableOn
@@ -125,6 +126,27 @@ fun DriveModeCard(
 ) {
     val accent = LocalAccentColor.current
     val density = LocalDensity.current
+    // Note 3 (Dec 19): a press-and-hold pickup claims this
+    // card's focus deterministically (bounded retry, logged),
+    // matching the widget frames — the outline lands on the
+    // grabbed card once, immediately. Only the legacy section
+    // card claims; the DRIVE_MODES widget body leaves focus to
+    // its frame (focusRequester stays null there).
+    val driveFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var driveFocused by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(pickedUp) {
+        if (pickedUp) {
+            repeat(10) { attempt ->
+                if (driveFocused) return@LaunchedEffect
+                val ok = runCatching { driveFocus.requestFocus() }.getOrNull()
+                RiftEditFocus.log(
+                    "drive claim try $attempt req=$ok focused=$driveFocused"
+                )
+                kotlinx.coroutines.delay(100)
+            }
+            if (!driveFocused) RiftEditFocus.log("drive claim FAILED")
+        }
+    }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
@@ -184,7 +206,9 @@ fun DriveModeCard(
                 DriveModeCardBody(
                     ui, compact, effectiveSize, onLongPress,
                     onFocused = { onFocusedItem(FocusedHomeItem(widgetId = "drive-mode")) },
-                    onFocusLost = { onFocusedItem(focusLostItem("drive-mode")) }
+                    onFocusLost = { onFocusedItem(focusLostItem("drive-mode")) },
+                    focusRequester = driveFocus,
+                    onFocusChanged = { driveFocused = it }
                 )
                 if (editing) {
                     RemoveBadge(
@@ -260,7 +284,12 @@ fun DriveModeCardBody(
     effectiveSize: TileSize,
     onLongPress: () -> Unit = {},
     onFocused: () -> Unit = {},
-    onFocusLost: () -> Unit = {}
+    onFocusLost: () -> Unit = {},
+    // Note 3: set only by the legacy section card so a pickup
+    // can claim focus; the widget body leaves this null and
+    // its frame owns focus in edit mode.
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onFocusChanged: (Boolean) -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val small = effectiveSize.heightDp < 64f
@@ -304,8 +333,16 @@ fun DriveModeCardBody(
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (focusRequester != null) {
+                    Modifier.focusRequester(focusRequester)
+                } else Modifier
+            )
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .onFocusChanged { if (it.hasFocus) onFocused() else onFocusLost() }
+            .onFocusChanged {
+                onFocusChanged(it.isFocused)
+                if (it.hasFocus) onFocused() else onFocusLost()
+            }
             .focusOutline()
     ) {
         Box(Modifier.fillMaxSize().homeGlassBackground()) {
@@ -441,7 +478,9 @@ fun DriveModePlaceholderCard(
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
+            .onFocusChanged {
+                if (it.isFocused) onFocused()
+            }
             .focusOutline()
     ) {
         Box(Modifier.fillMaxSize().homeGlassBackground()) {

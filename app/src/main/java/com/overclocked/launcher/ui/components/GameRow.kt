@@ -34,6 +34,7 @@ import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.readableOn
 
 /**
  * One game row, shared by the console games menu and the
@@ -61,6 +62,10 @@ fun GameRowCard(
     artworkFit: com.overclocked.launcher.data.ArtworkFit =
         com.overclocked.launcher.data.ArtworkFit.DEFAULT,
     onYPress: (() -> Unit)? = null,
+    // Variant A list parity: mockup meta under the title
+    // (replaces the hours line) and a NEW tag beside it.
+    metaText: String? = null,
+    isNew: Boolean = false,
     // B63: favorited games wear a small star badge on the bottom
     // right of their artwork thumbnail.
     isFavorite: Boolean = false,
@@ -140,6 +145,20 @@ fun GameRowCard(
                         color = OverclockedColors.TextPrimary,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isNew) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            Modifier
+                                .background(LocalAccentColor.current, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                "NEW",
+                                style = com.overclocked.launcher.controlcenter.mono(8.5f, 800, LocalAccentColor.current.readableOn(), 0.08f),
+                                maxLines = 1
+                            )
+                        }
+                    }
                     // B63: no artwork to badge — the star rides next
                     // to the title instead, so a favorite still shows.
                     if (isFavorite && art == null) {
@@ -152,7 +171,15 @@ fun GameRowCard(
                         )
                     }
                 }
-                if (playedMinutes > 0) {
+                if (metaText != null) {
+                    Text(
+                        metaText,
+                        style = OverclockedTypography.labelSmall,
+                        color = OverclockedColors.TextMuted,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                } else if (playedMinutes > 0) {
                     Text(
                         "${formatPlaytime(playedMinutes)} played",
                         style = OverclockedTypography.labelSmall,

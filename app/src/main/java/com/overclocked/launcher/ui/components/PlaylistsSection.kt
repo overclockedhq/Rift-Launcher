@@ -136,10 +136,19 @@ fun PlaylistsSection(
 
     // Playlist V3: the binder (rendered by LibraryScreen)
     // flips between these without backing out, so report the
-    // ordered list whenever it changes. Favorites first,
-    // then Continue / Most Played / user playlists.
-    LaunchedEffect(favorites, collections) {
-        onCollectionsChanged(listOf(favorites) + collections)
+    // ordered list whenever it changes. Note 11: the binder
+    // rail lists every tab in rack order — Favorites,
+    // Surprise me, Continue Playing, Most Played, user
+    // playlists — so Surprise me rides in the reported list
+    // as an auto-collection over the whole library (its
+    // binder page shows every game; its primary pill still
+    // launches a random pick). The rack keeps its own
+    // Surprise action entry and never sees this duplicate.
+    LaunchedEffect(favorites, collections, games) {
+        val surprise = PlaylistCollection.Auto(
+            "surprise", "Surprise me", "One random game from your whole library", games
+        )
+        onCollectionsChanged(listOf(favorites, surprise) + collections)
     }
 
     // B64 order: Favorites, Surprise me, the rest, then "+ New playlist".

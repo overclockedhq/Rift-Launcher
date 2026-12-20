@@ -129,7 +129,11 @@ class LauncherRepository(private val context: Context) {
          * 2x2 rail) at the full 6-column width. Seed path
          * only — existing layouts keep their JBI size.
          */
-        const val JUMP_BACK_IN_SEED_HEIGHT_DP = 288f
+        // Square-grid units (Note 16): 4 rows tall. The old Large
+        // seed was 3 rows of 96dp (288dp); 4 square rows at the
+        // reference cell (~86dp) keep the same physical height,
+        // so the hero + 2x2 rail shows out of the box.
+        const val JUMP_BACK_IN_SEED_HEIGHT_DP = 384f
         // Dec 16 settings redo: the floor drops from 0.8 (89% shown)
         // to 0.765 (85% shown) so the inline UI-size slider covers
         // the mockup's 85% stop and its 88% quick stop. Stored values
@@ -294,6 +298,10 @@ class LauncherRepository(private val context: Context) {
     // Android grid — see migrateStandardGrid(). The old grid15 flag
     // is retired with it.
     private val standardGridMigratedKey = booleanPreferencesKey("standard_grid_migrated")
+    // 0.5.9 system PR (Note 16): the 6-column / 96dp-row grid
+    // becomes 12 columns of true square cells — see
+    // migrateSquareGrid(). Versioned so the mapping runs once.
+    private val squareGridMigratedKey = booleanPreferencesKey("square_grid_migrated_v1")
     // v0.1.12: home styles become widgets — see
     // migrateHomeStylesToWidgets().
     private val homeStyleWidgetsMigratedKey = booleanPreferencesKey("home_style_widgets_migrated")
@@ -1988,7 +1996,10 @@ class LauncherRepository(private val context: Context) {
             if (item.gridCol >= 0) item
             else {
                 val placed = item.copy(gridCol = col, gridRow = 0)
-                col += item.size.spanCols()
+                // Legacy span: this migration feeds the 6-column
+                // standard grid (migrateSquareGrid maps onward).
+                col += (item.size.widthFraction * HOME_GRID_LEGACY_COLUMNS)
+                    .let { kotlin.math.round(it).toInt() }.coerceIn(1, HOME_GRID_LEGACY_COLUMNS)
                 placed
             }
         }
@@ -1998,7 +2009,8 @@ class LauncherRepository(private val context: Context) {
         val placedStatCols = mutableMapOf<String, Int>()
         order.forEach { key ->
             placedStatCols[key] = statCol
-            statCol += (sizes[key] ?: TileSize(0.31f, 110f)).spanCols()
+            statCol += ((sizes[key] ?: TileSize(0.31f, 110f)).widthFraction * HOME_GRID_LEGACY_COLUMNS)
+                .let { kotlin.math.round(it).toInt() }.coerceIn(1, HOME_GRID_LEGACY_COLUMNS)
         }
         context.launcherDataStore.edit { editable ->
             editable[freePlacementMigratedKey] = true
@@ -2040,59 +2052,79 @@ class LauncherRepository(private val context: Context) {
         val prefs = context.launcherDataStore.data.first()
         if (prefs[standardGridMigratedKey] == true) return
         // Scale stored 15-box cells onto the 6-column grid
-        // (rounded to the nearest new cell).
+        // (rounded to the nearest new cell). This is LEGACY math:
+        // it targets the pre-0.5.9 6-column grid on purpose —
+        // migrateSquareGrid() runs right after and maps the
+        // result onto the 12-column square grid. Using the
+        // current HOME_GRID_COLUMNS here would double-scale a
+        // straight-from-15-box upgrade.
         fun scaleCol(oldCol: Int): Int =
-            if (oldCol < 0) oldCol else (oldCol * HOME_GRID_COLUMNS + 7) / 15
+            if (oldCol < 0) oldCol else (oldCol * HOME_GRID_LEGACY_COLUMNS + 7) / 15
         fun scaleRow(oldRow: Int): Int =
             if (oldRow < 0) oldRow else (oldRow * 56 + 48) / 96
+        fun legacyQuantized(size: TileSize): TileSize {
+            val cols = (size.widthFraction * HOME_GRID_LEGACY_COLUMNS)
+                .let { kotlin.math.round(it).toInt() }.coerceIn(1, HOME_GRID_LEGACY_COLUMNS)
+            val rows = (size.heightDp / HOME_GRID_LEGACY_ROW_DP)
+                .let { kotlin.math.round(it).toInt() }.coerceAtLeast(1)
+            return TileSize(
+                widthFraction = cols / HOME_GRID_LEGACY_COLUMNS.toFloat(),
+                heightDp = rows * HOME_GRID_LEGACY_ROW_DP
+            )
+        }
+        fun legacySpanCols(size: TileSize): Int =
+            (size.widthFraction * HOME_GRID_LEGACY_COLUMNS)
+                .let { kotlin.math.round(it).toInt() }.coerceIn(1, HOME_GRID_LEGACY_COLUMNS)
         val widgets = homeWidgets.first().sortedBy { it.position }
         val placedWidgets = placeTiles(
             tiles = widgets.map {
                 it.copy(
-                    size = it.size.boxQuantized(),
+                    size = legacyQuantized(it.size),
                     gridCol = scaleCol(it.gridCol),
                     gridRow = scaleRow(it.gridRow)
                 )
             },
             colOf = { it.gridCol },
             rowOf = { it.gridRow },
-            spanColsOf = { it.size.spanCols() },
+            spanColsOf = { legacySpanCols(it.size) },
             spanRowsOf = { it.size.gridRows() },
-            setCell = { w, c, r -> w.copy(gridCol = c, gridRow = r) }
+            setCell = { w, c, r -> w.copy(gridCol = c, gridRow = r) },
+            columns = HOME_GRID_LEGACY_COLUMNS
         )
         val pinned = pinnedItems.first().sortedBy { it.position }
         val placedPinned = placeTiles(
             tiles = pinned.map {
                 it.copy(
-                    size = it.size.boxQuantized(),
+                    size = legacyQuantized(it.size),
                     gridCol = scaleCol(it.gridCol),
                     gridRow = scaleRow(it.gridRow)
                 )
             },
             colOf = { it.gridCol },
             rowOf = { it.gridRow },
-            spanColsOf = { it.size.spanCols() },
+            spanColsOf = { legacySpanCols(it.size) },
             spanRowsOf = { it.size.gridRows() },
-            setCell = { item, c, r -> item.copy(gridCol = c, gridRow = r) }
+            setCell = { item, c, r -> item.copy(gridCol = c, gridRow = r) },
+            columns = HOME_GRID_LEGACY_COLUMNS
         )
         // Stats: quantize sizes, then lay the strip out left to
         // right in order, pushing a stat right only where its
         // footprint would overlap the previous one.
         val order = statOrder.first()
-        val sizes = statSizes.first().mapValues { it.value.boxQuantized() }
+        val sizes = statSizes.first().mapValues { legacyQuantized(it.value) }
         val storedCols = statGridCols.first()
         val placedStatCols = mutableMapOf<String, Int>()
         var cursor = 0
         order.forEach { key ->
-            val span = (sizes[key] ?: TileSize(0.31f, 110f).boxQuantized()).spanCols()
+            val span = legacySpanCols(sizes[key] ?: legacyQuantized(TileSize(0.31f, 110f)))
             val col = (storedCols[key]?.let { scaleCol(it) } ?: cursor).coerceAtLeast(cursor)
-                .coerceIn(0, (HOME_GRID_COLUMNS - span).coerceAtLeast(0))
+                .coerceIn(0, (HOME_GRID_LEGACY_COLUMNS - span).coerceAtLeast(0))
             placedStatCols[key] = col
             cursor = col + span
         }
-        val hero = heroSize.first().boxQuantized()
-        val clock = essentialClockSize.first().boxQuantized()
-        val drive = driveModeSize.first().boxQuantized()
+        val hero = legacyQuantized(heroSize.first())
+        val clock = legacyQuantized(essentialClockSize.first())
+        val drive = legacyQuantized(driveModeSize.first())
         context.launcherDataStore.edit { editable ->
             editable[standardGridMigratedKey] = true
             editable[homeWidgetsKey] = json.encodeToString(
@@ -2106,6 +2138,116 @@ class LauncherRepository(private val context: Context) {
             editable[heroSizeKey] = json.encodeToString(hero)
             editable[essentialClockSizeKey] = json.encodeToString(clock)
             editable[driveModeSizeKey] = json.encodeToString(drive)
+        }
+    }
+
+    /**
+     * The square cell size the migration maps rows against: the
+     * home grid's real cell — landscape viewport width in layout
+     * dp (display dp divided by the stored UI scale, the same
+     * fallback MainActivity uses before the home is measured)
+     * minus the column's 40dp of side padding, over 12 columns.
+     */
+    private suspend fun squareGridCellDp(): Float {
+        val metrics = context.resources.displayMetrics
+        val widthDp = maxOf(metrics.widthPixels, metrics.heightPixels) / metrics.density
+        val scale = uiScale.first().coerceAtLeast(0.1f)
+        return homeCellDp((widthDp / scale - 40f).coerceAtLeast(0f))
+    }
+
+    /**
+     * One-time 0.5.9 migration (Note 16, 12 columns LOCKED): the
+     * 6-column / 96dp-row placement grid becomes 12 columns of
+     * true square cells. Every stored tile (home widgets, pinned
+     * items, stats strip) is mapped with
+     * [migrateRectToSquareGrid] — columns x2, rows scaled by
+     * 96 / cellDp so physical heights survive as closely as whole
+     * square rows allow — then [resolveSquareGridCollisions]
+     * pushes any colliding tile down to the first free slot in
+     * reading order, per page, across BOTH tile lists (they share
+     * one visual grid). Sizes are rewritten in square units
+     * ([TileSize.migratedToSquareGrid]); overflow extends the
+     * page's rows rather than dropping a tile. Fresh installs
+     * have nothing to map: the flag is set and the style seeds
+     * below already seed in square units. Guarded by
+     * [squareGridMigratedKey]; runs after [migrateStandardGrid]
+     * and before repairHomeLayout in MainActivity.
+     */
+    suspend fun migrateSquareGrid() {
+        val prefs = context.launcherDataStore.data.first()
+        if (prefs[squareGridMigratedKey] == true) return
+        val cellDp = squareGridCellDp()
+        val widgets = homeWidgets.first().sortedBy { it.position }
+        val pinned = pinnedItems.first().sortedBy { it.position }
+        // Old spans must be read against the LEGACY grid: the
+        // stored widthFraction is oldSpan/6, so reading it with
+        // the new spanCols() would double-count the scale.
+        fun legacySpanCols(size: TileSize): Int =
+            (size.widthFraction * HOME_GRID_LEGACY_COLUMNS)
+                .let { kotlin.math.round(it).toInt() }.coerceIn(1, HOME_GRID_LEGACY_COLUMNS)
+        val rects = mutableListOf<SquareGridRect>()
+        widgets.forEach { w ->
+            rects += migrateRectToSquareGrid(
+                SquareGridRect(
+                    key = "w:${w.id}", page = w.page,
+                    col = w.gridCol, row = w.gridRow,
+                    spanCols = legacySpanCols(w.size), spanRows = w.size.gridRows()
+                ),
+                cellDp
+            )
+        }
+        pinned.forEach { item ->
+            rects += migrateRectToSquareGrid(
+                SquareGridRect(
+                    key = "p:${item.packageName}", page = item.page,
+                    col = item.gridCol, row = item.gridRow,
+                    spanCols = legacySpanCols(item.size), spanRows = item.size.gridRows()
+                ),
+                cellDp
+            )
+        }
+        val resolved = resolveSquareGridCollisions(rects).associateBy { it.key }
+        val placedWidgets = widgets.map { w ->
+            val rect = resolved.getValue("w:${w.id}")
+            w.copy(
+                size = w.size.migratedToSquareGrid(cellDp),
+                gridCol = rect.col,
+                gridRow = rect.row
+            )
+        }
+        val placedPinned = pinned.map { item ->
+            val rect = resolved.getValue("p:${item.packageName}")
+            item.copy(
+                size = item.size.migratedToSquareGrid(cellDp),
+                gridCol = rect.col,
+                gridRow = rect.row
+            )
+        }
+        // Stats strip: columns double, sizes keep their width
+        // fraction (the span doubles with the column count) and
+        // their strip height; lay out left-to-right in order,
+        // pushing right only where a footprint would overlap.
+        val order = statOrder.first()
+        val sizes = statSizes.first()
+        val storedCols = statGridCols.first()
+        val placedStatCols = mutableMapOf<String, Int>()
+        var cursor = 0
+        order.forEach { key ->
+            val span = (sizes[key] ?: TileSize(0.31f, 110f)).spanCols()
+            val col = (storedCols[key]?.let { it * 2 } ?: cursor).coerceAtLeast(cursor)
+                .coerceIn(0, (HOME_GRID_COLUMNS - span).coerceAtLeast(0))
+            placedStatCols[key] = col
+            cursor = col + span
+        }
+        context.launcherDataStore.edit { editable ->
+            editable[squareGridMigratedKey] = true
+            editable[homeWidgetsKey] = json.encodeToString(
+                placedWidgets.mapIndexed { i, w -> w.copy(position = i) }
+            )
+            editable[pinnedItemsKey] = json.encodeToString(
+                placedPinned.mapIndexed { i, item -> item.copy(position = i) }
+            )
+            editable[statGridColsKey] = json.encodeToString(placedStatCols)
         }
     }
 
@@ -2150,8 +2292,9 @@ class LauncherRepository(private val context: Context) {
                         target = "",
                         position = 0,
                         // Chris (Dec 19, 2026): seed at Large
-                        // (6x3) so the hero + 2x2 rail shows
-                        // out of the box on a fresh install.
+                        // (12x4 square cells) so the hero + 2x2
+                        // rail shows out of the box on a fresh
+                        // install.
                         size = TileSize(1f, JUMP_BACK_IN_SEED_HEIGHT_DP)
                     )
                 }
@@ -2168,7 +2311,7 @@ class LauncherRepository(private val context: Context) {
                         label = game.title,
                         target = game.id,
                         position = 0,
-                        size = TileSize(1f, 168f)
+                        size = TileSize(1f, 192f)
                     )
                 }
             }
@@ -2180,7 +2323,7 @@ class LauncherRepository(private val context: Context) {
                         label = "Clock",
                         target = "",
                         position = 0,
-                        size = TileSize(1f, 120f)
+                        size = TileSize(1f, 192f)
                     )
                 }
             }
@@ -2321,11 +2464,12 @@ class LauncherRepository(private val context: Context) {
         rowOf: (T) -> Int,
         spanColsOf: (T) -> Int,
         spanRowsOf: (T) -> Int,
-        setCell: (T, Int, Int) -> T
+        setCell: (T, Int, Int) -> T,
+        columns: Int = HOME_GRID_COLUMNS
     ): List<T> {
         val occupied = mutableSetOf<Pair<Int, Int>>()
         fun footprintFree(col: Int, row: Int, spanCols: Int, spanRows: Int): Boolean {
-            if (col < 0 || row < 0 || col + spanCols > HOME_GRID_COLUMNS) return false
+            if (col < 0 || row < 0 || col + spanCols > columns) return false
             for (c in col until col + spanCols) {
                 for (r in row until row + spanRows) {
                     if ((c to r) in occupied) return false
@@ -2339,17 +2483,17 @@ class LauncherRepository(private val context: Context) {
             }
         }
         return tiles.map { tile ->
-            val spanCols = spanColsOf(tile).coerceIn(1, HOME_GRID_COLUMNS)
+            val spanCols = spanColsOf(tile).coerceIn(1, columns)
             val spanRows = spanRowsOf(tile).coerceAtLeast(1)
             var col = colOf(tile).coerceAtLeast(0)
-                .coerceIn(0, (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0))
+                .coerceIn(0, (columns - spanCols).coerceAtLeast(0))
             var row = rowOf(tile).coerceAtLeast(0)
             if (!footprintFree(col, row, spanCols, spanRows)) {
                 var found: Pair<Int, Int>? = null
                 var r = row
                 while (found == null && r < row + 64) {
                     var c = if (r == row) col else 0
-                    while (c + spanCols <= HOME_GRID_COLUMNS) {
+                    while (c + spanCols <= columns) {
                         if (footprintFree(c, r, spanCols, spanRows)) {
                             found = c to r
                             break
@@ -2533,7 +2677,7 @@ class LauncherRepository(private val context: Context) {
     }
 
     /** Add an app to the home screen (appended at the end). No-op if already pinned. */
-    suspend fun pinApp(app: InstalledApp, size: TileSize = TileSize(0.15f, 96f)) {
+    suspend fun pinApp(app: InstalledApp, size: TileSize = tileSizeForCells(2, 2)) {
         val current = pinnedItems.first().toMutableList()
         if (current.any { it.packageName == app.packageName }) return
         val span = size.spanCols()
@@ -2746,16 +2890,17 @@ class LauncherRepository(private val context: Context) {
         val pinned = pinnedItems.first()
         // Home refresh (Chris, Dec 19): Cluster Tune and
         // Storage have no Large size any more. A tile of
-        // either type stored taller than 2 rows or wider
-        // than 4 columns clamps to the Medium preset (4x2)
-        // on load, keeping its cell — the sanitize below
-        // re-clamps the column for the new span.
+        // either type stored taller than the Medium preset
+        // (3 square rows, the migration-equivalent Medium)
+        // or wider than 8 columns clamps to Medium on load,
+        // keeping its cell — the sanitize below re-clamps
+        // the column for the new span.
         val clamped = widgets.map { w ->
             if ((w.type == HomeWidgetType.DRIVE_MODES ||
                     w.type == HomeWidgetType.STORAGE) &&
-                (w.size.gridRows() > 2 || w.size.spanCols() > 4)
+                (w.size.gridRows() > 3 || w.size.spanCols() > 8)
             ) {
-                w.copy(size = TileSize(4f / 6f, 192f))
+                w.copy(size = tileSizeForCells(8, w.size.gridRows().coerceAtMost(3)))
             } else w
         }
         val (fixedWidgets, fixedPinned) = sanitizeHomeTiles(clamped, pinned, pages.size)
@@ -2993,14 +3138,14 @@ class LauncherRepository(private val context: Context) {
             if (it.id == id) {
                 // Home refresh (Chris, Dec 19): Cluster Tune
                 // and Storage stop at Medium — a resize past
-                // 4 columns or 2 rows lands on the Medium
-                // preset instead of resurrecting the removed
+                // 8 columns or the Medium row count lands on
+                // Medium instead of resurrecting the removed
                 // Large size.
                 val effective = if ((it.type == HomeWidgetType.DRIVE_MODES ||
                         it.type == HomeWidgetType.STORAGE) &&
-                    (size.gridRows() > 2 || size.spanCols() > 4)
+                    (size.gridRows() > 3 || size.spanCols() > 8)
                 ) {
-                    TileSize(4f / 6f, 192f)
+                    tileSizeForCells(8, size.gridRows().coerceAtMost(3))
                 } else size
                 it.copy(size = effective)
             } else it
