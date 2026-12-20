@@ -160,6 +160,7 @@ fun UnifiedHomeScreen(
     // the Pick for me widget's persisted draw / reroll.
     onOpenAchievements: (String?) -> Unit = {},
     onRetargetWidget: (HomeWidget, String, String) -> Unit = { _, _, _ -> },
+    onChangePhotoWidget: (HomeWidget) -> Unit = {},
     // Home refresh (Dec 19, 2026): pass-through of the shared
     // milestone evaluation for the Next unlock widget's
     // milestones source.
@@ -527,6 +528,7 @@ fun UnifiedHomeScreen(
                     onToggleCompact = onToggleDriveModeCompact,
                     onResize = onResizeDriveMode,
                     onDrop = handleDrop,
+                    onFocusedItem = onFocusedItem,
                     modifier = if (canvasWidth != null) {
                         Modifier.width((canvasWidth - 40.dp) * HOME_GRID_COLUMNS / gridColumns)
                     } else Modifier
@@ -581,6 +583,7 @@ fun UnifiedHomeScreen(
                     onRequestMediaPermission = onRequestMediaPermission,
                     onOpenAchievements = onOpenAchievements,
                     onRetargetWidget = onRetargetWidget,
+                    onChangePhotoWidget = onChangePhotoWidget,
                     milestoneStates = milestoneStates,
                     comebackGameIds = comebackGameIds,
                     onWidgetEscapeAbove = onWidgetEscapeAbove,
@@ -606,6 +609,7 @@ fun UnifiedHomeScreen(
                     onToggleCompact = onToggleDriveModeCompact,
                     onResize = onResizeDriveMode,
                     onDrop = handleDrop,
+                    onFocusedItem = onFocusedItem,
                     modifier = if (canvasWidth != null) {
                         Modifier.width((canvasWidth - 40.dp) * HOME_GRID_COLUMNS / gridColumns)
                     } else Modifier

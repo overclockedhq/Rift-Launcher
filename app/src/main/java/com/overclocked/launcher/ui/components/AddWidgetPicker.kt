@@ -3,6 +3,12 @@ package com.overclocked.launcher.ui.components
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -102,7 +108,11 @@ import com.overclocked.launcher.data.BuiltInBackground
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
+import com.overclocked.launcher.data.homeCellDp
+import com.overclocked.launcher.data.squarePresetSize
+import com.overclocked.launcher.data.statPresetSize
 import com.overclocked.launcher.data.tileSizeForCells
+import com.overclocked.launcher.data.widePresetSize
 import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomeWidget
@@ -120,15 +130,21 @@ import com.overclocked.launcher.data.StockWallpapers
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.clampGridCol
 import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.achievementGameFace
+import com.overclocked.launcher.data.resolvedFace
 import com.overclocked.launcher.data.missingDualSourceTarget
+import com.overclocked.launcher.data.nextUnlockMilestones
+import com.overclocked.launcher.data.pointsRiftSource
 import com.overclocked.launcher.data.parseAchievementGameTarget
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.readableOn
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.WeekFields
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -177,6 +193,40 @@ private val MockText = Color(0xFFF4F2F7)
 private val MockMuted = Color(0xFFA49FB2)
 private val MockFaint = Color(0xFF6F6A7E)
 
+/**
+ * Fix round (Dec 19, 2026, Notes 5/26): preview motion runs
+ * on one shared phase so moving widgets (cover rows, queues,
+ * bubbles, rerolls) animate in the picker and in the
+ * placement ghost exactly as placed — and freeze to a static
+ * frame when reduce-effects is on.
+ */
+@Composable
+private fun rememberPreviewPhase(periodMs: Int = 6000): Float {
+    val reduceEffects = LocalReduceEffects.current
+    val transition = rememberInfiniteTransition(label = "preview-motion")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(periodMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "preview-phase"
+    )
+    return if (reduceEffects) 0f else phase
+}
+
+/** Ghost/existing-tile type size, proportional to the miniature's scale. */
+private fun previewFsForScale(scale: Float): Float =
+    (12.4f * scale).coerceIn(5f, 12.4f)
+
+/** S/M/L index a footprint reads as, for previews keyed by size class. */
+private fun previewSizeIndex(span: Int, rows: Int): Int = when {
+    rows >= 5 || (span >= 6 && rows >= 4) -> 2
+    span <= 2 || (span <= 4 && rows <= 2) -> 0
+    else -> 1
+}
+
 @Composable
 private fun pickerAccent(): Color = LocalAccentColor.current
 
@@ -191,26 +241,14 @@ private enum class PickerStep { MAIN, GAME, HERO, APP, ACHIEVEMENT, UP_NEXT }
 private enum class FocusZone { LIST, WALLPAPER, SIZE, ADD, PANEL }
 
 /** S / M / L as square-grid footprints (Note 16, 12 columns):
- * wide keeps the old physical widths (4/8/8 cells) with row
- * counts the migration maps the old heights to; square is true
- * squares (2x2, 4x4, 6x6); stat stays wide-and-short. */
-private fun wideSize(index: Int): TileSize = when (index) {
-    0 -> tileSizeForCells(4, 2)
-    2 -> tileSizeForCells(8, 3)
-    else -> tileSizeForCells(8, 2)
-}
+ * the Models presets map each pre-0.5.9 physical footprint
+ * through the migration's edge scaling at the real cell size,
+ * so a new placement matches a migrated tile exactly. */
+private fun wideSize(index: Int, cellDp: Float): TileSize = widePresetSize(index, cellDp)
 
-private fun squareSize(index: Int): TileSize = when (index) {
-    0 -> tileSizeForCells(2, 2)
-    2 -> tileSizeForCells(6, 6)
-    else -> tileSizeForCells(4, 4)
-}
+private fun squareSize(index: Int): TileSize = squarePresetSize(index)
 
-private fun statSize(index: Int): TileSize = when (index) {
-    0 -> tileSizeForCells(2, 1)
-    2 -> tileSizeForCells(4, 2)
-    else -> tileSizeForCells(4, 1)
-}
+private fun statSize(index: Int, cellDp: Float): TileSize = statPresetSize(index, cellDp)
 
 private class PickerEntry(
     val id: String,
@@ -251,7 +289,13 @@ private class PreviewData(
     // a placement would actually take (the second placement
     // previews the other source).
     val milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
-    val placedWidgets: List<HomeWidget> = emptyList()
+    val placedWidgets: List<HomeWidget> = emptyList(),
+    // Fix round (Note 26): the Cluster Tune card's compact
+    // toggle, so its preview shows the form the card has.
+    val driveModeCompact: Boolean = true,
+    // Widget conformance: scraped icons so the GAME pin
+    // preview's icon face matches the placed tile.
+    val gameIconArtwork: Map<String, String> = emptyMap()
 )
 
 @Composable
@@ -268,6 +312,7 @@ fun AddWidgetPickerSheet(
     playtime: Map<String, PlaytimeEntry> = emptyMap(),
     jumpBackInGame: GameEntry? = null,
     driveModeUi: DriveModeUi? = null,
+    driveModeCompact: Boolean = true,
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     batterySamples: List<BatterySample> = emptyList(),
@@ -303,6 +348,7 @@ fun AddWidgetPickerSheet(
     onAddApp: (InstalledApp, TileSize, HomePlacement) -> Unit,
     onAddPlaytime: (TileSize, HomePlacement) -> Unit,
     onAddGames: (TileSize, HomePlacement) -> Unit = { _, _ -> },
+    onAddStorageStat: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddDriveModes: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onAddQuickSettings: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     // Phase 6: dual-source adds carry the offered source —
@@ -325,6 +371,13 @@ fun AddWidgetPickerSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    // The real square-cell size: presets and previews derive
+    // from it so picker footprints match migrated tiles.
+    val pickerCellDp = homeGridMetrics?.cellWidthDp
+        ?: homeCellDp(
+            (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40f)
+                .coerceAtLeast(0f)
+        )
     var step by remember { mutableStateOf(PickerStep.MAIN) }
     var wallpaperOpen by remember { mutableStateOf(false) }
     var focusZone by remember { mutableStateOf(FocusZone.LIST) }
@@ -335,42 +388,42 @@ fun AddWidgetPickerSheet(
     val dedupWidgets = if (layoutMode == HomeLayoutMode.SCROLL_RIGHT) {
         widgets.filter { it.page == pageIndex }
     } else widgets
-    val entries = remember(widgets, games, apps, statsStripVisible, hiddenStats, statOrder, driveModeVisible) {
+    val entries = remember(widgets, games, apps, statsStripVisible, hiddenStats, statOrder, driveModeVisible, pickerCellDp) {
         listOf(
             PickerEntry(
                 "clock", "Clock", "Time and date, big enough to read across the room.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.CLOCK },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "jump", "Jump Back In", "Your last game, one press from resuming where you left off.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.JUMP_BACK_IN },
                 disabledText = "Already on home"
             ),
             PickerEntry(
                 "favorites", "Favorites", "Your favorite games and apps on one shelf.",
-                ::wideSize, defaultSizeIndex = 2,
+                { idx -> wideSize(idx, pickerCellDp) }, defaultSizeIndex = 2,
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.FAVORITES },
                 disabledText = "Already on home"
             ),
             PickerEntry(
-                "playtime", "Playtime", "Your playtime at a glance — total time and your busiest days.",
-                ::wideSize,
+                "playtime", "Most Played", "Your most-played games and apps, ranked — with this week at a glance.",
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.PLAYTIME },
                 disabledText = "Already on home"
             ),
             PickerEntry(
-                "performance", "Performance", "CPU, GPU and temps live — the cluster, without opening settings.",
-                ::wideSize,
+                "cluster-tune", "Cluster Tune", "Performance profiles for the cluster — switch modes without opening settings.",
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = !driveModeVisible && dedupWidgets.none { it.type == HomeWidgetType.DRIVE_MODES },
                 disabledText = "Already on home",
                 sizeCount = 2
             ),
             PickerEntry(
                 "hero", "Hero", "Now Playing hero card for a game — big art, one press to play.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = games.isNotEmpty(),
                 disabledText = if (games.isEmpty()) "No games. Link a ROM folder first" else null,
                 step = PickerStep.HERO
@@ -391,7 +444,7 @@ fun AddWidgetPickerSheet(
             ),
             PickerEntry(
                 "photo", "Photo", "A picture from your storage, framed on your home screen.",
-                ::wideSize
+                { idx -> wideSize(idx, pickerCellDp) }
             ),
             // Round 2: the bundled Stats strip entry is retired
             // (storage and battery have dedicated widgets). The
@@ -401,18 +454,27 @@ fun AddWidgetPickerSheet(
             // must not block re-adding the rolling card.
             PickerEntry(
                 "games", "All games", "Your library rolling by — covers, heroes and the count. Large becomes a scrolling cover wall.",
-                ::statSize,
+                { idx -> statSize(idx, pickerCellDp) },
                 enabled = dedupWidgets.none {
                     it.type == HomeWidgetType.STAT && it.target == "games"
                 },
                 disabledText = "Already on home"
+            ),
+            PickerEntry(
+                "storage-stat", "Storage stat", "Free space at a glance, with the same warning before it fills.",
+                { idx -> statSize(idx, pickerCellDp) },
+                enabled = dedupWidgets.none {
+                    it.type == HomeWidgetType.STAT && it.target == "storage"
+                },
+                disabledText = "Already on home",
+                sizeCount = 2
             ),
             // Dec 19, 2026: the plain Battery widget is removed
             // — Battery forecast below is the only battery
             // widget (placed battery stats migrate to it).
             PickerEntry(
                 "storage", "Storage", "Internal and SD card space, with a warning before a card fills up.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.STORAGE },
                 disabledText = "Already on this page",
                 // Phase 4: Storage lost its Large size.
@@ -425,7 +487,7 @@ fun AddWidgetPickerSheet(
                 disabledText = "Already on this page"
             ),
             PickerEntry(
-                "today", "Today", "Today's playtime against a daily goal you set with Y.",
+                "today", "Today", "Today's playtime against a daily goal you set with X.",
                 ::squareSize,
                 enabled = widgets.none { it.type == HomeWidgetType.TODAY_SESSION },
                 disabledText = "Already on this page"
@@ -438,19 +500,19 @@ fun AddWidgetPickerSheet(
             ),
             PickerEntry(
                 "thermals", "Thermals", "CPU, GPU and battery temps with throttling status and session peak.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.THERMALS },
                 disabledText = "Already on this page"
             ),
             PickerEntry(
                 "quick-toggles", "Quick toggles", "Performance profile, fan, radios and brightness — toggled in place.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.QUICK_TOGGLES },
                 disabledText = "Already on this page"
             ),
             PickerEntry(
                 "captures", "Recent captures", "Your latest screenshots and clips, one tap to open or share.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.RECENT_CAPTURES },
                 disabledText = "Already on this page"
             ),
@@ -471,7 +533,7 @@ fun AddWidgetPickerSheet(
                     else ->
                         "RetroAchievements or Rift points, this week and lifetime. Large shows both; place it twice for one of each."
                 },
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = missingDualSourceTarget(
                     HomeWidgetType.ACHIEVEMENT_POINTS,
                     dedupWidgets.filter { it.type == HomeWidgetType.ACHIEVEMENT_POINTS }
@@ -507,7 +569,7 @@ fun AddWidgetPickerSheet(
                     else ->
                         "Your closest unlocks — 1, 2 or 5 by size. RetroAchievements or Rift milestones; place it twice for one of each."
                 },
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = missingDualSourceTarget(
                     HomeWidgetType.RA_NEXT_UNLOCK,
                     dedupWidgets.filter { it.type == HomeWidgetType.RA_NEXT_UNLOCK }
@@ -518,7 +580,7 @@ fun AddWidgetPickerSheet(
             PickerEntry(
                 "up-next", "Up next",
                 "Your backlog queue — pin up to $UP_NEXT_MAX_GAMES games to play next.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = games.isNotEmpty() &&
                     widgets.none { it.type == HomeWidgetType.UP_NEXT },
                 disabledText = if (games.isEmpty()) {
@@ -543,7 +605,7 @@ fun AddWidgetPickerSheet(
             PickerEntry(
                 "free-week", "Free this week",
                 "Free-to-keep PC games from Overclocked Weekly × FreeGG.",
-                ::wideSize,
+                { idx -> wideSize(idx, pickerCellDp) },
                 enabled = widgets.none { it.type == HomeWidgetType.FREE_THIS_WEEK },
                 disabledText = "Already on this page"
             )
@@ -686,11 +748,12 @@ fun AddWidgetPickerSheet(
         // Cluster Tune and Storage lost their Large size
         // (Dec 19, 2026): the corner drag clamps to the
         // Medium footprint too.
-        val mediumCapped = entry.id == "performance" || entry.id == "storage"
-        // Square-grid Medium is 8x2; the corner drag may grow
-        // other widgets to 6 rows (the frame's resize ceiling).
+        val mediumCapped = entry.id == "cluster-tune" || entry.id == "storage"
+        // Square-grid Medium is the migration-equivalent
+        // footprint; the corner drag may grow other widgets
+        // to 6 rows (the frame's resize ceiling).
         val maxSpan = if (mediumCapped) 8 else HOME_GRID_COLUMNS
-        val maxRows = if (mediumCapped) 2 else 6
+        val maxRows = if (mediumCapped) widePresetSize(1, pickerCellDp).gridRows() else 6
         customSpan = span.coerceIn(1, maxSpan)
         customRows = rows.coerceIn(1, maxRows)
         ghostCol = clampGhostCol(ghostCol, customSpan!!)
@@ -759,8 +822,9 @@ fun AddWidgetPickerSheet(
         )
     }
 
-    // Live stats for the Performance preview, sampled off the main
-    // thread while the picker is open (the control center sampler).
+    // Live stats for the Thermals/Battery previews, sampled off
+    // the main thread while the picker is open (the control
+    // center sampler).
     var stats by remember { mutableStateOf(CcStats()) }
     var cpuHistory by remember { mutableStateOf<List<Int>>(emptyList()) }
     LaunchedEffect(Unit) {
@@ -780,7 +844,8 @@ fun AddWidgetPickerSheet(
         gameArtwork, gameHeroArtwork, batterySamples, stats, cpuHistory,
         updateState,
         milestoneStates = milestoneStates,
-        placedWidgets = dedupWidgets
+        placedWidgets = dedupWidgets,
+        driveModeCompact = driveModeCompact
     )
 
     val subGames = remember(step, games, widgets) {
@@ -871,9 +936,10 @@ fun AddWidgetPickerSheet(
                     "jump" -> onAddJumpBackIn(size, placement)
                     "favorites" -> onAddFavorites(size, placement)
                     "playtime" -> onAddPlaytime(size, placement)
-                    "performance" -> onAddDriveModes(size, placement)
+                    "cluster-tune" -> onAddDriveModes(size, placement)
                     "photo" -> onPickPhoto(size, placement)
                     "games" -> onAddGames(size, placement)
+                    "storage-stat" -> onAddStorageStat(size, placement)
                     "quick" -> onAddQuickSettings(size, placement)
                     "ach-points" -> offeredDualTarget(
                         HomeWidgetType.ACHIEVEMENT_POINTS, targetPageWidgets
@@ -934,6 +1000,9 @@ fun AddWidgetPickerSheet(
         onDismissRequest = { back() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+      androidx.compose.runtime.CompositionLocalProvider(
+        LocalHomeCellDp provides pickerCellDp
+      ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1290,6 +1359,7 @@ fun AddWidgetPickerSheet(
                 )
             }
         }
+      }
     }
 }
 
@@ -1370,7 +1440,12 @@ private fun WidgetCard(
         }
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().alpha(if (entry.enabled) 1f else 0.45f)) {
-            WidgetPreview(entry.id, data, fs = 8f)
+            WidgetPreview(
+                entry.id, data, fs = 8f,
+                sizeIndex = entry.defaultSizeIndex,
+                span = entry.sizeFor(entry.defaultSizeIndex).spanCols(),
+                rows = entry.sizeFor(entry.defaultSizeIndex).gridRows()
+            )
         }
     }
 }
@@ -2108,7 +2183,11 @@ private fun HomePreview(
                             }
                             .padding(6.dp)
                     ) {
-                        SlotWidget(entry, step, subGame, subApp, data, sizeIndex, upNextGames)
+                        SlotWidget(
+                            entry, step, subGame, subApp, data, sizeIndex,
+                            upNextGames, span = ghostSpan, rows = ghostRows,
+                            scale = scale
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -2283,10 +2362,41 @@ private fun HomePreview(
     }
 }
 
-/** An existing home tile in the placement preview, at its real size. */
+/** The picker preview id a placed widget renders as, or null for the kicker fallback. */
+private fun previewIdForWidget(widget: HomeWidget): String? = when (widget.type) {
+    HomeWidgetType.CLOCK -> "clock"
+    HomeWidgetType.JUMP_BACK_IN -> "jump"
+    HomeWidgetType.PLAYTIME -> "playtime"
+    HomeWidgetType.DRIVE_MODES -> "cluster-tune"
+    HomeWidgetType.STAT -> when (widget.target) {
+        "games" -> "games"
+        "storage" -> "storage-stat"
+        else -> null
+    }
+    HomeWidgetType.STORAGE -> "storage"
+    HomeWidgetType.UPDATES -> "updates"
+    HomeWidgetType.BATTERY_FORECAST -> "battery-forecast"
+    HomeWidgetType.TODAY_SESSION -> "today"
+    HomeWidgetType.THERMALS -> "thermals"
+    HomeWidgetType.QUICK_TOGGLES, HomeWidgetType.QUICK_SETTINGS -> "quick-toggles"
+    HomeWidgetType.RECENT_CAPTURES -> "captures"
+    HomeWidgetType.FREE_THIS_WEEK -> "free-week"
+    else -> null
+}
+
+/**
+ * An existing home tile in the placement preview, at its real
+ * size. Fix round (Note 26): the tile renders its widget's
+ * preview at its exact span/rows and miniature scale — the
+ * same layout rules the ghost uses — so the preview home
+ * reads like the placed home. Source/face/queue-bearing
+ * widgets pass their placed target through, so a Milestones
+ * placement never previews as Achievements.
+ */
 @Composable
 private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Float) {
     val widget = tile.widget
+    val fs = previewFsForScale(scale)
     val radius = (12f * scale + 4f).dp
     val game = if (widget != null &&
         (widget.type == HomeWidgetType.GAME || widget.type == HomeWidgetType.HERO)
@@ -2294,11 +2404,160 @@ private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Fl
         data.games.firstOrNull { it.id == widget.target }
     } else null
     if (game != null) {
-        CoverArt(game, data.gameArtwork[game.id], Modifier.fillMaxSize(), 10f)
+        if (widget?.type == HomeWidgetType.HERO) {
+            HeroPreview(game, data, fs)
+        } else {
+            // Auto face by tile aspect, like the placed pin
+            // (the picker data carries no per-pin look map,
+            // so an explicit pick cannot be proven here).
+            GamePinPreview(game, data, fs, tile.span, tile.rows)
+        }
         return
     }
     val appPackage = tile.pinnedItem?.packageName
         ?: if (widget?.type == HomeWidgetType.APP) widget.target else null
+    if (appPackage != null) {
+        val app = data.apps.firstOrNull { it.packageName == appPackage }
+        if (app != null) {
+            AppPreview(app, fs)
+            return
+        }
+    }
+    if (widget != null) {
+        when (widget.type) {
+            HomeWidgetType.PHOTO -> {
+                val bitmap = rememberArtworkBitmap(
+                    LocalContext.current,
+                    widget.target.removeSuffix("|fit"),
+                    maxDim = 512
+                )
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = widget.label,
+                        contentScale = if (widget.target.endsWith("|fit")) {
+                            ContentScale.Fit
+                        } else {
+                            ContentScale.Crop
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(radius))
+                            .background(MockCard2)
+                    )
+                    return
+                }
+            }
+            HomeWidgetType.UP_NEXT -> {
+                UpNextPreview(
+                    parseUpNextTarget(widget.target).mapNotNull { id ->
+                        data.games.firstOrNull { it.id == id }
+                    },
+                    data, fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    autoScroll = upNextAutoScroll(widget.target)
+                )
+                return
+            }
+            HomeWidgetType.PICK_FOR_ME -> {
+                PickForMePreview(
+                    data, fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    placedPickId = parsePickTarget(widget.target).first,
+                    placedFace = pickFace(widget.target)
+                )
+                return
+            }
+            HomeWidgetType.ACHIEVEMENT_GAME -> {
+                val (gameId, milestones) = parseAchievementGameTarget(widget.target)
+                val tracked = data.games.firstOrNull { it.id == gameId }
+                if (tracked != null) {
+                    AchievementGamePreview(
+                        tracked, fs, fillHeight = true,
+                        milestones = milestones,
+                        playtime = data.playtime,
+                        span = tile.span, rows = tile.rows,
+                        face = achievementGameFace(widget.target),
+                        artwork = data.gameArtwork[tracked.id],
+                        heroArtwork = data.gameHeroArtwork[tracked.id]
+                    )
+                    return
+                }
+            }
+            HomeWidgetType.ACHIEVEMENT_POINTS -> {
+                AchievementPointsPreview(
+                    data, fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    riftSource = pointsRiftSource(widget.target)
+                )
+                return
+            }
+            HomeWidgetType.RA_NEXT_UNLOCK -> {
+                RaNextPreview(
+                    data, fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    milestonesSource = nextUnlockMilestones(widget.target)
+                )
+                return
+            }
+            HomeWidgetType.FAVORITES -> {
+                FavoritesPreview(
+                    data, fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    faceTarget = widget.target
+                )
+                return
+            }
+            HomeWidgetType.CLOCK -> {
+                ClockPreview(
+                    fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    twelveHour = widget.target == "12h"
+                )
+                return
+            }
+            HomeWidgetType.THERMALS -> {
+                ThermalsPreview(
+                    data, fs, fillHeight = true,
+                    span = tile.span, rows = tile.rows,
+                    fahrenheit = widget.target == "F"
+                )
+                return
+            }
+            else -> {
+                if (widget.type == HomeWidgetType.STAT &&
+                    widget.target == "storage" && tile.rows <= 1
+                ) {
+                    // Placed: a one-row storage stat is the
+                    // one-line stat card, not the full
+                    // Storage widget.
+                    MockWidgetCard("Storage", null, fs, fillHeight = true) {
+                        Text(
+                            storageSummary(),
+                            style = sans(fs * 1.6f, 700, MockText),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    return
+                }
+                val previewId = previewIdForWidget(widget)
+                if (previewId != null) {
+                    WidgetPreview(
+                        previewId, data, fs = fs, fillHeight = true,
+                        sizeIndex = previewSizeIndex(tile.span, tile.rows),
+                        span = tile.span, rows = tile.rows,
+                        autoScroll = when (widget.type) {
+                            HomeWidgetType.PLAYTIME -> widget.target != "noscroll"
+                            HomeWidgetType.UP_NEXT -> upNextAutoScroll(widget.target)
+                            else -> true
+                        }
+                    )
+                    return
+                }
+            }
+        }
+    }
     val label = tile.pinnedItem?.label ?: widget?.label ?: ""
     val kicker = when {
         tile.pinned -> "APP"
@@ -2308,13 +2567,13 @@ private fun ExistingTileCard(tile: PreviewHomeTile, data: PreviewData, scale: Fl
             HomeWidgetType.PHOTO -> "PHOTO"
             HomeWidgetType.GAME -> "GAME"
             HomeWidgetType.APP -> "APP"
-            HomeWidgetType.PLAYTIME -> "PLAYTIME"
-            HomeWidgetType.QUICK_SETTINGS -> "QUICK SETTINGS"
+            HomeWidgetType.PLAYTIME -> "MOST PLAYED"
+            HomeWidgetType.QUICK_SETTINGS -> "QUICK TOGGLES"
             HomeWidgetType.STAT -> widget.target.uppercase()
             HomeWidgetType.HERO -> "NOW PLAYING"
             HomeWidgetType.DEVICE_VISUAL -> "DEVICE"
             HomeWidgetType.JUMP_BACK_IN -> "JUMP BACK IN"
-            HomeWidgetType.DRIVE_MODES -> "PERFORMANCE"
+            HomeWidgetType.DRIVE_MODES -> "CLUSTER TUNE"
             HomeWidgetType.FAVORITES -> "FAVORITES"
             HomeWidgetType.ACHIEVEMENT_GAME -> "ACHIEVEMENTS"
             HomeWidgetType.ACHIEVEMENT_POINTS -> "ACHIEVEMENT POINTS"
@@ -2372,12 +2631,18 @@ private fun SlotWidget(
     subApp: InstalledApp?,
     data: PreviewData,
     sizeIndex: Int,
-    upNextGames: List<GameEntry> = emptyList()
+    upNextGames: List<GameEntry> = emptyList(),
+    span: Int = 4,
+    rows: Int = 2,
+    scale: Float = 1f
 ) {
-    val fs = if (sizeIndex == 0) 10f else 12f
+    // Fix round (Note 26): the ghost renders the placed
+    // result at the live footprint — type scales with the
+    // miniature so density matches the drop.
+    val fs = previewFsForScale(scale)
     when {
         step == PickerStep.GAME && subGame != null ->
-            CoverArt(subGame, data.gameArtwork[subGame.id], Modifier.fillMaxSize(), fs)
+            GamePinPreview(subGame, data, fs, span, rows)
         step == PickerStep.HERO && subGame != null ->
             HeroPreview(subGame, data, fs)
         step == PickerStep.APP && subApp != null ->
@@ -2388,11 +2653,126 @@ private fun SlotWidget(
                 milestones = offeredPreviewTarget(
                     data, HomeWidgetType.ACHIEVEMENT_GAME, subGame.id
                 )?.let { parseAchievementGameTarget(it).second } ?: false,
-                playtime = data.playtime
+                playtime = data.playtime,
+                span = span, rows = rows,
+                artwork = data.gameArtwork[subGame.id],
+                heroArtwork = data.gameHeroArtwork[subGame.id]
             )
         step == PickerStep.UP_NEXT ->
-            UpNextPreview(upNextGames, data, fs, fillHeight = true)
-        else -> WidgetPreview(entry.id, data, fs = fs, fillHeight = true, sizeIndex = sizeIndex)
+            UpNextPreview(
+                upNextGames, data, fs, fillHeight = true,
+                span = span, rows = rows
+            )
+        else -> WidgetPreview(
+            entry.id, data, fs = fs, fillHeight = true,
+            sizeIndex = sizeIndex, span = span, rows = rows
+        )
+    }
+}
+
+/**
+ * Fix round (Notes 9/26): a GAME pin is art-only. Auto
+ * resolves from the tile aspect (the home grid's column
+ * pitch is 1.667x its row height): box art inside the
+ * box-art band, hero + logo outside it — the same rule the
+ * placed pin uses, so the ghost never jumps on drop. The
+ * picker data carries no per-pin look/logo maps, so an
+ * explicit pin pick and the logo overlay cannot be proven
+ * here; the title shows only where the placed tile shows
+ * it (no art).
+ */
+@Composable
+private fun GamePinPreview(
+    game: GameEntry,
+    data: PreviewData,
+    fs: Float,
+    span: Int,
+    rows: Int
+) {
+    // Same Auto rule the placed pin uses (resolvedFace on
+    // the real square-cell footprint).
+    val cellDp = LocalHomeCellDp.current
+    val face = com.overclocked.launcher.data.GameHomeLook.AUTO
+        .resolvedFace(span * cellDp, rows.coerceAtLeast(1) * cellDp)
+    val context = LocalContext.current
+    val gradient = CoverGradients[(game.title.hashCode() and 0x7fffffff) % CoverGradients.size]
+    if (face != com.overclocked.launcher.data.HomeArtFace.HERO_LOGO) {
+        val bitmap = rememberArtworkBitmap(
+            context,
+            if (face == com.overclocked.launcher.data.HomeArtFace.ICON) {
+                data.gameIconArtwork[game.id] ?: data.gameArtwork[game.id]
+            } else {
+                data.gameArtwork[game.id]
+            },
+            maxDim = 384
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape((fs * 1.8f).dp))
+                .background(Brush.linearGradient(gradient))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = game.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    game.title,
+                    style = sans(fs * 1.9f, 800, Color.White),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding((fs * 1.2f).dp)
+                )
+            }
+        }
+    } else {
+        val bitmap = rememberArtworkBitmap(
+            context, data.gameHeroArtwork[game.id] ?: data.gameArtwork[game.id], maxDim = 512
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape((fs * 1.8f).dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1A1920), Color(0xFF121116))
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (bitmap != null) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(0.88f)
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape((fs * 0.9f).dp))
+                ) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = game.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else {
+                Text(
+                    game.title,
+                    style = sans(fs * 1.9f, 800, MockText),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding((fs * 1.2f).dp)
+                )
+            }
+        }
     }
 }
 
@@ -2445,13 +2825,25 @@ private fun MockWidgetCard(
 }
 
 @Composable
-private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: Boolean = false, sizeIndex: Int = 1) {
+private fun WidgetPreview(
+    id: String,
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean = false,
+    sizeIndex: Int = 1,
+    span: Int = 4,
+    rows: Int = 2,
+    autoScroll: Boolean = true
+) {
+    // Fix round (Note 26): every preview takes the live
+    // footprint, so list, ghost and resize all render the
+    // density the placed card will use at that span/rows.
     when (id) {
-        "clock" -> ClockPreview(fs, fillHeight)
-        "jump" -> JumpPreview(data, fs, fillHeight)
-        "favorites" -> FavoritesPreview(data, fs, fillHeight)
-        "playtime" -> PlaytimePreview(data, fs, fillHeight)
-        "performance" -> PerformancePreview(data, fs, fillHeight)
+        "clock" -> ClockPreview(fs, fillHeight, span, rows)
+        "jump" -> JumpPreview(data, fs, fillHeight, span, rows)
+        "favorites" -> FavoritesPreview(data, fs, fillHeight, span, rows)
+        "playtime" -> PlaytimePreview(data, fs, fillHeight, span, rows, autoScroll)
+        "cluster-tune" -> ClusterTunePreview(data, fs, fillHeight, span, rows)
         "hero" -> {
             val game = data.jumpBackInGame ?: data.games.firstOrNull()
             if (game != null) HeroPreview(game, data, fs)
@@ -2464,22 +2856,10 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
         }
         "game" -> {
             val game = data.jumpBackInGame ?: data.games.firstOrNull()
-            MockWidgetCard("Game", game?.system?.label, fs, fillHeight) {
-                if (game != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CoverArt(game, data.gameArtwork[game.id], Modifier.width((fs * 7f).dp).aspectRatio(3f / 4.1f), fs)
-                        Spacer(Modifier.width((fs * 1.5f).dp))
-                        Column {
-                            Text(game.title, style = sans(fs * 2.1f, 800, MockText), maxLines = 2)
-                            Spacer(Modifier.height((fs * 0.3f).dp))
-                            Text(
-                                "${game.system.label} · Tap to play",
-                                style = sans(fs * 1.4f, 500, MockMuted),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                } else {
+            if (game != null) {
+                GamePinPreview(game, data, fs, span, rows)
+            } else {
+                MockWidgetCard("Game", null, fs, fillHeight) {
                     Text("Link a ROM folder first.", style = sans(fs * 1.6f, 600, MockMuted))
                 }
             }
@@ -2510,7 +2890,7 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
             Canvas(
                 Modifier
                     .fillMaxWidth()
-                    .height((fs * 8f).dp)
+                    .height((fs * if (rows >= 3) 11f else if (rows == 2) 8f else 5f).dp)
                     .clip(RoundedCornerShape((fs * 0.9f).dp))
                     .background(
                         Brush.linearGradient(listOf(Color(0xFF155E75), Color(0xFF2E1065)))
@@ -2532,20 +2912,24 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
                 drawPath(mountains, Color(0xFF121116).copy(alpha = 0.72f))
             }
         }
-        "games" -> GamesPreview(data, fs, fillHeight, sizeIndex)
-        "storage" -> StoragePreview(data, fs, fillHeight)
-        "updates" -> UpdatesPreview(data, fs, fillHeight)
-        "battery-forecast" -> BatteryForecastPreview(data, fs, fillHeight)
-        "today" -> TodayPreview(data, fs, fillHeight)
-        "thermals" -> ThermalsPreview(data, fs, fillHeight)
-        "quick-toggles" -> QuickTogglesPreview(data, fs, fillHeight)
-        "captures" -> CapturesPreview(fs, fillHeight)
+        "games" -> GamesPreview(data, fs, fillHeight, span, rows)
+        "storage" -> StoragePreview(data, fs, fillHeight, span, rows)
+        "storage-stat" -> StorageStatPreview(data, fs, fillHeight, span, rows)
+        "updates" -> UpdatesPreview(data, fs, fillHeight, span, rows)
+        "battery-forecast" -> BatteryForecastPreview(data, fs, fillHeight, span, rows)
+        "today" -> TodayPreview(data, fs, fillHeight, span, rows)
+        "thermals" -> ThermalsPreview(data, fs, fillHeight, span, rows)
+        "quick-toggles" -> QuickTogglesPreview(data, fs, fillHeight, span, rows)
+        "captures" -> CapturesPreview(fs, fillHeight, span, rows)
         "quick" -> QuickPreview(fs, fillHeight)
-        "ach-points" -> AchievementPointsPreview(data, fs, fillHeight, sizeIndex)
-        "ra-next" -> RaNextPreview(data, fs, fillHeight)
-        "up-next" -> UpNextPreview(upNextDefaults(data.games, data.playtime), data, fs, fillHeight)
-        "pick-for-me" -> PickForMePreview(data, fs, fillHeight)
-        "free-week" -> FreeThisWeekPreview(fs, fillHeight)
+        "ach-points" -> AchievementPointsPreview(data, fs, fillHeight, span, rows)
+        "ra-next" -> RaNextPreview(data, fs, fillHeight, span, rows)
+        "up-next" -> UpNextPreview(
+            upNextDefaults(data.games, data.playtime), data, fs, fillHeight,
+            span = span, rows = rows, autoScroll = autoScroll
+        )
+        "pick-for-me" -> PickForMePreview(data, fs, fillHeight, span, rows)
+        "free-week" -> FreeThisWeekPreview(fs, fillHeight, span, rows)
         "ach-game" -> {
             // Phase 6: preview the first game a placement
             // would actually offer (both sources placed = the
@@ -2561,7 +2945,10 @@ private fun WidgetPreview(id: String, data: PreviewData, fs: Float, fillHeight: 
                 milestones = offeredPreviewTarget(
                     data, HomeWidgetType.ACHIEVEMENT_GAME, game.id
                 )?.let { parseAchievementGameTarget(it).second } ?: false,
-                playtime = data.playtime
+                playtime = data.playtime,
+                span = span, rows = rows,
+                artwork = data.gameArtwork[game.id],
+                heroArtwork = data.gameHeroArtwork[game.id]
             )
             else MockWidgetCard("Achievements", null, fs, fillHeight) {
                 Text(
@@ -2597,13 +2984,116 @@ private fun offeredPreviewTarget(
  * milestones instead (Milestones.forGame, as on the card).
  */
 @Composable
+private fun AchievementGamePreviewBody(
+    game: GameEntry,
+    fs: Float,
+    faceKind: String,
+    artwork: String?,
+    heroArtwork: String?,
+    identityColor: Color?,
+    detailText: String,
+    fraction: Float?,
+    rows: Int,
+    nextLine: String? = null
+) {
+    if (faceKind == "hero") {
+        CoverArt(
+            game, heroArtwork ?: artwork,
+            Modifier.fillMaxWidth().height((fs * 7f).dp), fs
+        )
+        Spacer(Modifier.height((fs * 0.7f).dp))
+        Text(
+            game.title,
+            style = sans(fs * 2f, 800, MockText),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            detailText,
+            style = sans(fs * 1.5f, 600, MockMuted),
+            maxLines = 2
+        )
+        if (nextLine != null) {
+            Text(
+                nextLine,
+                style = sans(fs * 1.4f, 600, MockMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (fraction != null) {
+            Spacer(Modifier.height((fs * 0.6f).dp))
+            ProgressBar(fraction, fs, Modifier.fillMaxWidth(), color = identityColor)
+        }
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (faceKind == "icon") {
+            CoverArt(
+                game, artwork,
+                Modifier.size((fs * 4.4f).dp), fs, square = true
+            )
+        } else {
+            CoverArt(
+                game, artwork,
+                Modifier.width((fs * 6f).dp).aspectRatio(3f / 4.1f), fs
+            )
+        }
+        Spacer(Modifier.width((fs * 1.2f).dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                game.title,
+                style = sans(fs * 2f, 800, MockText),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height((fs * 0.3f).dp))
+            Text(
+                detailText,
+                style = sans(fs * 1.5f, 600, MockMuted),
+                maxLines = if (rows <= 1) 1 else 2
+            )
+            // Placed: the icon face shows progress only;
+            // box/hero faces add the next-up line.
+            if (faceKind != "icon" && nextLine != null) {
+                Text(
+                    nextLine,
+                    style = sans(fs * 1.4f, 600, MockMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (fraction != null) {
+                Spacer(Modifier.height((fs * 0.6f).dp))
+                ProgressBar(fraction, fs, Modifier.fillMaxWidth(), color = identityColor)
+            }
+        }
+    }
+}
+
+@Composable
 private fun AchievementGamePreview(
     game: GameEntry,
     fs: Float,
     fillHeight: Boolean,
     milestones: Boolean = false,
-    playtime: Map<String, PlaytimeEntry> = emptyMap()
+    playtime: Map<String, PlaytimeEntry> = emptyMap(),
+    span: Int = 4,
+    rows: Int = 2,
+    face: String? = null,
+    artwork: String? = null,
+    heroArtwork: String? = null
 ) {
+    // Fix round (Notes 9/26): Auto face follows the tile —
+    // S icon, M box art, L hero + logo (title stands in for
+    // the logo; the picker data carries no logo map) — and
+    // an explicit X-panel pick sticks across resizes.
+    val faceKind = face ?: when {
+        rows <= 2 && span <= 2 -> "icon"
+        rows >= 5 || (rows >= 3 && span >= 6) -> "hero"
+        else -> "box"
+    }
+    val identityColor = if (milestones) null else Color(0xFFE8B84B)
     if (milestones) {
         val states = remember(game.id, playtime) {
             com.overclocked.launcher.data.Milestones.forGame(
@@ -2612,29 +3102,25 @@ private fun AchievementGamePreview(
         }
         val earned = states.count { it.unlocked }
         val next = com.overclocked.launcher.data.Milestones.nextMilestone(states)
-        MockWidgetCard("Milestones", null, fs, fillHeight) {
-            Text(
-                game.title,
-                style = sans(fs * 2f, 800, MockText),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+        MockWidgetCard(
+            "Milestones",
+            "${com.overclocked.launcher.data.Milestones.totalPoints(states)} pts",
+            fs, fillHeight
+        ) {
+            AchievementGamePreviewBody(
+                game, fs, faceKind, artwork, heroArtwork, identityColor,
+                detailText = "$earned of ${states.size} milestones · " +
+                    "${com.overclocked.launcher.data.Milestones.totalPoints(states)} pts",
+                fraction = if (states.isNotEmpty()) {
+                    earned.toFloat() / states.size.toFloat()
+                } else {
+                    null
+                },
+                rows = rows,
+                nextLine = next?.let {
+                    "Next: ${it.def.title} · ${it.progressText} · ${it.def.points} pts"
+                }
             )
-            Spacer(Modifier.height((fs * 0.4f).dp))
-            Text(
-                "$earned of ${states.size} milestones · " +
-                    "${com.overclocked.launcher.data.Milestones.totalPoints(states)} pts" +
-                    (next?.let { " · Next: ${it.def.title}" } ?: " · All earned"),
-                style = sans(fs * 1.5f, 600, MockMuted),
-                maxLines = 2
-            )
-            if (states.isNotEmpty()) {
-                Spacer(Modifier.height((fs * 0.8f).dp))
-                ProgressBar(
-                    earned.toFloat() / states.size.toFloat(),
-                    fs,
-                    Modifier.fillMaxWidth()
-                )
-            }
         }
         return
     }
@@ -2648,32 +3134,36 @@ private fun AchievementGamePreview(
         else com.overclocked.launcher.data.RetroAchievements.resolveGame(context, game)
     }
     val progress = (result as? com.overclocked.launcher.data.RetroAchievements.ResolveResult.Ok)?.progress
-    MockWidgetCard("Achievements", null, fs, fillHeight) {
-        Text(
-            game.title,
-            style = sans(fs * 2f, 800, MockText),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+    // Placed next-up: first unearned by display order.
+    val nextAch = progress?.achievements
+        ?.filter { !it.unlocked }
+        ?.sortedWith(
+            compareBy<com.overclocked.launcher.data.RetroAchievements.RaAchievement> { it.displayOrder }
+                .thenByDescending { it.numAwarded }
+                .thenBy { it.id }
         )
-        Spacer(Modifier.height((fs * 0.4f).dp))
-        Text(
-            when {
+        ?.firstOrNull()
+    MockWidgetCard(
+        "Achievements",
+        progress?.let { "${it.earnedPoints} pts" },
+        fs, fillHeight
+    ) {
+        AchievementGamePreviewBody(
+            game, fs, faceKind, artwork, heroArtwork, identityColor,
+            detailText = when {
                 username == null -> "Sign in to RetroAchievements in Settings"
                 progress != null -> "${progress.unlockedCount} / ${progress.achievements.size} · ${progress.earnedPoints} / ${progress.totalPoints} pts"
                 result == null -> "Checking…"
                 else -> "No achievement set for this ROM"
             },
-            style = sans(fs * 1.5f, 600, MockMuted),
-            maxLines = 2
+            fraction = if (progress != null && progress.achievements.isNotEmpty()) {
+                progress.unlockedCount.toFloat() / progress.achievements.size.toFloat()
+            } else {
+                null
+            },
+            rows = rows,
+            nextLine = nextAch?.let { "Next: ${it.title} · ${it.points} pts" }
         )
-        if (progress != null && progress.achievements.isNotEmpty()) {
-            Spacer(Modifier.height((fs * 0.8f).dp))
-            ProgressBar(
-                progress.unlockedCount.toFloat() / progress.achievements.size.toFloat(),
-                fs,
-                Modifier.fillMaxWidth()
-            )
-        }
     }
 }
 
@@ -2689,7 +3179,9 @@ private fun AchievementPointsPreview(
     data: PreviewData,
     fs: Float,
     fillHeight: Boolean,
-    sizeIndex: Int = 1
+    span: Int = 4,
+    rows: Int = 2,
+    riftSource: Boolean? = null
 ) {
     val context = LocalContext.current
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
@@ -2697,15 +3189,28 @@ private fun AchievementPointsPreview(
     LaunchedEffect(Unit) { com.overclocked.launcher.data.RiftPoints.init(context) }
     val offered = offeredPreviewTarget(data, HomeWidgetType.ACHIEVEMENT_POINTS)
     val riftOffered = offered == com.overclocked.launcher.data.POINTS_RIFT_TARGET
-    val large = sizeIndex == 2
+    val effectiveRift = riftSource ?: riftOffered
+    // Square-grid re-derivation (Note 26): mirror the placed
+    // card — both sources fit from ~160dp tall at 4+ columns,
+    // the combined strip joins at ~175dp, recent unlocks
+    // fill the height left under it.
+    val cellDp = LocalHomeCellDp.current
+    val tileH = rows * cellDp
+    val large = tileH >= 160f && span >= 4
+    val showCombined = large && tileH >= 175f
+    val recentCap = if (showCombined) ((tileH - 225f) / 22f).toInt().coerceIn(0, 3) else 0
     var earned by remember(username) { mutableStateOf<Int?>(null) }
     var total by remember(username) { mutableStateOf<Int?>(null) }
     var weekPoints by remember(username) { mutableStateOf(0) }
-    LaunchedEffect(username, data.games, riftOffered, large) {
-        if (username == null || (riftOffered && !large)) return@LaunchedEffect
+    var recentUnlocks by remember(username) {
+        mutableStateOf<List<Pair<String, com.overclocked.launcher.data.RetroAchievements.RaAchievement>>>(emptyList())
+    }
+    LaunchedEffect(username, data.games, effectiveRift, large) {
+        if (username == null || (effectiveRift && !large)) return@LaunchedEffect
         var e = 0
         var t = 0
         var week = 0
+        val recent = mutableListOf<Pair<String, com.overclocked.launcher.data.RetroAchievements.RaAchievement>>()
         val weekAgo = LocalDate.now().minusDays(7)
         data.games.filter {
             com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null
@@ -2720,11 +3225,16 @@ private fun AchievementPointsPreview(
                             ?.let { !it.isBefore(weekAgo) } ?: false
                     } ?: false
                 }.sumOf { it.points }
+                r.progress.achievements.filter { it.unlocked }
+                    .forEach { ach -> recent += game.title to ach }
             }
         }
         earned = e
         total = t
         weekPoints = week
+        recentUnlocks = recent
+            .sortedByDescending { it.second.earnedDate ?: "" }
+            .take(3)
     }
     // Rift side, same math as the home card (phase 6).
     val weekStartMs = remember { com.overclocked.launcher.data.riftWeekStartMs() }
@@ -2744,8 +3254,9 @@ private fun AchievementPointsPreview(
             )
         } ?: 0)
     }
+    val gold = Color(0xFFE8B84B)
     MockWidgetCard(
-        if (large) "Points" else if (riftOffered) "Rift points" else "Achievement points",
+        if (large) "Points" else if (effectiveRift) "Rift points" else "Achievement points",
         null, fs, fillHeight
     ) {
         if (large) {
@@ -2753,7 +3264,7 @@ private fun AchievementPointsPreview(
                 Column(Modifier.weight(1f)) {
                     Text(
                         "RETROACHIEVEMENTS",
-                        style = sans(fs * 1.1f, 700, MockMuted),
+                        style = mono(fs * 1.1f, 700, gold, 0.14f),
                         maxLines = 1
                     )
                     Text(
@@ -2762,14 +3273,16 @@ private fun AchievementPointsPreview(
                             earned == null -> "Checking…"
                             else -> "+%,d".format(java.util.Locale.US, weekPoints)
                         },
-                        style = sans(fs * 2f, 800, MockText),
+                        style = sans(fs * 2f, 800, gold),
                         maxLines = 1
                     )
                     Text(
-                        if (earned != null) {
-                            "this week · %,d lifetime".format(java.util.Locale.US, earned)
-                        } else {
-                            "this week"
+                        when {
+                            username == null -> "in Settings"
+                            earned == null -> "this week"
+                            else -> "pts this week · %,d / %,d lifetime".format(
+                                java.util.Locale.US, earned, total
+                            )
                         },
                         style = sans(fs * 1.3f, 600, MockMuted),
                         maxLines = 2
@@ -2779,35 +3292,84 @@ private fun AchievementPointsPreview(
                 Column(Modifier.weight(1f)) {
                     Text(
                         "RIFT POINTS",
-                        style = sans(fs * 1.1f, 700, MockMuted),
+                        style = mono(fs * 1.1f, 700, pickerAccentBright(), 0.14f),
                         maxLines = 1
                     )
                     Text(
                         "+%,d".format(java.util.Locale.US, riftWeekPoints),
-                        style = sans(fs * 2f, 800, MockText),
+                        style = sans(fs * 2f, 800, pickerAccentBright()),
                         maxLines = 1
                     )
                     Text(
-                        "this week · %,d lifetime".format(java.util.Locale.US, riftLifetime),
+                        "pts this week · %,d lifetime".format(java.util.Locale.US, riftLifetime),
                         style = sans(fs * 1.3f, 600, MockMuted),
                         maxLines = 2
                     )
+                    Text(
+                        "%,d milestones · %,d achievements".format(
+                            java.util.Locale.US, milestonePoints, raRiftPoints
+                        ),
+                        style = sans(fs * 1.3f, 600, MockMuted),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-            Spacer(Modifier.height((fs * 0.6f).dp))
-            Text(
-                "Combined +%,d this week · %,d lifetime".format(
-                    java.util.Locale.US,
-                    weekPoints + riftWeekPoints,
-                    (earned ?: 0) + riftLifetime
-                ),
-                style = sans(fs * 1.5f, 800, MockText),
-                maxLines = 1
-            )
-        } else if (riftOffered) {
+            if (showCombined) {
+            Spacer(Modifier.height((fs * 0.8f).dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape((fs * 1f).dp))
+                    .background(pickerAccent().copy(alpha = 0.12f))
+                    .border(1.dp, pickerAccent().copy(alpha = 0.4f), RoundedCornerShape((fs * 1f).dp))
+                    .padding(horizontal = (fs * 1f).dp, vertical = (fs * 0.6f).dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "COMBINED",
+                    style = mono(fs * 1.1f, 700, MockMuted, 0.14f),
+                    maxLines = 1
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "+%,d this week · %,d lifetime".format(
+                        java.util.Locale.US,
+                        weekPoints + riftWeekPoints,
+                        (earned ?: 0) + riftLifetime
+                    ),
+                    style = sans(fs * 1.4f, 800, MockText),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            }
+            if (recentCap > 0 && recentUnlocks.isNotEmpty()) {
+                Spacer(Modifier.height((fs * 0.7f).dp))
+                recentUnlocks.take(recentCap).forEach { (gameTitle, ach) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = (fs * 0.2f).dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${ach.title} · $gameTitle",
+                            style = sans(fs * 1.35f, 600, MockMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "${ach.points} pts",
+                            style = mono(fs * 1.25f, 600, MockMuted),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        } else if (effectiveRift) {
             Text(
                 "+%,d pts this week".format(java.util.Locale.US, riftWeekPoints),
-                style = sans(fs * 2f, 800, MockText),
+                style = sans(fs * 2f, 800, pickerAccentBright()),
                 maxLines = 1
             )
             Spacer(Modifier.height((fs * 0.4f).dp))
@@ -2825,7 +3387,7 @@ private fun AchievementPointsPreview(
                     earned == null -> "Checking…"
                     else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
                 },
-                style = sans(fs * 2f, 800, MockText),
+                style = sans(fs * 2f, 800, gold),
                 maxLines = 1
             )
             Spacer(Modifier.height((fs * 0.4f).dp))
@@ -2835,31 +3397,85 @@ private fun AchievementPointsPreview(
                 style = sans(fs * 1.5f, 600, MockMuted),
                 maxLines = 2
             )
+            if (earned != null && (total ?: 0) > 0) {
+                Spacer(Modifier.height((fs * 0.6f).dp))
+                ProgressBar(
+                    earned!!.toFloat() / total!!.toFloat(),
+                    fs, Modifier.fillMaxWidth(), color = gold
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ClockPreview(fs: Float, fillHeight: Boolean) {
+private fun ClockPreview(
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    twelveHour: Boolean = false
+) {
+    // Square-grid re-derivation (Note 26): placed size
+    // classes — Small is narrow or short (time only); Large
+    // adds seconds, the 12H/24H chip and the day-of-year
+    // calendar line. New placements default to 24-hour
+    // (addClockWidget writes target ""); existing tiles pass
+    // their stored format through.
+    val small = rows <= 2 || span <= 4
+    val large = !small && (rows >= 5 || rows * LocalHomeCellDp.current >= 260f)
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(large) {
         while (true) {
-            delay(20000)
+            delay(if (large) 1000 else 20000)
             now = LocalDateTime.now()
         }
     }
-    val hour = now.format(DateTimeFormatter.ofPattern("h"))
-    val minute = now.format(DateTimeFormatter.ofPattern("mm"))
-    val amPm = now.format(DateTimeFormatter.ofPattern("a"))
-    val date = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))
-    MockWidgetCard("Clock", amPm, fs, fillHeight) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(hour, style = sans(fs * 5.2f, 800, MockText), maxLines = 1)
-            Text(":", style = sans(fs * 5.2f, 800, pickerAccentBright()), maxLines = 1)
-            Text(minute, style = sans(fs * 5.2f, 800, MockText), maxLines = 1)
+    val timeText = now.format(
+        DateTimeFormatter.ofPattern(
+            when {
+                twelveHour -> "h:mm a"
+                large -> "HH:mm:ss"
+                else -> "HH:mm"
+            }
+        )
+    )
+    MockWidgetCard("Clock", null, fs, fillHeight) {
+        Text(
+            timeText,
+            style = sans(fs * if (small) 4.2f else 5.2f, 800, MockText),
+            maxLines = 1
+        )
+        if (!small) {
+            Spacer(Modifier.height((fs * 0.35f).dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")),
+                    style = sans(fs * 1.7f, 500, MockMuted),
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MockCard2)
+                        .padding(horizontal = (fs * 0.9f).dp, vertical = (fs * 0.3f).dp)
+                ) {
+                    Text(
+                        if (twelveHour) "12H" else "24H",
+                        style = mono(fs * 1.15f, 700, MockText),
+                        maxLines = 1
+                    )
+                }
+            }
+            if (large) {
+                Text(
+                    "Day ${now.dayOfYear} of ${now.year} · Week ${now.get(WeekFields.ISO.weekOfWeekBasedYear())}",
+                    style = mono(fs * 1.25f, 500, MockFaint),
+                    maxLines = 1
+                )
+            }
         }
-        Spacer(Modifier.height((fs * 0.35f).dp))
-        Text(date, style = sans(fs * 1.7f, 500, MockMuted), maxLines = 1)
     }
 }
 
@@ -2876,7 +3492,17 @@ private fun lastPlayedLabel(epochMs: Long): String {
 }
 
 @Composable
-private fun ProgressBar(fraction: Float, fs: Float, modifier: Modifier = Modifier) {
+private fun ProgressBar(
+    fraction: Float,
+    fs: Float,
+    modifier: Modifier = Modifier,
+    color: Color? = null
+) {
+    val barBrush = if (color != null) {
+        Brush.horizontalGradient(listOf(color.copy(alpha = 0.75f), color))
+    } else {
+        Brush.horizontalGradient(listOf(pickerAccent(), pickerAccentBright()))
+    }
     Box(
         modifier
             .height((fs * 0.85f).dp)
@@ -2888,40 +3514,300 @@ private fun ProgressBar(fraction: Float, fs: Float, modifier: Modifier = Modifie
                 .fillMaxHeight()
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .clip(RoundedCornerShape(999.dp))
-                .background(Brush.horizontalGradient(listOf(pickerAccent(), pickerAccentBright())))
+                .background(barBrush)
         )
     }
 }
 
 @Composable
-private fun JumpPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun JumpPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
+    val ranked = data.games
+        .filter { (data.playtime["game:${it.id}"]?.totalMinutes ?: 0) > 0 }
+        .sortedByDescending { data.playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
     val game = data.jumpBackInGame
-        ?: data.games.maxByOrNull { data.playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+        ?: ranked.firstOrNull()
         ?: data.games.firstOrNull()
-    MockWidgetCard("Jump back in", if (game != null) "▶ Resume" else null, fs, fillHeight) {
-        if (game == null) {
+    val alsoRecent = ranked.filter { it.id != game?.id }.take(4)
+    val phase = rememberPreviewPhase(4800)
+    val highlighted = if (alsoRecent.isEmpty()) {
+        -1
+    } else {
+        (phase * alsoRecent.size).toInt().coerceIn(0, alsoRecent.lastIndex)
+    }
+    // Square-grid re-derivation (Note 26): mirror the placed
+    // card's measured shape rules in cell units — tiny drops
+    // the recents, square-ish tall tiles stack hero over the
+    // 2x2, wide tiles rail it on the side. No progress bar:
+    // the placed card carries ago / hours-in / caption
+    // instead. (The logo art column is omitted — PreviewData
+    // has no logo map; the caption at its base still shows.)
+    val cellDp = LocalHomeCellDp.current
+    val tileW = span * cellDp
+    val tileH = rows * cellDp
+    val tiny = tileH < 110f || tileW < 200f
+    val stacked = !tiny && tileW / tileH.coerceAtLeast(1f) < 1.5f && tileH >= 200f
+    val railFitsWide = tileW * 0.30f >= 108f && tileH >= 96f
+    val showRail = !tiny && alsoRecent.isNotEmpty() && (stacked || railFitsWide)
+    val compact = tiny
+    val medium = !showRail && !compact
+    if (game == null) {
+        MockWidgetCard("Jump back in", null, fs, fillHeight) {
             Text("No games yet. Link a ROM folder.", style = sans(fs * 1.6f, 600, MockMuted))
-        } else {
-            val entry = data.playtime["game:${game.id}"]
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CoverArt(game, data.gameArtwork[game.id], Modifier.width((fs * 7f).dp).aspectRatio(3f / 4.1f), fs)
-                Spacer(Modifier.width((fs * 1.5f).dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(game.title, style = sans(fs * 2.3f, 800, MockText), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height((fs * 0.3f).dp))
+        }
+        return
+    }
+    val context = LocalContext.current
+    val heroBitmap = rememberArtworkBitmap(
+        context, data.gameHeroArtwork[game.id] ?: data.gameArtwork[game.id], maxDim = 640
+    )
+    val entry = data.playtime["game:${game.id}"]
+    val caption = "${game.system.label} · ${game.system.defaultEmulator}"
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (fillHeight) Modifier.fillMaxHeight()
+                else Modifier.height((fs * (6f + rows * 3.5f)).dp)
+            )
+            .clip(RoundedCornerShape((fs * 1.8f).dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(pickerAccent().copy(alpha = 0.28f), Color(0xFF1A1920))
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
+    ) {
+        @Composable
+        fun HeroPreviewContent() {
+                if (heroBitmap != null) {
+                    Image(
+                        bitmap = heroBitmap,
+                        contentDescription = game.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.horizontalGradient(
+                            0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116)
+                        )
+                    )
+                )
+                Row(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(0.19f)
+                            .fillMaxHeight()
+                    ) {
+                        if (!compact) {
+                            Text(
+                                caption.uppercase(),
+                                style = mono(fs * 0.85f, 700, Color.White.copy(alpha = 0.72f), 0.12f),
+                                maxLines = 2,
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(horizontal = (fs * 0.8f).dp, vertical = (fs * 0.8f).dp)
+                            )
+                        }
+                    }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .padding(end = (fs * 1.4f).dp, top = (fs * 1.2f).dp, bottom = (fs * 1.2f).dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            "JUMP BACK IN",
+                            style = mono(fs * 0.95f, 700, Color(0xFFB9B4C2), 0.2f),
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height((fs * 0.4f).dp))
+                        Text(
+                            game.title,
+                            style = sans(
+                                fs * when {
+                                    compact -> 2.2f
+                                    medium -> 2.5f
+                                    else -> 2.9f
+                                }, 800, MockText
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!compact) {
+                            val sub = buildString {
+                                val ago = entry?.let { playtimeAgoLabel(it.lastPlayedEpochMs) }.orEmpty()
+                                if (ago.isNotEmpty()) append(ago.replaceFirstChar { it.uppercase() })
+                                val mins = entry?.totalMinutes ?: 0
+                                if (mins > 0) {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("${formatPlaytime(mins)} in")
+                                }
+                                if (isNotEmpty()) append(" · ")
+                                append(caption)
+                            }
+                            Text(
+                                sub,
+                                style = sans(fs * 1.4f, 700, MockMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.height((fs * if (compact) 0.6f else 1f).dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy((fs * 0.8f).dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(pickerAccent())
+                                    .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
+                            ) {
+                                Text("▶ Play", style = sans(fs * 1.4f, 800, Color.White), maxLines = 1)
+                            }
+                            if (!compact) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MockCard2)
+                                        .padding(horizontal = (fs * 1.2f).dp, vertical = (fs * 0.6f).dp)
+                                ) {
+                                    Text("Game details", style = sans(fs * 1.3f, 700, MockText), maxLines = 1)
+                                }
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MockCard2)
+                                        .padding(horizontal = (fs * 1.2f).dp, vertical = (fs * 0.6f).dp)
+                                ) {
+                                    Text(
+                                        "${controllerKeyName("X", LocalControllerType.current)} · Options",
+                                        style = sans(fs * 1.3f, 700, MockText),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+        @Composable
+        fun RailPreviewContent(modifier: Modifier) {
+            Column(
+                modifier
+                        .padding(horizontal = (fs * 1f).dp, vertical = (fs * 1.2f).dp)
+                ) {
                     Text(
-                        "${game.system.label} · ${lastPlayedLabel(entry?.lastPlayedEpochMs ?: 0L)}",
-                        style = sans(fs * 1.5f, 500, MockMuted),
+                        "ALSO RECENT",
+                        style = mono(fs * 1.05f, 500, MockMuted, 0.16f),
                         maxLines = 1
                     )
                     Spacer(Modifier.height((fs * 0.8f).dp))
-                    val minutes = entry?.totalMinutes ?: 0
-                    ProgressBar((minutes / 600f).coerceIn(0.04f, 1f), fs, Modifier.fillMaxWidth())
-                    Spacer(Modifier.height((fs * 0.55f).dp))
-                    Text(
-                        if (minutes > 0) "${formatPlaytime(minutes).uppercase()} PLAYED" else "READY WHEN YOU ARE",
-                        style = mono(fs * 1.25f, 500, MockMuted)
+                    Column(
+                        Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy((fs * 0.8f).dp)
+                    ) {
+                        alsoRecent.chunked(2).forEach { pair ->
+                            Row(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy((fs * 0.8f).dp)
+                            ) {
+                                pair.forEach { recent ->
+                                    val index = alsoRecent.indexOf(recent)
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .alpha(if (index == highlighted) 1f else 0.72f)
+                                    ) {
+                                        CoverArt(
+                                            recent,
+                                            data.gameArtwork[recent.id] ?: data.gameHeroArtwork[recent.id],
+                                            Modifier.fillMaxSize(),
+                                            fs,
+                                            titleOverlay = false
+                                        )
+                                        Box(
+                                            Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color.Transparent, Color(0xD9121116))
+                                                    )
+                                                )
+                                                .padding(horizontal = (fs * 0.7f).dp, vertical = (fs * 0.5f).dp)
+                                        ) {
+                                            Column {
+                                                Text(
+                                                    recent.title,
+                                                    style = sans(fs * 1.15f, 800, Color.White),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val ago = playtimeAgoLabel(
+                                                    data.playtime["game:${recent.id}"]?.lastPlayedEpochMs ?: 0L
+                                                )
+                                                Text(
+                                                    if (ago.isNotEmpty()) {
+                                                        ago.replaceFirstChar { it.uppercase() }
+                                                    } else {
+                                                        recent.system.label
+                                                    },
+                                                    style = sans(fs * 1f, 700, MockMuted),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+        }
+        if (stacked) {
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(0.58f).fillMaxWidth()) {
+                    HeroPreviewContent()
+                }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+                RailPreviewContent(Modifier.weight(0.42f).fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                Box(
+                    Modifier
+                        .weight(if (showRail) 0.73f else 1f)
+                        .fillMaxHeight()
+                ) {
+                    HeroPreviewContent()
+                }
+                if (showRail) {
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.08f))
                     )
+                    RailPreviewContent(Modifier.weight(0.27f).fillMaxHeight())
                 }
             }
         }
@@ -2942,7 +3828,8 @@ private fun CoverArt(
     artPath: String?,
     modifier: Modifier,
     fs: Float,
-    square: Boolean = false
+    square: Boolean = false,
+    titleOverlay: Boolean = true
 ) {
     val context = LocalContext.current
     val bitmap = rememberArtworkBitmap(context, artPath, maxDim = 384)
@@ -2975,48 +3862,93 @@ private fun CoverArt(
                 )
             }
         }
-        Text(
-            game.title,
-            style = sans(if (square) 11f else fs * 1.25f, 800, Color.White),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding((fs * 0.8f).dp)
-        )
+        if (titleOverlay || bitmap == null) {
+            Text(
+                game.title,
+                style = sans(if (square) 11f else fs * 1.25f, 800, Color.White),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding((fs * 0.8f).dp)
+            )
+        }
     }
 }
 
 @Composable
-private fun FavoritesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun FavoritesPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    faceTarget: String? = null
+) {
     val favGameIds = LocalFavoriteGameIds.current
     val favAppPkgs = LocalFavoriteAppPackages.current
     val favGames = data.games.filter { it.id in favGameIds }
     val favApps = data.apps.filter { it.packageName in favAppPkgs }
     val total = favGames.size + favApps.size
+    // Square-grid re-derivation (Notes 9/26): Auto follows
+    // the placed chip's art height — hero under 62dp of art,
+    // box art above it. Capacity follows the 100dp chip
+    // pitch across the tile's real width.
+    val cellDp = LocalHomeCellDp.current
+    val artH = ((rows * cellDp - 84f) - 16f).coerceIn(36f, 98f)
+    val faceKind = when (faceTarget) {
+        "box" -> "box"
+        "hero" -> "hero"
+        else -> if (artH < 62f) "hero" else "box"
+    }
+    val capacity = ((span * cellDp + 8f) / 100f).toInt().coerceIn(3, 9)
+    val phase = rememberPreviewPhase(7000)
+    val drift = if (total > capacity) (phase * total).toInt() else 0
+    val shownGames = if (favGames.isEmpty()) {
+        emptyList()
+    } else {
+        List(minOf(capacity, favGames.size)) { i ->
+            favGames[(drift + i) % favGames.size]
+        }
+    }
+    val shownApps = favApps.take((capacity - shownGames.size).coerceAtLeast(0))
     MockWidgetCard("Favorites", "$total", fs, fillHeight) {
         if (total == 0) {
-            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
-                data.games.take(4).forEach { game ->
-                    CoverArt(game, data.gameArtwork[game.id], Modifier.weight(1f).aspectRatio(3f / 4.1f), fs)
-                }
-            }
-            Spacer(Modifier.height((fs * 1.1f).dp))
             Text(
-                "Press Y on any game or app to favorite it",
-                style = sans(fs * 1.4f, 500, MockMuted),
+                "No favorites yet",
+                style = sans(fs * 2f, 800, MockText),
                 maxLines = 1
             )
+            Spacer(Modifier.height((fs * 0.4f).dp))
+            Text(
+                "Press ${controllerKeyName("X", LocalControllerType.current)} on any game or app to favorite it",
+                style = sans(fs * 1.4f, 500, MockMuted),
+                maxLines = 2
+            )
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
-                favGames.take(4).forEach { game ->
-                    CoverArt(game, data.gameArtwork[game.id], Modifier.weight(1f).aspectRatio(3f / 4.1f), fs)
+            Row(
+                modifier = Modifier.offset(x = (-(phase * fs * 1.2f)).dp),
+                horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)
+            ) {
+                shownGames.forEach { game ->
+                    CoverArt(
+                        game,
+                        if (faceKind == "hero") {
+                            data.gameHeroArtwork[game.id] ?: data.gameArtwork[game.id]
+                        } else {
+                            data.gameArtwork[game.id]
+                        },
+                        Modifier
+                            .weight(1f)
+                            .aspectRatio(if (faceKind == "hero") 16f / 10f else 3f / 4.1f),
+                        fs
+                    )
                 }
-                favApps.take((4 - favGames.size).coerceAtLeast(0)).forEach { app ->
+                shownApps.forEach { app ->
                     Box(
                         Modifier
                             .weight(1f)
-                            .aspectRatio(3f / 4.1f)
+                            .aspectRatio(if (faceKind == "hero") 16f / 10f else 3f / 4.1f)
                             .clip(RoundedCornerShape((fs * 0.9f).dp))
                             .background(MockCard2),
                         contentAlignment = Alignment.Center
@@ -3025,142 +3957,217 @@ private fun FavoritesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
                     }
                 }
             }
-            Spacer(Modifier.height((fs * 1.1f).dp))
+        }
+    }
+}
+
+@Composable
+private fun PlaytimePreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    autoScroll: Boolean = true
+) {
+    val todayEpochDay = System.currentTimeMillis() / 86_400_000L
+    val todayMinutes = data.playtime.values
+        .filter { it.dayEpochDay == todayEpochDay }.sumOf { it.dayMinutes }
+    val ranked = data.playtime.entries
+        .filter { it.value.totalMinutes > 0 }
+        .sortedByDescending { it.value.totalMinutes }
+        .take(10)
+    val topMax = ranked.maxOfOrNull { it.value.totalMinutes }?.coerceAtLeast(1) ?: 1
+    val capacity = when {
+        rows >= 5 -> 4
+        span >= 8 -> 3
+        else -> 2
+    }
+    val showWeek = rows >= 5
+    // Fix round (Note 26): a placed tile with auto-scroll
+    // off previews still; new placements scroll.
+    val rawPhase = rememberPreviewPhase(8000)
+    val phase = if (autoScroll) rawPhase else 0f
+    val start = if (ranked.size > capacity) (phase * ranked.size).toInt() else 0
+    val visible = if (ranked.isEmpty()) {
+        emptyList()
+    } else {
+        List(minOf(capacity, ranked.size)) { i -> ranked[(start + i) % ranked.size] }
+    }
+    MockWidgetCard(
+        "Most Played",
+        if (todayMinutes > 0) "Today ${formatPlaytime(todayMinutes)}" else null,
+        fs, fillHeight
+    ) {
+        if (showWeek) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Bottom
+                horizontalArrangement = Arrangement.spacedBy((fs * 0.4f).dp)
             ) {
-                Text(
-                    if (total == 1) "1 favorite" else "$total favorites",
-                    style = sans(fs * 2f, 800, MockText)
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    favGames.map { it.system.label }.distinct().take(4).joinToString(" · "),
-                    style = sans(fs * 1.4f, 500, MockMuted),
-                    maxLines = 1
-                )
+                for (offset in 6 downTo 0) {
+                    val day = todayEpochDay - offset
+                    val played = data.playtime.values.any {
+                        day in it.playedDays || (it.dayEpochDay == day && it.dayMinutes > 0)
+                    }
+                    val dayLetter = LocalDate.ofEpochDay(day).dayOfWeek.name.take(1)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height((fs * 1.6f).dp)
+                                .clip(RoundedCornerShape((fs * 0.5f).dp))
+                                .background(
+                                    if (played) pickerAccent()
+                                    else Color.White.copy(alpha = 0.07f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (offset == 0) pickerAccent().copy(alpha = 0.7f)
+                                    else Color.White.copy(alpha = 0.08f),
+                                    RoundedCornerShape((fs * 0.5f).dp)
+                                )
+                        )
+                        Spacer(Modifier.height((fs * 0.3f).dp))
+                        Text(
+                            dayLetter,
+                            style = mono(
+                                fs * 1.05f, 700,
+                                if (offset == 0) pickerAccentBright() else MockMuted
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height((fs * 0.8f).dp))
+        }
+        if (ranked.isEmpty()) {
+            Text(
+                "No playtime yet. Launch a game or app and it shows up here.",
+                style = sans(fs * 1.5f, 600, MockMuted),
+                maxLines = 2
+            )
+        } else {
+            visible.forEachIndexed { visibleIndex, (key, entry) ->
+                if (visibleIndex > 0) Spacer(Modifier.height((fs * 0.5f).dp))
+                val rank = ranked.indexOfFirst { it.key == key } + 1
+                val label = when {
+                    key.startsWith("game:") ->
+                        data.games.firstOrNull { "game:${it.id}" == key }?.title
+                            ?: key.removePrefix("game:")
+                    key.startsWith("app:") ->
+                        data.apps.firstOrNull { "app:${it.packageName}" == key }?.label
+                            ?: key.removePrefix("app:")
+                    else -> key
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "$rank",
+                        style = mono(fs * 1.35f, 800, pickerAccentBright()),
+                        maxLines = 1,
+                        modifier = Modifier.width((fs * 2.2f).dp)
+                    )
+                    Text(
+                        label,
+                        style = sans(fs * 1.55f, 800, MockText),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(Modifier.width((fs * 6.5f).dp)) {
+                        ProgressBar(
+                            entry.totalMinutes.toFloat() / topMax.toFloat(),
+                            fs, Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.width((fs * 0.8f).dp))
+                    Text(
+                        formatPlaytime(entry.totalMinutes),
+                        style = sans(fs * 1.45f, 800, pickerAccentBright()),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun PlaytimePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val totalMinutes = data.playtime.values.sumOf { it.totalMinutes }
-    val hours = totalMinutes / 60
-    val minutes = totalMinutes % 60
-    // Per-day minutes are not stored; the bars show how many titles
-    // were played on each of the last seven days (playedDays).
-    val today = LocalDate.now().toEpochDay()
-    val counts = (6 downTo 0).map { back ->
-        val day = today - back
-        data.playtime.values.count { day in it.playedDays }
+private fun ClusterTunePreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
+    val ui = data.driveModeUi
+    val currentMode = ui?.currentMode
+    val statusText = when (val status = ui?.status) {
+        null -> "Performance profiles for this device"
+        ClusterTune.Status.NotInstalled ->
+            "Device not supported — ClusterTune is not installed. Install it to enable drive modes."
+        ClusterTune.Status.AccessPending ->
+            "Waiting for ClusterTune approval. Answer its notification or dialog."
+        ClusterTune.Status.AccessDenied ->
+            "ClusterTune access was denied. Re-allow this launcher in ClusterTune Settings → App access."
+        is ClusterTune.Status.Unavailable ->
+            "ClusterTune can't tune this device right now" +
+                (status.reason?.let { ": $it" } ?: ".")
+        is ClusterTune.Status.Ready ->
+            "Ready" + (status.executionMethod?.let { " · $it" } ?: "") +
+                (currentMode?.let { " · ${it.label} active" } ?: "")
     }
-    val maxCount = counts.maxOrNull()?.coerceAtLeast(1) ?: 1
-    val dayLetters = (6 downTo 0).map { back ->
-        LocalDate.ofEpochDay(today - back).dayOfWeek.name.take(1)
-    }
-    MockWidgetCard("Playtime", "All time", fs, fillHeight) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("$hours", style = sans(fs * 3.6f, 800, MockText))
-            Text("h", style = sans(fs * 1.62f, 600, MockMuted))
-            Spacer(Modifier.width((fs * 0.6f).dp))
-            Text("$minutes", style = sans(fs * 3.6f, 800, MockText))
-            Text("m", style = sans(fs * 1.62f, 600, MockMuted))
-        }
-        Spacer(Modifier.height((fs * 1.1f).dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().height((fs * 5.2f).dp),
-            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            counts.forEach { count ->
-                val fraction = if (count == 0) 0.08f else 0.25f + 0.75f * count / maxCount
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight(fraction)
-                        .clip(RoundedCornerShape(topStart = (fs * 0.5f).dp, topEnd = (fs * 0.5f).dp))
-                        .background(
-                            Brush.verticalGradient(listOf(pickerAccentBright(), pickerAccent()))
-                        )
-                        .alpha(if (count == maxCount && count > 0) 1f else 0.55f)
+    // Fix round (Notes 17/26): Cluster Tune, never
+    // "Performance" stats — and the form follows the
+    // placed card's compact toggle: compact is pills plus
+    // an attention line only when something needs it;
+    // expanded adds the status line and the note.
+    val ready = ui?.status is ClusterTune.Status.Ready
+    MockWidgetCard("Cluster Tune", null, fs, fillHeight) {
+        if (data.driveModeCompact) {
+            val attention = ui?.note ?: if (!ready) statusText else null
+            if (attention != null) {
+                Text(
+                    attention,
+                    style = sans(fs * 1.4f, 500, MockMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.height((fs * 0.8f).dp))
             }
+        } else {
+            Text(
+                statusText,
+                style = sans(fs * 1.4f, 500, MockMuted),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height((fs * 0.8f).dp))
         }
-        Spacer(Modifier.height((fs * 0.6f).dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
         ) {
-            dayLetters.forEach { letter ->
+            ClusterTune.DriveMode.entries.forEach { mode ->
+                PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f))
+            }
+        }
+        if (!data.driveModeCompact) {
+            ui?.note?.let { note ->
+                Spacer(Modifier.height((fs * 0.7f).dp))
                 Text(
-                    letter,
-                    style = mono(fs * 1.05f, 500, MockFaint),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
+                    note,
+                    style = sans(fs * 1.35f, 500, MockMuted),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun PerfStat(label: String, value: String, unit: String, sub: String, fs: Float, modifier: Modifier) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape((fs * 1.1f).dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .padding(horizontal = (fs * 1.1f).dp, vertical = (fs * 1f).dp)
-    ) {
-        Text(label, style = mono(fs * 1.05f, 500, MockFaint, 0.12f), maxLines = 1)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = sans(fs * 2.5f, 800, MockText), maxLines = 1)
-            if (unit.isNotEmpty()) {
-                Text(unit, style = sans(fs * 1.25f, 600, MockMuted), maxLines = 1)
-            }
-        }
-        Text(sub, style = sans(fs * 1.25f, 600, MockGreen), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun PerformancePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val accentBright = pickerAccentBright()
-    val stats = data.stats
-    val mode = data.driveModeUi?.currentMode?.label ?: "ClusterTune"
-    val fps = stats.fps?.let { "$it FPS" } ?: mode
-    MockWidgetCard("Performance", fps, fs, fillHeight) {
-        Row(horizontalArrangement = Arrangement.spacedBy((fs * 1.2f).dp)) {
-            PerfStat(
-                "CPU", stats.cpuLoad?.toString() ?: "—", if (stats.cpuLoad != null) "%" else "",
-                mode, fs, Modifier.weight(1f)
-            )
-            PerfStat(
-                "GPU", stats.gpuLoad?.toString() ?: "—", if (stats.gpuLoad != null) "%" else "",
-                "${stats.displayRefreshHz} Hz", fs, Modifier.weight(1f)
-            )
-            val temp = stats.cpuTemp ?: stats.gpuTemp
-            PerfStat(
-                "TEMP", temp?.toString() ?: "—", if (temp != null) "°C" else "",
-                friendlyDeviceName(Build.MANUFACTURER, Build.MODEL, Build.DEVICE), fs, Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height((fs * 1.1f).dp))
-        Canvas(Modifier.fillMaxWidth().height((fs * 3.4f).dp)) {
-            val history = data.cpuHistory
-            val points = if (history.size >= 2) history else listOf(30, 26, 29, 18, 22, 12, 16, 9, 14, 7, 10)
-            val path = Path()
-            points.forEachIndexed { index, value ->
-                val x = size.width * index / (points.size - 1).coerceAtLeast(1)
-                val y = size.height * (1f - (value.coerceIn(0, 100) / 100f) * 0.85f - 0.05f)
-                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-            }
-            drawPath(
-                path, accentBright,
-                style = Stroke(3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-            )
         }
     }
 }
@@ -3262,41 +4269,225 @@ private fun AppPreview(app: InstalledApp, fs: Float) {
  * box-art row). Live covers from the real library.
  */
 @Composable
-private fun GamesPreview(data: PreviewData, fs: Float, fillHeight: Boolean, sizeIndex: Int = 1) {
-    MockWidgetCard("Games", "${data.games.size} in library", fs, fillHeight) {
-        if (data.games.isEmpty()) {
+private fun GamesPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
+    // Fix round (Note 26): the preview follows the placed
+    // card's style (LocalGamesWidgetStyle) and its
+    // art-first ordering — box-art row/wall, hero
+    // crossfade, collage, or the plain stat fallback when
+    // the style is off.
+    val style = LocalGamesWidgetStyle.current
+    val ordered = remember(data.games, data.gameArtwork, data.gameHeroArtwork, style) {
+        fun score(g: GameEntry): Int {
+            val grid = data.gameArtwork[g.id] != null
+            val hero = data.gameHeroArtwork[g.id] != null
+            return when (style) {
+                com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART ->
+                    if (grid) 0 else if (hero) 1 else 2
+                else -> if (hero) 0 else if (grid) 1 else 2
+            }
+        }
+        data.games.sortedWith(compareBy({ score(it) }, { it.title.lowercase() })).take(30)
+    }
+    if (data.games.isEmpty()) {
+        MockWidgetCard("Games", "0 in library", fs, fillHeight) {
             Text(
                 "Link a ROM folder and your covers roll by here.",
                 style = sans(fs * 1.5f, 600, MockMuted),
                 maxLines = 2
             )
-        } else if (sizeIndex >= 2) {
-            // Dec 19, 2026: Large is the cover wall — four
-            // tight columns (static here; the home card's
-            // columns glide upward at varied speeds).
-            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)) {
-                for (column in 0 until 4) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)
-                    ) {
-                        for (row in 0 until 2) {
-                            val game = data.games[(column + row * 4) % data.games.size]
-                            CoverArt(
-                                game, data.gameArtwork[game.id],
-                                Modifier.fillMaxWidth().aspectRatio(2f / 3f), fs
-                            )
+        }
+        return
+    }
+    when (style) {
+        com.overclocked.launcher.data.GamesWidgetStyle.OFF -> {
+            // Placed: the stat falls back to the plain stat
+            // card.
+            MockWidgetCard("Games", null, fs, fillHeight) {
+                Text(
+                    "${data.games.size} in library",
+                    style = sans(fs * 2f, 800, MockText),
+                    maxLines = 1
+                )
+            }
+        }
+        com.overclocked.launcher.data.GamesWidgetStyle.HERO -> {
+            val phase = rememberPreviewPhase(5000 * ordered.size.coerceAtLeast(1))
+            val game = ordered[(phase * ordered.size).toInt().coerceIn(0, ordered.lastIndex)]
+            val context = LocalContext.current
+            val bitmap = rememberArtworkBitmap(
+                context, data.gameHeroArtwork[game.id] ?: data.gameArtwork[game.id], maxDim = 640
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (fillHeight) Modifier.fillMaxHeight()
+                        else Modifier.height((fs * (6f + rows * 3.5f)).dp)
+                    )
+                    .clip(RoundedCornerShape((fs * 1.8f).dp))
+                    .background(Brush.linearGradient(CoverGradients[0]))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = game.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color(0x33121116), 0.5f to Color(0x00121116), 1f to Color(0xD9121116)
+                        )
+                    )
+                )
+                Column(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 1f).dp)
+                ) {
+                    Text(
+                        "GAMES · ${data.games.size} IN LIBRARY",
+                        style = mono(fs * 1.05f, 500, MockMuted, 0.16f),
+                        maxLines = 1
+                    )
+                    Text(
+                        game.title,
+                        style = sans(fs * 2f, 800, MockText),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        com.overclocked.launcher.data.GamesWidgetStyle.COLLAGE -> {
+            val per = if (rows >= 2) 4 else 3
+            val phase = rememberPreviewPhase(6000 * ((ordered.size + per - 1) / per).coerceAtLeast(1))
+            val start = (phase * ordered.size).toInt()
+            val set = (0 until minOf(per, ordered.size)).map { ordered[(start + it) % ordered.size] }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (fillHeight) Modifier.fillMaxHeight()
+                        else Modifier.height((fs * (6f + rows * 3.5f)).dp)
+                    )
+                    .clip(RoundedCornerShape((fs * 1.8f).dp))
+                    .background(MockCard2)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
+            ) {
+                if (per == 4) {
+                    Column(Modifier.fillMaxSize()) {
+                        set.chunked(2).forEach { pair ->
+                            Row(Modifier.weight(1f).fillMaxWidth()) {
+                                pair.forEach { game ->
+                                    CoverArt(
+                                        game,
+                                        data.gameHeroArtwork[game.id] ?: data.gameArtwork[game.id],
+                                        Modifier.weight(1f).fillMaxHeight(),
+                                        fs,
+                                        titleOverlay = false
+                                    )
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxSize()) {
+                        CoverArt(
+                            set[0],
+                            data.gameHeroArtwork[set[0].id] ?: data.gameArtwork[set[0].id],
+                            Modifier.weight(1.4f).fillMaxHeight(),
+                            fs,
+                            titleOverlay = false
+                        )
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            set.drop(1).forEach { game ->
+                                CoverArt(
+                                    game,
+                                    data.gameHeroArtwork[game.id] ?: data.gameArtwork[game.id],
+                                    Modifier.weight(1f).fillMaxWidth(),
+                                    fs,
+                                    titleOverlay = false
+                                )
+                            }
                         }
                     }
                 }
-            }
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
-                data.games.take(4).forEach { game ->
-                    CoverArt(
-                        game, data.gameArtwork[game.id],
-                        Modifier.weight(1f).aspectRatio(3f / 4.1f), fs
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(
+                            0f to Color(0x33121116), 0.5f to Color(0x00121116), 1f to Color(0xD9121116)
+                        )
                     )
+                )
+                Text(
+                    "GAMES · ${data.games.size} IN LIBRARY",
+                    style = mono(fs * 1.05f, 500, MockMuted, 0.16f),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 1f).dp)
+                )
+            }
+        }
+        com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART -> {
+            val phase = rememberPreviewPhase(8000)
+            MockWidgetCard("Games", "${data.games.size} in library", fs, fillHeight) {
+                if (rows >= 3 && span >= 4) {
+                    // The dense cover wall: one column per
+                    // grid column, the placed span rule.
+                    val columns = span.coerceIn(4, 12)
+                    val perColumn = if (rows >= 3) 3 else 2
+                    Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)) {
+                        for (column in 0 until columns) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .offset(y = (-(phase * fs * 0.8f)).dp),
+                                verticalArrangement = Arrangement.spacedBy((fs * 0.5f).dp)
+                            ) {
+                                for (row in 0 until perColumn) {
+                                    val index = (column + row * columns +
+                                        (phase * ordered.size).toInt()) % ordered.size
+                                    val game = ordered[index]
+                                    CoverArt(
+                                        game, data.gameArtwork[game.id],
+                                        Modifier.fillMaxWidth().aspectRatio(2f / 3f), fs,
+                                        titleOverlay = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val capacity = when {
+                        span >= 8 -> 5
+                        span >= 6 -> 4
+                        else -> 3
+                    }
+                    val start = (phase * ordered.size).toInt()
+                    Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
+                        List(minOf(capacity, ordered.size)) { i ->
+                            ordered[(start + i) % ordered.size]
+                        }.forEach { game ->
+                            CoverArt(
+                                game, data.gameArtwork[game.id],
+                                Modifier.weight(1f).aspectRatio(3f / 4.1f), fs,
+                                titleOverlay = false
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -3656,7 +4847,13 @@ private fun LiveWallpaperTile(
  * counts its footer shows.
  */
 @Composable
-private fun StoragePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun StoragePreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val context = LocalContext.current
     val volumes = remember { storageVolumes(context) }
     fun usedFraction(v: VolumeStats): Float =
@@ -3676,37 +4873,71 @@ private fun StoragePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
         },
         fs, fillHeight
     ) {
-        if (external != null) {
+        // Fix round (Note 26): the placed card lists both
+        // volumes at every height.
+        val shownVolumes = shown
+        shownVolumes.forEachIndexed { index, volume ->
+            if (index > 0) Spacer(Modifier.height((fs * 0.7f).dp))
             PreviewVolumeRow(
-                if (external.removable) "SD card" else external.label,
-                external,
-                if (usedFraction(external) >= 0.85f) MockYellow else MockGreen,
+                when {
+                    volume === external && volume.removable -> "SD card"
+                    volume === external -> volume.label
+                    else -> "Internal"
+                },
+                volume,
+                if (usedFraction(volume) >= 0.85f) pickerAccent() else MockGreen,
                 fs
             )
-            Spacer(Modifier.height((fs * 0.7f).dp))
         }
-        if (internal != null) {
-            PreviewVolumeRow(
-                "Internal",
-                internal,
-                if (usedFraction(internal) >= 0.85f) MockYellow else Color(0xFF6BA8E8),
-                fs
-            )
-        }
-        if (external == null) {
+        if (rows * LocalHomeCellDp.current >= 140f && external == null) {
             Spacer(Modifier.height((fs * 0.5f).dp))
             Text("No SD card", style = sans(fs * 1.35f, 500, MockMuted), maxLines = 1)
         }
-        Spacer(Modifier.height((fs * 0.8f).dp))
-        val topSystems = data.games.groupingBy { it.system.label }.eachCount()
-            .entries.sortedByDescending { it.value }.take(2)
-        Text(
-            if (topSystems.isEmpty()) "No games yet — link a ROM folder"
-            else "Most games: " + topSystems.joinToString(" · ") { "${it.key} · ${it.value}" },
-            style = sans(fs * 1.35f, 500, MockMuted),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+    }
+}
+
+/** Storage stat preview: the placed stat face (eyebrow, free lead, bar). */
+@Composable
+private fun StorageStatPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 2,
+    rows: Int = 1
+) {
+    val context = LocalContext.current
+    val volumes = remember { storageVolumes(context) }
+    val internal = volumes.firstOrNull { it.primary } ?: volumes.firstOrNull()
+    MockWidgetCard("Internal", null, fs, fillHeight) {
+        if (internal != null) {
+            val fraction = if (internal.total > 0) internal.used.toFloat() / internal.total.toFloat() else 0f
+            Text(
+                "${formatGb(internal.free)} free",
+                style = sans(fs * 2.2f, 800, MockText),
+                maxLines = 1
+            )
+            Spacer(Modifier.height((fs * 0.5f).dp))
+            Box(
+                Modifier.fillMaxWidth().height((fs * 0.8f).dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.12f))
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (fraction >= 0.85f) pickerAccent() else MockGreen)
+                )
+            }
+            Spacer(Modifier.height((fs * 0.4f).dp))
+            Text(
+                "of ${formatGb(internal.total)}" +
+                    if (fraction >= 0.85f) " · ${(fraction * 100).roundToInt()}% full" else "",
+                style = sans(fs * 1.35f, 500, MockMuted),
+                maxLines = 1
+            )
+        } else {
+            Text("Storage unavailable", style = sans(fs * 1.4f, 500, MockMuted), maxLines = 1)
+        }
     }
 }
 
@@ -3753,7 +4984,13 @@ private fun PreviewVolumeRow(label: String, volume: VolumeStats, barColor: Color
  * hub's cached tags vs installed versions.
  */
 @Composable
-private fun UpdatesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun UpdatesPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val context = LocalContext.current
     val state = data.updateState
     val emuStates by com.overclocked.launcher.data.DownloadsHub.emulatorStates(context)
@@ -3781,8 +5018,12 @@ private fun UpdatesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
             if (state.available) MockGreen else MockMuted,
             fs
         )
-        if (emuUpdates.isNotEmpty()) {
-            emuUpdates.take(2).forEach { update ->
+        // Placed density: the same rowsFit math the card
+        // uses on its real height (the Rift row takes one).
+        val emuTake = ((((rows * LocalHomeCellDp.current - 78f) / 47f).toInt()
+            .coerceIn(1, 10)) - 1).coerceAtLeast(0)
+        if (emuUpdates.isNotEmpty() && emuTake > 0) {
+            emuUpdates.take(emuTake).forEach { update ->
                 Spacer(Modifier.height((fs * 0.5f).dp))
                 PreviewUpdateRow(
                     update.name,
@@ -3791,15 +5032,15 @@ private fun UpdatesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                     fs
                 )
             }
-            if (emuUpdates.size > 2) {
+            if (emuUpdates.size > emuTake) {
                 Spacer(Modifier.height((fs * 0.5f).dp))
                 Text(
-                    "+${emuUpdates.size - 2} more in Downloads",
+                    "+${emuUpdates.size - emuTake} more in Downloads",
                     style = sans(fs * 1.35f, 500, MockMuted),
                     maxLines = 1
                 )
             }
-        } else {
+        } else if (emuTake > 0) {
             Spacer(Modifier.height((fs * 0.5f).dp))
             PreviewUpdateRow(
                 "Emulators",
@@ -3831,7 +5072,13 @@ private fun PreviewUpdateRow(name: String, status: String, statusColor: Color, f
  * estimate the home card computes from the recorded samples.
  */
 @Composable
-private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun BatteryForecastPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val context = LocalContext.current
     val level = data.stats.batteryPct.takeIf { it in 1..100 } ?: batteryPercent(context)
     val charging = isBatteryCharging(context)
@@ -3843,6 +5090,20 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
     // mirroring the home card. Live level, like the home card.
     val fillColor = if (level <= 20) MockRed else MockGreen
     val fraction = (level / 100f).coerceIn(0f, 1f)
+    // Fix round (Notes 5/26): charging bubbles rise through
+    // the fill like the placed card; reduce-effects freezes
+    // the phase, leaving a static frame.
+    val bubblePhase = rememberPreviewPhase(2600)
+    val bubbles = remember {
+        listOf(
+            Triple(0.18f, 0.045f, 0.05f),
+            Triple(0.34f, 0.03f, 0.38f),
+            Triple(0.52f, 0.055f, 0.62f),
+            Triple(0.68f, 0.035f, 0.2f),
+            Triple(0.82f, 0.05f, 0.8f),
+            Triple(0.44f, 0.025f, 0.9f)
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -3873,6 +5134,23 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
                     .height(2.dp)
                     .background(fillColor.copy(alpha = 0.9f))
             )
+            if (charging) {
+                Canvas(Modifier.fillMaxSize()) {
+                    bubbles.forEach { (xFraction, radiusFraction, seed) ->
+                        val progress = (bubblePhase + seed) % 1f
+                        val alpha = (1f - kotlin.math.abs(progress - 0.5f) * 2f)
+                            .coerceIn(0f, 1f) * 0.4f
+                        drawCircle(
+                            color = Color.White.copy(alpha = alpha),
+                            radius = size.minDimension * radiusFraction,
+                            center = Offset(
+                                size.width * xFraction,
+                                size.height * (1f - progress)
+                            )
+                        )
+                    }
+                }
+            }
         }
         Column(
             modifier = Modifier.padding(horizontal = (fs * 1.8f).dp, vertical = (fs * 1.6f).dp)
@@ -3920,6 +5198,7 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
                     maxLines = 2
                 )
             }
+            if (rows >= 3) {
             Spacer(Modifier.height((fs * 0.7f).dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val wattsText = data.stats.batteryWatts?.let {
@@ -3931,11 +5210,51 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
                 Spacer(Modifier.weight(1f))
                 if (!charging) {
                     Text(
-                        if (chargeRate != null && level < 100) "full-by estimate ready"
-                        else "Plug in to see full-by estimate",
+                        if (chargeRate != null && level < 100) {
+                            val fullAt = LocalDateTime.now().plusMinutes(
+                                ((100 - level) / chargeRate * 60).roundToInt().toLong()
+                            )
+                            "full by ${fullAt.format(DateTimeFormatter.ofPattern("h:mm a"))} if plugged in now"
+                        } else {
+                            "Plug in to see full-by estimate"
+                        },
                         style = sans(fs * 1.35f, 500, MockText.copy(alpha = 0.78f)),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            }
+            // Fix round (Note 26): Large adds the measured
+            // rate and battery temperature row, like the
+            // placed card.
+            if (rows >= 5) {
+                Spacer(Modifier.height((fs * 0.7f).dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val rateText = when {
+                        charging && chargeRate != null -> "+%.1f%%/h charge".format(chargeRate)
+                        !charging && drainRate != null -> "−%.1f%%/h drain".format(drainRate)
+                        else -> "Rate learning…"
+                    }
+                    Text(
+                        rateText,
+                        style = mono(fs * 1.25f, 600, MockText.copy(alpha = 0.85f)),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.weight(1f))
+                    val batteryTemp = readBatteryTempC(context)
+                    Text(
+                        batteryTemp?.let { "Battery $it°C" } ?: "Battery —",
+                        style = mono(
+                            fs * 1.25f, 600,
+                            when {
+                                batteryTemp == null -> MockMuted
+                                batteryTemp > 70 -> MockRed
+                                batteryTemp >= 50 -> MockYellow
+                                else -> Color(0xFF6BA8E8)
+                            }
+                        ),
+                        maxLines = 1
                     )
                 }
             }
@@ -3946,10 +5265,16 @@ private fun BatteryForecastPreview(data: PreviewData, fs: Float, fillHeight: Boo
 /**
  * 0.5.6: live preview of the Today widget — today's minutes from
  * the per-day playtime bucket against the default 2h 30m goal
- * (the goal is cycled with Y once the widget is on home).
+ * (the goal is cycled with X once the widget is on home).
  */
 @Composable
-private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun TodayPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val today = System.currentTimeMillis() / 86_400_000L
     val goal = 150
     val minutes = data.playtime.values.filter { it.dayEpochDay == today }
@@ -3960,13 +5285,27 @@ private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
     val longestToday = data.playtime.values.filter { it.dayEpochDay == today }
         .maxOfOrNull { it.dayLongestMinutes } ?: 0
     val fraction = minutes.toFloat() / goal.toFloat()
+    // Square-grid re-derivation (Note 26): placed density —
+    // a short tile hides the detail line entirely; Large
+    // (square 6x6) grows the ring and adds the strip.
+    val large = rows >= 5
+    val weekPlayed = (6 downTo 0).map { offset ->
+        val day = today - offset
+        data.playtime.values.any { day in it.playedDays || it.dayEpochDay == day }
+    }
     // Hoisted: the ring's Canvas draw lambda is not a
     // composable context, so the accent read happens here.
     val accentBright = pickerAccentBright()
     MockWidgetCard("Today", if (fraction >= 1f) "Goal reached" else null, fs, fillHeight) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                modifier = Modifier.size((fs * 7.5f).dp),
+                modifier = Modifier.size(
+                    (fs * when {
+                        rows <= 1 -> 5.5f
+                        large -> 9f
+                        else -> 7.5f
+                    }).dp
+                ),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -3999,28 +5338,66 @@ private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                     style = mono(fs * 2.8f, 700, MockText),
                     maxLines = 1
                 )
-                Spacer(Modifier.height((fs * 0.3f).dp))
-                Text(
-                    buildString {
-                        append("of ${formatPlaytime(goal)} goal")
-                        if (gamesToday > 0) {
-                            append(" · $gamesToday ${if (gamesToday == 1) "game" else "games"}")
-                        }
-                        if (longestToday > 0) {
-                            append(" · longest ${formatPlaytime(longestToday)}")
-                        }
-                    },
-                    style = sans(fs * 1.35f, 500, MockMuted),
-                    maxLines = 2
-                )
-                if (minutes == 0 && gamesToday == 0) {
+                if (rows * LocalHomeCellDp.current >= 140f) {
+                    Spacer(Modifier.height((fs * 0.3f).dp))
                     Text(
-                        "No sessions yet today",
+                        buildString {
+                            append("of ${formatPlaytime(goal)} goal")
+                            if (gamesToday > 0) {
+                                append(" · $gamesToday ${if (gamesToday == 1) "game" else "games"}")
+                            }
+                            if (longestToday > 0) {
+                                append(" · longest ${formatPlaytime(longestToday)}")
+                            }
+                        },
                         style = sans(fs * 1.35f, 500, MockMuted),
-                        maxLines = 1
+                        maxLines = 2
                     )
+                    if (minutes == 0 && gamesToday == 0) {
+                        Text(
+                            "No sessions yet today",
+                            style = sans(fs * 1.35f, 500, MockMuted),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
+        }
+        if (large) {
+            Spacer(Modifier.height((fs * 1f).dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                weekPlayed.forEachIndexed { index, played ->
+                    val day = today - (6 - index)
+                    val letter = LocalDate.ofEpochDay(day).dayOfWeek.name.take(1)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            Modifier
+                                .size((fs * 0.8f).dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (played) accentBright
+                                    else Color.White.copy(alpha = 0.14f)
+                                )
+                        )
+                        Spacer(Modifier.height((fs * 0.3f).dp))
+                        Text(
+                            letter,
+                            style = mono(fs * 1f, 600, MockMuted),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height((fs * 0.5f).dp))
+            Text(
+                "${weekPlayed.count { it }} of the last 7 days played",
+                style = sans(fs * 1.25f, 600, MockMuted),
+                maxLines = 1
+            )
         }
     }
 }
@@ -4032,7 +5409,14 @@ private fun TodayPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
  * throttling status the home card resolves.
  */
 @Composable
-private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun ThermalsPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    fahrenheit: Boolean = false
+) {
     val context = LocalContext.current
     val stats = data.stats
     val batteryTemp = readBatteryTempC(context)
@@ -4047,6 +5431,72 @@ private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
         ThermalLevel.THROTTLING -> "Throttling" to MockRed
     }
     val peak = ThermalsTracker.peakCpuTemp
+    fun tempText(c: Int?): String = c?.let {
+        if (fahrenheit) "${it * 9 / 5 + 32}°F" else "$it°C"
+    } ?: "—"
+    fun tempColor(c: Int?): Color = when {
+        c == null -> MockMuted
+        c > 70 -> MockRed
+        c >= 50 -> MockYellow
+        else -> Color(0xFF6BA8E8)
+    }
+    // Fix round (Note 26): placed gauge layout — the four
+    // temp gauges at every size; one row is a bare row of
+    // four (no header), Small (2 cols, 2 rows) a 2x2 grid,
+    // Medium a row of four, Large adds subs and the
+    // RAM / load / power / fan row.
+    val large = rows >= 5
+    val small = !large && span <= 4
+    val oneRow = rows <= 1
+    @Composable
+    fun cpuTile(modifier: Modifier) = PreviewThermalTile(
+        "CPU", tempText(stats.cpuTemp),
+        if (large) stats.cpuLoad?.let { "$it% load" } else null,
+        thermalTempFraction(stats.cpuTemp), tempColor(stats.cpuTemp), fs, modifier
+    )
+    @Composable
+    fun gpuTile(modifier: Modifier) = PreviewThermalTile(
+        "GPU", tempText(stats.gpuTemp),
+        if (large) stats.gpuLoad?.let { "$it% load" } else null,
+        thermalTempFraction(stats.gpuTemp), tempColor(stats.gpuTemp), fs, modifier
+    )
+    @Composable
+    fun batteryTile(modifier: Modifier) = PreviewThermalTile(
+        "BATTERY", tempText(batteryTemp),
+        if (large) stats.batteryWatts?.let { "%.1fW".format(it) } else null,
+        thermalTempFraction(batteryTemp), tempColor(batteryTemp), fs, modifier
+    )
+    @Composable
+    fun peakTile(modifier: Modifier) = PreviewThermalTile(
+        "PEAK", tempText(peak), "session",
+        thermalTempFraction(peak), tempColor(peak), fs, modifier
+    )
+    if (oneRow) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+                .clip(RoundedCornerShape((fs * 1.8f).dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(pickerAccent().copy(alpha = 0.14f), Color(0xF518171F))
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
+                .padding(horizontal = (fs * 1.2f).dp, vertical = (fs * 1f).dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)
+            ) {
+                cpuTile(Modifier.weight(1f))
+                gpuTile(Modifier.weight(1f))
+                batteryTile(Modifier.weight(1f))
+                peakTile(Modifier.weight(1f))
+            }
+        }
+        return
+    }
     MockWidgetCard("Thermals", null, fs, fillHeight) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -4059,74 +5509,132 @@ private fun ThermalsPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
             Text(statusLabel, style = mono(fs * 1.25f, 600, statusColor), maxLines = 1)
         }
         Spacer(Modifier.height((fs * 0.9f).dp))
-        Row(modifier = Modifier.fillMaxWidth()) {
-            PreviewThermalStat("CPU", stats.cpuTemp, fs, Modifier.weight(1f))
-            PreviewThermalStat("GPU", stats.gpuTemp, fs, Modifier.weight(1f))
-            PreviewThermalStat("BATTERY", batteryTemp, fs, Modifier.weight(1f))
-        }
-        Spacer(Modifier.height((fs * 0.9f).dp))
-        // Phase 5 (Dec 19, 2026): the peak reads on the same
-        // scale as the card — fill = temp/100 (100 °C max, no
-        // lower cap), colored by the 50/70 bands.
-        val peakColor = when {
-            peak == null -> MockMuted
-            peak > 70 -> MockRed
-            peak >= 50 -> MockYellow
-            else -> Color(0xFF6BA8E8)
-        }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Peak this session",
-                style = sans(fs * 1.35f, 600, MockMuted),
-                maxLines = 1,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                peak?.let { "$it°C" } ?: "—",
-                style = mono(fs * 1.4f, 700, peakColor),
-                maxLines = 1
-            )
-        }
-        Spacer(Modifier.height((fs * 0.4f).dp))
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height((fs * 0.7f).dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.White.copy(alpha = 0.14f))
-        ) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(thermalTempFraction(peak) ?: 0f)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(peakColor)
-            )
+        when {
+            small -> {
+                Column(verticalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)) {
+                        cpuTile(Modifier.weight(1f))
+                        gpuTile(Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)) {
+                        batteryTile(Modifier.weight(1f))
+                        peakTile(Modifier.weight(1f))
+                    }
+                }
+            }
+            !large -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)
+                ) {
+                    cpuTile(Modifier.weight(1f))
+                    gpuTile(Modifier.weight(1f))
+                    batteryTile(Modifier.weight(1f))
+                    peakTile(Modifier.weight(1f))
+                }
+            }
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)) {
+                        cpuTile(Modifier.weight(1f))
+                        gpuTile(Modifier.weight(1f))
+                        batteryTile(Modifier.weight(1f))
+                        peakTile(Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.6f).dp)) {
+                        PreviewThermalTile(
+                            "RAM",
+                            if (stats.ramTotalGb > 0f) "%.1f GB".format(stats.ramUsedGb) else "—",
+                            if (stats.ramTotalGb > 0f) "of %.0f GB".format(stats.ramTotalGb) else null,
+                            if (stats.ramTotalGb > 0f) {
+                                (stats.ramUsedGb / stats.ramTotalGb).coerceIn(0f, 1f)
+                            } else null,
+                            pickerAccent(), fs, Modifier.weight(1f)
+                        )
+                        PreviewThermalTile(
+                            "CPU LOAD",
+                            stats.cpuLoad?.let { "$it%" } ?: "—",
+                            null,
+                            stats.cpuLoad?.let { (it / 100f).coerceIn(0f, 1f) },
+                            pickerAccent(), fs, Modifier.weight(1f)
+                        )
+                        PreviewThermalTile(
+                            "GPU LOAD",
+                            stats.gpuLoad?.let { "$it%" } ?: "—",
+                            null,
+                            stats.gpuLoad?.let { (it / 100f).coerceIn(0f, 1f) },
+                            pickerAccent(), fs, Modifier.weight(1f)
+                        )
+                        PreviewThermalTile(
+                            "POWER",
+                            stats.batteryWatts?.let { "%.1fW".format(it) } ?: "—",
+                            "25W scale",
+                            stats.batteryWatts?.let { (it / 25f).coerceIn(0f, 1f) },
+                            pickerAccent(), fs, Modifier.weight(1f)
+                        )
+                        stats.fanPct?.let { pct ->
+                            PreviewThermalTile(
+                                "FAN", "$pct%", "duty",
+                                (pct / 100f).coerceIn(0f, 1f),
+                                pickerAccent(), fs, Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun PreviewThermalStat(label: String, temp: Int?, fs: Float, modifier: Modifier) {
-    // Phase 4 temp colors, matching the home card:
-    // blue under 50 °C, yellow 50–70, red over 70.
-    val color = when {
-        temp == null -> MockMuted
-        temp > 70 -> MockRed
-        temp >= 50 -> MockYellow
-        else -> Color(0xFF6BA8E8)
-    }
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            temp?.let { "$it°C" } ?: "—",
-            style = mono(fs * 2.6f, 700, color),
-            maxLines = 1
-        )
+private fun PreviewThermalTile(
+    label: String,
+    value: String,
+    sub: String?,
+    fraction: Float?,
+    color: Color,
+    fs: Float,
+    modifier: Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape((fs * 1.2f).dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(horizontal = (fs * 0.9f).dp, vertical = (fs * 0.8f).dp)
+    ) {
         Text(
             label,
-            style = mono(fs * 1.05f, 600, MockFaint, 0.14f),
+            style = mono(fs * 1f, 600, MockFaint, 0.14f),
             maxLines = 1
         )
+        Text(
+            value,
+            style = mono(fs * 2f, 700, color),
+            maxLines = 1
+        )
+        if (sub != null) {
+            Text(
+                sub,
+                style = sans(fs * 1.1f, 500, MockMuted),
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.height((fs * 0.5f).dp))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height((fs * 0.45f).dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.White.copy(alpha = 0.12f))
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth((fraction ?: 0f).coerceIn(0f, 1f))
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(color)
+            )
+        }
     }
 }
 
@@ -4137,34 +5645,67 @@ private fun PreviewThermalStat(label: String, temp: Int?, fs: Float, modifier: M
  * card's chips toggle in place.
  */
 @Composable
-private fun QuickTogglesPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
+private fun QuickTogglesPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val context = LocalContext.current
     val currentMode = data.driveModeUi?.currentMode
     val fan = OdinControl.readInt(context, OdinControl.Key.FAN_MODE)
     val brightness = readBrightnessPct(context)
+    // Placed density: caps 4 / 6 / 12 by size class, 3
+    // columns at Large, width-wrapped below it; the chip
+    // pool yields profiles first when it overflows.
+    val cellDp = LocalHomeCellDp.current
+    val large = rows >= 5
+    val small = span <= 4 || rows <= 2
+    val cap = when {
+        large -> 12
+        small -> 4
+        else -> 6
+    }
+    val chipPool = buildList<Pair<String, Boolean>> {
+        add("Wi-Fi" to wifiEnabled(context))
+        add("Bluetooth" to bluetoothEnabled(context))
+        add((brightness?.let { "$it%" } ?: "—") to false)
+        add("DND" to false)
+        add((if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}") to (fan != null && fan != 0))
+        add("Battery" to false)
+        add("Airplane" to airplaneEnabled(context))
+        add("Location" to false)
+        add("NFC" to false)
+        add("Rotate" to false)
+        add("Torch" to false)
+        ClusterTune.DriveMode.entries.forEach { add(it.label to (it == currentMode)) }
+    }
+    val pooled = if (chipPool.size > cap) {
+        chipPool.filter { (label, _) -> ClusterTune.DriveMode.entries.none { it.label == label } }
+            .ifEmpty { chipPool }
+    } else chipPool
+    val visible = pooled.take(cap)
+    val cols = if (large) 3 else (span * cellDp / 150f).toInt().coerceIn(2, 3)
     MockWidgetCard("Quick toggles", null, fs, fillHeight) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
-        ) {
-            ClusterTune.DriveMode.entries.forEach { mode ->
-                PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f))
+        visible.chunked(cols).forEachIndexed { rowIndex, rowChips ->
+            if (rowIndex > 0) Spacer(Modifier.height((fs * 0.7f).dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
+            ) {
+                rowChips.forEach { (label, on) ->
+                    PreviewChip(label, on, fs, Modifier.weight(1f))
+                }
+                repeat(cols - rowChips.size) { Spacer(Modifier.weight(1f)) }
             }
-            PreviewChip(
-                if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
-                fan != null && fan != 0, fs, Modifier.weight(1.2f)
-            )
         }
-        Spacer(Modifier.height((fs * 0.7f).dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
-        ) {
-            PreviewChip("Wi-Fi", wifiEnabled(context), fs, Modifier.weight(1f))
-            PreviewChip("Bluetooth", bluetoothEnabled(context), fs, Modifier.weight(1f))
-            PreviewChip("Airplane", airplaneEnabled(context), fs, Modifier.weight(1f))
-            PreviewChip(
-                brightness?.let { "$it%" } ?: "—", false, fs, Modifier.weight(1f)
+        if (chipPool.size > visible.size) {
+            Spacer(Modifier.height((fs * 0.7f).dp))
+            Text(
+                "${chipPool.size - visible.size} more at Large",
+                style = sans(fs * 1.25f, 600, MockMuted),
+                maxLines = 1
             )
         }
     }
@@ -4200,14 +5741,27 @@ private fun PreviewChip(label: String, on: Boolean, fs: Float, modifier: Modifie
  * land there once access is allowed on the widget.
  */
 @Composable
-private fun CapturesPreview(fs: Float, fillHeight: Boolean) {
+private fun CapturesPreview(
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val context = LocalContext.current
     val granted = Permissions.hasMediaAccess(context)
+    // Placed density: 2 columns on narrow tiles, else 4;
+    // as many 16:10 rows as the real height fits.
+    val cellDp = LocalHomeCellDp.current
+    val columns = if (span * cellDp < 340f || span <= 4) 2 else 4
+    val thumbH = ((span * cellDp - (columns - 1) * 8f) / columns) * (10f / 16f)
+    val rowsFit = ((rows * cellDp - 62f - if (rows >= 5) 30f else 0f) / (thumbH + 8f))
+        .toInt().coerceIn(1, 3)
+    val cellCount = columns * rowsFit
     val captures by produceState(
-        initialValue = emptyList<RecentCaptures.Capture>(), granted
+        initialValue = emptyList<RecentCaptures.Capture>(), granted, cellCount
     ) {
         value = if (granted) {
-            withContext(Dispatchers.IO) { RecentCaptures.latest(context, 4) }
+            withContext(Dispatchers.IO) { RecentCaptures.latest(context, cellCount) }
         } else {
             emptyList()
         }
@@ -4237,80 +5791,84 @@ private fun CapturesPreview(fs: Float, fillHeight: Boolean) {
         if (granted) "This week: $weekCount" else null,
         fs, fillHeight
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy((fs * 0.8f).dp)
-        ) {
-            if (granted && captures.isNotEmpty()) {
-                captures.forEach { capture ->
+        val cells: List<RecentCaptures.Capture?> = if (granted && captures.isNotEmpty()) {
+            captures.map { it as RecentCaptures.Capture? } +
+                List((cellCount - captures.size).coerceAtLeast(0)) { null }
+        } else {
+            List(cellCount) { null }
+        }
+        cells.chunked(columns).forEachIndexed { rowIndex, rowCells ->
+            if (rowIndex > 0) Spacer(Modifier.height((fs * 0.8f).dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy((fs * 0.8f).dp)
+            ) {
+                rowCells.forEachIndexed { colIndex, capture ->
+                    val gradient = CoverGradients[
+                        (rowIndex * columns + colIndex) % CoverGradients.size
+                    ]
                     Box(
                         Modifier
                             .weight(1f)
                             .aspectRatio(16f / 10f)
                             .clip(RoundedCornerShape((fs * 0.8f).dp))
-                            .background(MockCard2)
-                    ) {
-                        thumbs[capture.uri.toString()]?.let { thumb ->
-                            Image(
-                                bitmap = thumb,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                            .background(
+                                if (capture != null) {
+                                    Brush.linearGradient(
+                                        listOf(MockCard2, MockCard2)
+                                    )
+                                } else {
+                                    Brush.linearGradient(gradient)
+                                }
                             )
-                        }
-                        if (capture.isVideo) {
-                            val duration = RecentCaptures.durationLabel(capture.durationMs)
-                            Box(
-                                Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding((fs * 0.4f).dp)
-                                    .clip(RoundedCornerShape((fs * 0.4f).dp))
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .padding(horizontal = (fs * 0.4f).dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    if (duration.isEmpty()) "▶" else "▶ $duration",
-                                    style = mono(fs * 1f, 700, Color.White),
-                                    maxLines = 1
+                    ) {
+                        if (capture != null) {
+                            thumbs[capture.uri.toString()]?.let { thumb ->
+                                Image(
+                                    bitmap = thumb,
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
                                 )
+                            }
+                            if (capture.isVideo) {
+                                val duration = RecentCaptures.durationLabel(capture.durationMs)
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding((fs * 0.4f).dp)
+                                        .clip(RoundedCornerShape((fs * 0.4f).dp))
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .padding(horizontal = (fs * 0.4f).dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        if (duration.isEmpty()) "▶" else "▶ $duration",
+                                        style = mono(fs * 1f, 700, Color.White),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
                 }
-                repeat(4 - captures.size) {
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .aspectRatio(16f / 10f)
-                            .clip(RoundedCornerShape((fs * 0.8f).dp))
-                            .background(MockCard2.copy(alpha = 0.5f))
-                    )
-                }
-            } else {
-                CoverGradients.take(4).forEach { gradient ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .aspectRatio(16f / 10f)
-                            .clip(RoundedCornerShape((fs * 0.8f).dp))
-                            .background(Brush.linearGradient(gradient))
-                    )
-                }
             }
         }
-        Spacer(Modifier.height((fs * 0.8f).dp))
-        Text(
-            when {
-                !granted ->
-                    "Your screenshots and clips will show here — tap the widget to allow photo access"
-                captures.isEmpty() -> "No captures yet — screenshots and clips land here."
-                else ->
-                    "Last shot ${RecentCaptures.captureAgoLabel(captures.first().dateAddedMs)}" +
-                        " · tap a shot to open"
-            },
-            style = sans(fs * 1.35f, 500, MockMuted),
-            maxLines = 2
-        )
+        if (rows >= 2) {
+            Spacer(Modifier.height((fs * 0.8f).dp))
+            Text(
+                when {
+                    !granted ->
+                        "Your screenshots and clips will show here — tap the widget to allow photo access"
+                    captures.isEmpty() -> "No captures yet — screenshots and clips land here."
+                    else ->
+                        "Last shot ${RecentCaptures.captureAgoLabel(captures.first().dateAddedMs)}" +
+                            " · tap a shot to open · " +
+                            "${controllerKeyName("X", LocalControllerType.current)} to share or set wallpaper"
+                },
+                style = sans(fs * 1.35f, 500, MockMuted),
+                maxLines = 2
+            )
+        }
     }
 }
 
@@ -4324,12 +5882,24 @@ private fun CapturesPreview(fs: Float, fillHeight: Boolean) {
  * shared evaluation instead.
  */
 @Composable
-private fun RaNextPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val milestonesOffered = offeredPreviewTarget(data, HomeWidgetType.RA_NEXT_UNLOCK) ==
-        com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
+private fun RaNextPreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    milestonesSource: Boolean? = null
+) {
+    val milestonesOffered = milestonesSource ?: (
+        offeredPreviewTarget(data, HomeWidgetType.RA_NEXT_UNLOCK) ==
+            com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
+        )
+    // Placed density (Note 21): the row count comes from
+    // the tile's real height, same function as the card.
+    val unlockCount = nextUnlockRowCount(rows * LocalHomeCellDp.current)
     if (milestonesOffered) {
         val next = com.overclocked.launcher.data.Milestones
-            .nextMilestones(data.milestoneStates, 2)
+            .nextMilestones(data.milestoneStates, unlockCount)
         val earned = data.milestoneStates.count { it.unlocked }
         MockWidgetCard(
             "Milestones",
@@ -4353,18 +5923,22 @@ private fun RaNextPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                         if (index > 0) Spacer(Modifier.height((fs * 0.6f).dp))
                         Text(
                             "${state.def.title} · ${state.def.points} pts",
-                            style = sans(fs * 1.9f, 800, MockText),
+                            style = sans(fs * if (unlockCount > 2) 1.55f else 1.9f, 800, MockText),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            state.progressText,
-                            style = sans(fs * 1.4f, 500, MockMuted),
-                            maxLines = 1
-                        )
+                        if (unlockCount <= 2) {
+                            Text(
+                                state.progressText,
+                                style = sans(fs * 1.4f, 500, MockMuted),
+                                maxLines = 1
+                            )
+                        }
                         Spacer(Modifier.height((fs * 0.5f).dp))
                         ProgressBar(state.progressFraction, fs, Modifier.fillMaxWidth())
                     }
+                    // Placed: the earned footer shows at
+                    // every size.
                     Spacer(Modifier.height((fs * 0.6f).dp))
                     Text(
                         "$earned of ${data.milestoneStates.size} milestones earned",
@@ -4378,22 +5952,47 @@ private fun RaNextPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
     }
     val context = LocalContext.current
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
-    var next by remember(username) {
-        mutableStateOf<com.overclocked.launcher.data.RetroAchievements.RaNextUnlock?>(null)
+    var unlocks by remember(username) {
+        mutableStateOf<List<com.overclocked.launcher.data.RetroAchievements.RaNextUnlock>>(emptyList())
     }
     var resolved by remember(username) { mutableStateOf(false) }
     var totalPoints by remember(username) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(username, data.games) {
+    var rank by remember(username) { mutableStateOf<Int?>(null) }
+    var footerText by remember(username) { mutableStateOf<String?>(null) }
+    LaunchedEffect(username, data.games, unlockCount) {
         if (username == null) return@LaunchedEffect
-        totalPoints = com.overclocked.launcher.data.RetroAchievements
-            .userSummary(context)?.totalPoints
+        val summary = com.overclocked.launcher.data.RetroAchievements
+            .userSummary(context)
+        totalPoints = summary?.totalPoints
+        rank = summary?.rank
         val matched = com.overclocked.launcher.data.RetroAchievements
             .matchedProgress(context, data.games)
-        next = com.overclocked.launcher.data.RetroAchievements.closestUnlock(matched) { id ->
-            data.playtime["game:$id"]?.lastPlayedEpochMs ?: 0L
+        unlocks = com.overclocked.launcher.data.RetroAchievements
+            .closestUnlocks(matched, { id ->
+                data.playtime["game:$id"]?.lastPlayedEpochMs ?: 0L
+            }, limit = unlockCount)
+        // Placed footer (2+ rows): last unlock / streak,
+        // else the matched-set count, plus the RA rank.
+        val allProgress = matched.map { it.second }
+        val footerParts = buildList {
+            com.overclocked.launcher.data.RetroAchievements
+                .lastUnlockAgoLabel(allProgress)
+                ?.let { add("Last unlock $it") }
+            val streak = com.overclocked.launcher.data.RetroAchievements
+                .unlockStreakDays(
+                    com.overclocked.launcher.data.RetroAchievements
+                        .earnedDays(allProgress)
+                )
+            if (streak >= 2) add("$streak-day streak")
+        }
+        footerText = if (footerParts.isEmpty()) {
+            "${allProgress.size} matched sets"
+        } else {
+            footerParts.joinToString(" · ")
         }
         resolved = true
     }
+    val gold = Color(0xFFE8B84B)
     MockWidgetCard(
         "RetroAchievements",
         totalPoints?.let { "%,d pts".format(java.util.Locale.US, it) },
@@ -4408,35 +6007,60 @@ private fun RaNextPreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
                 "Checking your sets…",
                 style = sans(fs * 1.6f, 600, MockMuted)
             )
-            next == null -> Text(
+            unlocks.isEmpty() -> Text(
                 "No matched sets with an unlock left to chase.",
                 style = sans(fs * 1.6f, 600, MockMuted)
             )
             else -> {
-                val unlock = next!!
-                Text(
-                    "Closest unlock: \"${unlock.achievement.title}\"",
-                    style = sans(fs * 1.9f, 800, MockText),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height((fs * 0.4f).dp))
-                Text(
-                    "${unlock.game.title} · ${unlock.progress.unlockedCount} of ${unlock.progress.achievements.size} in set · ${unlock.achievement.points} pts",
-                    style = sans(fs * 1.4f, 500, MockMuted),
-                    maxLines = 2
-                )
-                Spacer(Modifier.height((fs * 0.8f).dp))
-                ProgressBar(
-                    if (unlock.progress.achievements.isNotEmpty()) {
-                        unlock.progress.unlockedCount.toFloat() /
-                            unlock.progress.achievements.size.toFloat()
-                    } else {
-                        0f
-                    },
-                    fs,
-                    Modifier.fillMaxWidth()
-                )
+                unlocks.forEachIndexed { index, unlock ->
+                    if (index > 0) Spacer(Modifier.height((fs * 0.6f).dp))
+                    Text(
+                        "\"${unlock.achievement.title}\"",
+                        style = sans(fs * if (unlockCount > 2) 1.55f else 1.9f, 800, gold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${unlock.game.title} · ${unlock.progress.unlockedCount} of ${unlock.progress.achievements.size} in set · ${unlock.achievement.points} pts",
+                        style = sans(fs * 1.4f, 500, MockMuted),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height((fs * 0.5f).dp))
+                    ProgressBar(
+                        if (unlock.progress.achievements.isNotEmpty()) {
+                            unlock.progress.unlockedCount.toFloat() /
+                                unlock.progress.achievements.size.toFloat()
+                        } else {
+                            0f
+                        },
+                        fs,
+                        Modifier.fillMaxWidth(),
+                        color = gold
+                    )
+                }
+                if (rows >= 2 && footerText != null) {
+                    Spacer(Modifier.height((fs * 0.6f).dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            footerText!!,
+                            style = sans(fs * 1.3f, 600, MockMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        rank?.let {
+                            Text(
+                                "Rank #%,d".format(java.util.Locale.US, it),
+                                style = mono(fs * 1.3f, 600, MockMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -4452,8 +6076,25 @@ private fun UpNextPreview(
     queue: List<GameEntry>,
     data: PreviewData,
     fs: Float,
-    fillHeight: Boolean
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    autoScroll: Boolean = true
 ) {
+    // Placed density: the same height-fit capacity the card
+    // uses. A placed tile with auto-scroll off previews
+    // still.
+    val tileH = rows * LocalHomeCellDp.current
+    val pitch = (if (tileH >= 260f) 46f else 38f) + 8f
+    val capacity = (((tileH - 92f) + 8f) / pitch).toInt().coerceIn(2, 5)
+    val rawPhase = rememberPreviewPhase(9000)
+    val phase = if (autoScroll) rawPhase else 0f
+    val start = if (queue.size > capacity) (phase * queue.size).toInt() else 0
+    val visible = if (queue.isEmpty()) {
+        emptyList()
+    } else {
+        List(minOf(capacity, queue.size)) { i -> queue[(start + i) % queue.size] }
+    }
     MockWidgetCard("Up next", "${queue.size} pinned", fs, fillHeight) {
         if (queue.isEmpty()) {
             Text(
@@ -4461,27 +6102,29 @@ private fun UpNextPreview(
                 style = sans(fs * 1.6f, 600, MockMuted)
             )
         } else {
-            queue.take(3).forEachIndexed { index, game ->
-                if (index > 0) Spacer(Modifier.height((fs * 0.7f).dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CoverArt(
-                        game, data.gameArtwork[game.id],
-                        Modifier.width((fs * 4.2f).dp).aspectRatio(1f), fs, square = true
-                    )
-                    Spacer(Modifier.width((fs * 1.2f).dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            game.title,
-                            style = sans(fs * 1.7f, 800, MockText),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            Column(modifier = Modifier.offset(y = (-(phase * fs * 0.8f)).dp)) {
+                visible.forEachIndexed { visibleIndex, game ->
+                    if (visibleIndex > 0) Spacer(Modifier.height((fs * 0.7f).dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CoverArt(
+                            game, data.gameArtwork[game.id],
+                            Modifier.width((fs * 4.2f).dp).aspectRatio(1f), fs, square = true
                         )
-                        Text(
-                            upNextSub(game, data.playtime["game:${game.id}"]),
-                            style = sans(fs * 1.3f, 500, MockMuted),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(Modifier.width((fs * 1.2f).dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                game.title,
+                                style = sans(fs * 1.7f, 800, MockText),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                upNextSub(game, data.playtime["game:${game.id}"]),
+                                style = sans(fs * 1.3f, 500, MockMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -4495,12 +6138,34 @@ private fun UpNextPreview(
  * browsing), with the same chips the home card shows.
  */
 @Composable
-private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) {
-    val pick = remember(data.games, data.playtime) {
+private fun PickForMePreview(
+    data: PreviewData,
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2,
+    placedPickId: String? = null,
+    placedFace: String? = null
+) {
+    val drawn = remember(data.games, data.playtime) {
         pickForMeGame(
             data.games, data.playtime, unplayedOnly = false,
             excludeId = null, random = kotlin.random.Random.Default
         )
+    }
+    val candidates = remember(data.games, data.playtime) {
+        val pool = data.games.shuffled(kotlin.random.Random(19)).take(5)
+        pool.ifEmpty { listOfNotNull(drawn) }
+    }
+    val phase = rememberPreviewPhase(3600)
+    val pick = placedPickId?.let { id -> data.games.firstOrNull { it.id == id } }
+        ?: candidates.getOrNull(
+            (phase * candidates.size).toInt().coerceIn(0, (candidates.size - 1).coerceAtLeast(0))
+        ) ?: drawn
+    val faceKind = placedFace ?: when {
+        rows * LocalHomeCellDp.current < 150f -> "icon"
+        rows * LocalHomeCellDp.current >= 260f && span >= 6 -> "hero"
+        else -> "box"
     }
     val context = LocalContext.current
     val heroBitmap = rememberArtworkBitmap(
@@ -4515,79 +6180,125 @@ private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
                 style = sans(fs * 1.6f, 600, MockMuted)
             )
         } else {
-            // Round 2: the pick takes over the tile — hero art
-            // fills it, the title rides in front, dice badge
-            // marks it as the random pick (the home card shows
-            // the game's logo there when it has one).
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height((fs * 11f).dp)
-                    .clip(RoundedCornerShape((fs * 1.2f).dp))
-                    .background(
-                        Brush.linearGradient(
-                            CoverGradients[(pick.title.hashCode() and 0x7fffffff) % CoverGradients.size]
+            when (faceKind) {
+                "icon" -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CoverArt(
+                            pick, data.gameArtwork[pick.id],
+                            Modifier.size((fs * 4.6f).dp), fs, square = true
                         )
-                    )
-            ) {
-                if (heroBitmap != null) {
-                    Image(
-                        bitmap = heroBitmap,
-                        contentDescription = pick.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                        Spacer(Modifier.width((fs * 1.2f).dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                pick.title,
+                                style = sans(fs * 1.9f, 800, MockText),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${pick.system.label} · ▶ Play this",
+                                style = sans(fs * 1.35f, 600, pickerAccentBright()),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.55f))
+                "box" -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CoverArt(
+                            pick, data.gameArtwork[pick.id],
+                            Modifier.width((fs * 6.5f).dp).aspectRatio(3f / 4.1f), fs
                         )
-                    )
-                )
-                Text(
-                    pick.title,
-                    style = sans(fs * 2f, 800, Color.White),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding((fs * 1.2f).dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding((fs * 0.8f).dp)
-                        .size((fs * 3f).dp)
-                        .clip(CircleShape)
-                        .background(pickerAccent()),
-                    contentAlignment = Alignment.Center
-                ) {
-                    androidx.compose.material3.Icon(
-                        com.overclocked.launcher.controlcenter.CcIcons.Dice,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size((fs * 1.8f).dp)
-                    )
+                        Spacer(Modifier.width((fs * 1.4f).dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                pick.title,
+                                style = sans(fs * 2f, 800, MockText),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                pick.system.label,
+                                style = sans(fs * 1.4f, 500, MockMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height((fs * 11f).dp)
+                            .clip(RoundedCornerShape((fs * 1.2f).dp))
+                            .background(
+                                Brush.linearGradient(
+                                    CoverGradients[(pick.title.hashCode() and 0x7fffffff) % CoverGradients.size]
+                                )
+                            )
+                    ) {
+                        if (heroBitmap != null) {
+                            Image(
+                                bitmap = heroBitmap,
+                                contentDescription = pick.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.55f))
+                                )
+                            )
+                        )
+                        Text(
+                            pick.title,
+                            style = sans(fs * 2f, 800, Color.White),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding((fs * 1.2f).dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding((fs * 0.8f).dp)
+                                .size((fs * 3f).dp)
+                                .clip(CircleShape)
+                                .background(pickerAccent()),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            androidx.compose.material3.Icon(
+                                com.overclocked.launcher.controlcenter.CcIcons.Dice,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size((fs * 1.8f).dp)
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height((fs * 0.9f).dp))
-            Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(pickerAccent())
-                        .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
-                ) {
-                    Text("▶ Play this", style = sans(fs * 1.4f, 800, Color.White), maxLines = 1)
-                }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MockCard2)
-                        .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
-                ) {
-                    Text("↻ Reroll", style = sans(fs * 1.4f, 800, MockText), maxLines = 1)
+            if (rows >= 2) {
+                Spacer(Modifier.height((fs * 0.9f).dp))
+                Row(horizontalArrangement = Arrangement.spacedBy((fs * 0.9f).dp)) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(pickerAccent())
+                            .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
+                    ) {
+                        Text("▶ Play this", style = sans(fs * 1.4f, 800, Color.White), maxLines = 1)
+                    }
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MockCard2)
+                            .padding(horizontal = (fs * 1.4f).dp, vertical = (fs * 0.6f).dp)
+                    ) {
+                        Text("↻ Reroll", style = sans(fs * 1.4f, 800, MockText), maxLines = 1)
+                    }
                 }
             }
         }
@@ -4601,7 +6312,12 @@ private fun PickForMePreview(data: PreviewData, fs: Float, fillHeight: Boolean) 
  * rows so the shape is still honest about being a sample.
  */
 @Composable
-private fun FreeThisWeekPreview(fs: Float, fillHeight: Boolean) {
+private fun FreeThisWeekPreview(
+    fs: Float,
+    fillHeight: Boolean,
+    span: Int = 4,
+    rows: Int = 2
+) {
     val context = LocalContext.current
     var picks by remember {
         mutableStateOf<List<com.overclocked.launcher.data.FreeThisWeek.FreePick>?>(null)
@@ -4627,31 +6343,39 @@ private fun FreeThisWeekPreview(fs: Float, fillHeight: Boolean) {
             "Sample game three", "GOG", "4.99"
         )
     )
+    // Fix round (Note 26): placed density — one row shows
+    // 2 picks, taller 3; namesOnly (one row or <=3
+    // columns) drops the letter tile, subtitle and FREE
+    // chip so full names show; the storefront chip stays
+    // from 2 columns up.
+    val namesOnly = rows * LocalHomeCellDp.current < 170f || span <= 6
     MockWidgetCard(
         "Free this week",
         if (sample) "Sample" else com.overclocked.launcher.data.FreeThisWeek.endsLabel(shown),
         fs, fillHeight
     ) {
-        shown.take(3).forEachIndexed { index, pick ->
+        shown.take(if (rows * LocalHomeCellDp.current < 140f) 2 else 3).forEachIndexed { index, pick ->
             if (index > 0) Spacer(Modifier.height((fs * 0.7f).dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val gradient = CoverGradients[
-                    (pick.title.hashCode() and 0x7fffffff) % CoverGradients.size
-                ]
-                Box(
-                    Modifier
-                        .size((fs * 4.2f).dp)
-                        .clip(RoundedCornerShape((fs * 0.9f).dp))
-                        .background(Brush.linearGradient(gradient)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        pick.title.take(1).uppercase(),
-                        style = sans(fs * 1.9f, 800, Color.White),
-                        maxLines = 1
-                    )
+                if (!namesOnly) {
+                    val gradient = CoverGradients[
+                        (pick.title.hashCode() and 0x7fffffff) % CoverGradients.size
+                    ]
+                    Box(
+                        Modifier
+                            .size((fs * 4.2f).dp)
+                            .clip(RoundedCornerShape((fs * 0.9f).dp))
+                            .background(Brush.linearGradient(gradient)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            pick.title.take(1).uppercase(),
+                            style = sans(fs * 1.9f, 800, Color.White),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.width((fs * 1.2f).dp))
                 }
-                Spacer(Modifier.width((fs * 1.2f).dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         pick.title,
@@ -4659,26 +6383,48 @@ private fun FreeThisWeekPreview(fs: Float, fillHeight: Boolean) {
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        buildString {
-                            append(pick.store.ifBlank { "FreeGG" })
-                            pick.price?.let {
-                                append(" · normally $")
-                                append(it)
-                            }
-                        },
-                        style = sans(fs * 1.3f, 500, MockMuted),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    val subtitle = buildList {
+                        pick.price?.let { add("normally $" + it) }
+                        com.overclocked.launcher.data.FreeThisWeek
+                            .untilShortLabel(pick)
+                            ?.let { add(it) }
+                    }.joinToString(" · ")
+                    if (!namesOnly && subtitle.isNotEmpty()) {
+                        Text(
+                            subtitle,
+                            style = sans(fs * 1.3f, 500, MockMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MockGreen)
-                        .padding(horizontal = (fs * 0.9f).dp, vertical = (fs * 0.3f).dp)
-                ) {
-                    Text("FREE", style = mono(fs * 1.1f, 800, Color(0xFF08130D)), maxLines = 1)
+                val storefront = com.overclocked.launcher.data.FreeThisWeek
+                    .storefrontLabel(pick)
+                if (storefront != null && span >= 4) {
+                    Spacer(Modifier.width((fs * 0.8f).dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MockCard2)
+                            .padding(horizontal = (fs * 0.9f).dp, vertical = (fs * 0.3f).dp)
+                    ) {
+                        Text(
+                            storefront.uppercase(),
+                            style = mono(fs * 1.1f, 700, MockText),
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (!namesOnly) {
+                    Spacer(Modifier.width((fs * 0.8f).dp))
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MockGreen)
+                            .padding(horizontal = (fs * 0.9f).dp, vertical = (fs * 0.3f).dp)
+                    ) {
+                        Text("FREE", style = mono(fs * 1.1f, 800, Color(0xFF08130D)), maxLines = 1)
+                    }
                 }
             }
         }

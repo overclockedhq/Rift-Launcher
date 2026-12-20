@@ -884,6 +884,7 @@ fun StatsStrip(
                 onDragFingerY = onDragFingerY,
                 dragScrollCompPx = dragScrollCompPx,
                 onFocused = { onFocusedItem(FocusedHomeItem(widgetId = "stat:$key")) },
+                onFocusLost = { onFocusedItem(focusLostItem("stat:$key")) },
                 onResizeLive = { dragSizes = dragSizes + (key to it) },
                 onResizeEnd = {
                     dragSizes = dragSizes - key
@@ -959,6 +960,9 @@ private fun StatTile(
     // during this drag.
     dragScrollCompPx: Float = 0f,
     onFocused: () -> Unit = {},
+    // Fix round (Notes 12/22): report focus loss too, so the
+    // X key never acts on a stat tile focus has left.
+    onFocusLost: () -> Unit = {},
     onResizeLive: (TileSize) -> Unit,
     onResizeEnd: (TileSize) -> Unit,
     minSize: TileSize
@@ -1094,7 +1098,7 @@ private fun StatTile(
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)
                     .onFocusChanged {
                         statFocused = it.isFocused
-                        if (it.isFocused) onFocused()
+                        if (it.hasFocus) onFocused() else onFocusLost()
                     }
                     .focusOutline()
             )
@@ -1136,7 +1140,7 @@ private fun StatTile(
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)
                     .onFocusChanged {
                         statFocused = it.isFocused
-                        if (it.isFocused) onFocused()
+                        if (it.hasFocus) onFocused() else onFocusLost()
                     }
                     .focusOutline()
             )

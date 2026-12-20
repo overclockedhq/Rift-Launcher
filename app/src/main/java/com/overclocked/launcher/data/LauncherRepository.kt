@@ -1268,7 +1268,7 @@ class LauncherRepository(private val context: Context) {
     }
 
     suspend fun setAppHomeLook(packageName: String, look: GameHomeLook) =
-        setSlotEntry(appHomeLookKey, appHomeLook, packageName, look.takeIf { it != GameHomeLook.COVER }?.name)
+        setSlotEntry(appHomeLookKey, appHomeLook, packageName, look.takeIf { it != GameHomeLook.AUTO }?.name)
 
     suspend fun setGameArtwork(gameId: String, artworkPath: String?) {
         val current = gameArtwork.first().toMutableMap()
@@ -1324,7 +1324,7 @@ class LauncherRepository(private val context: Context) {
     }
     val gameHomeLook: Flow<Map<String, String>> = slotMap(gameHomeLookKey)
     suspend fun setGameHomeLook(gameId: String, look: GameHomeLook) =
-        setSlotEntry(gameHomeLookKey, gameHomeLook, gameId, look.takeIf { it != GameHomeLook.COVER }?.name)
+        setSlotEntry(gameHomeLookKey, gameHomeLook, gameId, look.takeIf { it != GameHomeLook.AUTO }?.name)
     val consoleHeroArtwork: Flow<Map<String, String>> = slotMap(consoleHeroArtworkKey)
     val consoleLogoArtwork: Flow<Map<String, String>> = slotMap(consoleLogoArtworkKey)
 
@@ -2890,17 +2890,17 @@ class LauncherRepository(private val context: Context) {
         val pinned = pinnedItems.first()
         // Home refresh (Chris, Dec 19): Cluster Tune and
         // Storage have no Large size any more. A tile of
-        // either type stored taller than 2 rows or wider
-        // than 8 columns (the square-grid Medium) clamps to
-        // the Medium preset (8x2) on load, keeping its cell
-        // — the sanitize below re-clamps the column for the
-        // new span.
+        // either type stored taller than the Medium preset
+        // (3 square rows, the migration-equivalent Medium)
+        // or wider than 8 columns clamps to Medium on load,
+        // keeping its cell — the sanitize below re-clamps
+        // the column for the new span.
         val clamped = widgets.map { w ->
             if ((w.type == HomeWidgetType.DRIVE_MODES ||
                     w.type == HomeWidgetType.STORAGE) &&
-                (w.size.gridRows() > 2 || w.size.spanCols() > 8)
+                (w.size.gridRows() > 3 || w.size.spanCols() > 8)
             ) {
-                w.copy(size = tileSizeForCells(8, 2))
+                w.copy(size = tileSizeForCells(8, w.size.gridRows().coerceAtMost(3)))
             } else w
         }
         val (fixedWidgets, fixedPinned) = sanitizeHomeTiles(clamped, pinned, pages.size)
@@ -3138,14 +3138,14 @@ class LauncherRepository(private val context: Context) {
             if (it.id == id) {
                 // Home refresh (Chris, Dec 19): Cluster Tune
                 // and Storage stop at Medium — a resize past
-                // 8 columns or 2 rows lands on the Medium
-                // preset instead of resurrecting the removed
+                // 8 columns or the Medium row count lands on
+                // Medium instead of resurrecting the removed
                 // Large size.
                 val effective = if ((it.type == HomeWidgetType.DRIVE_MODES ||
                         it.type == HomeWidgetType.STORAGE) &&
-                    (size.gridRows() > 2 || size.spanCols() > 8)
+                    (size.gridRows() > 3 || size.spanCols() > 8)
                 ) {
-                    tileSizeForCells(8, 2)
+                    tileSizeForCells(8, size.gridRows().coerceAtMost(3))
                 } else size
                 it.copy(size = effective)
             } else it

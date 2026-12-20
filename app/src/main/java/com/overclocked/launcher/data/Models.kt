@@ -214,6 +214,43 @@ fun TileSize.migratedToSquareGrid(cellDp: Float): TileSize {
 }
 
 /**
+ * How many square cells tall this tile is, for a size whose
+ * heightDp is the RENDERED height (see [effectiveForCell]).
+ * Widget content receives rendered sizes, so [gridRows] there
+ * would count legacy 96dp rows; size classes inside content
+ * must count cells through this instead.
+ */
+fun TileSize.cellRows(cellDp: Float): Int =
+    if (cellDp > 0f) (heightDp / cellDp).roundToInt().coerceAtLeast(1) else gridRows()
+
+/**
+ * The S/M/L placement presets, re-derived for the square grid
+ * (Dec 20, 2026 rebase): each preset is the pre-0.5.9 physical
+ * footprint mapped through the same edge scaling the migration
+ * applies to stored tiles, so a newly placed Large is the same
+ * physical size as a migrated Large on any screen width. Wide
+ * old footprints were 2x2 / 4x2 / 4x3 (6-col x 96dp rows); stat
+ * were 1x1 / 2x1 / 2x2. Square presets are true squares.
+ */
+fun widePresetSize(index: Int, cellDp: Float): TileSize = when (index) {
+    0 -> TileSize(2f / 6f, 192f).migratedToSquareGrid(cellDp)
+    2 -> TileSize(4f / 6f, 288f).migratedToSquareGrid(cellDp)
+    else -> TileSize(4f / 6f, 192f).migratedToSquareGrid(cellDp)
+}
+
+fun statPresetSize(index: Int, cellDp: Float): TileSize = when (index) {
+    0 -> TileSize(1f / 6f, 96f).migratedToSquareGrid(cellDp)
+    2 -> TileSize(2f / 6f, 192f).migratedToSquareGrid(cellDp)
+    else -> TileSize(2f / 6f, 96f).migratedToSquareGrid(cellDp)
+}
+
+fun squarePresetSize(index: Int): TileSize = when (index) {
+    0 -> tileSizeForCells(2, 2)
+    2 -> tileSizeForCells(6, 6)
+    else -> tileSizeForCells(4, 4)
+}
+
+/**
  * Resolve overlaps after the square-grid mapping, in reading
  * order (page, then row, then column, stable for ties): a tile
  * keeps its mapped cell when its footprint is free there, and
@@ -1099,6 +1136,39 @@ fun GameSystem.offeredOrNull(choice: String?): String? =
 
 /** v0.4.0 (31): per-game presentation of a pinned home game tile (home only). */
 enum class GameHomeLook(val label: String) {
-    COVER("Box cover"), HERO("Hero image"), LOGO("Logo");
-    companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: COVER }
+    AUTO("Auto"), COVER("Box cover"), HERO("Hero image"), LOGO("Logo");
+    companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: AUTO }
 }
+
+/** Widget-conformance fix round (Dec 19, 2026): the face Auto picks for a tile. */
+enum class HomeArtFace { ICON, BOX, HERO_LOGO }
+
+/**
+ * Resolve a stored look to the face a tile of this measured size should draw.
+ * Explicit picks stick across resizes; Auto follows the mockup ladder:
+ * near-square small -> icon, box proportions -> box art, wide/very big -> hero+logo.
+ * Thresholds are named here so Chris can tune them from one place.
+ */
+fun GameHomeLook.resolvedFace(widthDp: Float, heightDp: Float): HomeArtFace {
+    when (this) {
+        GameHomeLook.COVER -> return HomeArtFace.BOX
+        GameHomeLook.HERO, GameHomeLook.LOGO -> return HomeArtFace.HERO_LOGO
+        GameHomeLook.AUTO -> Unit
+    }
+    if (widthDp <= 0f || heightDp <= 0f) return HomeArtFace.BOX
+    val aspect = widthDp / heightDp
+    val nearSquare = aspect in 0.8f..1.25f
+    if (nearSquare && widthDp <= 170f && heightDp <= 170f) return HomeArtFace.ICON
+    if (aspect >= 1.5f) return HomeArtFace.HERO_LOGO
+    if (heightDp >= 280f && widthDp >= 360f) return HomeArtFace.HERO_LOGO
+    if (heightDp < 110f && aspect >= 1.2f) return HomeArtFace.HERO_LOGO
+    return HomeArtFace.BOX
+}
+
+/** The concrete look to feed the art loader once Auto has resolved. ICON loads via the icon slot. */
+fun GameHomeLook.resolvedLook(widthDp: Float, heightDp: Float): GameHomeLook =
+    when (resolvedFace(widthDp, heightDp)) {
+        HomeArtFace.BOX -> GameHomeLook.COVER
+        HomeArtFace.HERO_LOGO -> GameHomeLook.LOGO
+        HomeArtFace.ICON -> GameHomeLook.COVER
+    }

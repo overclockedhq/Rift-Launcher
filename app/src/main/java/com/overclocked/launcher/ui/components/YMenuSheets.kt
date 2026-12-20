@@ -80,6 +80,9 @@ data class CtxRow(
     /** Home refresh: destructive row styling + a key-cap badge. */
     val danger: Boolean = false,
     val badge: String? = null,
+    /** Fix round: chosen-value row (Source picks) + identity tint. */
+    val selected: Boolean = false,
+    val tint: Color? = null,
     val onClick: () -> Unit
 )
 
@@ -220,6 +223,8 @@ fun HomeMenuSheet(
                                 primary = row.primary,
                                 enabled = row.enabled,
                                 danger = row.danger,
+                                selected = row.selected,
+                                tint = row.tint,
                                 firstFocus = if (index == 0) firstFocus else null,
                                 onClick = {
                                     row.onClick()
@@ -252,6 +257,8 @@ fun HomeMenuSheet(
                                 primary = row.primary,
                                 enabled = row.enabled,
                                 danger = row.danger,
+                                selected = row.selected,
+                                tint = row.tint,
                                 onClick = {
                                     row.onClick()
                                     if (row.dismissOnClick) onDismiss()
@@ -306,6 +313,8 @@ fun HomeMenuSheet(
                                 primary = row.primary,
                                 enabled = row.enabled,
                                 danger = row.danger,
+                                selected = row.selected,
+                                tint = row.tint,
                                 onClick = {
                                     row.onClick()
                                     if (row.dismissOnClick) onDismiss()
@@ -566,6 +575,20 @@ fun homeSizeOptionsFor(type: com.overclocked.launcher.data.HomeWidgetType): List
         listOf("S", "M", "L")
     }
 
+/**
+ * S/M/L options for one placed widget: the storage stat stops
+ * at M like the Storage widget (fix round clamp); every other
+ * widget follows its type.
+ */
+fun homeSizeOptionsForWidget(widget: com.overclocked.launcher.data.HomeWidget): List<String> =
+    if (widget.type == com.overclocked.launcher.data.HomeWidgetType.STAT &&
+        widget.target == "storage"
+    ) {
+        listOf("S", "M")
+    } else {
+        homeSizeOptionsFor(widget.type)
+    }
+
 /** The picker's size class for a widget type. */
 fun homeSizeClassLabel(type: com.overclocked.launcher.data.HomeWidgetType): String = when (type) {
     com.overclocked.launcher.data.HomeWidgetType.GAME,
@@ -579,38 +602,28 @@ fun homeSizeClassLabel(type: com.overclocked.launcher.data.HomeWidgetType): Stri
     else -> "Wide"
 }
 
-/** The S/M/L grid preset for a widget type (picker presets,
- * square-grid units — Note 16: Square is true squares). */
+/** The S/M/L grid preset for a widget type — the same
+ * migration-equivalent presets the picker places with
+ * (Note 16: Square is true squares). */
 fun homeSizePreset(
     type: com.overclocked.launcher.data.HomeWidgetType,
-    index: Int
+    index: Int,
+    cellDp: Float
 ): com.overclocked.launcher.data.TileSize = when (homeSizeClassLabel(type)) {
-    "Square" -> when (index) {
-        0 -> com.overclocked.launcher.data.tileSizeForCells(2, 2)
-        2 -> com.overclocked.launcher.data.tileSizeForCells(6, 6)
-        else -> com.overclocked.launcher.data.tileSizeForCells(4, 4)
-    }
-    "Stat" -> when (index) {
-        0 -> com.overclocked.launcher.data.tileSizeForCells(2, 1)
-        2 -> com.overclocked.launcher.data.tileSizeForCells(4, 2)
-        else -> com.overclocked.launcher.data.tileSizeForCells(4, 1)
-    }
-    else -> when (index) {
-        0 -> com.overclocked.launcher.data.tileSizeForCells(4, 2)
-        2 -> com.overclocked.launcher.data.tileSizeForCells(8, 3)
-        else -> com.overclocked.launcher.data.tileSizeForCells(8, 2)
-    }
+    "Square" -> com.overclocked.launcher.data.squarePresetSize(index)
+    "Stat" -> com.overclocked.launcher.data.statPresetSize(index, cellDp)
+    else -> com.overclocked.launcher.data.widePresetSize(index, cellDp)
 }
 
 /** The nearest S/M/L index for a widget's stored footprint. */
-fun homeSizeIndexFor(widget: com.overclocked.launcher.data.HomeWidget): Int {
-    val options = homeSizeOptionsFor(widget.type)
+fun homeSizeIndexFor(widget: com.overclocked.launcher.data.HomeWidget, cellDp: Float): Int {
+    val options = homeSizeOptionsForWidget(widget)
     val span = widget.size.spanCols()
     val rows = widget.size.gridRows()
     var best = 0
     var bestDist = Int.MAX_VALUE
     options.indices.forEach { index ->
-        val preset = homeSizePreset(widget.type, index)
+        val preset = homeSizePreset(widget.type, index, cellDp)
         val dist = kotlin.math.abs(span - preset.spanCols()) +
             kotlin.math.abs(rows - preset.gridRows())
         if (dist < bestDist) {
@@ -643,15 +656,22 @@ fun HomePinStyleSection(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             com.overclocked.launcher.data.GameHomeLook.entries.forEach { look ->
                 val selected = look == current
+                // Fix round (Note 9): the Auto card previews
+                // the face Auto resolves to at this card's own
+                // wide aspect (hero + logo), so the pick reads
+                // as live art, not a placeholder.
                 val artPath = when (look) {
                     com.overclocked.launcher.data.GameHomeLook.COVER -> coverPath
-                    com.overclocked.launcher.data.GameHomeLook.HERO -> heroPath ?: coverPath
+                    com.overclocked.launcher.data.GameHomeLook.AUTO,
+                    com.overclocked.launcher.data.GameHomeLook.HERO,
                     com.overclocked.launcher.data.GameHomeLook.LOGO -> heroPath ?: coverPath
                 }
                 val art = rememberArtworkBitmap(context, artPath, maxDim = 320)
                 val logo = rememberArtworkBitmap(
                     context,
-                    if (look == com.overclocked.launcher.data.GameHomeLook.LOGO) logoPath else null,
+                    if (look == com.overclocked.launcher.data.GameHomeLook.LOGO ||
+                        look == com.overclocked.launcher.data.GameHomeLook.AUTO
+                    ) logoPath else null,
                     maxDim = 320
                 )
                 Column(
@@ -719,6 +739,7 @@ fun HomePinStyleSection(
                     Spacer(Modifier.height(7.dp))
                     Text(
                         when (look) {
+                            com.overclocked.launcher.data.GameHomeLook.AUTO -> "Auto"
                             com.overclocked.launcher.data.GameHomeLook.COVER -> "Box art"
                             com.overclocked.launcher.data.GameHomeLook.HERO -> "Hero"
                             com.overclocked.launcher.data.GameHomeLook.LOGO -> "Logo"
@@ -728,6 +749,7 @@ fun HomePinStyleSection(
                     )
                     Text(
                         when (look) {
+                            com.overclocked.launcher.data.GameHomeLook.AUTO -> "Adapts to tile size"
                             com.overclocked.launcher.data.GameHomeLook.COVER -> "Cover art fills the pin"
                             com.overclocked.launcher.data.GameHomeLook.HERO -> "Wide key art"
                             com.overclocked.launcher.data.GameHomeLook.LOGO -> "Logo over hero art"
@@ -736,6 +758,102 @@ fun HomePinStyleSection(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Fix round (Dec 19, 2026, Note 12): the X panel for home tiles
+ * that are not flow widgets — strip stats and the Cluster Tune
+ * section card. Same Home Options glass pattern as every other
+ * X panel: right-side sheet, kicker header, icon-tile rows,
+ * hint footer. Rows are [CtxRow]s like [HomeMenuSheet]'s.
+ */
+@Composable
+fun HomeTileOptionsSheet(
+    kicker: String,
+    title: String,
+    sub: String?,
+    icon: ImageVector,
+    rows: List<CtxRow>,
+    sizeOptions: List<String>? = null,
+    sizeSelectedIndex: Int = 1,
+    onSizeSelected: ((Int) -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50)
+        runCatching { firstFocus.requestFocus() }
+    }
+    HomeRightPanel(
+        onDismiss = onDismiss,
+        footerHints = listOf(
+            ControllerHint("A", "Select", MenuSheetColors.Green),
+            ControllerHint("B", "Back", OverclockedColors.Bad),
+            ControllerHint("Stick / D-pad", "Navigate", null)
+        ),
+        header = {
+            HomePanelHeader(
+                kicker = kicker,
+                title = title,
+                sub = sub,
+                thumb = {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = LocalAccentColor.current.readableOn(),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            if (sizeOptions != null && onSizeSelected != null) {
+                Column {
+                    HomeSectionLabel("Size", sizeOptions.getOrNull(sizeSelectedIndex))
+                    Spacer(Modifier.height(10.dp))
+                    HomeSegmented(
+                        options = sizeOptions,
+                        selectedIndex = sizeSelectedIndex,
+                        onSelect = onSizeSelected,
+                        firstFocus = if (rows.isEmpty()) firstFocus else null
+                    )
+                }
+            }
+            if (rows.isNotEmpty()) {
+                Column {
+                    HomeSectionLabel("Options")
+                    Spacer(Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rows.forEachIndexed { index, row ->
+                            HomeSheetRow(
+                                icon = row.icon,
+                                label = row.label,
+                                sublabel = row.sublabel,
+                                badge = row.badge,
+                                chevron = row.chevron,
+                                toggle = row.toggle,
+                                monoValue = row.monoValue,
+                                primary = row.primary,
+                                enabled = row.enabled,
+                                danger = row.danger,
+                                selected = row.selected,
+                                tint = row.tint,
+                                firstFocus = if (index == 0) firstFocus else null,
+                                onClick = {
+                                    row.onClick()
+                                    if (row.dismissOnClick) onDismiss()
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }

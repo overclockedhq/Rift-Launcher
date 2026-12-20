@@ -4,6 +4,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.overclocked.launcher.ui.theme.combinedClickable
 import com.overclocked.launcher.ui.theme.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +35,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.controlcenter.glow
+import com.overclocked.launcher.controlcenter.mono
+import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -114,6 +119,9 @@ fun DriveModeCard(
     // clears the pickup after a drag.
     pickedUp: Boolean = false,
     onDrop: () -> Unit = {},
+    // Fix round (Notes 12/22): the section card reports focus
+    // like every other tile, so X opens its options panel.
+    onFocusedItem: (FocusedHomeItem?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -197,6 +205,8 @@ fun DriveModeCard(
             ) {
                 DriveModeCardBody(
                     ui, compact, effectiveSize, onLongPress,
+                    onFocused = { onFocusedItem(FocusedHomeItem(widgetId = "drive-mode")) },
+                    onFocusLost = { onFocusedItem(focusLostItem("drive-mode")) },
                     focusRequester = driveFocus,
                     onFocusChanged = { driveFocused = it }
                 )
@@ -252,6 +262,19 @@ fun DriveModeCard(
  * The ClusterTune drive-mode card itself (v0.3.1: split out so the same card is
  * the body of the free-placement DRIVE_MODES home widget and of the legacy
  * full-width section).
+ *
+ * Mockup conformance (Dec 19, 2026): the slim strip —
+ * "Performance" eyebrow with the live status on the right,
+ * then four equal mode tiles (Chill / Balanced / Sport /
+ * Beast) in one tight row; the active tile glows accent.
+ * D-pad left/right maps 1:1 across the four focusable
+ * tiles. Cluster Tune is S/M only: a legacy Large
+ * placement renders this same M-density strip (the picker
+ * clamp migrates it down; until then the strip centers in
+ * the taller frame with the status detail under it). The
+ * mockup's status carries temp and draw inline; DriveModeUi
+ * has no temp/watts source, so the status names the active
+ * mode (or the honest ClusterTune state) only.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -261,6 +284,7 @@ fun DriveModeCardBody(
     effectiveSize: TileSize,
     onLongPress: () -> Unit = {},
     onFocused: () -> Unit = {},
+    onFocusLost: () -> Unit = {},
     // Note 3: set only by the legacy section card so a pickup
     // can claim focus; the widget body leaves this null and
     // its frame owns focus in edit mode.
@@ -270,6 +294,38 @@ fun DriveModeCardBody(
     val accent = LocalAccentColor.current
     val small = effectiveSize.heightDp < 64f
     val tiny = effectiveSize.heightDp <= 56f
+    val ready = ui.status is ClusterTune.Status.Ready
+    val statusText = when {
+        ui.applying -> "Applying…"
+        ui.status is ClusterTune.Status.Ready ->
+            ui.currentMode?.let { "${it.label} active" } ?: "Custom tuning"
+        ui.status is ClusterTune.Status.NotInstalled -> "Not installed"
+        ui.status is ClusterTune.Status.AccessPending -> "Waiting for approval"
+        ui.status is ClusterTune.Status.AccessDenied -> "Access denied"
+        else -> "Unavailable"
+    }
+    val attention = ui.note
+        ?: if (!ready) {
+            when (val s = ui.status) {
+                ClusterTune.Status.NotInstalled ->
+                    "Device not supported — ClusterTune is not installed. Install it to enable drive modes."
+                ClusterTune.Status.AccessPending ->
+                    "Waiting for ClusterTune approval. Answer its notification or dialog."
+                ClusterTune.Status.AccessDenied ->
+                    "ClusterTune access was denied. Re-allow this launcher in ClusterTune Settings → App access."
+                is ClusterTune.Status.Unavailable ->
+                    "ClusterTune can't tune this device right now" +
+                        (s.reason?.let { ": $it" } ?: ".") +
+                        if (!compact) " Open ClusterTune to check its setup." else ""
+                is ClusterTune.Status.Ready -> null
+            }
+        } else if (!compact) {
+            // Expanded (legacy card): the Ready detail line.
+            "Ready" + ((ui.status as? ClusterTune.Status.Ready)?.executionMethod?.let { " · $it" } ?: "") +
+                (ui.currentMode?.let { " · ${it.label} active" } ?: "")
+        } else {
+            null
+        }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp),
@@ -278,138 +334,107 @@ fun DriveModeCardBody(
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
             .then(
-                if (focusRequester != null) Modifier.focusRequester(focusRequester)
-                else Modifier
+                if (focusRequester != null) {
+                    Modifier.focusRequester(focusRequester)
+                } else Modifier
             )
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
             .onFocusChanged {
                 onFocusChanged(it.isFocused)
-                if (it.isFocused) onFocused()
+                if (it.hasFocus) onFocused() else onFocusLost()
             }
             .focusOutline()
     ) {
         Box(Modifier.fillMaxSize().homeGlassBackground()) {
-        if (compact) {
-            // Just the four mode options under a small
-            // label — nothing else, unless ClusterTune
-            // needs attention: then one short status line
-            // (and its action) so the card stays honest
-            // instead of going silent.
-            // Home refresh (Dec 19, 2026): tighter whitespace
-            // at every size — Cluster Tune is S/M only now.
-            Column(modifier = Modifier.padding(if (small) 6.dp else 8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 15.dp, vertical = if (small) 8.dp else 13.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
                 if (!tiny) {
-                    WidgetTitle("Performance ClusterTune")
-                    Spacer(modifier = Modifier.height(if (small) 3.dp else 5.dp))
-                }
-                // v0.3.0: the redesign's segmented track. The mode pills
-                // are only tappable when ClusterTune is actually ready —
-                // on a device without it they are dead buttons, so they
-                // stay inert and the status line below explains why.
-                SegTrack(Modifier.fillMaxWidth()) {
-                    ClusterTune.DriveMode.entries.forEach { mode ->
-                        SegPill(
-                            mode.label,
-                            mode == ui.currentMode,
-                            onClick = { if (!ui.applying && ui.status is ClusterTune.Status.Ready) ui.onApply(mode) },
-                            modifier = Modifier.weight(1f),
-                            small = small
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "PERFORMANCE",
+                            style = mono(10f, 700, Color(0xFFB9B4C2), 0.2f),
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            statusText,
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1
                         )
                     }
+                    Spacer(modifier = Modifier.height(if (small) 6.dp else 9.dp))
                 }
-                val attention = ui.note
-                    ?: if (ui.status !is ClusterTune.Status.Ready) {
-                        when (val s = ui.status) {
-                            ClusterTune.Status.NotInstalled ->
-                                "Device not supported — ClusterTune is not installed. Install it to enable drive modes."
-                            ClusterTune.Status.AccessPending ->
-                                "Waiting for ClusterTune approval. Answer its notification or dialog."
-                            ClusterTune.Status.AccessDenied ->
-                                "ClusterTune access was denied. Re-allow this launcher in ClusterTune Settings → App access."
-                            is ClusterTune.Status.Unavailable ->
-                                "ClusterTune can't tune this device right now" +
-                                    (s.reason?.let { ": $it" } ?: ".")
-                            is ClusterTune.Status.Ready -> null
-                        }
-                    } else null
-                if (attention != null) {
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(attention, style = OverclockedTypography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 16.sp), color = OverclockedColors.TextMuted, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                }
-                if (ui.showInstallAction || ui.showOpenAction) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (ui.showInstallAction) {
-                            TextButton(onClick = ui.onInstallClusterTune, modifier = Modifier.focusOutline()) {
-                                Text("Install ClusterTune", color = accent)
-                            }
-                        }
-                        if (ui.showOpenAction) {
-                            TextButton(onClick = ui.onOpenClusterTune, modifier = Modifier.focusOutline()) {
-                                Text("Open ClusterTune", color = accent)
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Column(modifier = Modifier.padding(10.dp)) {
-                WidgetTitle("Performance ClusterTune")
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Text(
-                    text = when (val s = ui.status) {
-                        ClusterTune.Status.NotInstalled ->
-                            "Device not supported — ClusterTune is not installed. Install it to enable drive modes."
-                        ClusterTune.Status.AccessPending ->
-                            "Waiting for ClusterTune approval. Answer its notification or dialog."
-                        ClusterTune.Status.AccessDenied ->
-                            "ClusterTune access was denied. Re-allow this launcher in ClusterTune Settings → App access."
-                        is ClusterTune.Status.Unavailable ->
-                            "ClusterTune can't tune this device right now" +
-                                (s.reason?.let { ": $it" } ?: ".") +
-                                " Open ClusterTune to check its setup."
-                        is ClusterTune.Status.Ready ->
-                            "Ready" + (s.executionMethod?.let { " · $it" } ?: "") +
-                                (ui.currentMode?.let { " · ${it.label} active" } ?: "")
-                    },
-                    // v0.3.4: sized for the bigger home widget text; two lines max.
-                    style = OverclockedTypography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
-                    color = OverclockedColors.TextMuted,
-                    maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Four equal mode tiles — only tappable when
+                // ClusterTune is actually ready; on a device
+                // without it they stay inert and the status
+                // line explains why.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     ClusterTune.DriveMode.entries.forEach { mode ->
                         val selected = mode == ui.currentMode
-                        Card(
+                        val tileShape = RoundedCornerShape(if (small) 11.dp else 13.dp)
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(enabled = !ui.applying && ui.status is ClusterTune.Status.Ready) { ui.onApply(mode) }
-                                .focusOutline(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (selected) accent else Color(0xB324232B)
-                            ),
-                            shape = RoundedCornerShape(999.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                                .weight(1f)
+                                .height(if (small) 34.dp else 44.dp)
+                                .then(
+                                    if (selected) {
+                                        Modifier.glow(accent.copy(alpha = 0.42f), 12.dp, tileShape)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clip(tileShape)
+                                .background(
+                                    if (selected) accent.copy(alpha = 0.24f)
+                                    else Color.White.copy(alpha = 0.07f),
+                                    tileShape
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) accent.copy(alpha = 0.65f)
+                                    else Color.White.copy(alpha = 0.10f),
+                                    tileShape
+                                )
+                                .clickable(enabled = !ui.applying && ready) { ui.onApply(mode) }
+                                .focusOutline(if (small) 11.dp else 13.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = mode.label,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                style = OverclockedTypography.labelMedium,
-                                color = if (selected) accent.readableOn() else OverclockedColors.TextPrimary
+                                style = sans(
+                                    if (small) 12f else 13f, 700,
+                                    if (selected) {
+                                        androidx.compose.ui.graphics.lerp(accent, Color.White, 0.7f)
+                                    } else {
+                                        OverclockedColors.TextPrimary
+                                    }
+                                ),
+                                maxLines = 1
                             )
                         }
                     }
                 }
-
-                ui.note?.let {
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                if (attention != null) {
+                    Spacer(modifier = Modifier.height(7.dp))
+                    Text(
+                        attention,
+                        style = OverclockedTypography.bodyMedium.copy(fontSize = 12.5.sp, lineHeight = 16.sp),
+                        color = OverclockedColors.TextMuted,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
                 }
                 if (ui.showInstallAction || ui.showOpenAction) {
-                    Spacer(modifier = Modifier.height(4.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (ui.showInstallAction) {
                             TextButton(onClick = ui.onInstallClusterTune, modifier = Modifier.focusOutline()) {
@@ -425,6 +450,88 @@ fun DriveModeCardBody(
                 }
             }
         }
+    }
+}
+
+/**
+ * The honest placeholder frame for a DRIVE_MODES widget
+ * whose [DriveModeUi] has not arrived yet (fix round,
+ * Dec 19, 2026): the old dispatch rendered nothing at
+ * all — not even an edit frame — when the UI state was
+ * null, so the tile vanished from the home. This renders
+ * the strip's frame with inert tiles and the true state
+ * until the real UI lands.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DriveModePlaceholderCard(
+    effectiveSize: TileSize,
+    onLongPress: () -> Unit = {},
+    onFocused: () -> Unit = {}
+) {
+    val tiny = effectiveSize.heightDp <= 56f
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(effectiveSize.heightDp.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .onFocusChanged {
+                if (it.isFocused) onFocused()
+            }
+            .focusOutline()
+    ) {
+        Box(Modifier.fillMaxSize().homeGlassBackground()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                if (!tiny) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "PERFORMANCE",
+                            style = mono(10f, 700, Color(0xFFB9B4C2), 0.2f),
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            "ClusterTune unavailable",
+                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(9.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    ClusterTune.DriveMode.entries.forEach { mode ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(13.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = sans(13f, 700, OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
