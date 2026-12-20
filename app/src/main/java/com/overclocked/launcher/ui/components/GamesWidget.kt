@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
@@ -52,11 +54,16 @@ import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GamesWidgetStyle
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
-import com.overclocked.launcher.ui.theme.TileBorder
 import com.overclocked.launcher.ui.theme.combinedClickable
 import com.overclocked.launcher.ui.theme.focusOutline
-import com.overclocked.launcher.ui.theme.tileCardColor
+import com.overclocked.launcher.ui.theme.HomeGlassBorder
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
+import com.overclocked.launcher.ui.theme.homeGlassBackground
+import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
+import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.data.TileSize
+import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.spanCols
 
 /** v0.3.3: the home Games widget style (Settings > Games), provided by MainActivity. */
 val LocalGamesWidgetStyle = compositionLocalOf { GamesWidgetStyle.BOX_ART }
@@ -66,8 +73,9 @@ val LocalFavoriteAppPackages = compositionLocalOf { emptySet<String>() }
 /**
  * v0.3.3: the home Games widget with a Steam Deck library feel.
  *
- * - BOX_ART (default): a row of portrait grid capsules (SteamGridDB grid art)
- *   that glides across the widget, endlessly.
+ * - BOX_ART (default): portrait grid capsules (SteamGridDB grid art)
+ *   gliding endlessly — a straight-across row at Small/Medium, a
+ *   dense upward-scrolling cover wall at Large (Dec 19, 2026).
  * - HERO: one wide hero at a time, crossfading through your library.
  * - COLLAGE: 2 to 4 heroes tiled, rotating to the next set every few seconds.
  *
@@ -86,9 +94,14 @@ fun GamesLibraryWidgetCard(
     size: TileSize,
     editing: Boolean,
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
+    // Home refresh (Dec 19, 2026): the box-art motion (row and
+    // wall) holds still while the card itself is focused, so a
+    // cover can be picked without chasing it.
+    var cardFocused by remember { mutableStateOf(false) }
     // Games with art first, so the widget shows covers, not blanks.
     val ordered = remember(games, gameArtwork, gameHeroArtwork, style) {
         fun score(g: GameEntry): Int {
@@ -107,11 +120,16 @@ fun GamesLibraryWidgetCard(
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
             .combinedClickable(onClick = { if (!editing) onTap() }, onLongClick = onLongPress)
+            .onFocusChanged {
+                cardFocused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
             .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = TileBorder
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+        border = HomeGlassBorder,
+        shape = RoundedCornerShape(16.dp)
     ) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().homeGlassBackground()) {
             when (style) {
                 GamesWidgetStyle.BOX_ART -> Column(Modifier.fillMaxSize().padding(10.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -119,10 +137,27 @@ fun GamesLibraryWidgetCard(
                         Text("${games.size} in library", style = sans(10.5f, 800, OverclockedColors.TextMuted))
                     }
                     Spacer(Modifier.height(6.dp))
-                    BoxArtCarousel(
-                        entries = ordered, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork,
-                        modifier = Modifier.fillMaxWidth().weight(1f)
-                    )
+                    // Home refresh (Dec 19, 2026): Large earns its
+                    // space — the straight-across row becomes a
+                    // Steam-Deck-style cover wall (dense columns
+                    // gliding upward at slightly varied speeds, no
+                    // dead space). Small/Medium keep the row. The
+                    // wall is the Large presentation of the box-art
+                    // face only; HERO/COLLAGE are unchanged.
+                    if (size.gridRows() >= 2) {
+                        BoxArtWall(
+                            entries = ordered, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork,
+                            columns = (size.spanCols() * 2).coerceIn(4, 12),
+                            focused = cardFocused,
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
+                    } else {
+                        BoxArtCarousel(
+                            entries = ordered, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork,
+                            focused = cardFocused,
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
+                    }
                 }
                 GamesWidgetStyle.HERO -> {
                     val idx = rememberRotation(count = ordered.size, periodMs = 5_000L, step = 1)
@@ -146,6 +181,9 @@ fun GamesLibraryWidgetCard(
                     Header(games.size, null, Modifier.align(Alignment.BottomStart))
                 }
                 GamesWidgetStyle.OFF -> Unit
+            }
+            if (style == GamesWidgetStyle.HERO || style == GamesWidgetStyle.COLLAGE) {
+                Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
             }
         }
     }
@@ -345,6 +383,7 @@ private fun BoxArtCarousel(
     entries: List<GameEntry>,
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String>,
+    focused: Boolean = false,
     modifier: Modifier
 ) {
     if (entries.isEmpty()) return
@@ -356,9 +395,12 @@ private fun BoxArtCarousel(
     val still = LocalInspectionMode.current
     val pxPerSec = with(LocalDensity.current) { 26.dp.toPx() }
     val paused = LocalHomeAnimationsPaused.current
-    // Paused while an overlay covers home; the row keeps its place and resumes from it.
-    LaunchedEffect(n, paused) {
-        if (still || paused) return@LaunchedEffect
+    val reduceEffects = LocalReduceEffects.current
+    // Paused while an overlay covers home, while the card is
+    // focused, or under reduced effects; the row keeps its
+    // place and resumes from it.
+    LaunchedEffect(n, paused, focused, reduceEffects) {
+        if (still || paused || focused || reduceEffects) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var last = androidx.compose.runtime.withFrameNanos { it }
             while (true) {
@@ -377,7 +419,7 @@ private fun BoxArtCarousel(
     ) {
         items(count = Int.MAX_VALUE, contentType = { "art-tile" }) { i ->
             val g = entries[i % n]
-            val shape = RoundedCornerShape(10.dp)
+            val shape = RoundedCornerShape(12.dp)
             ArtTile(
                 game = g,
                 path = gameArtwork[g.id] ?: gameHeroArtwork[g.id],
@@ -386,9 +428,89 @@ private fun BoxArtCarousel(
                     .fillMaxHeight()
                     .aspectRatio(2f / 3f)
                     .clip(shape)
-                    .border(1.dp, Color(0x22FFFFFF), shape),
+                    .border(1.dp, Color(0x24FFFFFF), shape),
                 accent = accent
             )
+        }
+    }
+}
+
+/**
+ * Home refresh (Dec 19, 2026): the Large box-art face — a
+ * Steam-Deck-style cover wall. [columns] tight columns of
+ * portrait capsules glide slowly upward, endlessly (modulo
+ * the library), each column at a slightly varied speed and
+ * offset so the wall never moves in lockstep. The wall fills
+ * the tile edge to edge: Large shows more games, never the
+ * row stretched over open space. Motion gates match the
+ * carousel: lifecycle STARTED, paused while an overlay
+ * covers home, while the card is focused, or under reduced
+ * effects (a still wall still shows the dense grid). Render
+ * tests (inspection mode) stay still. Fallback per capsule:
+ * grid art, hero, title — same as the row.
+ */
+@Composable
+private fun BoxArtWall(
+    entries: List<GameEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    columns: Int,
+    focused: Boolean,
+    modifier: Modifier
+) {
+    if (entries.isEmpty()) return
+    val n = entries.size
+    val accent = LocalAccentColor.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val still = LocalInspectionMode.current
+    val paused = LocalHomeAnimationsPaused.current
+    val reduceEffects = LocalReduceEffects.current
+    val basePxPerSec = with(LocalDensity.current) { 15.dp.toPx() }
+    // Per-column speed factors (Chris, Dec 19, 2026: the
+    // varied column speeds are part of the look).
+    val speedFactors = listOf(1.0f, 0.8f, 1.2f, 0.9f, 1.1f, 0.85f, 1.15f, 0.95f)
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        for (column in 0 until columns) {
+            val start = (Int.MAX_VALUE / 2).let { it - it % n } + column * 3
+            val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
+            val pxPerSec = basePxPerSec * speedFactors[column % speedFactors.size]
+            LaunchedEffect(n, paused, focused, reduceEffects, column) {
+                if (still || paused || focused || reduceEffects) return@LaunchedEffect
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    var last = androidx.compose.runtime.withFrameNanos { it }
+                    while (true) {
+                        val now = androidx.compose.runtime.withFrameNanos { it }
+                        val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+                        last = now
+                        state.scrollBy(pxPerSec * dt)
+                    }
+                }
+            }
+            LazyColumn(
+                state = state,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                userScrollEnabled = false,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(count = Int.MAX_VALUE, contentType = { "art-tile" }) { i ->
+                    val g = entries[(i + column * 3) % n]
+                    val shape = RoundedCornerShape(8.dp)
+                    ArtTile(
+                        game = g,
+                        path = gameArtwork[g.id] ?: gameHeroArtwork[g.id],
+                        fits = emptyMap(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 3f)
+                            .clip(shape)
+                            .border(1.dp, Color(0x24FFFFFF), shape),
+                        accent = accent
+                    )
+                }
+            }
         }
     }
 }

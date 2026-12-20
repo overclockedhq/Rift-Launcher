@@ -5,6 +5,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
@@ -74,6 +77,91 @@ val GlassTile = Color(0xC716151B)
 
 /** v0.3.0 hairline tile border, rgba(255,255,255,.08). */
 val TileBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF))
+
+/**
+ * Home refresh glass frame (Dec 19, 2026): the shared widget
+ * surface from the approved mockup — a 160° linear gradient
+ * rgba(28,28,37,.88) -> rgba(17,17,23,.92), a white 11%
+ * hairline, and a 16dp radius. Home-only: [tileCardColor] and
+ * [TileBorder] stay as they are for the Games tab and every
+ * other tile surface, so this restyle cannot leak off Home.
+ * The gradient's alpha scales with [LocalTileAlpha] exactly
+ * like [tileCardColor] does (solid under [LocalReduceEffects]
+ * / [LocalSolidTiles]).
+ */
+val HomeWidgetRadius = 16.dp
+
+/** Glass gradient stops at their mockup alphas (before tile-transparency scaling). */
+val HomeGlassTop = Color(0xE01C1C25)
+val HomeGlassBottom = Color(0xEB111117)
+
+/** Glass hairline, rgba(255,255,255,.11). */
+val HomeGlassBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1CFFFFFF))
+
+/** Glass gradient top stop at the tile-transparency setting. */
+@Composable
+fun homeGlassTopColor(): Color =
+    if (LocalReduceEffects.current || LocalSolidTiles.current) HomeGlassTop.copy(alpha = 1f)
+    else HomeGlassTop.copy(alpha = HomeGlassTop.alpha * LocalTileAlpha.current)
+
+/** Glass gradient bottom stop at the tile-transparency setting. */
+@Composable
+fun homeGlassBottomColor(): Color =
+    if (LocalReduceEffects.current || LocalSolidTiles.current) HomeGlassBottom.copy(alpha = 1f)
+    else HomeGlassBottom.copy(alpha = HomeGlassBottom.alpha * LocalTileAlpha.current)
+
+/**
+ * The glass fill: the mockup's 160° gradient (mostly downward,
+ * leaning right) plus the top highlight hairline. Drawn behind
+ * the card's content; pair with [HomeGlassBorder] on the card
+ * itself (or [homeGlassBorderOverlay] over full-bleed art).
+ */
+@Composable
+fun Modifier.homeGlassBackground(): Modifier {
+    val top = homeGlassTopColor()
+    val bottom = homeGlassBottomColor()
+    return this.drawBehind {
+        drawRect(
+            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(top, bottom),
+                start = androidx.compose.ui.geometry.Offset(0f, 0f),
+                end = androidx.compose.ui.geometry.Offset(size.width * 0.36f, size.height),
+            )
+        )
+        // Top highlight: a hairline of light along the top edge,
+        // inset past the corner radius so it reads as a sheen,
+        // not a second border.
+        val inset = HomeWidgetRadius.toPx() * 0.7f
+        drawRect(
+            color = Color.White.copy(alpha = 0.14f),
+            topLeft = androidx.compose.ui.geometry.Offset(inset, 0f),
+            size = androidx.compose.ui.geometry.Size(size.width - inset * 2f, 1.5f),
+        )
+    }
+}
+
+/**
+ * The glass hairline + top highlight drawn OVER content, for
+ * art tiles whose full-bleed artwork would otherwise cover
+ * the card border.
+ */
+fun Modifier.homeGlassBorderOverlay(cornerRadius: androidx.compose.ui.unit.Dp = HomeWidgetRadius): Modifier = this.drawWithContent {
+    drawContent()
+    val radius = cornerRadius.toPx()
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.11f),
+        topLeft = androidx.compose.ui.geometry.Offset(0.5f, 0.5f),
+        size = androidx.compose.ui.geometry.Size(size.width - 1f, size.height - 1f),
+        cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
+        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1f),
+    )
+    val inset = radius * 0.7f
+    drawRect(
+        color = Color.White.copy(alpha = 0.14f),
+        topLeft = androidx.compose.ui.geometry.Offset(inset, 0f),
+        size = androidx.compose.ui.geometry.Size(size.width - inset * 2f, 1.5f),
+    )
+}
 
 /** Elevated tile background color, at the tile-transparency setting. */
 @Composable

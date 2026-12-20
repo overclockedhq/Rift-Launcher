@@ -108,7 +108,7 @@ data class CcConfig(
     val overlayOpacity: Float? = null,
     /** Dec 16 full tile freedom: one ordered list of every element (section names and "TILE_<id>"). Empty = derive from the section and tile orders. */
     val layoutOrder: List<String> = emptyList(),
-    val accent: Long = 0xFFC258A0,
+    val accent: Long = 0xFFE05A4E,
     val glass: Float = 0.80f,
     val side: String = PanelSide.RIGHT.name,
     val width: String = PanelWidth.MEDIUM.name,

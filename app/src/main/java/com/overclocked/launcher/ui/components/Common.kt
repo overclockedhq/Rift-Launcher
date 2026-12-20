@@ -98,12 +98,14 @@ import androidx.compose.runtime.collectAsState
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.spanCols
-import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.readableOn
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
-import com.overclocked.launcher.ui.theme.tileCardColor
+import com.overclocked.launcher.ui.theme.HomeGlassBorder
+import com.overclocked.launcher.ui.theme.homeGlassBackground
+import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.darker
 import java.time.LocalDateTime
@@ -124,15 +126,17 @@ fun Kicker(text: String, color: Color? = null) {
 }
 
 /**
- * Home-widget title in the title font (Space Grotesk via riftTitle())
- * instead of the mono kicker. Widget titles read as headings, not
- * kickers.
+ * Home-widget title in the glass kicker style (home refresh,
+ * Dec 19, 2026): mono, tracked, uppercase, muted — the same
+ * eyebrow language as the 0.5.6 widget headers, so every home
+ * card reads as a sibling. Callers pass sentence case; the
+ * uppercase is applied here.
  */
 @Composable
-fun WidgetTitle(text: String, color: Color = OverclockedColors.TextPrimary) {
+fun WidgetTitle(text: String, color: Color = Color(0xFFB9B4C2)) {
     Text(
-        text = text,
-        style = com.overclocked.launcher.controlcenter.riftTitle(13f, 800, color),
+        text = text.uppercase(),
+        style = com.overclocked.launcher.controlcenter.mono(10.5f, 700, color, 0.2f),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -461,7 +465,10 @@ fun GreetingHeader(
     use24Hour: Boolean = false,
     onLongPress: (() -> Unit)? = null,
     showStatus: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Home refresh (Dec 19, 2026): muted line under the
+    // greeting (date · Home · Page x of y).
+    subline: String? = null
 ) {
     Row(
         modifier = modifier
@@ -479,12 +486,20 @@ fun GreetingHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = if (userName.isBlank()) "Hello" else "Hello, $userName",
-            style = OverclockedTypography.titleLarge,
-            color = OverclockedColors.TextPrimary,
-            modifier = Modifier.weight(1f, fill = false)
-        )
+        Column(modifier = Modifier.weight(1f, fill = false)) {
+            Text(
+                text = if (userName.isBlank()) "Hello" else "Hello, $userName",
+                style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800, OverclockedColors.TextPrimary),
+                maxLines = 1
+            )
+            if (subline != null) {
+                Text(
+                    text = subline,
+                    style = com.overclocked.launcher.controlcenter.sans(11f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+            }
+        }
         if (showStatus) StatusBarContent(use24Hour = use24Hour)
     }
 }
@@ -800,6 +815,9 @@ fun StatsStrip(
     // v0.1.12: drag auto-scroll compensation (see
     // DragAutoScrollState).
     dragScrollCompPx: Float = 0f,
+    // Home refresh focus sweep: strip tiles report focus like
+    // flow widgets, so Y never opens a stale tile's menu.
+    onFocusedItem: (FocusedHomeItem?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val visible = statOrder.filter { it !in hiddenStats }
@@ -864,6 +882,7 @@ fun StatsStrip(
                 onDropOutside = { bottomEdgePx -> onDropStatOutside(key, col, bottomEdgePx) },
                 onDragFingerY = onDragFingerY,
                 dragScrollCompPx = dragScrollCompPx,
+                onFocused = { onFocusedItem(FocusedHomeItem(widgetId = "stat:$key")) },
                 onResizeLive = { dragSizes = dragSizes + (key to it) },
                 onResizeEnd = {
                     dragSizes = dragSizes - key
@@ -938,12 +957,14 @@ private fun StatTile(
     // DragAutoScrollState) — the distance the screen has scrolled
     // during this drag.
     dragScrollCompPx: Float = 0f,
+    onFocused: () -> Unit = {},
     onResizeLive: (TileSize) -> Unit,
     onResizeEnd: (TileSize) -> Unit,
     minSize: TileSize
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val accent = LocalAccentColor.current
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
     val tileWidthDp = (size.widthFraction * availableWidth.value).dp
@@ -1048,6 +1069,7 @@ private fun StatTile(
                     .height(size.heightDp.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+                    .onFocusChanged { if (it.isFocused) onFocused() }
                     .focusOutline()
             )
         } else {
@@ -1077,7 +1099,7 @@ private fun StatTile(
                     "storage" -> if (stTotal > 0) (stUsed * 100 / stTotal).toInt() else 0
                     else -> null
                 },
-                ringColor = if (statKey == "battery") (if (batteryLevel in 0..20) OverclockedColors.Bad else OverclockedColors.Ok) else null,
+                ringColor = if (statKey == "battery") (if (batteryLevel in 0..20) OverclockedColors.Bad else accent) else null,
                 icon = if (statKey == "games") com.overclocked.launcher.controlcenter.CcIcons.Pad else null,
                 subtext = if (statKey == "games" && gamesCount == 0) "link a ROM folder" else null,
                 modifier = Modifier
@@ -1085,6 +1107,7 @@ private fun StatTile(
                     .height(size.heightDp.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+                    .onFocusChanged { if (it.isFocused) onFocused() }
                     .focusOutline()
             )
         }
@@ -1112,11 +1135,11 @@ private fun CompactBatteryCard(percent: Int, modifier: Modifier = Modifier) {
     val accent = LocalAccentColor.current
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
+            modifier = Modifier.fillMaxSize().homeGlassBackground().padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1197,17 +1220,19 @@ fun rememberArtworkBitmap(context: Context, path: String?, maxDim: Int = ARTWORK
  */
 @Composable
 fun RemoveBadge(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    // Home refresh (Dec 19, 2026): accent × circle.
+    val accent = LocalAccentColor.current
     Box(
         modifier = modifier
             .padding(4.dp)
             .size(28.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(OverclockedColors.Bad)
+            .background(accent)
             .clickable(onClick = onClick)
             .focusOutline(),
         contentAlignment = Alignment.Center
     ) {
-        Text("−", style = OverclockedTypography.titleMedium, color = Color.White)
+        Text("×", style = OverclockedTypography.titleMedium, color = accent.readableOn())
     }
 }
 
@@ -1269,11 +1294,11 @@ fun StatCard(
     val accent = LocalAccentColor.current
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxSize().homeGlassBackground().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (ringPercent != null) {
@@ -1296,7 +1321,7 @@ fun StatCard(
                 Row(verticalAlignment = Alignment.Bottom) {
                     Text(
                         value,
-                        style = com.overclocked.launcher.controlcenter.riftTitle(20f, 800, OverclockedColors.TextPrimary),
+                        style = com.overclocked.launcher.controlcenter.riftTitle(24f, 800, OverclockedColors.TextPrimary),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -1341,53 +1366,6 @@ fun RingGauge(percent: Int, color: Color, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Text("${percent.coerceIn(0, 100)}%", style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, OverclockedColors.TextPrimary))
-    }
-}
-
-/**
- * The device visual (v0.3.0): a render of the Odin 3 next to its name
- * and a one-line note, on a glass card. Other devices keep the stylised
- * silhouette until a render exists.
- */
-@Composable
-fun DeviceVisual(device: ShowroomDevice, modifier: Modifier = Modifier) {
-    val accent = LocalAccentColor.current
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(tileCardColor())
-            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            if (device == ShowroomDevice.ODIN_3) {
-                Image(
-                    painterResource(com.overclocked.launcher.R.drawable.device_odin3),
-                    contentDescription = device.label,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.8f)
-                        .fillMaxHeight(0.62f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(OverclockedColors.Background)
-                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(Modifier.fillMaxWidth(0.56f).fillMaxHeight(0.7f).clip(RoundedCornerShape(6.dp)).background(accent.copy(alpha = 0.22f)))
-                }
-            }
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            WidgetTitle("Device")
-            Text("AYN ".takeIf { device == ShowroomDevice.ODIN_3 }.orEmpty() + device.label, style = com.overclocked.launcher.controlcenter.riftTitle(17f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-            Text("Your handheld, front and center. Pick the device in Settings.", style = com.overclocked.launcher.controlcenter.sans(10.5f, 600, OverclockedColors.TextMuted), maxLines = 2)
-        }
     }
 }
 

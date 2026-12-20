@@ -377,6 +377,36 @@ object Milestones {
     fun totalPoints(states: List<State>): Int = states.filter { it.unlocked }.sumOf { it.def.points }
 
     /**
+     * The app-wide Rift points total: milestone points (computed
+     * live from [states]) plus the Rift points RA unlocks have
+     * paid ([RiftPoints.raPoints]) — the exact total the library
+     * header pill and the Milestones tab already show. The
+     * points widget's Rift source reuses this, never a second
+     * definition.
+     */
+    fun riftPointsTotal(states: List<State>, raRiftPoints: Int): Int =
+        totalPoints(states) + raRiftPoints
+
+    /**
+     * Milestone points earned at or after [weekStartMs], from
+     * the earned store's achieved dates ([MilestoneTracker]
+     * .earnedAtMs). Only milestones the store timestamps inside
+     * the window count; a milestone unlocked in [states] with
+     * no store entry (live-only evaluation) contributes nothing
+     * to the weekly figure — its points stay in the lifetime
+     * total. Entries seeded by the 0.6.0 earned-store migration
+     * carry their seed timestamp, so they count only in the
+     * week of that first 0.6.0 check.
+     */
+    fun weeklyPoints(
+        states: List<State>,
+        earnedAtMs: Map<String, Long>,
+        weekStartMs: Long
+    ): Int = states.filter { state ->
+        state.unlocked && (earnedAtMs[state.def.id] ?: Long.MIN_VALUE) >= weekStartMs
+    }.sumOf { it.def.points }
+
+    /**
      * Rift points one RetroAchievements unlock is worth (0.5.6).
      * RA points are tiered onto Rift's own 5 / 10 / 25 / 50 scale
      * so the two sources stay comparable: a standard 5-point RA
@@ -403,8 +433,24 @@ object Milestones {
      * milestone in [states] is unlocked.
      */
     fun nextMilestone(states: List<State>): State? =
-        states.filter { !it.unlocked }
-            .maxWithOrNull(compareBy<State> { it.progressFraction }.thenBy { -it.def.threshold })
+        nextMilestones(states, limit = 1).firstOrNull()
+
+    /**
+     * The locked milestones closest to unlocking, ranked (home
+     * refresh, Dec 19, 2026): highest progress fraction first,
+     * ties to the lower threshold — the [nextMilestone] ranking
+     * extended to a list. The first entry is exactly
+     * [nextMilestone]. At most [limit] entries.
+     */
+    fun nextMilestones(states: List<State>, limit: Int): List<State> {
+        if (limit <= 0) return emptyList()
+        return states.filter { !it.unlocked }
+            .sortedWith(
+                compareByDescending<State> { it.progressFraction }
+                    .thenBy { it.def.threshold }
+            )
+            .take(limit)
+    }
 
     /** Hours with one decimal under 10, whole hours at 10+. */
     fun formatHours(minutes: Int): String {

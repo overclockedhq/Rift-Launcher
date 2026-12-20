@@ -26,12 +26,19 @@ class NextWidgetsTest {
         totalMinutes = minutes, lastPlayedEpochMs = lastPlayed
     )
 
-    @Test fun upNextTargetRoundTripsAndCapsAtThree() {
+    @Test fun upNextTargetRoundTripsAndCapsAtTen() {
         assertEquals(listOf("a", "b"), parseUpNextTarget("a,b"))
-        assertEquals(listOf("a", "b", "c"), parseUpNextTarget("a,b,c,d"))
+        // Eleven ids in, the first ten survive (UP_NEXT_MAX_GAMES).
+        assertEquals(
+            listOf("a", "b", "c", "d", "e", "f", "g", "h", "i", "j"),
+            parseUpNextTarget("a,b,c,d,e,f,g,h,i,j,k")
+        )
         assertEquals(listOf("a"), parseUpNextTarget(" a ,a, "))
         assertEquals(emptyList<String>(), parseUpNextTarget(""))
-        assertEquals("a,b,c", upNextTarget(listOf("a", "b", "c", "d")))
+        assertEquals(
+            "a,b,c,d,e,f,g,h,i,j",
+            upNextTarget(listOf("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"))
+        )
     }
 
     @Test fun upNextDefaultsContinuePlayingFirst() {
@@ -41,9 +48,9 @@ class NextWidgetsTest {
             "game:d" to entry(30, lastPlayed = 2000L)
         )
         // Started games by recency (d, b), then unplayed in
-        // library order (a) — capped at 3.
+        // library order (a, c) — seeds up to the full queue cap.
         assertEquals(
-            listOf("d", "b", "a"),
+            listOf("d", "b", "a", "c"),
             upNextDefaults(games, playtime).map { it.id }
         )
     }

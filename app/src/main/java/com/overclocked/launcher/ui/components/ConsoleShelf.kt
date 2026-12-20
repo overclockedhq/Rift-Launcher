@@ -933,10 +933,13 @@ internal fun ConsoleShelfDetail(
         val unitPx = with(density) { unit.toPx() }
         val uSp = with(density) { unit.toSp().value }
         val panelHeight = maxHeight
+        // Captured here: inside Row/Box the BoxWithConstraints
+        // receiver (maxWidth) is no longer implicit.
+        val panelWidth = maxWidth
         Row(Modifier.fillMaxSize()) {
             Box(
                 Modifier
-                    .width(maxWidth * widthAnim.value)
+                    .width(panelWidth * widthAnim.value)
                     .fillMaxHeight()
             ) {
                 ConsoleArtColumn(

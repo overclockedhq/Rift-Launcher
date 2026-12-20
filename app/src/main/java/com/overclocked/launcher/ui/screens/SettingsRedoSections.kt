@@ -418,8 +418,7 @@ private fun lockWidgetIcon(type: HomeWidgetType, target: String): ImageVector = 
     type == HomeWidgetType.HERO -> CcIcons.Play
     type == HomeWidgetType.JUMP_BACK_IN -> CcIcons.Swap
     type == HomeWidgetType.PLAYTIME -> CcIcons.Clock
-    type == HomeWidgetType.DEVICE_VISUAL -> CcIcons.ScreenOn
-    type == HomeWidgetType.STAT && target == "battery" -> CcIcons.Battery
+    type == HomeWidgetType.BATTERY_FORECAST -> CcIcons.Battery
     type == HomeWidgetType.STAT && target == "storage" -> CcIcons.Disk
     type == HomeWidgetType.STAT -> CcIcons.Pad
     else -> CcIcons.Dots
@@ -429,8 +428,7 @@ private fun lockWidgetDescription(option: HomeWidget): String = when {
     option.type == HomeWidgetType.HERO -> "Rift Radio card with the current track"
     option.type == HomeWidgetType.JUMP_BACK_IN -> "Jump straight back into your last game"
     option.type == HomeWidgetType.PLAYTIME -> "Your recent playtime at a glance"
-    option.type == HomeWidgetType.DEVICE_VISUAL -> "Your handheld, shown on the lock screen"
-    option.type == HomeWidgetType.STAT && option.target == "battery" -> "Charge level at the bottom"
+    option.type == HomeWidgetType.BATTERY_FORECAST -> "Charge level and time left at this draw"
     option.type == HomeWidgetType.STAT && option.target == "storage" -> "Free space on this device"
     option.type == HomeWidgetType.STAT -> "How many games are in the library"
     else -> ""
@@ -991,7 +989,7 @@ internal fun BoxScope.RedoPreviewStageContent(
 }
 
 /**
- * The seven lock-screen widget options, identical (ids, labels,
+ * The six lock-screen widget options, identical (ids, labels,
  * targets) to the lists in SettingsScreen and LockScreenActivity so
  * a widget added from any picker is the same widget. Kept as a
  * private copy here because both of those are file-private in the
@@ -1001,8 +999,7 @@ private fun redoLockWidgetOptions(): List<Pair<HomeWidget, String>> = listOf(
     HomeWidget(id = "lock-hero", type = HomeWidgetType.HERO, label = "Now Playing", target = "", position = 0) to "Now Playing",
     HomeWidget(id = "lock-jump", type = HomeWidgetType.JUMP_BACK_IN, label = "Jump back in", target = "", position = 1) to "Jump back in",
     HomeWidget(id = "lock-playtime", type = HomeWidgetType.PLAYTIME, label = "Playtime", target = "", position = 2) to "Playtime",
-    HomeWidget(id = "lock-device", type = HomeWidgetType.DEVICE_VISUAL, label = "Device visual", target = "", position = 3) to "Device visual",
-    HomeWidget(id = "lock-battery", type = HomeWidgetType.STAT, label = "Battery", target = "battery", position = 4) to "Battery",
-    HomeWidget(id = "lock-storage", type = HomeWidgetType.STAT, label = "Storage", target = "storage", position = 5) to "Storage",
-    HomeWidget(id = "lock-games", type = HomeWidgetType.STAT, label = "Games in library", target = "games", position = 6) to "Games in library"
+    HomeWidget(id = "lock-battery", type = HomeWidgetType.BATTERY_FORECAST, label = "Battery forecast", target = "", position = 3) to "Battery forecast",
+    HomeWidget(id = "lock-storage", type = HomeWidgetType.STAT, label = "Storage", target = "storage", position = 4) to "Storage",
+    HomeWidget(id = "lock-games", type = HomeWidgetType.STAT, label = "Games in library", target = "games", position = 5) to "Games in library"
 )

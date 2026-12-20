@@ -707,30 +707,45 @@ object RetroAchievements {
     fun closestUnlock(
         matched: List<Pair<GameEntry, RaGameProgress>>,
         lastPlayedMs: (String) -> Long
-    ): RaNextUnlock? {
+    ): RaNextUnlock? = closestUnlocks(matched, lastPlayedMs, limit = 1).firstOrNull()
+
+    /**
+     * The ranked next-unlock list (home refresh, Dec 19, 2026):
+     * the [closestUnlock] ranking extended across games — games
+     * ordered closest-first (highest completion fraction, ties
+     * to the most recently played), each contributing its next
+     * unearned achievement (lowest display order, ties to the
+     * higher NumAwarded). The first entry is exactly
+     * [closestUnlock]. One entry per game, at most [limit].
+     */
+    fun closestUnlocks(
+        matched: List<Pair<GameEntry, RaGameProgress>>,
+        lastPlayedMs: (String) -> Long,
+        limit: Int
+    ): List<RaNextUnlock> {
+        if (limit <= 0) return emptyList()
         val candidates = matched.filter { (_, progress) ->
             progress.achievements.isNotEmpty() &&
                 progress.achievements.any { !it.unlocked }
         }
-        if (candidates.isEmpty()) return null
-        val (game, progress) = candidates.maxWithOrNull(
-            compareBy(
-                { pair: Pair<GameEntry, RaGameProgress> ->
-                    pair.second.unlockedCount.toFloat() /
-                        pair.second.achievements.size.toFloat()
-                },
-                { pair: Pair<GameEntry, RaGameProgress> -> lastPlayedMs(pair.first.id) }
-            )
-        ) ?: return null
-        val next = progress.achievements
-            .filter { !it.unlocked }
-            .sortedWith(
-                compareBy<RaAchievement> { it.displayOrder }
-                    .thenByDescending { it.numAwarded }
-                    .thenBy { it.id }
-            )
-            .firstOrNull() ?: return null
-        return RaNextUnlock(game, progress, next)
+        if (candidates.isEmpty()) return emptyList()
+        val rankedGames = candidates.sortedWith(
+            compareByDescending<Pair<GameEntry, RaGameProgress>> { pair ->
+                pair.second.unlockedCount.toFloat() /
+                    pair.second.achievements.size.toFloat()
+            }.thenByDescending { pair -> lastPlayedMs(pair.first.id) }
+        )
+        return rankedGames.mapNotNull { (game, progress) ->
+            val next = progress.achievements
+                .filter { !it.unlocked }
+                .sortedWith(
+                    compareBy<RaAchievement> { it.displayOrder }
+                        .thenByDescending { it.numAwarded }
+                        .thenBy { it.id }
+                )
+                .firstOrNull() ?: return@mapNotNull null
+            RaNextUnlock(game, progress, next)
+        }.take(limit)
     }
 
     /** Earned dates as calendar days (the date part of DateEarned). */

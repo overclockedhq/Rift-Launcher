@@ -80,6 +80,34 @@ class RaNextUnlockTest {
         assertEquals(4, next?.achievement?.id)
     }
 
+    @Test fun rankedListIsClosestFirstAndStartsWithClosestUnlock() {
+        val nearlyDone = progress(
+            1, listOf(ach(1, true), ach(2, true), ach(3, true), ach(4, false))
+        )
+        val halfway = progress(
+            2, listOf(ach(5, true), ach(6, true), ach(7, false), ach(8, false))
+        )
+        val barelyStarted = progress(
+            3, listOf(ach(9, true), ach(10, false), ach(11, false), ach(12, false))
+        )
+        val matched = listOf(
+            game("c") to barelyStarted,
+            game("a") to nearlyDone,
+            game("b") to halfway
+        )
+        val ranked = RetroAchievements.closestUnlocks(matched, { 0L }, limit = 5)
+        assertEquals(listOf("a", "b", "c"), ranked.map { it.game.id })
+        assertEquals(listOf(4, 7, 10), ranked.map { it.achievement.id })
+        // The first ranked entry is the single closest unlock.
+        assertEquals(
+            RetroAchievements.closestUnlock(matched) { 0L }?.achievement?.id,
+            ranked.first().achievement.id
+        )
+        // The limit caps the list (Small 1 / Medium 2 / Large 5).
+        assertEquals(2, RetroAchievements.closestUnlocks(matched, { 0L }, limit = 2).size)
+        assertEquals(0, RetroAchievements.closestUnlocks(matched, { 0L }, limit = 0).size)
+    }
+
     @Test fun completeSetsHaveNoNextUnlock() {
         val done = progress(1, listOf(ach(1, true), ach(2, true)))
         assertNull(

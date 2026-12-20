@@ -69,7 +69,6 @@ import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.services.LauncherNotificationListener
 import com.overclocked.launcher.services.LockScreenCoordinator
-import com.overclocked.launcher.ui.components.DeviceVisual
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.ArtworkImage
@@ -231,9 +230,6 @@ internal fun LockScreenContent(
     val clock24Hour by repository.clock24Hour.collectAsState(initial = false)
     val accentArgb by repository.accentArgb.collectAsState(
         initial = LauncherRepository.DEFAULT_ACCENT_ARGB
-    )
-    val showroomDevice by repository.showroomDevice.collectAsState(
-        initial = com.overclocked.launcher.data.ShowroomDevice.ODIN_3
     )
     val games by repository.scannedGames.collectAsState(initial = emptyList())
     val playtimeRaw by repository.playtime.collectAsState(initial = emptyMap())
@@ -399,7 +395,7 @@ internal fun LockScreenContent(
                     notificationsOn = notificationsOn, notifications = notifications,
                     lockWidgets = lockWidgets, games = games, playtime = playtime,
                     gameArtwork = gameArtwork, installedApps = installedApps,
-                    batterySamples = batterySamples, showroomDevice = showroomDevice,
+                    batterySamples = batterySamples,
                     recentGame = recentGame, dragOffset = { dragOffset.value },
                     onLongPress = { lockPickerOpen = true },
                     onOpenNotification = { pkg -> dismiss { repository.launchApp(pkg) } },
@@ -584,7 +580,6 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
     gameArtwork: Map<String, String>,
     installedApps: List<com.overclocked.launcher.data.InstalledApp>,
     batterySamples: List<com.overclocked.launcher.data.BatterySample>,
-    showroomDevice: com.overclocked.launcher.data.ShowroomDevice,
     recentGame: GameEntry?,
     dragOffset: () -> Float,
     onLongPress: () -> Unit,
@@ -831,7 +826,6 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
                             gameArtwork = gameArtwork,
                             installedApps = installedApps,
                             batterySamples = batterySamples,
-                            showroomDevice = showroomDevice,
                             recentGame = recentGame,
                             onLaunchGame = onLaunchGame
                         ) }
@@ -897,8 +891,7 @@ internal fun androidx.compose.foundation.layout.BoxScope.LockScreenBody(
  * Per-type bounds: HERO art is a fixed 64dp and its text column
  * takes the remaining width (long titles ellipsis); JUMP_BACK_IN
  * and PLAYTIME texts are all maxLines = 1 + ellipsis (PLAYTIME
- * is at most 3 short rows); DEVICE_VISUAL is 200dp tall, its
- * full intrinsic height; STAT values are one ellipsized line.
+ * is at most 3 short rows); STAT values are one ellipsized line.
  * Notifications are capped at 4, all lines ellipsized.
  */
 @Composable
@@ -909,7 +902,6 @@ private fun LockWidgetContent(
     gameArtwork: Map<String, String>,
     installedApps: List<com.overclocked.launcher.data.InstalledApp>,
     batterySamples: List<com.overclocked.launcher.data.BatterySample>,
-    showroomDevice: com.overclocked.launcher.data.ShowroomDevice,
     recentGame: GameEntry?,
     onLaunchGame: (GameEntry) -> Unit
 ) {
@@ -1035,44 +1027,16 @@ private fun LockWidgetContent(
                 }
             }
         }
-        HomeWidgetType.DEVICE_VISUAL -> {
-            // The handheld silhouette, unboxed, at a modest size so
-            // the wallpaper still dominates.
-            //
-            // v0.2.1, item 17 — audit catch: DeviceVisual's own
-            // content is ~196dp tall (24dp padding + 120dp
-            // silhouette + 12dp spacer + label + 24dp padding),
-            // but it was constrained to 120dp here, so the
-            // silhouette and its label were clipped top and
-            // bottom inside the rounded box. 200dp fits the whole
-            // visual; the right column scrolls, so the extra
-            // height costs nothing when it is not on screen.
-            DeviceVisual(
-                device = showroomDevice,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp)
-            )
-        }
         HomeWidgetType.STAT -> {
-            val batteryLevel = if (widget.target == "battery") batteryPercent(context) else -1
-            val batteryCharging =
-                widget.target == "battery" && isBatteryCharging(context)
-            val hoursLeft =
-                if (widget.target == "battery" && !batteryCharging && batteryLevel >= 0) {
-                    estimateBatteryHoursLeft(batterySamples, batteryLevel)
-                } else null
             Column {
                 Kicker(
                     when (widget.target) {
-                        "battery" -> "Battery"
                         "storage" -> "Storage"
                         else -> "Games"
                     }
                 )
                 Text(
                     text = when (widget.target) {
-                        "battery" -> "$batteryLevel%"
                         "storage" -> storageSummary()
                         else -> "${games.size} in library"
                     },
@@ -1088,20 +1052,48 @@ private fun LockWidgetContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subtext = when {
-                    widget.target == "battery" && batteryCharging -> "Charging"
-                    widget.target == "battery" && hoursLeft != null ->
-                        "≈ %.1f h left".format(hoursLeft)
-                    widget.target == "games" && games.isEmpty() -> "Link a ROM folder"
-                    else -> null
-                }
-                if (subtext != null) {
+                if (widget.target == "games" && games.isEmpty()) {
                     Text(
-                        text = subtext,
+                        text = "Link a ROM folder",
                         style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
                         color = OverclockedColors.TextMuted
                     )
                 }
+            }
+        }
+        // Dec 19, 2026: Battery Forecast is the only battery
+        // widget, lock screen included — level plus the same
+        // hours-left estimate the home forecast derives from
+        // the recorded samples.
+        HomeWidgetType.BATTERY_FORECAST -> {
+            val batteryLevel = batteryPercent(context)
+            val batteryCharging = isBatteryCharging(context)
+            val hoursLeft =
+                if (!batteryCharging && batteryLevel >= 0) {
+                    estimateBatteryHoursLeft(batterySamples, batteryLevel)
+                } else null
+            Column {
+                Kicker("Battery forecast")
+                Text(
+                    text = "$batteryLevel%",
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = OverclockedColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtext = when {
+                    batteryCharging -> "Charging"
+                    hoursLeft != null -> "≈ %.1f h left at this draw".format(hoursLeft)
+                    else -> "Learning your drain…"
+                }
+                Text(
+                    text = subtext,
+                    style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp),
+                    color = OverclockedColors.TextMuted
+                )
             }
         }
         // CLOCK is the built-in clock above; GAME / APP / PHOTO need
@@ -1114,7 +1106,7 @@ private fun LockWidgetContent(
 
 /**
  * The lock-screen widget options (v0.2.1, item 18) — the same
- * seven entries, with the same ids / labels / targets, as the
+ * six entries, with the same ids / labels / targets, as the
  * Settings → Controls & panels → Lock screen widgets picker
  * (SettingsScreen.lockScreenWidgetOptions). The long-press picker
  * on the lock screen offers exactly these, so a widget added
@@ -1125,8 +1117,7 @@ private fun lockScreenWidgetOptions(): List<Pair<HomeWidget, String>> = listOf(
     HomeWidget(id = "lock-hero", type = HomeWidgetType.HERO, label = "Now Playing", target = "", position = 0) to "Now Playing",
     HomeWidget(id = "lock-jump", type = HomeWidgetType.JUMP_BACK_IN, label = "Jump back in", target = "", position = 1) to "Jump back in",
     HomeWidget(id = "lock-playtime", type = HomeWidgetType.PLAYTIME, label = "Playtime", target = "", position = 2) to "Playtime",
-    HomeWidget(id = "lock-device", type = HomeWidgetType.DEVICE_VISUAL, label = "Device visual", target = "", position = 3) to "Device visual",
-    HomeWidget(id = "lock-battery", type = HomeWidgetType.STAT, label = "Battery", target = "battery", position = 4) to "Battery",
-    HomeWidget(id = "lock-storage", type = HomeWidgetType.STAT, label = "Storage", target = "storage", position = 5) to "Storage",
-    HomeWidget(id = "lock-games", type = HomeWidgetType.STAT, label = "Games in library", target = "games", position = 6) to "Games in library"
+    HomeWidget(id = "lock-battery", type = HomeWidgetType.BATTERY_FORECAST, label = "Battery forecast", target = "", position = 3) to "Battery forecast",
+    HomeWidget(id = "lock-storage", type = HomeWidgetType.STAT, label = "Storage", target = "storage", position = 4) to "Storage",
+    HomeWidget(id = "lock-games", type = HomeWidgetType.STAT, label = "Games in library", target = "games", position = 5) to "Games in library"
 )

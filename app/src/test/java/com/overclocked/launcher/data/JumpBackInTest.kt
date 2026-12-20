@@ -57,6 +57,32 @@ class JumpBackInTest {
         )
     }
 
+    @Test fun rankedPutsSessionFirstThenRecencyWithoutDuplicates() {
+        // The hero's Also-recent rail reads slots 2..5: the live
+        // session leads even with an older stamp, the rest follow
+        // by recency, and the session game is not repeated.
+        val pt = mapOf(
+            "game:PS2:1" to PlaytimeEntry(10, 1_000),
+            "game:PC:dd:steam:504230" to PlaytimeEntry(5, 9_000),
+            "app:com.mihoyo.genshin" to PlaytimeEntry(3, 5_000),
+        )
+        val session = PlaySession("game:PS2:1", 5_000, suspendedAtEpochMs = 6_000)
+        assertEquals(
+            listOf("Okami", "Celeste", "Genshin"),
+            JumpBackIn.resolveRanked(pt, listOf(rom, pc), listOf(app), activeSession = session, activeState = RunningState.ALIVE).map { it.title }
+        )
+        // Slot 1 of the ranking is exactly what resolve returns.
+        assertEquals(
+            JumpBackIn.resolve(pt, listOf(rom, pc), listOf(app), activeSession = session, activeState = RunningState.ALIVE)?.id,
+            JumpBackIn.resolveRanked(pt, listOf(rom, pc), listOf(app), activeSession = session, activeState = RunningState.ALIVE).firstOrNull()?.id
+        )
+        // Without a session the ranking is pure recency.
+        assertEquals(
+            listOf("Celeste", "Genshin", "Okami"),
+            JumpBackIn.resolveRanked(pt, listOf(rom, pc), listOf(app)).map { it.title }
+        )
+    }
+
     @Test fun liveAppSessionWins() {
         val pt = mapOf("game:PS2:1" to PlaytimeEntry(10, 9_000))
         val session = PlaySession("app:com.mihoyo.genshin", 5_000, "com.mihoyo.genshin", suspendedAtEpochMs = 6_000)

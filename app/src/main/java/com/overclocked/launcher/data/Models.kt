@@ -227,8 +227,8 @@ fun homeGridMetrics(
 /**
  * Home styles (v0.1.0–v0.1.11) — RETIRED in v0.1.12. The three styles
  * are no longer a setting: their signature elements live on as
- * addable widgets on the one unified home (DEVICE_VISUAL and
- * JUMP_BACK_IN for Showroom, HERO for Now Playing, CLOCK + pinned
+ * addable widgets on the one unified home (JUMP_BACK_IN for
+ * Showroom, HERO for Now Playing, CLOCK + pinned
  * tiles for Essential). The enum is kept only so a stored value
  * still decodes — the one-time
  * [com.overclocked.launcher.data.LauncherRepository.migrateHomeStylesToWidgets]
@@ -236,20 +236,9 @@ fun homeGridMetrics(
  * offers a style choice any more.
  */
 enum class HomeStyle(val label: String, val description: String) {
-    SHOWROOM("Showroom", "Device front and center"),
+    SHOWROOM("Showroom", "Jump back in, front and center"),
     NOW_PLAYING("Now Playing", "Big hero game, your widgets, performance"),
     ESSENTIAL("Essential", "Clock, battery, four big tiles")
-}
-
-/**
- * The device shown in the Showroom home style. Chosen in Settings; the
- * name never appears on the home screen itself — just the device visual.
- * Odin 3 Max and Pro are the same device for this purpose, so there is a
- * single "Odin 3" entry.
- */
-enum class ShowroomDevice(val label: String) {
-    ODIN_3("Odin 3"),
-    RETROID_POCKET_6("Retroid Pocket 6")
 }
 
 /**
@@ -567,15 +556,20 @@ data class PinnedItem(
  *   artwork as the background, tap to launch. [target] is the game
  *   id; the game can be swapped from the card in edit mode. Addable
  *   on ANY home style, not just Now Playing.
- * - STAT (v0.1.7): one stat tile (battery / storage / games) that
+ * - STAT (v0.1.7): one stat tile (storage / games) that
  *   was dragged out of the stats strip into the widgets flow.
  *   [target] is the stat key; tapping it opens that stat's detail
  *   sheet, exactly like tapping it in the strip. Dragging it back
- *   up out of the widgets section returns it to the strip.
- * - DEVICE_VISUAL (v0.1.12): the old Showroom device visual — the
- *   handheld silhouette for the device picked in Settings — as a
- *   widget on the unified home. [target] is unused (one max); the
- *   device itself is still picked in Settings ("Device visual").
+ *   up out of the widgets section returns it to the strip. The
+ *   plain Battery stat widget was removed Dec 19, 2026 —
+ *   BATTERY_FORECAST is the only battery widget, stored
+ *   STAT/battery entries migrate to it in place, and the strip's
+ *   battery readout stays as home chrome.
+ * - DEVICE_VISUAL (v0.1.12, REMOVED): the old Showroom device
+ *   visual widget. The value is a decode tombstone only — kept so
+ *   stored layouts still decode, filtered out on load by
+ *   decodeHomeWidgets and removed by migrateRemoveDeviceVisual.
+ *   Never addable or rendered again; do not reuse the name.
  * - JUMP_BACK_IN (v0.1.12): the old Showroom "Jump back in" card —
  *   the most recently played game (falling back to the first game
  *   in the library), one tap to launch. [target] is unused (one
@@ -612,6 +606,11 @@ enum class GamesWidgetStyle(val label: String) {
     OFF("Off")
 }
 
+// DEVICE_VISUAL is a tombstone: the Device widget was removed, but
+// the value stays so stored widget JSON still decodes (an unknown
+// enum name would fail the whole list decode and wipe every
+// widget). decodeHomeWidgets filters it out on load — do not
+// reuse the name for a new widget.
 enum class HomeWidgetType { CLOCK, PHOTO, GAME, APP, PLAYTIME, QUICK_SETTINGS, STAT, HERO, DEVICE_VISUAL, JUMP_BACK_IN, DRIVE_MODES, FAVORITES, ACHIEVEMENT_GAME, ACHIEVEMENT_POINTS, STORAGE, UPDATES, BATTERY_FORECAST, TODAY_SESSION, THERMALS, QUICK_TOGGLES, RECENT_CAPTURES, RA_NEXT_UNLOCK, UP_NEXT, PICK_FOR_ME, FREE_THIS_WEEK }
 
 @Serializable

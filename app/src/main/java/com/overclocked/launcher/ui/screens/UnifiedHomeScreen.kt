@@ -58,7 +58,6 @@ import com.overclocked.launcher.data.gridRows
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.PinnedItem
 import com.overclocked.launcher.data.PlaytimeEntry
-import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.components.DragAutoScrollState
 import com.overclocked.launcher.ui.components.DriveModeCard
@@ -74,7 +73,7 @@ import kotlin.math.roundToInt
  * a setting — Showroom / Now Playing / Essential no longer pick a
  * layout. Instead there is a single unified home and the styles'
  * signature elements live on as widgets in the same free-placement
- * flow: the device visual and "Jump back in" card (Showroom), the
+ * flow: the "Jump back in" card (Showroom), the
  * hero card (Now Playing, already a widget since v0.1.8) and the
  * clock + big tiles (Essential, CLOCK widget + pinned row). Users
  * coming from a style get the matching widgets pre-placed by the
@@ -108,13 +107,14 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun UnifiedHomeScreen(
-    device: ShowroomDevice,
     games: List<GameEntry>,
     pinnedItems: List<PinnedItem>,
     widgets: List<HomeWidget>,
     apps: List<InstalledApp>,
     playtime: Map<String, PlaytimeEntry>,
     jumpBackInGame: GameEntry? = null,
+    jumpBackInRanked: List<GameEntry> = emptyList(),
+    onOpenGameDetails: (GameEntry) -> Unit = {},
     driveModeUi: DriveModeUi,
     statsStripVisible: Boolean = true,
     hiddenStats: Set<String> = emptySet(),
@@ -156,6 +156,13 @@ fun UnifiedHomeScreen(
     // the Pick for me widget's persisted draw / reroll.
     onOpenAchievements: (String?) -> Unit = {},
     onRetargetWidget: (HomeWidget, String, String) -> Unit = { _, _, _ -> },
+    // Home refresh (Dec 19, 2026): pass-through of the shared
+    // milestone evaluation for the Next unlock widget's
+    // milestones source.
+    milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
+    // Phase 6: pass-through for the per-game widget's
+    // milestones source (Comeback Kid earned per game).
+    comebackGameIds: Set<String> = emptySet(),
     onRemoveStat: (String) -> Unit = {},
     onResizeStat: (String, TileSize) -> Unit = { _, _ -> },
     onMoveStat: (String, Int) -> Unit = { _, _ -> },
@@ -170,6 +177,7 @@ fun UnifiedHomeScreen(
     onLongPressEmpty: () -> Unit = {},
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(), // v0.2.3, bug 41
+    gameIconArtwork: Map<String, String> = emptyMap(), // Pick for me Small face
     gameArtworkFit: Map<String, com.overclocked.launcher.data.ArtworkFit> = emptyMap(),
     onRetargetHero: (HomeWidget) -> Unit = {},
     onOpenQuickSettings: () -> Unit = {},
@@ -195,6 +203,10 @@ fun UnifiedHomeScreen(
     onFloatingButtonFocused: () -> Unit = {},
     // v0.2.3, bug 48: pass-through of focused-tile reports.
     onFocusedItem: (com.overclocked.launcher.ui.components.FocusedHomeItem?) -> Unit = {},
+    // Home refresh (Dec 19): A-on-widget detail + Quick
+    // toggles chooser tick, threaded to the widgets section.
+    onOpenWidgetDetail: (HomeWidget) -> Unit = {},
+    quickTogglesPickerTick: Int = 0,
     // Dock focus rescue: lets MainActivity request focus into the
     // home content group directly when spatial search up from the
     // dock finds nothing (sparse free-placement grid), so stick-up
@@ -425,6 +437,7 @@ fun UnifiedHomeScreen(
                     pickedUpStat = pickedUpStat,
                     onLongPressStat = onPickUpStat,
                     onTapStat = onTapStat,
+                    onFocusedItem = onFocusedItem,
                     onRemoveStat = onRemoveStat,
                     onResizeStat = onResizeStat,
                     onMoveStat = onMoveStat,
@@ -474,8 +487,8 @@ fun UnifiedHomeScreen(
                 )
             }
 
-            // The user's own widgets — the device visual, jump-back-in
-            // card, hero, clock, photo, pinned game/app, playtime and
+            // The user's own widgets — the jump-back-in card, hero,
+            // clock, photo, pinned game/app, playtime and
             // more, added from the add-widgets picker — plus the
             // pinned apps, which are APP widgets in this same flow
             // since v0.2.2, item 26 (no pinned section any more).
@@ -484,11 +497,15 @@ fun UnifiedHomeScreen(
                 Spacer(modifier = Modifier.height(16.dp))
                 HomeWidgetsSection(
                     onFocusedItem = onFocusedItem, // v0.2.3, bug 48
+                    onOpenWidgetDetail = onOpenWidgetDetail,
+                    quickTogglesPickerTick = quickTogglesPickerTick,
                     widgets = displayWidgets,
                     games = games,
                     apps = apps,
                     playtime = playtime,
                     jumpBackInGame = jumpBackInGame,
+                    jumpBackInRanked = jumpBackInRanked,
+                    onOpenGameDetails = onOpenGameDetails,
                     onLaunchApp = onLaunchApp,
                     onLaunchGame = onLaunchGame,
                     editing = editing,
@@ -503,6 +520,7 @@ fun UnifiedHomeScreen(
                     onResizeWidget = onResizeWidgetInFlow,
                     gameArtwork = gameArtwork,
                     gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
+                    gameIconArtwork = gameIconArtwork,
                     gameArtworkFit = gameArtworkFit,
                     onRetargetHero = onRetargetHero,
                     onOpenQuickSettings = onOpenQuickSettings,
@@ -516,9 +534,10 @@ fun UnifiedHomeScreen(
                     onRequestMediaPermission = onRequestMediaPermission,
                     onOpenAchievements = onOpenAchievements,
                     onRetargetWidget = onRetargetWidget,
+                    milestoneStates = milestoneStates,
+                    comebackGameIds = comebackGameIds,
                     onWidgetEscapeAbove = onWidgetEscapeAbove,
                     statEscapeAboveLocalYPx = statEscapeAboveLocalYPx,
-                    device = device,
                     onDragFingerY = { localY -> autoScroll.fingerRootY = widgetsTopY + localY },
                     dragScrollCompPx = autoScroll.compensationPx,
                     gridColumns = gridColumns,

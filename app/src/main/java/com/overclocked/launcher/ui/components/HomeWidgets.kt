@@ -18,9 +18,23 @@ import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.overclocked.launcher.ui.theme.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -59,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -107,22 +122,29 @@ import com.overclocked.launcher.data.HOME_GRID_COLUMNS
 import com.overclocked.launcher.data.HOME_GRID_ROW_DP
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.gridRows
+import com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
 import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.parseAchievementGameTarget
+import com.overclocked.launcher.data.pointsRiftSource
 import com.overclocked.launcher.data.RecentCaptures
-import com.overclocked.launcher.data.ShowroomDevice
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
-import com.overclocked.launcher.ui.theme.tileCardColor
+import com.overclocked.launcher.ui.theme.HomeGlassBorder
+import com.overclocked.launcher.ui.theme.HomeWidgetRadius
+import com.overclocked.launcher.ui.theme.homeGlassBackground
+import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.readableOn
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.WeekFields
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -179,6 +201,15 @@ fun HomeWidgetsSection(
     apps: List<InstalledApp>,
     playtime: Map<String, PlaytimeEntry>,
     jumpBackInGame: GameEntry? = null,
+    // Home refresh: the ranked most-recent list behind
+    // jumpBackInGame (slot 1 == jumpBackInGame); the hero's
+    // Large Also-recent rail reads the next four (Medium and
+    // Small show no rail).
+    jumpBackInRanked: List<GameEntry> = emptyList(),
+    // Home refresh: the hero's Game details action — opens
+    // the game's detail surface (MainActivity routes it to
+    // the library detail).
+    onOpenGameDetails: (GameEntry) -> Unit = {},
     onLaunchApp: (String) -> Unit,
     onLaunchGame: (GameEntry) -> Unit,
     editing: Boolean = false,
@@ -200,6 +231,8 @@ fun HomeWidgetsSection(
     gameArtwork: Map<String, String> = emptyMap(),
     // v0.2.3, bug 41: hero-slot art for HERO widgets (falls back to icon).
     gameHeroArtwork: Map<String, String> = emptyMap(),
+    // Scraped SteamGridDB icons (Pick for me Small face).
+    gameIconArtwork: Map<String, String> = emptyMap(),
     // Per-tile artwork fit (v0.1.8, item 12b): Fill / Fit + zoom,
     // keyed by game id so each tile is tuned on its own.
     gameArtworkFit: Map<String, ArtworkFit> = emptyMap(),
@@ -230,6 +263,16 @@ fun HomeWidgetsSection(
     // (the Pick for me widget's draw / reroll), via the same
     // retargetHomeWidget path the Today goal uses.
     onRetargetWidget: (HomeWidget, String, String) -> Unit = { _, _, _ -> },
+    // Home refresh (Dec 19, 2026): the shared milestone
+    // evaluation (MainActivity's one evaluate() feeds the
+    // toasts, the library header, and the Milestones tab) —
+    // the Next unlock widget's milestones source reads it, so
+    // the widget always agrees with the tab.
+    milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
+    // Phase 6: games that have earned Comeback Kid, so the
+    // per-game widget's milestones source can show that badge
+    // earned for the right game (Milestones.forGame extras).
+    comebackGameIds: Set<String> = emptySet(),
     // v0.1.7, item 7 (v0.2.2, item 26: STAT only, and only when
     // dragged clear up ONTO the stats strip — see
     // [statEscapeAboveLocalYPx]): a STAT widget dragged up out of
@@ -242,9 +285,6 @@ fun HomeWidgetsSection(
     // section's coordinates, from the home screen); null when the
     // strip is hidden or not measured yet, so nothing escapes.
     statEscapeAboveLocalYPx: Float? = null,
-    // v0.1.12: the device shown by a DEVICE_VISUAL widget (picked
-    // in Settings — its name never appears on the home screen).
-    device: ShowroomDevice = ShowroomDevice.ODIN_3,
     // v0.1.12: drag auto-scroll — the dragged tile's center Y in px
     // below the section's top, reported live while dragging.
     onDragFingerY: (Float) -> Unit = {},
@@ -255,6 +295,11 @@ fun HomeWidgetsSection(
     // v0.2.3, bug 48: GAME / HERO / APP / Jump-back-in tiles report
     // themselves here when they take focus (Y opens their menu).
     onFocusedItem: (FocusedHomeItem?) -> Unit = {},
+    // Home refresh (Dec 19): A on a data widget opens its
+    // detail panel (MainActivity owns the sheet); the tick
+    // lets the Y menu open the Quick toggles chooser.
+    onOpenWidgetDetail: (HomeWidget) -> Unit = {},
+    quickTogglesPickerTick: Int = 0,
     // Scroll right renders one continuous canvas wider than one
     // page: the grid keeps the same cell width and just has more
     // columns. 6 (one page) everywhere else.
@@ -438,6 +483,7 @@ fun HomeWidgetsSection(
                         ClockWidgetCard(
                             size,
                             twelveHour = widget.target == "12h",
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) },
                             editing = editing,
                             onToggleHourFormat = {
                                 onRetargetWidget(
@@ -450,12 +496,15 @@ fun HomeWidgetsSection(
                         )
                     }
                     HomeWidgetType.PHOTO -> frame { size ->
-                        PhotoWidgetCard(size, widget, onLongPress = { onPickUp(widget) })
+                        PhotoWidgetCard(size, widget, onLongPress = { onPickUp(widget) }, onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) })
                     }
                     HomeWidgetType.PLAYTIME -> frame { size ->
                         PlaytimeWidgetCard(
                             size, widget, games, apps, playtime,
-                            onLongPress = { onPickUp(widget) }
+                            editing = editing,
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     HomeWidgetType.GAME -> {
@@ -482,42 +531,81 @@ fun HomeWidgetsSection(
                                 val resumeKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
                                 val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
                                 var resumeFocused by remember { mutableStateOf(false) }
-                                Card(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(size.heightDp.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                HomeWidgetCard(
+                                    heightDp = size.heightDp,
+                                    editing = editing,
+                                    artVariant = true,
+                                    preClickable = Modifier
                                         .registerResumeTile(resumeKey)
                                         // v0.4.0 (31): X is the widget style button; on a game it opens the look menu.
                                         .onPreviewKeyEvent { e ->
                                             if (e.key != androidx.compose.ui.input.key.Key.ButtonX || editing) return@onPreviewKeyEvent false
                                             if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) lookCfg.onStyle(game)
                                             true
-                                        }
-                                        .combinedClickable(
-                                            onClick = { if (!editing) onLaunchGame(game) },
-                                            onLongClick = { onPickUp(widget) }
-                                        )
-                                        // v0.2.3, bug 48: report focus for the Y menu.
-                                        .onFocusChanged {
-                                            resumeFocused = it.isFocused
-                                            if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
-                                        }
-                                        .focusOutline(),
-                                    colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                                        },
+                                    onClick = { if (!editing) onLaunchGame(game) },
+                                    onLongClick = { onPickUp(widget) },
+                                    // v0.2.3, bug 48: report focus for the Y menu.
+                                    onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) },
+                                    onFocusState = { resumeFocused = it },
                                 ) {
                                     Box(modifier = Modifier.fillMaxSize()) {
                                         // v0.2.3, bug 45: art-only tile — the
                                         // "<system> · Tap to play" kicker, the
                                         // title and the 0.45 scrim are gone.
-                                        if (art != null) {
+                                        // Phase 6 (Dec 19, 2026): Hero /
+                                        // Logo looks render at the hero
+                                        // aspect footprint — a true 16:9
+                                        // box (width = height × 1.78),
+                                        // centered in the tile — so the
+                                        // hero art is fitted to its own
+                                        // aspect instead of being cropped
+                                        // down to the tile's shape. Box
+                                        // cover keeps the full-tile fit.
+                                        val heroBacked =
+                                            look != com.overclocked.launcher.data.GameHomeLook.COVER
+                                        if (art != null && heroBacked) {
+                                            Box(
+                                                Modifier.fillMaxSize().background(
+                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                        listOf(Color(0xFF1B1922), Color(0xFF100F14))
+                                                    )
+                                                )
+                                            )
+                                            BoxWithConstraints(Modifier.fillMaxSize()) {
+                                                val tileW = maxWidth
+                                                val tileH = maxHeight
+                                                val heroH = minOf(tileW * 9f / 16f, tileH)
+                                                val heroW = heroH * 16f / 9f
+                                                Box(
+                                                    Modifier
+                                                        .size(heroW, heroH)
+                                                        .align(Alignment.Center)
+                                                ) {
+                                                    ArtworkImage(
+                                                        bitmap = art,
+                                                        fit = ArtworkFit.DEFAULT,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                    if (logoArt != null) {
+                                                        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.35f)))
+                                                        androidx.compose.foundation.Image(
+                                                            bitmap = logoArt,
+                                                            contentDescription = game.title,
+                                                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                                            modifier = Modifier.fillMaxSize().padding(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        } else if (art != null) {
                                             ArtworkImage(
                                                 bitmap = art,
-                                                fit = if (look == com.overclocked.launcher.data.GameHomeLook.COVER) gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT else ArtworkFit.DEFAULT,
+                                                fit = gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
-                                        if (logoArt != null) {
+                                        if (logoArt != null && !(heroBacked && art != null)) {
                                             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (art != null) 0.35f else 0f)))
                                             androidx.compose.foundation.Image(
                                                 bitmap = logoArt,
@@ -525,7 +613,7 @@ fun HomeWidgetsSection(
                                                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
                                                 modifier = Modifier.fillMaxSize().padding(14.dp)
                                             )
-                                        } else if (art == null && !lookArt.hold) {
+                                        } else if (art == null && logoArt == null && !lookArt.hold) {
                                             // No art scraped yet: keep a plain
                                             // title so the tile isn't blank.
                                             Text(
@@ -534,6 +622,40 @@ fun HomeWidgetsSection(
                                                 color = OverclockedColors.TextPrimary,
                                                 modifier = Modifier.align(Alignment.Center).padding(16.dp)
                                             )
+                                        }
+                                        // Home refresh: at 2+ rows the pin
+                                        // carries its name over a bottom
+                                        // scrim; 1-row pins stay art-only
+                                        // (bug 45's small-tile rule).
+                                        if (size.heightDp >= 140f && art != null) {
+                                            Box(
+                                                Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .fillMaxWidth()
+                                                    .background(
+                                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                            0f to Color.Transparent,
+                                                            1f to Color(0xD9121116)
+                                                        )
+                                                    )
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            ) {
+                                                Column {
+                                                    Text(
+                                                        game.title,
+                                                        style = sans(13f, 800, OverclockedColors.TextPrimary),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        if (game.id.startsWith("app:")) "Android game"
+                                                        else if (game.system == com.overclocked.launcher.data.GameSystem.PC) "Steam / PC"
+                                                        else "${game.system.label} · ${game.system.defaultEmulator}",
+                                                        style = sans(10.5f, 700, OverclockedColors.TextMuted),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (resumeIndicator && resumeUi != null) {
                                             RunningIndicator(
@@ -547,20 +669,14 @@ fun HomeWidgetsSection(
                             }
                         } else {
                             frame { size ->
-                                Card(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(size.heightDp.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .combinedClickable(
-                                            onClick = {},
-                                            onLongClick = { onPickUp(widget) }
-                                        )
-                                        .focusOutline(),
-                                    colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                                HomeWidgetCard(
+                                    heightDp = size.heightDp,
+                                    editing = editing,
+                                    onLongClick = { onPickUp(widget) },
+                                    onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) },
                                 ) {
                                     Column(
-                                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                                        modifier = Modifier.fillMaxSize().padding(14.dp),
                                         verticalArrangement = Arrangement.Center
                                     ) {
                                         Text(
@@ -588,33 +704,44 @@ fun HomeWidgetsSection(
                         val game = games.firstOrNull { it.id == widget.target }
                         frame { size ->
                             val context = androidx.compose.ui.platform.LocalContext.current
-                            val art = game?.let {
-                                // v0.2.3, bug 41: the hero slot first,
-                                // icon as fallback.
-                                rememberArtworkBitmap(context, gameHeroArtwork[it.id] ?: gameArtwork[it.id], maxDim = 640)
+                            // Home refresh: the hero wears the Logo
+                            // look — hero art behind (cover when
+                            // there is no hero), the game's logo
+                            // layered on top when it has one.
+                            // (rememberLookArt's LOGO fallback
+                            // swaps in the cover when no logo
+                            // exists, which would drop the hero
+                            // art this card exists to show.)
+                            val heroLookCfg = LocalGameLook.current
+                            val heroLookArt = game?.let {
+                                rememberLookArt(
+                                    context,
+                                    com.overclocked.launcher.data.GameHomeLook.HERO,
+                                    gameArtwork[it.id],
+                                    gameHeroArtwork[it.id],
+                                    null,
+                                    maxDim = 640
+                                )
+                            }
+                            val art = heroLookArt?.art
+                            val heroLogo = game?.let {
+                                rememberArtworkBitmap(context, heroLookCfg.logo[it.id], maxDim = 480)
                             }
                             // Rift Resume: running state for the hero game.
                             val resumeUi = LocalResumeUi.current
                             val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
                             val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
                             var resumeFocused by remember { mutableStateOf(false) }
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(size.heightDp.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
-                                    .combinedClickable(
-                                        onClick = { if (!editing && game != null) onLaunchGame(game) },
-                                        onLongClick = { onPickUp(widget) }
-                                    )
-                                    // v0.2.3, bug 48: report focus for the Y menu.
-                                    .onFocusChanged {
-                                        resumeFocused = it.isFocused
-                                        if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id))
-                                    }
-                                    .focusOutline(),
-                                colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+                            HomeWidgetCard(
+                                heightDp = size.heightDp,
+                                editing = editing,
+                                artVariant = true,
+                                preClickable = if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier,
+                                onClick = { if (!editing && game != null) onLaunchGame(game) },
+                                onLongClick = { onPickUp(widget) },
+                                // v0.2.3, bug 48: report focus for the Y menu.
+                                onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
+                                onFocusState = { resumeFocused = it },
                             ) {
                                 Box(modifier = Modifier.fillMaxSize()) {
                                     // v0.3.0: full-bleed key art with the redesign's
@@ -636,6 +763,18 @@ fun HomeWidgetsSection(
                                                 )
                                             )
                                     )
+                                    if (heroLogo != null && game != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = heroLogo,
+                                            contentDescription = game.title,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(start = 18.dp, top = 16.dp, end = 76.dp)
+                                                .height((size.heightDp * 0.3f).coerceIn(28f, 56f).dp)
+                                                .fillMaxWidth(0.55f)
+                                        )
+                                    }
                                     Column(
                                         modifier = Modifier.fillMaxSize().padding(start = 18.dp, end = 76.dp, bottom = 14.dp, top = 14.dp),
                                         verticalArrangement = Arrangement.Bottom
@@ -715,7 +854,8 @@ fun HomeWidgetsSection(
                             DriveModeCardBody(
                                 driveModeUi, driveModeCompact,
                                 TileSize(1f, size.heightDp),
-                                onLongPress = { onPickUp(widget) }
+                                onLongPress = { onPickUp(widget) },
+                                onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                             )
                         }
                     }
@@ -725,18 +865,38 @@ fun HomeWidgetsSection(
                         val favGames = games.filter { it.id in favGameIds }
                         val favApps = apps.filter { it.packageName in favAppPkgs }
                         frame { size ->
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(size.heightDp.dp)
-                                    .clip(RoundedCornerShape(12.dp)),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-                                border = com.overclocked.launcher.ui.theme.TileBorder
+                            // Home refresh: glass outer (no focus
+                            // target of its own — the chips are
+                            // the focus stops and report the
+                            // widget + game/app, so Y lands on
+                            // the right band) with art chips:
+                            // cover thumbs for games, icon tiles
+                            // for apps.
+                            // Phase 4: the shelf slow-scrolls
+                            // horizontally and loops; focusing
+                            // any chip (hasFocus on the card
+                            // body), editing, or reduced
+                            // effects holds it still, and a
+                            // shelf that fits never moves.
+                            var chipsFocused by remember { mutableStateOf(false) }
+                            val favReduceEffects = LocalReduceEffects.current
+                            HomeWidgetCard(
+                                heightDp = size.heightDp,
+                                editing = editing,
+                                clickable = false,
                             ) {
-                                Column(Modifier.fillMaxSize().padding(10.dp)) {
-                                    WidgetTitle("Favorites")
-                                    Spacer(Modifier.height(6.dp))
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(12.dp)
+                                        .onFocusChanged { chipsFocused = it.hasFocus }
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.weight(1f)) { WidgetTitle("Favorites") }
+                                        val favCount = favGames.size + favApps.size
+                                        if (favCount > 0) HomePlainChip("$favCount")
+                                    }
+                                    Spacer(Modifier.height(8.dp))
                                     if (favGames.isEmpty() && favApps.isEmpty()) {
                                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                             Text(
@@ -746,83 +906,139 @@ fun HomeWidgetsSection(
                                             )
                                         }
                                     } else {
-                                        androidx.compose.foundation.lazy.LazyRow(
+                                        // One chip pitch per glide
+                                        // (92dp game chip + 8dp
+                                        // spacing); app chips are
+                                        // a touch narrower, so a
+                                        // glide can land a few dp
+                                        // off a boundary — the
+                                        // loop reset re-aligns.
+                                        AutoScrollRow(
+                                            autoScroll = !chipsFocused && !editing && !favReduceEffects,
+                                            stepDp = 100.dp,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.weight(1f).fillMaxWidth()
                                         ) {
-                                            items(favGames.size, key = { "fav-game-${favGames[it].id}" }) { idx ->
-                                                val g = favGames[idx]
+                                            favGames.forEach { g ->
+                                                key("fav-game-${g.id}") {
                                                 // Rift Resume: cracked edge on the running favorite.
                                                 val resumeUi = LocalResumeUi.current
                                                 val resumeKey = if (g.id.startsWith("app:")) g.id else "game:${g.id}"
                                                 val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
-                                                Card(
+                                                val chipArt = rememberArtworkBitmap(
+                                                    androidx.compose.ui.platform.LocalContext.current,
+                                                    gameArtwork[g.id] ?: gameHeroArtwork[g.id],
+                                                    maxDim = 320
+                                                )
+                                                Box(
                                                     modifier = Modifier
-                                                        .width(84.dp)
-                                                        .height(64.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .width(92.dp)
+                                                        .fillMaxHeight()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color.White.copy(alpha = 0.05f))
                                                         .registerResumeTile(resumeKey)
                                                         .combinedClickable(
                                                             onClick = { if (!editing) onLaunchGame(g) },
                                                             onLongClick = { onPickUp(widget) }
-                                                        ),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
-                                                ) {
-                                                    Box(Modifier.fillMaxSize()) {
-                                                        Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
-                                                            Text(
-                                                                g.title,
-                                                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                                                color = OverclockedColors.TextPrimary,
-                                                                maxLines = 2,
-                                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                        )
+                                                        .onFocusChanged {
+                                                            if (it.isFocused) onFocusedItem(
+                                                                FocusedHomeItem(widgetId = widget.id, gameId = g.id)
                                                             )
                                                         }
-                                                        if (resumeIndicator && resumeUi != null) {
-                                                            RunningIndicator(
-                                                                modifier = Modifier.fillMaxSize(),
-                                                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                                        .focusOutline(12.dp)
+                                                ) {
+                                                    if (chipArt != null) {
+                                                        Image(
+                                                            bitmap = chipArt,
+                                                            contentDescription = g.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                        Box(
+                                                            Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .fillMaxWidth()
+                                                                .background(
+                                                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                                        0f to Color.Transparent,
+                                                                        1f to Color(0xD9121116)
+                                                                    )
+                                                                )
+                                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                        ) {
+                                                            Text(
+                                                                g.title,
+                                                                style = sans(10.5f, 800, OverclockedColors.TextPrimary),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    } else {
+                                                        Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.Center) {
+                                                            Text(
+                                                                g.title,
+                                                                style = sans(11f, 800, OverclockedColors.TextPrimary),
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
                                                     }
+                                                    Box(Modifier.fillMaxSize().homeGlassBorderOverlay(12.dp))
+                                                    if (resumeIndicator && resumeUi != null) {
+                                                        RunningIndicator(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                                        )
+                                                    }
                                                 }
+                                                } // key (game chip)
                                             }
-                                            items(favApps.size, key = { "fav-app-${favApps[it].packageName}" }) { idx ->
-                                                val a = favApps[idx]
+                                            favApps.forEach { a ->
+                                                key("fav-app-${a.packageName}") {
                                                 val resumeUi = LocalResumeUi.current
                                                 val resumeIndicator = resumeUi?.indicatorVisible(null, a.packageName) == true
-                                                Card(
+                                                Box(
                                                     modifier = Modifier
                                                         .width(84.dp)
-                                                        .height(64.dp)
-                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .fillMaxHeight()
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(Color.White.copy(alpha = 0.05f))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
                                                         .registerResumeTile("app:${a.packageName}")
                                                         .combinedClickable(
                                                             onClick = { if (!editing) onLaunchApp(a.packageName) },
                                                             onLongClick = { onPickUp(widget) }
-                                                        ),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated)
+                                                        )
+                                                        .onFocusChanged {
+                                                            if (it.isFocused) onFocusedItem(
+                                                                FocusedHomeItem(widgetId = widget.id, appPackage = a.packageName)
+                                                            )
+                                                        }
+                                                        .focusOutline(12.dp)
                                                 ) {
-                                                    Box(Modifier.fillMaxSize()) {
-                                                        Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.Center) {
-                                                            Text(
-                                                                a.label,
-                                                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                                                color = OverclockedColors.TextPrimary,
-                                                                maxLines = 2,
-                                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        if (resumeIndicator && resumeUi != null) {
-                                                            RunningIndicator(
-                                                                modifier = Modifier.fillMaxSize(),
-                                                                sealStartMs = resumeUi.sealStartFor(null, a.packageName),
-                                                            )
-                                                        }
+                                                    Column(
+                                                        modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                        verticalArrangement = Arrangement.Center,
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        AppIconTile(a.label, a.icon, 34.dp, packageName = a.packageName)
+                                                        Spacer(Modifier.height(5.dp))
+                                                        Text(
+                                                            a.label,
+                                                            style = sans(10.5f, 800, OverclockedColors.TextPrimary),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    if (resumeIndicator && resumeUi != null) {
+                                                        RunningIndicator(
+                                                            modifier = Modifier.fillMaxSize(),
+                                                            sealStartMs = resumeUi.sealStartFor(null, a.packageName),
+                                                        )
                                                     }
                                                 }
+                                                } // key (app chip)
                                             }
                                         }
                                     }
@@ -854,8 +1070,10 @@ fun HomeWidgetsSection(
                                 onChosenChange = { next ->
                                     onRetargetWidget(widget, next.joinToString(","), widget.label)
                                 },
+                                pickerTick = quickTogglesPickerTick,
                                 onOpenPanel = { if (!editing) onOpenQuickSettings() },
-                                onLongPress = { onPickUp(widget) }
+                                onLongPress = { onPickUp(widget) },
+                                onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                             )
                         }
                     }
@@ -872,32 +1090,19 @@ fun HomeWidgetsSection(
                                 gameArtwork = gameArtwork,
                                 gameHeroArtwork = gameHeroArtwork,
                                 gameArtworkFit = gameArtworkFit,
-                                batterySamples = batterySamples,
                                 editing = editing,
-                                onTap = { if (!editing) onTapStat(widget.target) },
-                                onLongPress = { onPickUp(widget) }
+                                onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                                onLongPress = { onPickUp(widget) },
+                                onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                             )
                         }
                     }
-                    // The old Showroom device visual as a widget
-                    // (v0.1.12): the handheld silhouette for the
-                    // device picked in Settings. Tap does nothing —
-                    // long-press picks it up to move / resize it.
-                    HomeWidgetType.DEVICE_VISUAL -> frame { size ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(size.heightDp.dp)
-                                .clip(RoundedCornerShape(24.dp))
-                                .combinedClickable(
-                                    onClick = {},
-                                    onLongClick = { onPickUp(widget) }
-                                )
-                                .focusOutline()
-                        ) {
-                            DeviceVisual(device = device, modifier = Modifier.fillMaxSize())
-                        }
-                    }
+                    // DEVICE_VISUAL is a decode tombstone (the
+                    // Device widget was removed): the decoder
+                    // filters it out on load, so this branch is
+                    // unreachable — it exists only to keep the
+                    // when exhaustive while the tombstone lives.
+                    HomeWidgetType.DEVICE_VISUAL -> Unit
                     // The old Showroom "Jump back in" card as a
                     // widget (v0.1.12): the most recently played
                     // game, falling back to the first game in the
@@ -913,120 +1118,56 @@ fun HomeWidgetsSection(
                             (playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L) > 0L
                         } ?: games.firstOrNull()
                         frame { size ->
-                            // Rift Resume: this card is the primary
-                            // resume surface — cracked edge + chip
-                            // when its game is still running.
-                            val resumeUi = LocalResumeUi.current
-                            val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
-                            val resumeRunning = resumeUi?.isRunning(resumeKey) == true
-                            val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
-                            var resumeFocused by remember { mutableStateOf(false) }
-                            Card(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(size.heightDp.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
-                                    .combinedClickable(
-                                        onClick = { if (!editing && game != null) onLaunchGame(game) },
-                                        onLongClick = { onPickUp(widget) }
-                                    )
-                                    // v0.2.3, bug 48: report focus for the Y menu.
-                                    .onFocusChanged {
-                                        resumeFocused = it.isFocused
-                                        if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id))
-                                    }
-                                    .focusOutline(),
-                                colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
-                            ) {
-                                // v0.3.2: the card shows the hero (SteamGridDB hero slot) of the
-                                // last game played, like the Now Playing hero. Fallback order:
-                                // hero, then grid/cover art, then an accent-washed placeholder.
-                                val jbArt = game?.let { rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameHeroArtwork[it.id] ?: gameArtwork[it.id], maxDim = 640) }
-                                val jbAccent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
-                                Box(Modifier.fillMaxSize()) {
-                                    if (jbArt != null) {
-                                        ArtworkImage(bitmap = jbArt, fit = gameArtworkFit[game!!.id] ?: ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
-                                    } else {
-                                        Box(
-                                            Modifier.fillMaxSize().background(
-                                                androidx.compose.ui.graphics.Brush.linearGradient(
-                                                    listOf(jbAccent.copy(alpha = 0.28f), Color(0xFF1A1920))
-                                                )
-                                            )
-                                        )
-                                    }
-                                    Box(
-                                        Modifier.fillMaxSize().background(
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                0f to Color(0x66121116), 0.45f to Color(0x1A121116), 1f to Color(0xE6121116)
-                                            )
-                                        )
-                                    )
-                                    // Rift Resume: the banner wears the
-                                    // lighter BANNER crack variant, drawn
-                                    // UNDER the title text so the game
-                                    // name stays legible.
-                                    if (resumeIndicator && resumeUi != null) {
-                                        RunningIndicator(
-                                            modifier = Modifier.fillMaxSize(),
-                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                                            variant = IndicatorVariant.BANNER,
-                                        )
-                                    }
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(Modifier.weight(1f)) { WidgetTitle("Jump back in") }
-                                        if (game != null) Text("Resume", style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, Color(0xFFE8E6EE)))
-                                    }
-                                    Column(
-                                        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        if (game != null) {
-                                            Text(game.title, style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                            Text(
-                                                when {
-                                                    game.id.startsWith("app:") -> "Android game"
-                                                    game.system == com.overclocked.launcher.data.GameSystem.PC -> "Steam / PC"
-                                                    else -> "${game.system.label} · ${game.system.defaultEmulator}"
-                                                },
-                                                style = com.overclocked.launcher.controlcenter.sans(11f, 700, Color(0xFFC9C7D2)),
-                                                maxLines = 1
-                                            )
-                                        } else {
-                                            Text(
-                                                "No games yet. Link a ROM folder.",
-                                                style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                                                color = OverclockedColors.TextMuted
-                                            )
-                                        }
-                                    }
-                                    if (resumeRunning && resumeFocused) {
-                                        ResumeChip(Modifier.fillMaxSize())
-                                    }
-                                }
-                            }
+                            JumpBackInHeroCard(
+                                size = size,
+                                widget = widget,
+                                game = game,
+                                alsoRecent = jumpBackInRanked
+                                    .filter { it.id != game?.id }
+                                    .take(4),
+                                playtime = playtime,
+                                gameArtwork = gameArtwork,
+                                gameHeroArtwork = gameHeroArtwork,
+                                editing = editing,
+                                onLaunchGame = onLaunchGame,
+                                onOpenGameDetails = onOpenGameDetails,
+                                onPickUp = { onPickUp(widget) },
+                                onFocusedItem = onFocusedItem,
+                            )
                         }
                     }
                     // 0.5.5 home pages: one game's achievement progress as
                     // an ordinary removable widget (Achievements template).
+                    // Phase 6: the target may carry the milestones
+                    // source suffix — the game id is parsed out.
                     HomeWidgetType.ACHIEVEMENT_GAME -> {
-                        val game = games.firstOrNull { it.id == widget.target }
+                        val game = games.firstOrNull {
+                            it.id == parseAchievementGameTarget(widget.target).first
+                        }
                         frame { size ->
                             AchievementGameWidgetCard(
                                 size = size, widget = widget, game = game,
+                                playtime = playtime,
+                                gameArtwork = gameArtwork,
+                                gameHeroArtwork = gameHeroArtwork,
+                                gameIconArtwork = gameIconArtwork,
+                                comebackGameIds = comebackGameIds,
                                 onTap = { if (!editing && game != null) onLaunchGame(game) },
-                                onLongPress = { onPickUp(widget) }
+                                onLongPress = { onPickUp(widget) },
+                                onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                             )
                         }
                     }
                     // 0.5.5: points across matched sets, same template.
+                    // Phase 6: source selectable (RA / Rift points);
+                    // Large always shows both.
                     HomeWidgetType.ACHIEVEMENT_POINTS -> frame { size ->
                         AchievementPointsWidgetCard(
-                            size = size, games = games,
-                            onLongPress = { onPickUp(widget) }
+                            size = size, widget = widget, games = games,
+                            milestoneStates = milestoneStates,
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     // 0.5.6: storage space per volume; tap opens the
@@ -1034,8 +1175,9 @@ fun HomeWidgetsSection(
                     HomeWidgetType.STORAGE -> frame { size ->
                         StorageWidgetCard(
                             size = size, games = games,
-                            onTap = { if (!editing) onTapStat("storage") },
-                            onLongPress = { onPickUp(widget) }
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     // 0.5.6: Rift + emulator update status; tap
@@ -1043,8 +1185,9 @@ fun HomeWidgetsSection(
                     HomeWidgetType.UPDATES -> frame { size ->
                         UpdatesWidgetCard(
                             size = size, updateState = updateState, editing = editing,
-                            onTap = onTapUpdates,
-                            onLongPress = { onPickUp(widget) }
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     // 0.5.6: charge level + time-left forecast; tap
@@ -1052,8 +1195,9 @@ fun HomeWidgetsSection(
                     HomeWidgetType.BATTERY_FORECAST -> frame { size ->
                         BatteryForecastWidgetCard(
                             size = size, batterySamples = batterySamples,
-                            onTap = { if (!editing) onTapStat("battery") },
-                            onLongPress = { onPickUp(widget) }
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     // 0.5.6: today's playtime vs a daily goal; the
@@ -1061,6 +1205,7 @@ fun HomeWidgetsSection(
                     HomeWidgetType.TODAY_SESSION -> frame { size ->
                         TodaySessionWidgetCard(
                             size = size, widget = widget, playtime = playtime,
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
                             onLongPress = { onPickUp(widget) },
                             onFocused = {
                                 onFocusedItem(FocusedHomeItem(widgetId = widget.id))
@@ -1081,8 +1226,9 @@ fun HomeWidgetsSection(
                                     widget.label,
                                 )
                             },
-                            onTap = { if (!editing) onOpenQuickSettings() },
-                            onLongPress = { onPickUp(widget) }
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     // 0.5.6: profile, fan, radios and brightness
@@ -1096,8 +1242,10 @@ fun HomeWidgetsSection(
                             onChosenChange = { next ->
                                 onRetargetWidget(widget, next.joinToString(","), widget.label)
                             },
-                            onOpenPanel = { if (!editing) onOpenQuickSettings() },
-                            onLongPress = { onPickUp(widget) }
+                            pickerTick = quickTogglesPickerTick,
+                                onOpenPanel = { if (!editing) onOpenQuickSettings() },
+                            onLongPress = { onPickUp(widget) },
+                            onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
                     }
                     // 0.5.6: latest screenshots and clips; the card
@@ -1105,6 +1253,7 @@ fun HomeWidgetsSection(
                     HomeWidgetType.RECENT_CAPTURES -> frame { size ->
                         RecentCapturesWidgetCard(
                             size = size, editing = editing,
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
                             onLongPress = { onPickUp(widget) },
                             onRequestPermission = onRequestMediaPermission,
                             onFocused = {
@@ -1116,22 +1265,25 @@ fun HomeWidgetsSection(
                     // tap opens the Achievements tab on that game.
                     HomeWidgetType.RA_NEXT_UNLOCK -> frame { size ->
                         RaNextUnlockWidgetCard(
-                            size = size, games = games, playtime = playtime,
+                            size = size, widget = widget, games = games, playtime = playtime,
+                            milestoneStates = milestoneStates,
                             editing = editing,
-                            onOpenAchievements = onOpenAchievements,
+                            onOpenAchievements = { if (!editing) onOpenWidgetDetail(widget) },
                             onLongPress = { onPickUp(widget) },
                             onFocused = {
                                 onFocusedItem(FocusedHomeItem(widgetId = widget.id))
                             }
                         )
                     }
-                    // 0.5.6: the pinned backlog queue (max 3, in the
-                    // widget target); rows launch like GAME tiles.
+                    // 0.5.6: the pinned backlog queue (max
+                    // UP_NEXT_MAX_GAMES, in the widget target);
+                    // rows launch like GAME tiles.
                     HomeWidgetType.UP_NEXT -> frame { size ->
                         UpNextWidgetCard(
                             size = size, widget = widget, games = games,
                             playtime = playtime, gameArtwork = gameArtwork,
                             editing = editing,
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
                             onLaunchGame = onLaunchGame,
                             onLongPress = { onPickUp(widget) },
                             onFocused = {
@@ -1146,6 +1298,7 @@ fun HomeWidgetsSection(
                             size = size, widget = widget, games = games,
                             playtime = playtime, gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
+                            gameIconArtwork = gameIconArtwork,
                             editing = editing,
                             onLaunchGame = onLaunchGame,
                             onRetarget = { target, label ->
@@ -1162,6 +1315,7 @@ fun HomeWidgetsSection(
                     HomeWidgetType.FREE_THIS_WEEK -> frame { size ->
                         FreeThisWeekWidgetCard(
                             size = size, editing = editing,
+                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
                             onLongPress = { onPickUp(widget) },
                             onFocused = {
                                 onFocusedItem(FocusedHomeItem(widgetId = widget.id))
@@ -1251,6 +1405,7 @@ private fun EditableWidgetFrame(
     content: @Composable (TileSize) -> Unit
 ) {
     val density = LocalDensity.current
+    val accentColor = LocalAccentColor.current
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
@@ -1403,6 +1558,10 @@ private fun EditableWidgetFrame(
                 val key = e.key
                 if (!pickedUp) {
                     when (key) {
+                        // Y removes the focused tile (edit hints:
+                        // A Pick up/drop · Y Remove · B Done) —
+                        // the same confirm the × badge opens.
+                        androidx.compose.ui.input.key.Key.ButtonY -> { onRemove(); true }
                         // A grabs the focused widget in place.
                         androidx.compose.ui.input.key.Key.ButtonA,
                         androidx.compose.ui.input.key.Key.Enter,
@@ -1427,6 +1586,7 @@ private fun EditableWidgetFrame(
                     }
                 } else {
                     when (key) {
+                        androidx.compose.ui.input.key.Key.ButtonY -> { onRemove(); true }
                         androidx.compose.ui.input.key.Key.DirectionLeft -> {
                             provCol = (provCol - 1).coerceAtLeast(0); applyProvisional(); true
                         }
@@ -1557,6 +1717,24 @@ private fun EditableWidgetFrame(
         Box(
             modifier = Modifier
                 .padding(4.dp)
+                // Home refresh edit mode: dashed accent outline
+                // on every tile while editing (frame-drawn, so
+                // pins outline on their icon tile too).
+                .then(
+                    if (editing) Modifier.drawBehind {
+                        drawRoundRect(
+                            color = accentColor.copy(alpha = 0.75f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                16.dp.toPx(), 16.dp.toPx()
+                            ),
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                pathEffect = androidx.compose.ui.graphics.PathEffect
+                                    .dashPathEffect(floatArrayOf(14f, 9f), 0f)
+                            )
+                        )
+                    } else Modifier
+                )
                 .heightIn(max = (size.heightDp - 8f).coerceAtLeast(8f).dp)
                 .focusRequester(contentFocus)
                 // In edit mode the frame is the sole focus target:
@@ -1570,12 +1748,80 @@ private fun EditableWidgetFrame(
         ) {
             content(size)
         }
+        if (editing && pickedUp) {
+            // Drop-cell ghost: dashed accent outline at the
+            // provisional cell (controller steps) or the snap
+            // cell (touch drag). The frame Box itself rides
+            // the drag translation, so the ghost counter-offsets
+            // by it to sit on the grid, not under the finger.
+            val ghostCol: Int
+            val ghostRow: Int
+            if (dragOffsetX != 0f || dragOffsetY != 0f) {
+                val rawCol = ((originXPx + dragOffsetX) / cellWidthPx)
+                    .roundToInt()
+                    .coerceIn(0, (gridColumns - size.spanCols()).coerceAtLeast(0))
+                val seamOverflow = (rawCol % HOME_GRID_COLUMNS) + size.spanCols() - HOME_GRID_COLUMNS
+                ghostCol = if (seamOverflow > 0) rawCol - seamOverflow else rawCol
+                ghostRow = ((originYPx + dragOffsetY + dragScrollCompPx) / rowHeightPx)
+                    .roundToInt()
+                    .coerceIn(0, (maxGridRow - size.gridRows()).coerceAtLeast(0))
+            } else {
+                ghostCol = provCol
+                ghostRow = provRow
+            }
+            val ghostOffsetX = (ghostCol - widget.gridCol) * cellWidthPx - dragOffsetX
+            val ghostOffsetY = (ghostRow - widget.gridRow) * rowHeightPx -
+                dragOffsetY - dragScrollCompPx
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(ghostOffsetX.roundToInt(), ghostOffsetY.roundToInt())
+                    }
+                    .width(with(density) { (size.spanCols() * cellWidthPx).toDp() })
+                    .height(size.heightDp.dp)
+                    .padding(4.dp)
+                    .drawBehind {
+                        drawRoundRect(
+                            color = accentColor.copy(alpha = 0.9f),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(
+                                16.dp.toPx(), 16.dp.toPx()
+                            ),
+                            style = Stroke(
+                                width = 2.dp.toPx(),
+                                pathEffect = androidx.compose.ui.graphics.PathEffect
+                                    .dashPathEffect(floatArrayOf(14f, 9f), 0f)
+                            )
+                        )
+                    }
+                    .focusProperties { canFocus = false }
+            )
+        }
         if (editing) {
             RemoveBadge(
                 onClick = onRemove,
                 modifier = Modifier.align(Alignment.TopEnd)
                     .focusProperties { canFocus = false }
             )
+            // Drag badge (visual): the grip mark at the
+            // bottom-end, beside the resize handle. It never
+            // takes focus — the frame owns edit input.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 42.dp, bottom = 6.dp)
+                    .size(28.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(accentColor)
+                    .focusProperties { canFocus = false },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    com.overclocked.launcher.controlcenter.CcIcons.Dots,
+                    contentDescription = null,
+                    tint = accentColor.readableOn(),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             ResizeHandle(
                 size = size,
                 minSize = minSize,
@@ -1596,12 +1842,641 @@ private fun EditableWidgetFrame(
     }
 }
 
+
+/** Home refresh glass frame shape: 16dp corners on every home card. */
+private val HomeWidgetShape = RoundedCornerShape(16.dp)
+
+/**
+ * The shared home-widget glass frame (home refresh, Dec 19,
+ * 2026), replacing the per-card Card repetitions: the mockup
+ * gradient + top highlight ([homeGlassBackground]), the white
+ * 11% hairline, and 16dp corners. [artVariant] tiles draw the
+ * hairline + highlight OVER their full-bleed art so the frame
+ * survives the artwork.
+ *
+ * The modifier order is the house order and must not change:
+ * size -> clip -> [preClickable] (X handler, Resume-tile
+ * registration, test tags) -> combinedClickable ->
+ * onFocusChanged -> focusOutline. Every clickable card reports
+ * focus through [onFocused] (the Y-menu focus sweep), and
+ * [onFocusState] mirrors raw focus for the Resume chip.
+ *
+ * Focused lift (mockup: ring + shadow + translateY): the card
+ * lifts 2dp with a shadow while focused, only outside edit
+ * mode — in edit mode the frame owns translation (drag) and
+ * the ring, so the lift must never fight it.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeWidgetCard(
+    heightDp: Float,
+    editing: Boolean,
+    artVariant: Boolean = false,
+    clickable: Boolean = true,
+    preClickable: Modifier = Modifier,
+    onClick: () -> Unit = {},
+    onLongClick: () -> Unit = {},
+    onFocused: () -> Unit = {},
+    onFocusState: (Boolean) -> Unit = {},
+    content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val liftPx = with(density) { 2.dp.toPx() }
+    val shadowPx = with(density) { 10.dp.toPx() }
+    val lifted = focused && !editing && clickable
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .graphicsLayer {
+                translationY = if (lifted) -liftPx else 0f
+                shadowElevation = if (lifted) shadowPx else 0f
+                shape = HomeWidgetShape
+            }
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(HomeWidgetShape)
+                .then(preClickable)
+                .then(
+                    if (clickable) Modifier
+                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            onFocusState(it.isFocused)
+                            if (it.isFocused) onFocused()
+                        }
+                        .focusOutline(HomeWidgetRadius)
+                    else Modifier
+                ),
+            shape = HomeWidgetShape,
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = HomeGlassBorder,
+        ) {
+            Box(Modifier.fillMaxSize().homeGlassBackground()) {
+                content()
+                if (artVariant) {
+                    Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Slow auto-scroll for overflowing widget lists (Chris, Dec 19,
+ * 2026): dwell on each row, glide one row at a time, loop back
+ * to the top at the end. The caller owns the gate — [autoScroll]
+ * is false whenever the widget (or any row inside it) holds
+ * focus, while editing, under LocalReduceEffects, or when the
+ * content fits its viewport; flipping it false cancels the
+ * loop mid-glide and the list rests where it stopped. Rows
+ * stay reachable by D-pad while paused: focus brings them into
+ * view through the same scroll state.
+ *
+ * [stepDp] is one row's pitch (row height + spacing) so each
+ * glide lands exactly on the next row. A list that does not
+ * overflow (maxValue 0) never moves, whatever the gate says.
+ */
+@Composable
+private fun AutoScrollColumn(
+    autoScroll: Boolean,
+    stepDp: Dp,
+    modifier: Modifier = Modifier,
+    verticalArrangement: Arrangement.Vertical = Arrangement.Top,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val stepPx = with(density) { stepDp.toPx() }.roundToInt().coerceAtLeast(1)
+    LaunchedEffect(autoScroll, stepPx) {
+        if (!autoScroll) return@LaunchedEffect
+        while (true) {
+            delay(2600)
+            val max = scrollState.maxValue
+            // maxValue is Int.MAX_VALUE until first layout.
+            if (max <= 0 || max == Int.MAX_VALUE) continue
+            val target = (scrollState.value + stepPx).coerceAtMost(max)
+            scrollState.animateScrollTo(target, tween(durationMillis = 650))
+            if (target >= max) {
+                delay(2600)
+                scrollState.animateScrollTo(0, tween(durationMillis = 900))
+            }
+        }
+    }
+    Column(
+        modifier = modifier.verticalScroll(scrollState),
+        verticalArrangement = verticalArrangement,
+        content = content,
+    )
+}
+
+/**
+ * The horizontal twin of [AutoScrollColumn] (Favorites,
+ * Chris Dec 19, 2026, phase 4): dwell, glide one chip at a
+ * time, loop back to the start. Same gate contract — the
+ * caller sets [autoScroll] false while the widget or any
+ * chip inside it holds focus, while editing, or under
+ * LocalReduceEffects; a row that fits its tile (maxValue 0)
+ * never moves, so only overflowing shelves scroll. Chips
+ * stay D-pad reachable while paused: focus brings them
+ * into view through the same scroll state.
+ *
+ * [stepDp] is one chip's pitch (chip width + spacing) so
+ * each glide lands on the next chip.
+ */
+@Composable
+private fun AutoScrollRow(
+    autoScroll: Boolean,
+    stepDp: Dp,
+    modifier: Modifier = Modifier,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.Start,
+    content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val stepPx = with(density) { stepDp.toPx() }.roundToInt().coerceAtLeast(1)
+    LaunchedEffect(autoScroll, stepPx) {
+        if (!autoScroll) return@LaunchedEffect
+        while (true) {
+            delay(2600)
+            val max = scrollState.maxValue
+            // maxValue is Int.MAX_VALUE until first layout.
+            if (max <= 0 || max == Int.MAX_VALUE) continue
+            val target = (scrollState.value + stepPx).coerceAtMost(max)
+            scrollState.animateScrollTo(target, tween(durationMillis = 650))
+            if (target >= max) {
+                delay(2600)
+                scrollState.animateScrollTo(0, tween(durationMillis = 900))
+            }
+        }
+    }
+    Row(
+        modifier = modifier.horizontalScroll(scrollState),
+        horizontalArrangement = horizontalArrangement,
+        content = content,
+    )
+}
+
+/**
+ * The Jump back in hero (home refresh, Dec 19, 2026): the
+ * most recently played game as a Logo-style hero — hero art
+ * behind, the game's logo layered on top — with the Resume
+ * crack wrapped around the hero area only and, at Large, an
+ * Also-recent 2x2 rail of the next four games from the
+ * ranked list (slot 1 stays the #153 pick; the rail reads
+ * slots 2..5).
+ *
+ * Layout: art column 19% (caption at its base), main column
+ * (kicker, title, sub, Resume + Game details + Y chip), rail
+ * 27% at Large. One widget, three sizes (widget-redesign
+ * mockup Option A, Chris, Dec 19, 2026): Large (3+ rows) is
+ * the full hero + 2x2 four-up rail; Medium (2 rows) is
+ * banner-clean — the hero banner only, no Also-recent rail;
+ * Small (1 row, the seeded 6x1) compacts to art + title +
+ * Resume pill with no rail. Tiles under 4 columns wide drop
+ * the rail at any height.
+ * The crack is the BANNER variant clipped to the hero area
+ * (art + main), never the rail; pulse/seal timing is the
+ * Resume system's own.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun JumpBackInHeroCard(
+    size: TileSize,
+    widget: HomeWidget,
+    game: GameEntry?,
+    alsoRecent: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    editing: Boolean,
+    onLaunchGame: (GameEntry) -> Unit,
+    onOpenGameDetails: (GameEntry) -> Unit,
+    onPickUp: () -> Unit,
+    onFocusedItem: (FocusedHomeItem?) -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val lookCfg = LocalGameLook.current
+    // Rift Resume: this card is the primary resume surface —
+    // cracked edge + chip when its game is still running.
+    val resumeUi = LocalResumeUi.current
+    val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
+    val resumeRunning = resumeUi?.isRunning(resumeKey) == true
+    val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
+    var resumeFocused by remember { mutableStateOf(false) }
+    // Size classes by grid footprint (widget-redesign mockup
+    // Option A, Chris, Dec 19, 2026): the homepage hero IS
+    // this widget at Large — resizing walks S/M/L. Small
+    // (1 row): compact hero (art, title, Resume), no rail.
+    // Medium (2 rows): banner-clean hero only, no
+    // Also-recent rail. Large (3+ rows): hero + the 2x2
+    // four-up rail. A tile narrower than 4 columns has no
+    // room for a 27% rail at any height, so the hero takes
+    // the full width.
+    val gridRows = size.gridRows()
+    // Phase 3 verify: the wide S preset is 2x2 — narrow tiles
+    // are Small (thumb + title + Resume) even at 2 rows.
+    val compact = gridRows <= 1 || size.spanCols() <= 2
+    val medium = gridRows == 2 && !compact
+    val railGames = when {
+        compact || medium || size.spanCols() < 4 -> emptyList()
+        else -> alsoRecent.take(4)
+    }
+    val showRail = railGames.isNotEmpty()
+    // Logo-style hero: hero art behind (cover when there is
+    // no hero), the game's logo layered on top when it has
+    // one. (rememberLookArt's LOGO fallback swaps in the
+    // cover when no logo exists; the hero keeps its hero art
+    // and shows the title instead.)
+    val lookArt = game?.let {
+        rememberLookArt(
+            context,
+            com.overclocked.launcher.data.GameHomeLook.HERO,
+            gameArtwork[it.id],
+            gameHeroArtwork[it.id],
+            null,
+            maxDim = 640
+        )
+    }
+    val heroLogo = game?.let {
+        rememberArtworkBitmap(context, lookCfg.logo[it.id], maxDim = 480)
+    }
+    val entry = game?.let { playtime[if (it.id.startsWith("app:")) it.id else "game:${it.id}"] }
+    val caption = game?.let {
+        when {
+            it.id.startsWith("app:") -> "Android game"
+            it.system == com.overclocked.launcher.data.GameSystem.PC -> "Steam / PC"
+            else -> "${it.system.label} · ${it.system.defaultEmulator}"
+        }
+    }
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        artVariant = true,
+        onClick = { if (!editing && game != null) onLaunchGame(game) },
+        onLongClick = onPickUp,
+        // v0.2.3, bug 48: report focus for the Y menu.
+        onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
+        onFocusState = { resumeFocused = it },
+    ) {
+        if (game == null) {
+            Column(
+                Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                WidgetTitle("Jump back in")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "No games yet. Link a ROM folder.",
+                    style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                    color = OverclockedColors.TextMuted
+                )
+            }
+        } else {
+            Row(Modifier.fillMaxSize()) {
+                // Hero area: art column + main. The crack and
+                // the dive registration live here, so both wrap
+                // the hero only.
+                Box(
+                    Modifier
+                        .weight(if (showRail) 0.73f else 1f)
+                        .fillMaxHeight()
+                        .then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)
+                ) {
+                    // Hero art behind everything, dimmed under
+                    // the logo (mockup brightness .72).
+                    val heroArt = lookArt?.art
+                    if (heroArt != null) {
+                        ArtworkImage(
+                            bitmap = heroArt,
+                            fit = ArtworkFit.DEFAULT,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+                    } else {
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.linearGradient(
+                                    listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920))
+                                )
+                            )
+                        )
+                    }
+                    Box(
+                        Modifier.fillMaxSize().background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116)
+                            )
+                        )
+                    )
+                    // Rift Resume: the banner wears the lighter
+                    // BANNER crack variant, drawn UNDER the text
+                    // so the game name stays legible.
+                    if (resumeIndicator && resumeUi != null) {
+                        RunningIndicator(
+                            modifier = Modifier.fillMaxSize(),
+                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                            variant = IndicatorVariant.BANNER,
+                        )
+                    }
+                    Row(Modifier.fillMaxSize()) {
+                        // Art column: logo over the art, caption
+                        // at the base.
+                        Box(
+                            Modifier
+                                .fillMaxWidth(0.19f)
+                                .fillMaxHeight()
+                        ) {
+                            if (heroLogo != null) {
+                                androidx.compose.foundation.Image(
+                                    bitmap = heroLogo,
+                                    contentDescription = game.title,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp)
+                                        .height((size.heightDp * 0.34f).coerceIn(24f, 64f).dp)
+                                )
+                            }
+                            if (!compact && caption != null) {
+                                Text(
+                                    caption.uppercase(),
+                                    style = mono(8f, 700, Color.White.copy(alpha = 0.72f), 0.12f),
+                                    maxLines = 2,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .padding(start = 6.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (resumeRunning) {
+                                    Box(
+                                        Modifier
+                                            .size(7.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(Color(0xFF5EC97E))
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                                Text(
+                                    if (resumeRunning) "JUMP BACK IN · RESUME READY" else "JUMP BACK IN",
+                                    style = mono(9.5f, 700, Color(0xFFB9B4C2), 0.2f),
+                                    maxLines = 1
+                                )
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                game.title,
+                                style = com.overclocked.launcher.controlcenter.riftTitle(
+                                    when {
+                                        compact -> 17f
+                                        medium -> 20f
+                                        else -> 24f
+                                    }, 800, OverclockedColors.TextPrimary
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!compact) {
+                                val sub = buildString {
+                                    val ago = entry?.let { playtimeAgoLabel(it.lastPlayedEpochMs) }.orEmpty()
+                                    if (ago.isNotEmpty()) append(ago.replaceFirstChar { it.uppercase() })
+                                    val mins = entry?.totalMinutes ?: 0
+                                    if (mins > 0) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append("${formatPlaytime(mins)} in")
+                                    }
+                                    if (isNotEmpty()) append(" · ")
+                                    append(if (resumeRunning) "Running now" else caption ?: "")
+                                }
+                                Text(
+                                    sub,
+                                    style = sans(11.5f, 700, OverclockedColors.TextMuted),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Primary: Resume (Play when the
+                                // game is not running).
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(accent)
+                                        .combinedClickable(
+                                            onClick = { if (!editing) onLaunchGame(game) },
+                                            onLongClick = onPickUp
+                                        )
+                                        .onFocusChanged {
+                                            resumeFocused = it.isFocused
+                                            if (it.isFocused) onFocusedItem(
+                                                FocusedHomeItem(widgetId = widget.id, gameId = game.id)
+                                            )
+                                        }
+                                        .focusOutline(16.dp)
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            com.overclocked.launcher.controlcenter.CcIcons.Play,
+                                            null,
+                                            tint = accent.readableOn(),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            if (resumeRunning) "Resume" else "Play",
+                                            style = sans(12.5f, 800, accent.readableOn()),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                if (!compact) {
+                                    HomePlainChip(
+                                        "Game details",
+                                        onClick = { if (!editing) onOpenGameDetails(game) },
+                                        onLongClick = onPickUp,
+                                        onFocused = {
+                                            onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
+                                        }
+                                    )
+                                    // Visual Y affordance: the Y key
+                                    // itself opens the game band.
+                                    HomePlainChip("Y · Options")
+                                }
+                            }
+                        }
+                    }
+                    if (resumeRunning && resumeFocused) {
+                        ResumeChip(Modifier.fillMaxSize())
+                    }
+                }
+                if (showRail) {
+                    Box(
+                        Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.08f))
+                    )
+                    Column(
+                        Modifier
+                            .weight(0.27f)
+                            .fillMaxHeight()
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                    ) {
+                        WidgetTitle("Also recent")
+                        Spacer(Modifier.height(8.dp))
+                        // Large only (Medium/Small never reach
+                        // here — railGames is empty): the 2x2
+                        // four-up rail.
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            railGames.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { recent ->
+                                        JumpBackInRailCell(
+                                            game = recent,
+                                            playtime = playtime,
+                                            gameArtwork = gameArtwork,
+                                            gameHeroArtwork = gameHeroArtwork,
+                                            editing = editing,
+                                            onLaunchGame = onLaunchGame,
+                                            onPickUp = onPickUp,
+                                            onFocused = {
+                                                onFocusedItem(
+                                                    FocusedHomeItem(widgetId = widget.id, gameId = recent.id)
+                                                )
+                                            },
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** One Also-recent cell: cover art, name + last-played meta, launches on tap. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun JumpBackInRailCell(
+    game: GameEntry,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    editing: Boolean,
+    onLaunchGame: (GameEntry) -> Unit,
+    onPickUp: () -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val art = rememberArtworkBitmap(
+        androidx.compose.ui.platform.LocalContext.current,
+        gameArtwork[game.id] ?: gameHeroArtwork[game.id],
+        maxDim = 320
+    )
+    val meta = jumpBackInMeta(game, playtime)
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .combinedClickable(
+                onClick = { if (!editing) onLaunchGame(game) },
+                onLongClick = onPickUp
+            )
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(12.dp)
+    ) {
+        if (art != null) {
+            Image(
+                bitmap = art,
+                contentDescription = game.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            GamePlaceholderArt(game, LocalAccentColor.current, Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to Color(0xD9121116)
+                    )
+                )
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+        ) {
+            Column {
+                Text(
+                    game.title,
+                    style = sans(11f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    meta,
+                    style = sans(9.5f, 700, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Box(Modifier.fillMaxSize().homeGlassBorderOverlay(12.dp))
+    }
+}
+
+/** Also-recent meta line: last-played age, else the platform. */
+private fun jumpBackInMeta(game: GameEntry, playtime: Map<String, PlaytimeEntry>): String {
+    val entry = playtime[if (game.id.startsWith("app:")) game.id else "game:${game.id}"]
+    return entry?.let { playtimeAgoLabel(it.lastPlayedEpochMs) }.orEmpty()
+        .ifEmpty {
+            when {
+                game.id.startsWith("app:") -> "Android game"
+                game.system == com.overclocked.launcher.data.GameSystem.PC -> "Steam / PC"
+                else -> game.system.label
+            }
+        }
+}
+
 /**
  * A stat tile living in the widgets flow (v0.1.7, item 7): a stat
  * dragged out of the strip becomes a STAT widget. Same card, same
  * values, same tap behavior as in the strip — tap opens its detail
- * sheet. The battery subtext (hours left / charging) mirrors the
- * strip tile exactly.
+ * sheet. Home refresh (Dec 19, 2026): the plain Battery stat
+ * widget is removed — Battery Forecast is the only battery
+ * widget, and placed battery stats migrate to it (the strip's
+ * battery readout is home chrome and stays in the strip).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1613,10 +2488,10 @@ private fun StatWidgetCard(
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameArtworkFit: Map<String, ArtworkFit> = emptyMap(),
-    batterySamples: List<BatterySample>,
     editing: Boolean,
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     // v0.3.3: the Games widget shows your library as box art / hero / collage.
     val gamesStyle = LocalGamesWidgetStyle.current
@@ -1626,32 +2501,28 @@ private fun StatWidgetCard(
         GamesLibraryWidgetCard(
             style = gamesStyle, games = games, gameArtwork = gameArtwork,
             gameHeroArtwork = gameHeroArtwork, gameArtworkFit = gameArtworkFit,
-            size = size, editing = editing, onTap = onTap, onLongPress = onLongPress
+            size = size, editing = editing, onTap = onTap, onLongPress = onLongPress,
+            onFocused = onFocused
         )
         return
     }
-    val context = LocalContext.current
-    val batteryLevel = if (statKey == "battery") batteryPercent(context) else -1
-    val batteryCharging = statKey == "battery" && isBatteryCharging(context)
-    val batteryHoursLeft =
-        if (statKey == "battery" && !batteryCharging && batteryLevel >= 0) {
-            estimateBatteryHoursLeft(batterySamples, batteryLevel)
-        } else null
-    val subtext = if (statKey == "battery") {
-        when {
-            batteryCharging -> "Charging"
-            batteryHoursLeft != null -> "≈ %.1f h left".format(batteryHoursLeft)
-            else -> null
-        }
-    } else if (statKey == "games" && gamesCount == 0) "link a ROM folder" else null
+    // Large audit (Dec 19, 2026): a 2-row storage stat earns
+    // its space with the full storage face (volumes + bars)
+    // instead of the one-line strip value stretched tall.
+    if (statKey == "storage" && size.gridRows() >= 2) {
+        StorageWidgetCard(
+            size = size, games = games,
+            onTap = onTap, onLongPress = onLongPress, onFocused = onFocused
+        )
+        return
+    }
+    val subtext = if (statKey == "games" && gamesCount == 0) "link a ROM folder" else null
     StatCard(
         kicker = when (statKey) {
-            "battery" -> "Battery"
             "storage" -> "Storage"
             else -> "Games"
         },
         value = when (statKey) {
-            "battery" -> "${batteryPercent(context)}%"
             "storage" -> storageSummary()
             else -> "$gamesCount in library"
         },
@@ -1664,11 +2535,26 @@ private fun StatWidgetCard(
                 onClick = { if (!editing) onTap() },
                 onLongClick = onLongPress
             )
+            .onFocusChanged { if (it.isFocused) onFocused() }
             .focusOutline()
     )
 }
 
-/** Live-ticking clock widget — same 1-second tick as the Essential clock. */
+/**
+ * Live-ticking clock widget (phase 4 shrink-wrap, Chris
+ * Dec 19, 2026): the content block is sized to the tile at
+ * every size — the time scales to the tile's height and
+ * width so no size leaves dead space around small text.
+ * Small (narrow 2-col or 1-row tile) is the time only.
+ * Medium adds the day/date. Large adds seconds and a
+ * calendar line (day of year + ISO week, computed from
+ * the date — real data; Rift has no location/sunset
+ * source and this PR adds no location plumbing, so
+ * Large carries seconds + the calendar line instead of
+ * a sunset). X still toggles 12h/24h via the widget
+ * target; the tick wakes once a second only at Large
+ * (seconds on screen), once a minute otherwise.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ClockWidgetCard(
@@ -1677,42 +2563,95 @@ private fun ClockWidgetCard(
     editing: Boolean = false,
     onToggleHourFormat: () -> Unit = {},
     onLongPress: () -> Unit = {},
+    onFocused: () -> Unit = {},
 ) {
+    // Size classes by grid footprint (Wide presets: S 2x2,
+    // M 4x2, L 4x3): narrow tiles are Small even at 2 rows,
+    // the same rule Jump Back In uses.
+    val small = size.gridRows() <= 1 || size.spanCols() <= 2
+    val large = !small && size.gridRows() >= 3
     var now by remember { mutableStateOf(LocalDateTime.now()) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(large) {
         while (true) {
-            // Build 37: the card shows HH:mm and the date, so wake once a minute (was every second).
-            delay(millisToNextMinute(System.currentTimeMillis()))
+            if (large) {
+                // Seconds are on screen: wake on the second.
+                delay(1000L - (System.currentTimeMillis() % 1000L))
+            } else {
+                // Build 37: HH:mm + date only, so wake once a minute.
+                delay(millisToNextMinute(System.currentTimeMillis()))
+            }
             now = LocalDateTime.now()
         }
     }
     // X toggles 12h/24h (big PR); the choice rides the widget target.
-    val timeText = now.format(DateTimeFormatter.ofPattern(if (twelveHour) "h:mm a" else "HH:mm"))
+    val timePattern = when {
+        twelveHour && large -> "h:mm:ss a"
+        twelveHour -> "h:mm a"
+        large -> "HH:mm:ss"
+        else -> "HH:mm"
+    }
+    val timeText = now.format(DateTimeFormatter.ofPattern(timePattern))
     val dateText = now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d"))
-    // The time grows with the tile — about a third of the tile height.
-    // (TextUnit is not Comparable, so the float is clamped first.)
-    val timeSize = (size.heightDp * 0.34f).coerceIn(22f, 64f).sp
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .widgetXOption(editing, onToggleHourFormat)
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+    val calendarText = "Day ${now.dayOfYear} of ${now.year} · Week " +
+        now.get(WeekFields.ISO.weekOfWeekBasedYear())
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        preClickable = Modifier.widgetXOption(editing, onToggleHourFormat),
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
-        // v0.3.0: kicker, big time, muted date, stacked like the redesign.
-        // Big PR 1x1: time only — no title, no date line.
-        Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = if (size.heightDp < 105f) Alignment.CenterHorizontally else Alignment.Start,
-        ) {
-            if (size.heightDp >= 120f) WidgetTitle("Clock")
-            Text(timeText, style = com.overclocked.launcher.controlcenter.sans(timeSize.value, 800, OverclockedColors.TextPrimary), maxLines = 1)
-            if (size.heightDp >= 105f) {
-                Text(dateText, style = com.overclocked.launcher.controlcenter.sans(11f, 700, OverclockedColors.TextMuted), maxLines = 1)
+        // Shrink-wrap: measure the tile, scale the time to
+        // fill it (height share by size class, capped so
+        // the text fits the width), and center the whole
+        // content block — no fixed tall empty areas.
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val tileW = maxWidth.value
+            val tileH = maxHeight.value
+            val heightShare = when {
+                small -> 0.46f
+                large -> 0.30f
+                else -> 0.38f
+            }
+            // ~0.60em average glyph advance for the display
+            // face at weight 800, plus the 32dp of padding.
+            val widthCap = (tileW - 32f) / (timeText.length * 0.60f)
+            val timeSize = minOf(tileH * heightShare, widthCap).coerceIn(20f, 88f)
+            val dateSize = (timeSize * 0.30f).coerceIn(11f, 20f)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = if (small) Alignment.CenterHorizontally else Alignment.Start,
+            ) {
+                Text(
+                    timeText,
+                    style = com.overclocked.launcher.controlcenter.riftTitle(timeSize, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1
+                )
+                if (!small) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            dateText,
+                            style = com.overclocked.launcher.controlcenter.sans(dateSize, 700, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        HomePlainChip(if (twelveHour) "12H" else "24H")
+                    }
+                }
+                if (large) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        calendarText,
+                        style = com.overclocked.launcher.controlcenter.sans(
+                            (dateSize * 0.85f).coerceAtLeast(10f), 600, OverclockedColors.TextMuted
+                        ),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -1721,17 +2660,15 @@ private fun ClockWidgetCard(
 /** Photo widget — an image picked from storage (SAF, persisted permission). */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PhotoWidgetCard(size: TileSize, widget: HomeWidget, onLongPress: () -> Unit = {}) {
+private fun PhotoWidgetCard(size: TileSize, widget: HomeWidget, onLongPress: () -> Unit = {}, onFocused: () -> Unit = {}) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val bitmap = rememberPhotoBitmap(context, widget.target)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = false,
+        artVariant = true,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         if (bitmap != null) {
             Image(
@@ -1765,67 +2702,156 @@ private fun PlaytimeWidgetCard(
     games: List<GameEntry>,
     apps: List<InstalledApp>,
     playtime: Map<String, PlaytimeEntry>,
-    onLongPress: () -> Unit = {}
+    editing: Boolean = false,
+    onTap: () -> Unit = {},
+    onLongPress: () -> Unit = {},
+    onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
-    val rows = when {
-        size.heightDp < 100f -> 2
-        size.heightDp < 150f -> 3
-        size.heightDp < 200f -> 4
-        else -> 5
+    // Same epoch-day numbering PlaySessions stores (epochMs / 86400000).
+    val todayEpochDay = System.currentTimeMillis() / 86_400_000L
+    val todayMinutes = playtime.values.filter { it.dayEpochDay == todayEpochDay }.sumOf { it.dayMinutes }
+    // Leaderboard capacities by grid size (Chris, Dec 19, 2026):
+    // Small shows 2, Medium 3, Large 4 — past capacity the list
+    // slow-scrolls (focus pauses it); at or under, it is static.
+    val gridRows = size.gridRows()
+    // Span-aware (Phase 3 verify): the wide S preset is 2x2,
+    // so rows alone would give Small the Medium capacity.
+    val capacity = when {
+        gridRows >= 3 -> 4
+        size.spanCols() >= 4 -> 3
+        else -> 2
     }
-    val top = playtime.entries
+    // The 7-day strip needs ~175dp of card height to sit above
+    // the rows without clipping (at grid sizes: 2+ rows).
+    val showWeek = size.heightDp >= 175f
+    // Top 10 by total time; the scroll walks this list.
+    val ranked = playtime.entries
         .filter { it.value.totalMinutes > 0 }
         .sortedByDescending { it.value.totalMinutes }
-        .take(rows)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+        .take(10)
+    val topMax = ranked.maxOfOrNull { it.value.totalMinutes }?.coerceAtLeast(1) ?: 1
+    val overflow = ranked.size > capacity
+    var cardFocused by remember { mutableStateOf(false) }
+    val reduceEffects = LocalReduceEffects.current
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
+        onFocusState = { cardFocused = it },
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            WidgetTitle("Playtime")
-            Spacer(modifier = Modifier.height(4.dp))
-            if (top.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { WidgetTitle("Playtime") }
+                if (todayMinutes > 0) HomeAccentChip("Today ${formatPlaytime(todayMinutes)}")
+            }
+            if (showWeek) {
+                Spacer(modifier = Modifier.height(8.dp))
+                // Last seven days: a filled cell means something
+                // was played that day (playedDays + today's
+                // bucket). Per-day minutes are not stored beyond
+                // today, so the cells show presence, not height.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    for (offset in 6 downTo 0) {
+                        val day = todayEpochDay - offset
+                        val played = playtime.values.any {
+                            day in it.playedDays || (it.dayEpochDay == day && it.dayMinutes > 0)
+                        }
+                        val dayLetter = java.time.LocalDate.ofEpochDay(day).dayOfWeek.name.take(1)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(if (played) accent else Color.White.copy(alpha = 0.07f))
+                                    .border(
+                                        1.dp,
+                                        if (offset == 0) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f),
+                                        RoundedCornerShape(5.dp)
+                                    )
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                dayLetter,
+                                style = mono(8.5f, 700, if (offset == 0) accent else OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (ranked.isEmpty()) {
                 Text(
                     "No playtime yet. Launch a game or app and it shows up here.",
                     style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
                     color = OverclockedColors.TextMuted
                 )
             } else {
-                top.forEach { (key, entry) ->
-                    val label = when {
-                        key.startsWith("game:") ->
-                            games.firstOrNull { "game:${it.id}" == key }?.title
-                                ?: key.removePrefix("game:")
-                        key.startsWith("app:") ->
-                            apps.firstOrNull { "app:${it.packageName}" == key }?.label
-                                ?: key.removePrefix("app:")
-                        else -> key
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            label,
-                            style = OverclockedTypography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                            color = OverclockedColors.TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            formatPlaytime(entry.totalMinutes),
-                            style = OverclockedTypography.bodyLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                            color = accent
-                        )
+                // Rows are display-only; the viewport shows
+                // exactly `capacity` of them (20dp row + 5dp
+                // gap = 25dp pitch) and auto-scrolls only when
+                // the leaderboard overflows it. Card focus,
+                // edit mode, and reduced effects all hold it
+                // still.
+                val visibleRows = minOf(ranked.size, capacity)
+                AutoScrollColumn(
+                    autoScroll = overflow && !cardFocused && !editing && !reduceEffects,
+                    stepDp = 25.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height((visibleRows * 20 + (visibleRows - 1) * 5).dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    ranked.forEachIndexed { index, (key, entry) ->
+                        val label = when {
+                            key.startsWith("game:") ->
+                                games.firstOrNull { "game:${it.id}" == key }?.title
+                                    ?: key.removePrefix("game:")
+                            key.startsWith("app:") ->
+                                apps.firstOrNull { "app:${it.packageName}" == key }?.label
+                                    ?: key.removePrefix("app:")
+                            else -> key
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${index + 1}",
+                                style = mono(11f, 800, accent),
+                                maxLines = 1,
+                                modifier = Modifier.width(18.dp)
+                            )
+                            Text(
+                                label,
+                                style = sans(13f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Box(Modifier.width(52.dp)) {
+                                WidgetBar(entry.totalMinutes.toFloat() / topMax.toFloat(), accent)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                formatPlaytime(entry.totalMinutes),
+                                style = sans(12f, 800, accent),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -1862,11 +2888,11 @@ fun PinnedAppTile(
     val resumeRunning = resumeUi?.isRunningPackage(pkg) == true
     val resumeIndicator = resumeUi?.indicatorVisible(null, pkg) == true
     var resumeFocused by remember { mutableStateOf(false) }
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
+    HomeWidgetCard(
+        heightDp = heightDp,
+        editing = editing,
+        artVariant = art != null || logoArt != null,
+        preClickable = Modifier
             .registerResumeTile("app:$pkg")
             .testTag("pinned-app-$pkg")
             // Build 36: X is the style button on a pinned app too: it opens the look menu.
@@ -1874,18 +2900,12 @@ fun PinnedAppTile(
                 if (e.key != androidx.compose.ui.input.key.Key.ButtonX || editing) return@onPreviewKeyEvent false
                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) lookCfg.onStyleApp(widget.label, pkg)
                 true
-            }
-            .combinedClickable(
-                onClick = { if (!editing) onLaunchApp(pkg) },
-                onLongClick = onPickUp
-            )
-            // v0.2.3, bug 48: report focus for the Y menu.
-            .onFocusChanged {
-                resumeFocused = it.isFocused
-                if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, appPackage = pkg))
-            }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
+            },
+        onClick = { if (!editing) onLaunchApp(pkg) },
+        onLongClick = onPickUp,
+        // v0.2.3, bug 48: report focus for the Y menu.
+        onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, appPackage = pkg)) },
+        onFocusState = { resumeFocused = it },
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
         if (lookArt.hold) {
@@ -1922,6 +2942,29 @@ fun PinnedAppTile(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(widget.label, style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+        // Home refresh: taller art pins carry their name over
+        // a bottom scrim, like game pins.
+        if (heightDp >= 140f && (art != null || logoArt != null)) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            1f to Color(0xD9121116)
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    widget.label,
+                    style = sans(13f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
         if (resumeIndicator && resumeUi != null && (art != null || logoArt != null)) {
@@ -1974,93 +3017,564 @@ fun AppIconTile(label: String, icon: androidx.compose.ui.graphics.ImageBitmap?, 
     }
 }
 
-/** 0.5.5: achievement progress for one game, as a home widget. */
+/**
+ * 0.5.5: achievement progress for one game, as a home widget.
+ *
+ * Phase 6 (Dec 19, 2026, Chris's locked widget mockup): the
+ * card gains a milestones source (Y Source row; the target's
+ * "|milestones" suffix) showing this game's own per-game
+ * milestones (Milestones.forGame — the same mapping the
+ * Milestones tab's per-game summaries use), and its art
+ * follows Pick for me sizing: Small is the scraped icon
+ * filling the square with the source label, title, and
+ * progress overlaid; Medium is the box-art face; Large is
+ * hero + logo in a true 16:9 hero footprint (width derived
+ * from the 16:9 ratio, art fitted to that aspect — never
+ * stretched or crop-distorted) with next + recent/earned
+ * rows under it. Tap launches the game at every size/source;
+ * focus reporting is unchanged, so the Y rows stay reachable.
+ */
 @Composable
 private fun AchievementGameWidgetCard(
     size: TileSize,
     widget: HomeWidget,
     game: GameEntry?,
+    playtime: Map<String, PlaytimeEntry> = emptyMap(),
+    gameArtwork: Map<String, String> = emptyMap(),
+    gameHeroArtwork: Map<String, String> = emptyMap(),
+    gameIconArtwork: Map<String, String> = emptyMap(),
+    comebackGameIds: Set<String> = emptySet(),
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val milestonesSource = parseAchievementGameTarget(widget.target).second
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
     var result by remember(widget.target, username) {
         mutableStateOf<com.overclocked.launcher.data.RetroAchievements.ResolveResult?>(null)
     }
     LaunchedEffect(widget.target, username) {
-        result = if (game == null || username == null) null
+        result = if (milestonesSource || game == null || username == null) null
         else com.overclocked.launcher.data.RetroAchievements.resolveGame(context, game)
     }
     val progress = (result as? com.overclocked.launcher.data.RetroAchievements.ResolveResult.Ok)?.progress
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    // Milestones source: this game's per-game milestones from
+    // its own playtime entry. Backlog Breaker is excluded: its
+    // progress needs the game's first-seen date, which the home
+    // does not thread — showing "0 / 90 days" would misstate
+    // the age; the Milestones tab shows it with real ages.
+    val gameMilestones = remember(game?.id, playtime, comebackGameIds, milestonesSource) {
+        val g = game
+        if (!milestonesSource || g == null) {
+            emptyList()
+        } else {
+            com.overclocked.launcher.data.Milestones.forGame(
+                playtime["game:${g.id}"], g.title,
+                com.overclocked.launcher.data.Milestones.GameMilestoneExtras(
+                    comebackEarned = g.id in comebackGameIds
+                )
+            ).filter { it.def.id != "backlog-breaker" }
+        }
+    }
+    val milestonesEarned = gameMilestones.count { it.unlocked }
+    val nextMilestone = remember(gameMilestones) {
+        com.overclocked.launcher.data.Milestones.nextMilestone(gameMilestones)
+    }
+    // Art loads mirror Pick for me (icon / cover / hero / logo).
+    val lookCfg = LocalGameLook.current
+    val tileMaxDim = (size.heightDp * LocalDensity.current.density * 1.5f)
+        .toInt().coerceIn(320, 640)
+    val heroBitmap = rememberArtworkLoad(
+        context,
+        game?.let { gameHeroArtwork[it.id] ?: lookCfg.hero[it.id] },
+        tileMaxDim
+    ).bitmap
+    val logoBitmap = rememberArtworkLoad(
+        context, game?.let { lookCfg.logo[it.id] }, minOf(tileMaxDim, 480)
+    ).bitmap
+    val coverBitmap = rememberArtworkLoad(
+        context, game?.let { gameArtwork[it.id] }, tileMaxDim
+    ).bitmap
+    val iconBitmap = rememberArtworkLoad(
+        context, game?.let { gameIconArtwork[it.id] }, 256
+    ).bitmap
+    val gridRows = size.gridRows()
+    val small = gridRows <= 1
+    val medium = gridRows == 2
+    val sourceLabel = if (milestonesSource) "MILESTONES" else "ACHIEVEMENTS"
+    val chipText = when {
+        milestonesSource && game != null -> "$milestonesEarned/${gameMilestones.size}"
+        progress != null && progress.achievements.isNotEmpty() ->
+            "${progress.unlockedCount}/${progress.achievements.size}"
+        else -> null
+    }
+    val progressLine = when {
+        game == null -> "No longer in the game library"
+        milestonesSource ->
+            "$milestonesEarned of ${gameMilestones.size} milestones · " +
+                "${com.overclocked.launcher.data.Milestones.totalPoints(gameMilestones)} pts"
+        username == null -> "Sign in to RetroAchievements in Settings"
+        progress != null ->
+            "${progress.unlockedCount} / ${progress.achievements.size} · " +
+                "${progress.earnedPoints} / ${progress.totalPoints} pts"
+        result == null -> "Checking…"
+        else -> "No achievement set for this ROM"
+    }
+    val barFraction: Float? = when {
+        milestonesSource && gameMilestones.isNotEmpty() ->
+            milestonesEarned.toFloat() / gameMilestones.size.toFloat()
+        progress != null && progress.achievements.isNotEmpty() ->
+            progress.unlockedCount.toFloat() / progress.achievements.size.toFloat()
+        else -> null
+    }
+    val nextAch = progress?.achievements
+        ?.filter { !it.unlocked }
+        ?.sortedWith(
+            compareBy<com.overclocked.launcher.data.RetroAchievements.RaAchievement> { it.displayOrder }
+                .thenByDescending { it.numAwarded }
+                .thenBy { it.id }
+        )
+        ?.firstOrNull()
+    val nextLine: String? = when {
+        milestonesSource -> nextMilestone?.let {
+            "Next: ${it.def.title} · ${it.progressText} · ${it.def.points} pts"
+        }
+        nextAch != null -> "Next: ${nextAch.title} · ${nextAch.points} pts"
+        else -> null
+    }
+    // Focus reporting (home refresh sweep): this card never
+    // reported focus, so its Y row ("Change achievements
+    // game") was unreachable and Y showed a stale target.
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = false,
+        artVariant = game != null,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
-        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
-            Text("ACHIEVEMENTS", style = OverclockedTypography.labelSmall, color = LocalAccentColor.current)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                game?.title ?: widget.label,
-                style = OverclockedTypography.titleMedium,
-                color = OverclockedColors.TextPrimary,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        if (game == null) {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
+                WidgetTitle(if (milestonesSource) "Milestones" else "Achievements")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    widget.label,
+                    style = com.overclocked.launcher.controlcenter.riftTitle(18f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+                Text(
+                    progressLine,
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted,
+                    maxLines = 2
+                )
+            }
+        } else {
+            val gradients = listOf(
+                listOf(Color(0xFF7C3AED), Color(0xFFDB2777)),
+                listOf(Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
+                listOf(Color(0xFFF59E0B), Color(0xFFB91C1C)),
+                listOf(Color(0xFF10B981), Color(0xFF065F46)),
+                listOf(Color(0xFFFF8585), Color(0xFF6D28D9))
             )
-            Text(
-                when {
-                    username == null -> "Sign in to RetroAchievements in Settings"
-                    game == null -> "No longer in the game library"
-                    progress != null -> "${progress.unlockedCount} / ${progress.achievements.size} · ${progress.earnedPoints} / ${progress.totalPoints} pts"
-                    result == null -> "Checking…"
-                    else -> "No achievement set for this ROM"
-                },
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted,
-                maxLines = 2
-            )
-            if (progress != null && progress.achievements.size > 0) {
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    Modifier.fillMaxWidth().height(6.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(OverclockedColors.CardElevated)
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(progress.unlockedCount.toFloat() / progress.achievements.size.toFloat())
-                            .height(6.dp)
-                            .background(LocalAccentColor.current)
-                    )
+            val gradient = gradients[
+                (game.title.hashCode() and 0x7fffffff) % gradients.size
+            ]
+            when {
+                small -> {
+                    // Small: the scraped icon fills the whole
+                    // square; source label, title, and progress
+                    // overlay it on a scrim (Pick for me Small).
+                    Box(Modifier.fillMaxSize()) {
+                        when {
+                            iconBitmap != null -> Image(
+                                bitmap = iconBitmap,
+                                contentDescription = game.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            logoBitmap != null -> {
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                    )
+                                )
+                                Image(
+                                    bitmap = logoBitmap,
+                                    contentDescription = game.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(14.dp)
+                                )
+                            }
+                            coverBitmap != null -> Image(
+                                bitmap = coverBitmap,
+                                contentDescription = game.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            else -> Box(
+                                Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    game.title.take(1).uppercase(),
+                                    style = sans(34f, 800, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.34f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.72f)
+                                    )
+                                )
+                            )
+                        )
+                        AchievementSourceChip(
+                            sourceLabel, Modifier.align(Alignment.TopStart).padding(8.dp)
+                        )
+                        if (chipText != null) {
+                            AchievementSourceChip(
+                                chipText, Modifier.align(Alignment.TopEnd).padding(8.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                game.title,
+                                style = sans(13f, 800, Color.White),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (size.heightDp >= 110f) {
+                                Text(
+                                    progressLine,
+                                    style = sans(10f, 600, Color.White.copy(alpha = 0.78f)),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+                medium -> {
+                    // Medium: the box-art face — cover fills the
+                    // tile (hero stands in when there is no
+                    // cover), title + progress + bar over the
+                    // bottom scrim.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val boxBitmap = coverBitmap ?: heroBitmap
+                        if (boxBitmap != null) {
+                            Image(
+                                bitmap = boxBitmap,
+                                contentDescription = game.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                )
+                            )
+                            if (logoBitmap != null) {
+                                Image(
+                                    bitmap = logoBitmap,
+                                    contentDescription = game.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(16.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.12f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.62f)
+                                    )
+                                )
+                            )
+                        )
+                        AchievementSourceChip(
+                            sourceLabel, Modifier.align(Alignment.TopStart).padding(10.dp)
+                        )
+                        if (chipText != null) {
+                            AchievementSourceChip(
+                                chipText, Modifier.align(Alignment.TopEnd).padding(10.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                game.title,
+                                style = com.overclocked.launcher.controlcenter.riftTitle(
+                                    17f, 800, Color.White
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                progressLine,
+                                style = sans(11f, 600, Color.White.copy(alpha = 0.75f)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (nextLine != null) {
+                                Text(
+                                    nextLine,
+                                    style = sans(11f, 600, Color.White.copy(alpha = 0.75f)),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (barFraction != null) {
+                                Spacer(Modifier.height(8.dp))
+                                WidgetBar(barFraction, accent)
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    // Large: hero + logo in a true 16:9 hero
+                    // footprint over the progress content —
+                    // the hero box's width derives from the
+                    // 16:9 ratio (never stretched), and the
+                    // rows under it earn the extra space.
+                    Column(Modifier.fillMaxSize()) {
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val tileW = maxWidth
+                            val tileH = maxHeight
+                            val heroH = minOf(tileW * 9f / 16f, tileH * 0.42f)
+                            val heroW = heroH * 16f / 9f
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(heroH)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(Modifier.size(heroW, heroH)) {
+                                    val bgBitmap = heroBitmap ?: coverBitmap
+                                    if (bgBitmap != null) {
+                                        Image(
+                                            bitmap = bgBitmap,
+                                            contentDescription = game.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        Modifier.fillMaxSize().background(
+                                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                listOf(
+                                                    Color.Black.copy(alpha = 0.18f),
+                                                    Color.Black.copy(alpha = 0.42f)
+                                                )
+                                            )
+                                        )
+                                    )
+                                    if (logoBitmap != null) {
+                                        Image(
+                                            bitmap = logoBitmap,
+                                            contentDescription = game.title,
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(horizontal = 18.dp, vertical = 12.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            game.title,
+                                            style = com.overclocked.launcher.controlcenter.riftTitle(
+                                                19f, 800, Color.White
+                                            ),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .padding(horizontal = 16.dp)
+                                        )
+                                    }
+                                }
+                                AchievementSourceChip(
+                                    sourceLabel,
+                                    Modifier.align(Alignment.TopStart).padding(10.dp)
+                                )
+                            }
+                        }
+                        Column(
+                            Modifier.fillMaxWidth().padding(14.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.weight(1f)) {
+                                    WidgetTitle(
+                                        if (milestonesSource) "Milestones" else "Achievements"
+                                    )
+                                }
+                                if (chipText != null) {
+                                    HomeAccentChip(chipText)
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                progressLine,
+                                style = OverclockedTypography.bodyMedium,
+                                color = OverclockedColors.TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (barFraction != null) {
+                                Spacer(Modifier.height(8.dp))
+                                WidgetBar(barFraction, accent)
+                            }
+                            if (nextLine != null) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    nextLine,
+                                    style = sans(12f, 700, OverclockedColors.TextPrimary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            // Large earns its space: achievements
+                            // list the 3 latest unlocks (phase 5);
+                            // milestones list this game's earned
+                            // badges (per-game earn dates are not
+                            // tracked, so they are not called
+                            // "recent").
+                            val detailRows: List<Pair<String, String>> = if (milestonesSource) {
+                                gameMilestones.filter { it.unlocked }
+                                    .take(3)
+                                    .map { it.def.title to "${it.def.points} pts" }
+                            } else {
+                                progress?.achievements
+                                    ?.filter { it.unlocked }
+                                    ?.sortedByDescending { it.earnedDate ?: "" }
+                                    ?.take(3)
+                                    ?.map { it.title to "${it.points} pts" }
+                                    .orEmpty()
+                            }
+                            detailRows.forEach { (rowTitle, rowPts) ->
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        rowTitle,
+                                        style = sans(12f, 600, OverclockedColors.TextMuted),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        rowPts,
+                                        style = mono(11f, 600, OverclockedColors.TextMuted),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/** 0.5.5: earned/total points across matched achievement sets. */
+/** Source / count chip overlaid on the per-game art faces. */
+@Composable
+private fun AchievementSourceChip(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.Black.copy(alpha = 0.5f))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text,
+            style = mono(8.5f, 700, Color.White, 0.14f),
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * 0.5.5: earned/total points across matched achievement sets.
+ *
+ * Phase 6 (Dec 19, 2026, Chris's locked widget mockup): the
+ * source is selectable (Y Source row; target "rift" = Rift
+ * points, default RetroAchievements). Small/Medium show the
+ * chosen source; Large always shows both side by side —
+ * RetroAchievements points this week and Rift points this
+ * week, each with its lifetime total, plus the combined
+ * weekly and lifetime totals. The Rift lifetime is the
+ * app-wide total (Milestones.riftPointsTotal: milestone
+ * points computed live + RiftPoints.raPoints); the Rift
+ * weekly figure is milestone points earned this week (earned
+ * store dates) plus RA-converted Rift points earned this
+ * week (the phase-6 award log — only timestamped awards
+ * count, pre-log awards have no dates and are never
+ * backfilled). The RA weekly figure keeps the existing
+ * earned-date window.
+ */
 @Composable
 private fun AchievementPointsWidgetCard(
     size: TileSize,
+    widget: HomeWidget,
     games: List<GameEntry>,
-    onLongPress: () -> Unit
+    milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
+    onTap: () -> Unit = {},
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val riftSource = pointsRiftSource(widget.target)
+    val large = size.gridRows() >= 3
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
+    val raRiftPoints by com.overclocked.launcher.data.RiftPoints.raPoints.collectAsState()
+    LaunchedEffect(Unit) { com.overclocked.launcher.data.RiftPoints.init(context) }
     var earned by remember(username) { mutableStateOf<Int?>(null) }
     var total by remember(username) { mutableStateOf<Int?>(null) }
     var weekPoints by remember(username) { mutableStateOf(0) }
-    LaunchedEffect(username, games) {
-        if (username == null) return@LaunchedEffect
+    // Large audit (Dec 19, 2026): the latest unlocks across
+    // the matched sets, collected in the same resolve pass —
+    // Large lists them under the totals.
+    var recentUnlocks by remember(username) {
+        mutableStateOf<List<Pair<String, com.overclocked.launcher.data.RetroAchievements.RaAchievement>>>(emptyList())
+    }
+    LaunchedEffect(username, games, riftSource, large) {
+        // The RA resolve pass only runs when RA numbers are on
+        // screen: the RA source at any size, and Large (which
+        // always shows both sources).
+        if (username == null || (riftSource && !large)) return@LaunchedEffect
         var e = 0
         var t = 0
         var week = 0
+        val recent = mutableListOf<Pair<String, com.overclocked.launcher.data.RetroAchievements.RaAchievement>>()
         val weekAgo = java.time.LocalDate.now().minusDays(7)
         games.filter {
             com.overclocked.launcher.data.RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null
@@ -2075,40 +3589,216 @@ private fun AchievementPointsWidgetCard(
                             ?.let { !it.isBefore(weekAgo) } ?: false
                     } ?: false
                 }.sumOf { it.points }
+                r.progress.achievements.filter { it.unlocked }
+                    .forEach { ach -> recent += game.title to ach }
             }
         }
         earned = e
         total = t
         weekPoints = week
+        recentUnlocks = recent
+            .sortedByDescending { it.second.earnedDate ?: "" }
+            .take(3)
     }
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    // Rift side (phase 6): lifetime is the app-wide total;
+    // weekly is milestone points earned this week (earned
+    // store dates) + RA-converted points earned this week
+    // (award log). Recomputed when the shared evaluation or
+    // the RA-converted total moves.
+    val weekStartMs = remember { com.overclocked.launcher.data.riftWeekStartMs() }
+    val milestonePoints = com.overclocked.launcher.data.Milestones.totalPoints(milestoneStates)
+    val riftLifetime = com.overclocked.launcher.data.Milestones.riftPointsTotal(
+        milestoneStates, raRiftPoints
+    )
+    val riftWeekPoints = remember(milestoneStates, raRiftPoints, username, weekStartMs) {
+        val milestoneWeek = com.overclocked.launcher.data.Milestones.weeklyPoints(
+            milestoneStates,
+            com.overclocked.launcher.data.MilestoneTracker.earnedAtMs(context),
+            weekStartMs
+        )
+        val raWeek = username?.let { user ->
+            com.overclocked.launcher.data.RiftPoints.weeklyRaRiftPoints(
+                context, user, weekStartMs
+            )
+        } ?: 0
+        milestoneWeek + raWeek
+    }
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = false,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
-        Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
-            Text("ACHIEVEMENT POINTS", style = OverclockedTypography.labelSmall, color = LocalAccentColor.current)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                when {
-                    username == null -> "Sign in to RetroAchievements"
-                    earned == null -> "Checking…"
-                    else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
-                },
-                style = OverclockedTypography.titleMedium,
-                color = OverclockedColors.TextPrimary
-            )
-            Text(
-                if (earned != null) "%,d / %,d pts across your matched sets".format(java.util.Locale.US, earned, total)
-                else "Across your matched sets",
-                style = OverclockedTypography.bodyMedium,
-                color = OverclockedColors.TextMuted
-            )
+        if (large) {
+            // Large (mockup): both sources side by side with
+            // combined weekly + lifetime totals, then the
+            // latest unlocks.
+            Column(Modifier.fillMaxSize().padding(14.dp)) {
+                WidgetTitle("Points")
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "RETROACHIEVEMENTS",
+                            style = mono(9.5f, 700, OverclockedColors.TextMuted, 0.14f),
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            when {
+                                username == null -> "Sign in"
+                                earned == null -> "Checking…"
+                                else -> "+%,d".format(java.util.Locale.US, weekPoints)
+                            },
+                            style = com.overclocked.launcher.controlcenter.riftTitle(
+                                22f, 800, OverclockedColors.TextPrimary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            when {
+                                username == null -> "in Settings"
+                                earned == null -> "this week"
+                                else -> "pts this week · %,d / %,d lifetime".format(
+                                    java.util.Locale.US, earned, total
+                                )
+                            },
+                            style = sans(11f, 600, OverclockedColors.TextMuted),
+                            maxLines = 2
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "RIFT POINTS",
+                            style = mono(9.5f, 700, MilestoneCoral, 0.14f),
+                            maxLines = 1
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "+%,d".format(java.util.Locale.US, riftWeekPoints),
+                            style = com.overclocked.launcher.controlcenter.riftTitle(
+                                22f, 800, OverclockedColors.TextPrimary
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "pts this week · %,d lifetime".format(
+                                java.util.Locale.US, riftLifetime
+                            ),
+                            style = sans(11f, 600, OverclockedColors.TextMuted),
+                            maxLines = 2
+                        )
+                        Text(
+                            "%,d milestones · %,d achievements".format(
+                                java.util.Locale.US, milestonePoints, raRiftPoints
+                            ),
+                            style = sans(11f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                // Combined totals: the two displayed sources
+                // summed (the Rift lifetime itself already
+                // includes RA-converted points, per the
+                // app-wide definition).
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.12f))
+                        .border(1.dp, accent.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "COMBINED",
+                        style = mono(9.5f, 700, OverclockedColors.TextMuted, 0.14f),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "+%,d this week · %,d lifetime".format(
+                            java.util.Locale.US,
+                            weekPoints + riftWeekPoints,
+                            (earned ?: 0) + riftLifetime
+                        ),
+                        style = sans(12.5f, 800, OverclockedColors.TextPrimary),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (recentUnlocks.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    recentUnlocks.forEach { (gameTitle, ach) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${ach.title} · $gameTitle",
+                                style = sans(12f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                "${ach.points} pts",
+                                style = mono(11f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (riftSource) {
+            // Rift source at Small/Medium: this week's Rift
+            // points big, the lifetime split under it.
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
+                WidgetTitle("Rift points")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "+%,d pts this week".format(java.util.Locale.US, riftWeekPoints),
+                    style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                WidgetSub(
+                    "%,d Rift points · %,d milestones · %,d achievements".format(
+                        java.util.Locale.US, riftLifetime, milestonePoints, raRiftPoints
+                    ),
+                    maxLines = 1
+                )
+            }
+        } else {
+            Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
+                WidgetTitle("Achievement points")
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    when {
+                        username == null -> "Sign in to RetroAchievements"
+                        earned == null -> "Checking…"
+                        else -> "+%,d pts this week".format(java.util.Locale.US, weekPoints)
+                    },
+                    style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                WidgetSub(
+                    if (earned != null) "%,d / %,d pts across your matched sets".format(java.util.Locale.US, earned, total)
+                    else "Across your matched sets",
+                    maxLines = 1
+                )
+                if (earned != null && (total ?: 0) > 0) {
+                    Spacer(Modifier.height(8.dp))
+                    WidgetBar(earned!!.toFloat() / total!!.toFloat(), accent)
+                }
+            }
         }
     }
 }
@@ -2136,12 +3826,12 @@ private fun NewWidgetHeader(
     right: @Composable () -> Unit = {}
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = LocalAccentColor.current, modifier = Modifier.size(16.dp))
+        Icon(icon, null, tint = LocalAccentColor.current, modifier = Modifier.size(15.dp))
         if (!compact) {
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 title,
-                style = mono(10f, 600, LocalAccentColor.current, 0.14f),
+                style = mono(10f, 700, Color(0xFFB9B4C2), 0.2f),
                 maxLines = 1,
                 modifier = Modifier.weight(1f)
             )
@@ -2160,7 +3850,7 @@ private fun Modifier.widgetXOption(editing: Boolean, onX: () -> Unit): Modifier 
         true
     }
 
-/** Thin usage bar shared by the 0.5.6 widgets. */
+/** Thin usage bar shared by the 0.5.6 widgets: glass track, gradient fill. */
 @Composable
 private fun WidgetBar(fraction: Float, color: Color) {
     Box(
@@ -2168,15 +3858,101 @@ private fun WidgetBar(fraction: Float, color: Color) {
             .fillMaxWidth()
             .height(6.dp)
             .clip(RoundedCornerShape(3.dp))
-            .background(OverclockedColors.CardElevated)
+            .background(Color.White.copy(alpha = 0.08f))
     ) {
         Box(
             Modifier
                 .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .height(6.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(color)
+                .background(
+                    androidx.compose.ui.graphics.Brush.horizontalGradient(
+                        listOf(color, androidx.compose.ui.graphics.lerp(color, Color.White, 0.18f))
+                    )
+                )
         )
+    }
+}
+
+/** Big-value typography for glass cards (mockup 2.5cqw/800). */
+@Composable
+private fun WidgetBigValue(text: String, sizeSp: Float = 26f) {
+    Text(
+        text,
+        style = com.overclocked.launcher.controlcenter.riftTitle(sizeSp, 800, OverclockedColors.TextPrimary),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+/** Sub-line typography for glass cards (mockup 1.12cqw/700 muted). */
+@Composable
+private fun WidgetSub(text: String, maxLines: Int = 2) {
+    Text(
+        text,
+        style = sans(12f, 700, OverclockedColors.TextMuted),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+/**
+ * Accent chip (mockup coral chip, accent-derived): accent 15%
+ * fill, accent 55% border, lightened accent text. Pass
+ * [onClick] to make it a focusable action; without one it is
+ * a visual label.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeAccentChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onLongClick: () -> Unit = {},
+    onFocused: (() -> Unit)? = null,
+) {
+    val accent = LocalAccentColor.current
+    val shape = RoundedCornerShape(999.dp)
+    var m = modifier
+        .clip(shape)
+        .background(accent.copy(alpha = 0.15f), shape)
+        .border(1.dp, accent.copy(alpha = 0.55f), shape)
+    if (onClick != null) {
+        m = m.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
+            .focusOutline(13.dp)
+    }
+    Box(m.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text,
+            style = sans(10.5f, 800, androidx.compose.ui.graphics.lerp(accent, Color.White, 0.65f)),
+            maxLines = 1
+        )
+    }
+}
+
+/** Plain chip (mockup): white 6% fill, white 22% border. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomePlainChip(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    onLongClick: () -> Unit = {},
+    onFocused: (() -> Unit)? = null,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    var m = modifier
+        .clip(shape)
+        .background(Color.White.copy(alpha = 0.06f), shape)
+        .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+    if (onClick != null) {
+        m = m.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
+            .focusOutline(13.dp)
+    }
+    Box(m.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+        Text(text, style = sans(10.5f, 800, Color(0xFFE8E5EC)), maxLines = 1)
     }
 }
 
@@ -2195,7 +3971,8 @@ private fun StorageWidgetCard(
     size: TileSize,
     games: List<GameEntry>,
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -2215,34 +3992,29 @@ private fun StorageWidgetCard(
     val worst = shown.maxByOrNull { usedFraction(it) }
     val worstFull = worst != null && usedFraction(worst) >= 0.85f
     val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    // Phase 4: Storage is S/M only (Large placements clamp
+    // to Medium in the repository, like Cluster Tune).
+    // Small is the narrow 2-column tile: volumes only.
+    // Medium adds the most-games line.
+    val narrow = size.spanCols() <= 2
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = false,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Disk, "STORAGE", compact = size.heightDp < 105f) {
-                Text(
-                    if (worstFull && worst != null) {
-                        val name = if (worst === external) "SD" else "Internal"
-                        "$name ${(usedFraction(worst) * 100).roundToInt()}% full"
-                    } else {
-                        "${formatGb(shown.sumOf { it.free })} free"
-                    },
-                    style = mono(
-                        10.5f, 600,
-                        if (worstFull) WidgetYellow else OverclockedColors.TextMuted
-                    ),
-                    maxLines = 1
-                )
+                if (worstFull && worst != null) {
+                    val name = if (worst === external) "SD" else "Internal"
+                    HomeAccentChip("$name ${(usedFraction(worst) * 100).roundToInt()}% full")
+                } else {
+                    HomePlainChip("${formatGb(shown.sumOf { it.free })} free")
+                }
             }
             Spacer(modifier = Modifier.height(10.dp))
             if (external != null) {
@@ -2268,7 +4040,7 @@ private fun StorageWidgetCard(
                     maxLines = 1
                 )
             }
-            if (!compact) {
+            if (!compact && !narrow) {
                 Spacer(modifier = Modifier.height(10.dp))
                 val topSystems = games.groupingBy { it.system.label }.eachCount()
                     .entries.sortedByDescending { it.value }.take(2)
@@ -2389,7 +4161,8 @@ private fun UpdatesWidgetCard(
     updateState: AppUpdate.UpdateState,
     editing: Boolean,
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -2411,44 +4184,24 @@ private fun UpdatesWidgetCard(
     val riftAvailable = updateState.available
     val count = (if (riftAvailable) 1 else 0) + emuUpdates.size
     val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = {
-                    if (!editing) {
-                        if (!riftAvailable) checking = true
-                        onTap()
-                    }
-                },
-                onLongClick = onLongPress
-            )
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        onClick = {
+            if (!editing) {
+                if (!riftAvailable) checking = true
+                onTap()
+            }
+        },
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Refresh, "UPDATES", compact = size.heightDp < 105f) {
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (count > 0) accent else OverclockedColors.CardElevated)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        "$count",
-                        style = mono(
-                            11f, 700,
-                            if (count > 0) accent.readableOn() else OverclockedColors.TextMuted
-                        ),
-                        maxLines = 1
-                    )
-                }
+                if (count > 0) HomeAccentChip("$count ready") else HomePlainChip("Up to date")
             }
             Spacer(modifier = Modifier.height(10.dp))
             UpdateRow(
@@ -2467,7 +4220,11 @@ private fun UpdatesWidgetCard(
             )
             if (!compact) {
                 if (emuUpdates.isNotEmpty()) {
-                    emuUpdates.take(2).forEach { update ->
+                    // Large audit (Dec 19, 2026): Large lists
+                    // more emulator updates instead of stopping
+                    // at Medium's two rows.
+                    val shownUpdates = if (size.gridRows() >= 3) 5 else 2
+                    emuUpdates.take(shownUpdates).forEach { update ->
                         Spacer(modifier = Modifier.height(6.dp))
                         UpdateRow(
                             name = update.name,
@@ -2475,10 +4232,10 @@ private fun UpdatesWidgetCard(
                             statusColor = WidgetGreen
                         )
                     }
-                    if (emuUpdates.size > 2) {
+                    if (emuUpdates.size > shownUpdates) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            "+${emuUpdates.size - 2} more in Downloads",
+                            "+${emuUpdates.size - shownUpdates} more in Downloads",
                             style = sans(11.5f, 600, OverclockedColors.TextMuted),
                             maxLines = 1
                         )
@@ -2599,18 +4356,24 @@ private fun BatteryForecastWidgetCard(
     size: TileSize,
     batterySamples: List<BatterySample>,
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var level by remember { mutableStateOf(batteryPercent(context)) }
     var charging by remember { mutableStateOf(isBatteryCharging(context)) }
     var watts by remember { mutableStateOf<Float?>(null) }
     var chargeRemainingMs by remember { mutableStateOf(-1L) }
+    // Large audit (Dec 19, 2026): Large adds a rate + battery
+    // temperature row under the forecast (same sticky-intent
+    // read the Thermals card uses).
+    var batteryTemp by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) {
         val live = com.overclocked.launcher.controlcenter.LiveStats(context.applicationContext)
         while (true) {
             level = batteryPercent(context)
             charging = isBatteryCharging(context)
+            batteryTemp = readBatteryTempC(context)
             watts = withContext(Dispatchers.IO) {
                 runCatching { live.sample().batteryWatts }.getOrNull()
             }
@@ -2631,65 +4394,119 @@ private fun BatteryForecastWidgetCard(
         else -> null
     }
     // Round 2: the tile itself is the battery. The fill drains
-    // with the charge — green above 20 %, red at 20 % and below —
-    // layered over the card surface with alpha so the tile
+    // with the charge — accent above 20 %, red at 20 % and
+    // below (home refresh: the fill follows the accent) —
+    // layered over the glass with alpha so the tile
     // transparency setting still reads through it.
-    val fillColor = if (level <= 20) WidgetRed else WidgetGreen
+    val accent = LocalAccentColor.current
+    val fillColor = if (level <= 20) WidgetRed else accent
     val fillFraction = (level / 100f).coerceIn(0f, 1f)
     val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    // Charging bubbles (Chris, Dec 19, 2026, phase 4 —
+    // replaces the phase 3 wave): while charging, subtle
+    // bubbles rise through the fill; the bolt + Charging
+    // chip stay, with incoming wattage and time-to-full
+    // in the text. Discharging (and reduced effects)
+    // keep the straight gauge line with no bubbles. The
+    // infinite transition only runs while this card is
+    // composed, so off-screen tiles cost nothing.
+    val reduceEffects = LocalReduceEffects.current
+    val bubbleTransition = rememberInfiniteTransition(label = "batteryBubbles")
+    val bubblePhase by bubbleTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "batteryBubblePhase"
+    )
+    val bubblesActive = charging && !reduceEffects
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = false,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .fillMaxHeight(fillFraction)
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(
-                                fillColor.copy(alpha = 0.42f),
-                                fillColor.copy(alpha = 0.72f)
-                            )
-                        )
-                    )
-            ) {
-                // The gauge line at the fill's surface.
-                Box(
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .height(2.dp)
-                        .background(fillColor.copy(alpha = 0.9f))
+            // The fill itself: a straight gauge surface
+            // (discharging is always straight), with
+            // rising bubbles inside the fill while
+            // charging. Bubble positions are deterministic
+            // per index (no Random in composition): each
+            // rises from the bottom to the surface at its
+            // own speed/phase, fading at both ends, with
+            // a slight sideways wobble.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Explicit receiver: the TileSize `size`
+                // parameter would otherwise shadow DrawScope's.
+                val w = this.size.width
+                val h = this.size.height
+                if (w <= 0f || h <= 0f || fillFraction <= 0f) return@Canvas
+                val surfaceY = h * (1f - fillFraction)
+                drawRect(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(
+                            fillColor.copy(alpha = 0.42f),
+                            fillColor.copy(alpha = 0.72f)
+                        ),
+                        startY = surfaceY,
+                        endY = h
+                    ),
+                    topLeft = Offset(0f, surfaceY),
+                    size = Size(w, h - surfaceY)
                 )
+                drawLine(
+                    color = fillColor.copy(alpha = 0.9f),
+                    start = Offset(0f, surfaceY),
+                    end = Offset(w, surfaceY),
+                    strokeWidth = 2.dp.toPx()
+                )
+                if (bubblesActive) {
+                    val fillHeight = h - surfaceY
+                    if (fillHeight > 10f) {
+                        for (i in 0 until 14) {
+                            val xFrac = ((i * 29) % 97) / 97f
+                            val speed = 0.7f + ((i * 13) % 10) / 10f * 0.6f
+                            val phase = ((i * 41) % 100) / 100f
+                            val progress = (bubblePhase * speed + phase) % 1f
+                            val y = h - progress * fillHeight
+                            val wobble = kotlin.math.sin(
+                                progress * 2f * Math.PI.toFloat() + i * 1.7f
+                            ) * 3.dp.toPx()
+                            val x = (xFrac * w + wobble).coerceIn(4f, w - 4f)
+                            val radius = (2f + (i % 3) * 1.2f).dp.toPx()
+                            val alpha = kotlin.math.sin(
+                                progress * Math.PI.toFloat()
+                            ).coerceIn(0f, 1f) * 0.5f
+                            drawCircle(
+                                color = Color.White.copy(alpha = alpha),
+                                radius = radius,
+                                center = Offset(x, y)
+                            )
+                            drawCircle(
+                                color = Color.White.copy(alpha = alpha * 0.7f),
+                                radius = radius * 0.45f,
+                                center = Offset(x - radius * 0.3f, y - radius * 0.3f)
+                            )
+                        }
+                    }
+                }
             }
             Column(
                 Modifier.fillMaxSize().padding(14.dp),
                 verticalArrangement = Arrangement.Center
             ) {
                 NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Battery, "BATTERY", compact = size.heightDp < 105f) {
-                    if (charging) {
-                        Text(
-                            "Charging",
-                            style = mono(10.5f, 600, WidgetGreen),
-                            maxLines = 1
-                        )
-                    }
+                    if (charging) HomeAccentChip("Charging")
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "$level%",
-                        style = mono(
-                            (size.heightDp * 0.24f).coerceIn(26f, 42f), 700,
+                        style = com.overclocked.launcher.controlcenter.riftTitle(
+                            (size.heightDp * 0.24f).coerceIn(26f, 42f), 800,
                             OverclockedColors.TextPrimary
                         ),
                         maxLines = 1
@@ -2707,8 +4524,19 @@ private fun BatteryForecastWidgetCard(
                     Text(
                         when {
                             charging && minutesToFull != null ->
-                                "≈${formatPlaytime(minutesToFull)} to full"
-                            charging -> "Charging…"
+                                "≈${formatPlaytime(minutesToFull)} to full" +
+                                    // Phase 4: incoming wattage
+                                    // rides the status line at
+                                    // compact sizes (the wide
+                                    // row below carries it at
+                                    // Medium/Large).
+                                    if (compact) {
+                                        watts?.let { " · %.1fW in".format(it) } ?: ""
+                                    } else ""
+                            charging -> "Charging…" +
+                                if (compact) {
+                                    watts?.let { " · %.1fW in".format(it) } ?: ""
+                                } else ""
                             minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
                             else -> "Learning your drain…"
                         },
@@ -2743,6 +4571,31 @@ private fun BatteryForecastWidgetCard(
                         }
                     }
                 }
+                // Large audit (Dec 19, 2026): Large earns its
+                // space with the measured rate and the battery
+                // temperature — both real reads already on
+                // this card, nothing estimated.
+                if (size.gridRows() >= 3) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val rateText = when {
+                            charging && chargeRate != null -> "+%.1f%%/h charge".format(chargeRate)
+                            !charging && drainRate != null -> "−%.1f%%/h drain".format(drainRate)
+                            else -> "Rate learning…"
+                        }
+                        Text(
+                            rateText,
+                            style = mono(11f, 600, OverclockedColors.TextPrimary.copy(alpha = 0.85f)),
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            batteryTemp?.let { "Battery $it°C" } ?: "Battery —",
+                            style = mono(11f, 600, tempValueColor(batteryTemp)),
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }
@@ -2763,6 +4616,7 @@ private fun TodaySessionWidgetCard(
     size: TileSize,
     widget: HomeWidget,
     playtime: Map<String, PlaytimeEntry>,
+    onTap: () -> Unit = {},
     onLongPress: () -> Unit,
     onFocused: () -> Unit
 ) {
@@ -2783,30 +4637,32 @@ private fun TodaySessionWidgetCard(
         .maxOfOrNull { it.dayLongestMinutes } ?: 0
     val fraction = if (goal > 0) minutes.toFloat() / goal.toFloat() else 0f
     val compact = size.heightDp < 140f
-    val ringSize = (size.heightDp * 0.42f).coerceIn(44f, 84f).dp
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    // Large audit (Dec 19, 2026): Large grows the ring past
+    // Medium's cap and adds the last-7-days played strip
+    // below (playedDays is real tracked data; per-day minutes
+    // history is not stored, so the strip shows played/not,
+    // never invented minutes).
+    val large = size.gridRows() >= 3
+    val ringSize = (size.heightDp * 0.42f).coerceIn(44f, if (large) 116f else 84f).dp
+    val weekPlayed = remember(today, playtime) {
+        (6 downTo 0).map { offset ->
+            val day = today - offset
+            playtime.values.any { day in it.playedDays || it.dayEpochDay == day }
+        }
+    }
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = false,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
             Modifier.fillMaxSize().padding(14.dp),
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(com.overclocked.launcher.controlcenter.CcIcons.Clock, "TODAY", compact = size.heightDp < 105f) {
-                if (fraction >= 1f) {
-                    Text(
-                        "Goal reached",
-                        style = mono(10.5f, 600, WidgetGreen),
-                        maxLines = 1
-                    )
-                }
+                if (fraction >= 1f) HomeAccentChip("Goal reached")
             }
             Spacer(modifier = Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -2817,7 +4673,7 @@ private fun TodaySessionWidgetCard(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val sw = this.size.minDimension * 0.13f
                         drawCircle(
-                            WidgetRingTrack,
+                            Color.White.copy(alpha = 0.1f),
                             radius = this.size.minDimension / 2 - sw / 2,
                             style = Stroke(sw)
                         )
@@ -2844,8 +4700,8 @@ private fun TodaySessionWidgetCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         formatPlaytime(minutes),
-                        style = mono(
-                            (size.heightDp * 0.16f).coerceIn(20f, 32f), 700,
+                        style = com.overclocked.launcher.controlcenter.riftTitle(
+                            (size.heightDp * 0.16f).coerceIn(20f, 32f), 800,
                             OverclockedColors.TextPrimary
                         ),
                         maxLines = 1
@@ -2874,6 +4730,43 @@ private fun TodaySessionWidgetCard(
                     }
                 }
             }
+            if (large) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    weekPlayed.forEachIndexed { index, played ->
+                        val day = today - (6 - index)
+                        val letter = java.time.LocalDate.ofEpochDay(day)
+                            .dayOfWeek.name.take(1)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier
+                                    .size(9.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(
+                                        if (played) accent
+                                        else Color.White.copy(alpha = 0.14f)
+                                    )
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                letter,
+                                style = mono(9f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    "${weekPlayed.count { it }} of the last 7 days played",
+                    style = sans(11f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+            }
         }
     }
 }
@@ -2885,13 +4778,29 @@ internal fun readBatteryTempC(context: Context): Int? {
     return batteryTempC(tenths)
 }
 
-/** Temp value color: yellow from 85 °C, red from 95 °C (the thermalLevel thresholds). */
-private fun tempValueColor(temp: Int?): Color = when {
+/**
+ * Temp value color (Chris, Dec 19, 2026, phase 4): blue
+ * under 50 °C, yellow 50–70 °C, red over 70 °C. The
+ * thresholds are always °C — [temp] is the raw Celsius
+ * reading; the °F toggle converts display text only.
+ * (The throttling status label keeps thermalLevel's own
+ * system thresholds; this colors the numbers/gauges.)
+ */
+internal fun tempValueColor(temp: Int?): Color = when {
     temp == null -> OverclockedColors.TextMuted
-    temp >= 95 -> WidgetRed
-    temp >= 85 -> WidgetYellow
-    else -> OverclockedColors.TextPrimary
+    temp > 70 -> WidgetRed
+    temp >= 50 -> WidgetYellow
+    else -> WidgetBlue
 }
+
+/**
+ * The Thermals gauge scale (Chris, Dec 19, 2026, phase 5):
+ * fill = temp/100 — 100 °C is the full gauge, no lower cap
+ * (85 °C fills 85% and reads red). Null when the sensor is
+ * missing, so the gauge shows its empty track.
+ */
+internal fun thermalTempFraction(temp: Int?): Float? =
+    temp?.let { (it / 100f).coerceIn(0f, 1f) }
 
 /**
  * 0.5.6: CPU / GPU / battery temperatures with the throttling
@@ -2905,6 +4814,18 @@ private fun tempValueColor(temp: Int?): Color = when {
  * this loop and the control center's). A missing sensor shows
  * "—", never an invented number. Refreshes every 2 seconds while
  * composed; tap opens the control center.
+ *
+ * Phase 4 (Chris, Dec 19, 2026): every metric is a
+ * control-center-style perimeter gauge tile (the SquareMeter
+ * trace: a fill stroke grows around the tile's rounded-rect
+ * perimeter). Small/Medium show battery temp, CPU, GPU, and
+ * the session peak. Large adds the other real LiveStats
+ * metrics — RAM used/total, CPU load, GPU load, battery
+ * watts, and fan duty when the device reports one. Gauge
+ * fractions: temps on a 100 °C scale, RAM used/total,
+ * loads and fan /100, watts on a 25 W scale. Temp colors
+ * run blue/yellow/red at 50/70 °C (see [tempValueColor]);
+ * the °F toggle converts text only.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -2914,9 +4835,11 @@ private fun ThermalsWidgetCard(
     fahrenheit: Boolean = false,
     onToggleUnit: () -> Unit = {},
     onTap: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val accent = LocalAccentColor.current
     var stats by remember { mutableStateOf(CcStats()) }
     var batteryTemp by remember { mutableStateOf<Int?>(null) }
     var thermalStatus by remember { mutableStateOf(0) }
@@ -2946,178 +4869,327 @@ private fun ThermalsWidgetCard(
         ThermalLevel.WARM -> "Warm" to WidgetYellow
         ThermalLevel.THROTTLING -> "Throttling" to WidgetRed
     }
-    val compact = size.heightDp < 140f
-    val tiny = size.heightDp < 105f
     // X toggles °C/°F (big PR); conversion at display only.
     fun tempText(c: Int?): String = c?.let {
         if (fahrenheit) "${(it * 9 / 5 + 32)}°F" else "$it°C"
     } ?: "—"
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .widgetXOption(editing, onToggleUnit)
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    fun tempFraction(c: Int?): Float? = thermalTempFraction(c)
+    // Size classes (Wide presets: S 2x2, M 4x2, L 4x3).
+    val rows = size.gridRows()
+    val large = rows >= 3
+    val small = !large && size.spanCols() <= 2
+    val oneRow = rows <= 1
+
+    @Composable
+    fun cpuTile(modifier: Modifier) = ThermalGaugeTile(
+        label = "CPU",
+        value = tempText(stats.cpuTemp),
+        sub = if (large) stats.cpuLoad?.let { "$it% load" } else null,
+        fraction = tempFraction(stats.cpuTemp),
+        color = tempValueColor(stats.cpuTemp),
+        valueSize = if (oneRow) 15f else 20f,
+        modifier = modifier
+    )
+    @Composable
+    fun gpuTile(modifier: Modifier) = ThermalGaugeTile(
+        label = "GPU",
+        value = tempText(stats.gpuTemp),
+        sub = if (large) stats.gpuLoad?.let { "$it% load" } else null,
+        fraction = tempFraction(stats.gpuTemp),
+        color = tempValueColor(stats.gpuTemp),
+        valueSize = if (oneRow) 15f else 20f,
+        modifier = modifier
+    )
+    @Composable
+    fun batteryTile(modifier: Modifier) = ThermalGaugeTile(
+        label = "BATTERY",
+        value = tempText(batteryTemp),
+        sub = if (large) stats.batteryWatts?.let { "%.1fW".format(it) } else null,
+        fraction = tempFraction(batteryTemp),
+        color = tempValueColor(batteryTemp),
+        valueSize = if (oneRow) 15f else 20f,
+        modifier = modifier
+    )
+    @Composable
+    fun peakTile(modifier: Modifier) = ThermalGaugeTile(
+        label = "PEAK",
+        value = tempText(peak),
+        sub = "session",
+        fraction = tempFraction(peak),
+        color = tempValueColor(peak),
+        valueSize = if (oneRow) 15f else 20f,
+        modifier = modifier
+    )
+
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        preClickable = Modifier.widgetXOption(editing, onToggleUnit),
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
-            Modifier.fillMaxSize().padding(if (tiny) 10.dp else 14.dp),
+            Modifier.fillMaxSize().padding(if (oneRow) 10.dp else 14.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            if (tiny) {
-                // 1x1 (big PR + round 2): temps only, no
-                // header/graphic — the numbers say what this
-                // widget is. CPU leads with the session peak
-                // riding beside it; GPU and battery each get
-                // their own half of the second line so neither
-                // clips (the old single-line "GPU · BAT" text
-                // cut the battery temp off at 1x1).
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        tempText(stats.cpuTemp),
-                        style = mono(24f, 800, tempValueColor(stats.cpuTemp)),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            "PEAK",
-                            style = mono(8f, 600, OverclockedColors.TextMuted, 0.14f),
-                            maxLines = 1
+            if (!oneRow) {
+                NewWidgetHeader(
+                    com.overclocked.launcher.controlcenter.CcIcons.Thermometer, "THERMALS",
+                    compact = false
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(7.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(statusColor)
                         )
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            tempText(peak),
-                            style = mono(12f, 700, WidgetYellow),
-                            maxLines = 1
-                        )
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Box(
-                        Modifier.size(7.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(statusColor)
-                    )
-                }
-                Text("CPU", style = mono(9f, 600, OverclockedColors.TextMuted, 0.14f), maxLines = 1)
-                Spacer(modifier = Modifier.height(5.dp))
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            tempText(stats.gpuTemp),
-                            style = mono(13f, 700, tempValueColor(stats.gpuTemp)),
-                            maxLines = 1
-                        )
-                        Text(
-                            "GPU",
-                            style = mono(8f, 600, OverclockedColors.TextMuted, 0.14f),
-                            maxLines = 1
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            tempText(batteryTemp),
-                            style = mono(13f, 700, tempValueColor(batteryTemp)),
-                            maxLines = 1
-                        )
-                        Text(
-                            "BAT",
-                            style = mono(8f, 600, OverclockedColors.TextMuted, 0.14f),
+                            statusLabel,
+                            style = mono(10.5f, 600, statusColor),
                             maxLines = 1
                         )
                     }
                 }
-            } else {
-            NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Thermometer, "THERMALS",
-                compact = false
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(statusColor)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        statusLabel,
-                        style = mono(10.5f, 600, statusColor),
-                        maxLines = 1
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(modifier = Modifier.fillMaxWidth()) {
-                ThermalStat("CPU", stats.cpuTemp, fahrenheit, Modifier.weight(1f))
-                ThermalStat("GPU", stats.gpuTemp, fahrenheit, Modifier.weight(1f))
-                ThermalStat("BATTERY", batteryTemp, fahrenheit, Modifier.weight(1f))
-            }
-            if (!compact) {
                 Spacer(modifier = Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Peak this session",
-                        style = sans(11.5f, 600, OverclockedColors.TextMuted),
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        tempText(peak),
-                        style = mono(12f, 700, WidgetYellow),
-                        maxLines = 1
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                WidgetBar((peak ?: 0) / 100f, WidgetYellow)
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    if (fahrenheit) "212°F scale" else "100°C scale",
-                    style = mono(9f, 500, OverclockedColors.TextMuted),
-                    maxLines = 1,
-                    modifier = Modifier.fillMaxWidth(),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End
-                )
             }
-            } // else (not tiny)
+            when {
+                oneRow -> {
+                    // 1-row custom drag: the four S/M metrics
+                    // in a single row of compact gauges.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        cpuTile(Modifier.weight(1f).fillMaxHeight())
+                        gpuTile(Modifier.weight(1f).fillMaxHeight())
+                        batteryTile(Modifier.weight(1f).fillMaxHeight())
+                        peakTile(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+                small -> {
+                    // Small (2x2): the four metrics as a 2x2
+                    // gauge grid.
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            cpuTile(Modifier.weight(1f).fillMaxHeight())
+                            gpuTile(Modifier.weight(1f).fillMaxHeight())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            batteryTile(Modifier.weight(1f).fillMaxHeight())
+                            peakTile(Modifier.weight(1f).fillMaxHeight())
+                        }
+                    }
+                }
+                !large -> {
+                    // Medium (4x2): the four metrics in one
+                    // row of gauge tiles.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        cpuTile(Modifier.weight(1f).fillMaxHeight())
+                        gpuTile(Modifier.weight(1f).fillMaxHeight())
+                        batteryTile(Modifier.weight(1f).fillMaxHeight())
+                        peakTile(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
+                else -> {
+                    // Large (4x3): the temp row, then the
+                    // extra LiveStats metrics — RAM, CPU/GPU
+                    // load, battery watts, and fan duty
+                    // when the device reports one. Every
+                    // number is a real sampler field; a
+                    // missing one reads "—".
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            cpuTile(Modifier.weight(1f).fillMaxHeight())
+                            gpuTile(Modifier.weight(1f).fillMaxHeight())
+                            batteryTile(Modifier.weight(1f).fillMaxHeight())
+                            peakTile(Modifier.weight(1f).fillMaxHeight())
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ThermalGaugeTile(
+                                label = "RAM",
+                                value = if (stats.ramTotalGb > 0f) {
+                                    "%.1f GB".format(stats.ramUsedGb)
+                                } else "—",
+                                sub = if (stats.ramTotalGb > 0f) {
+                                    "of %.0f GB".format(stats.ramTotalGb)
+                                } else null,
+                                fraction = if (stats.ramTotalGb > 0f) {
+                                    (stats.ramUsedGb / stats.ramTotalGb).coerceIn(0f, 1f)
+                                } else null,
+                                color = accent,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            ThermalGaugeTile(
+                                label = "CPU LOAD",
+                                value = stats.cpuLoad?.let { "$it%" } ?: "—",
+                                sub = null,
+                                fraction = stats.cpuLoad?.let { (it / 100f).coerceIn(0f, 1f) },
+                                color = accent,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            ThermalGaugeTile(
+                                label = "GPU LOAD",
+                                value = stats.gpuLoad?.let { "$it%" } ?: "—",
+                                sub = null,
+                                fraction = stats.gpuLoad?.let { (it / 100f).coerceIn(0f, 1f) },
+                                color = accent,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            ThermalGaugeTile(
+                                label = "POWER",
+                                value = stats.batteryWatts?.let { "%.1fW".format(it) } ?: "—",
+                                sub = "25W scale",
+                                fraction = stats.batteryWatts?.let {
+                                    (it / 25f).coerceIn(0f, 1f)
+                                },
+                                color = accent,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            stats.fanPct?.let { pct ->
+                                ThermalGaugeTile(
+                                    label = "FAN",
+                                    value = "$pct%",
+                                    sub = "duty",
+                                    fraction = (pct / 100f).coerceIn(0f, 1f),
+                                    color = accent,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+/**
+ * One Thermals metric tile (phase 4): the control center's
+ * SquareMeter treatment on the home card — a fill stroke
+ * traced around the rounded-rect perimeter (track under
+ * fill, animated), label on top, big value, small sub.
+ * [fraction] null (no sensor) leaves the track empty and
+ * the caller shows "—".
+ */
 @Composable
-private fun ThermalStat(label: String, temp: Int?, fahrenheit: Boolean, modifier: Modifier) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            temp?.let { if (fahrenheit) "${it * 9 / 5 + 32}°F" else "$it°C" } ?: "—",
-            style = mono(22f, 700, tempValueColor(temp)),
-            maxLines = 1
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            label,
-            style = mono(9.5f, 600, OverclockedColors.TextMuted, 0.14f),
-            maxLines = 1
-        )
+private fun ThermalGaugeTile(
+    label: String,
+    value: String,
+    sub: String?,
+    fraction: Float?,
+    color: Color,
+    valueSize: Float = 20f,
+    modifier: Modifier = Modifier
+) {
+    val anim by animateFloatAsState(
+        (fraction ?: 0f).coerceIn(0f, 1f), tween(450), label = "thermalGauge"
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .drawBehind {
+                // DrawScope size, captured by the receiver —
+                // the perimeter is this tile's own bounds.
+                val sw = 3.dp.toPx()
+                val path = perimeterPath(size.width, size.height, 14.dp.toPx(), sw / 2f)
+                drawPath(
+                    path, Color.White.copy(alpha = 0.08f),
+                    style = Stroke(sw, cap = StrokeCap.Round)
+                )
+                if (anim > 0f) {
+                    val pm = PathMeasure()
+                    pm.setPath(path, false)
+                    val seg = Path()
+                    pm.getSegment(0f, pm.length * anim, seg, true)
+                    drawPath(seg, color, style = Stroke(sw, cap = StrokeCap.Round))
+                }
+            }
+            .padding(horizontal = 9.dp, vertical = 8.dp)
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                label,
+                style = mono(8.5f, 700, OverclockedColors.TextMuted, 0.12f),
+                maxLines = 1
+            )
+            Text(
+                value,
+                style = mono(valueSize, 800, color),
+                maxLines = 1
+            )
+            if (sub != null) {
+                Text(
+                    sub,
+                    style = mono(9f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Rounded-rect outline path starting at the top center,
+ * going clockwise — the control center's SquareMeter
+ * trace (ControlCenterPanel.outlinePath), mirrored here
+ * because that helper is private to the panel.
+ */
+private fun perimeterPath(w: Float, h: Float, r: Float, inset: Float): Path {
+    val l = inset; val t = inset; val rr = w - inset; val b = h - inset
+    val rad = r.coerceAtMost(minOf(rr - l, b - t) / 2f)
+    return Path().apply {
+        moveTo(w / 2f, t)
+        lineTo(rr - rad, t)
+        arcTo(Rect(rr - 2 * rad, t, rr, t + 2 * rad), -90f, 90f, false)
+        lineTo(rr, b - rad)
+        arcTo(Rect(rr - 2 * rad, b - 2 * rad, rr, b), 0f, 90f, false)
+        lineTo(l + rad, b)
+        arcTo(Rect(l, b - 2 * rad, l + 2 * rad, b), 90f, 90f, false)
+        lineTo(l, t + rad)
+        arcTo(Rect(l, t, l + 2 * rad, t + 2 * rad), 180f, 90f, false)
+        lineTo(w / 2f, t)
     }
 }
 
 /**
  * Next brightness step for the Quick toggles chip: 25 / 50 / 75 /
  * 100 %, wrapping to 25 past the top. A current value between
- * steps moves to the next step above it (with 2 points of slack
- * so 74 % still lands on 75, not 100).
+ * steps moves to the next step above it (74 % lands on 75, not
+ * 100); within 2 points of the top counts as maxed, so the chip
+ * wraps instead of sticking at ~100.
  */
 internal fun nextBrightnessStep(currentPct: Int): Int {
     val steps = listOf(25, 50, 75, 100)
-    return steps.firstOrNull { it > currentPct + 2 } ?: 25
+    if (currentPct >= 98) return 25
+    return steps.firstOrNull { it > currentPct } ?: 25
 }
 
 /** Current screen brightness as a percent, or null when unreadable. */
@@ -3174,8 +5246,10 @@ private fun QuickTogglesWidgetCard(
     /** Chosen groups (widget target); blank = all groups. */
     chosen: Set<String> = emptySet(),
     onChosenChange: (Set<String>) -> Unit = {},
+    pickerTick: Int = 0,
     onOpenPanel: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3199,9 +5273,23 @@ private fun QuickTogglesWidgetCard(
     // X opens the add/remove picker (big PR) — full customization,
     // like the widget-add menu. B or X closes it.
     var pickerOpen by remember { mutableStateOf(false) }
-    val shown = if (chosen.isEmpty()) QUICK_TOGGLE_GROUPS.map { it.first }.toSet() else chosen
+    // Home refresh: the Y menu's "Choose toggles" row bumps
+    // this tick to open the same chooser X opens.
+    LaunchedEffect(pickerTick) {
+        if (pickerTick > 0) pickerOpen = true
+    }
+    // Phase 4 (Chris, Dec 19, 2026): Large shows the
+    // expanded set — every group the picker offers, laid
+    // out fully — while Small/Medium show the user's
+    // chosen compact set. The picker always edits the
+    // chosen set (what S/M render); at Large its picks
+    // still persist for when the tile shrinks back.
+    val allGroups = QUICK_TOGGLE_GROUPS.map { it.first }.toSet()
+    val chosenSet = if (chosen.isEmpty()) allGroups else chosen
+    val large = size.gridRows() >= 3
+    val shown = if (large) allGroups else chosenSet
     fun toggleGroup(id: String) {
-        val next = if (id in shown) shown - id else shown + id
+        val next = if (id in chosenSet) chosenSet - id else chosenSet + id
         if (next.isNotEmpty()) onChosenChange(next)
     }
 
@@ -3265,21 +5353,138 @@ private fun QuickTogglesWidgetCard(
         else -> null
     }
     val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
+    // Chip builders shared by the compact (S/M) and
+    // expanded (Large) layouts — one definition per chip,
+    // so the two layouts can never drift apart.
+    @Composable
+    fun profileChip(mode: ClusterTune.DriveMode, modifier: Modifier) {
+        ToggleChip(
+            label = mode.label,
+            icon = null,
+            on = clusterReady && driveModeUi?.currentMode == mode,
+            modifier = modifier,
+            onClick = {
+                if (!editing) {
+                    val ui = driveModeUi
+                    if (ui != null && clusterReady && !ui.applying) {
+                        ui.onApply(mode)
+                    } else {
+                        onOpenPanel()
+                    }
+                }
+            },
+            onLongPress = onLongPress,
+            onFocused = onFocused
+        )
+    }
+    @Composable
+    fun fanChip(modifier: Modifier) {
+        ToggleChip(
+            label = if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
+            icon = null,
+            on = fan != null && fan != 0,
+            modifier = modifier,
+            onClick = {
+                if (!editing) {
+                    if (fan == null) onOpenPanel() else cycleFan()
+                }
+            },
+            onLongPress = onLongPress,
+            onFocused = onFocused
+        )
+    }
+    @Composable
+    fun radioChip(id: String, modifier: Modifier) {
+        when (id) {
+            "wifi" -> ToggleChip(
+                label = "Wi-Fi",
+                icon = com.overclocked.launcher.controlcenter.CcIcons.Wifi,
+                on = wifi,
+                modifier = modifier,
+                onClick = {
+                    if (!editing) {
+                        openSettings(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                    }
+                },
+                onLongPress = onLongPress,
+                onFocused = onFocused
+            )
+            "bluetooth" -> ToggleChip(
+                label = "Bluetooth",
+                icon = com.overclocked.launcher.controlcenter.CcIcons.Bluetooth,
+                on = bluetooth,
+                modifier = modifier,
+                onClick = {
+                    if (!editing) {
+                        openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    }
+                },
+                onLongPress = onLongPress,
+                onFocused = onFocused
+            )
+            "airplane" -> ToggleChip(
+                label = "Airplane",
+                icon = com.overclocked.launcher.controlcenter.CcIcons.Plane,
+                on = airplane,
+                modifier = modifier,
+                onClick = {
+                    if (!editing) {
+                        openSettings(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+                    }
+                },
+                onLongPress = onLongPress,
+                onFocused = onFocused
+            )
+            "brightness" -> ToggleChip(
+                label = brightnessPct?.let { "$it%" } ?: "—",
+                icon = com.overclocked.launcher.controlcenter.CcIcons.Sun,
+                on = false,
+                modifier = modifier,
+                onClick = { if (!editing) cycleBrightness() },
+                onLongPress = onLongPress,
+                onFocused = onFocused
+            )
+            "dnd" -> ToggleChip(
+                label = "DND",
+                icon = com.overclocked.launcher.controlcenter.CcIcons.Moon,
+                on = dnd,
+                modifier = modifier,
+                onClick = {
+                    if (!editing) {
+                        openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                    }
+                },
+                onLongPress = onLongPress,
+                onFocused = onFocused
+            )
+            "battery" -> ToggleChip(
+                label = "Saver",
+                icon = com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+                on = batterySaver,
+                modifier = modifier,
+                onClick = {
+                    if (!editing) {
+                        openSettings(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                    }
+                },
+                onLongPress = onLongPress,
+                onFocused = onFocused
+            )
+        }
+    }
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        preClickable = Modifier
             .widgetXOption(editing) { pickerOpen = !pickerOpen }
             .onPreviewKeyEvent { e ->
                 if (pickerOpen && e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
                     e.key == androidx.compose.ui.input.key.Key.ButtonB
                 ) { pickerOpen = false; true } else false
-            }
-            .combinedClickable(onClick = { if (!pickerOpen) onOpenPanel() }, onLongClick = onLongPress)
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+            },
+        onClick = { if (!pickerOpen) onOpenPanel() },
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         if (pickerOpen) {
             // Add/remove picker: A toggles a group (persisted via
@@ -3294,19 +5499,28 @@ private fun QuickTogglesWidgetCard(
                     style = mono(10f, 600, LocalAccentColor.current, 0.14f),
                     maxLines = 1,
                 )
+                if (large) {
+                    Text(
+                        "Large shows every group — these picks apply to Small and Medium.",
+                        style = sans(11f, 600, OverclockedColors.TextMuted),
+                        maxLines = 2
+                    )
+                }
                 QUICK_TOGGLE_GROUPS.forEach { (id, label) ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (id in shown) LocalAccentColor.current.copy(alpha = 0.18f) else OverclockedColors.CardElevated)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
                             .combinedClickable(onClick = { toggleGroup(id) }, onLongClick = onLongPress)
-                            .focusOutline()
+                            .onFocusChanged { if (it.isFocused) onFocused() }
+                            .focusOutline(10.dp)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            if (id in shown) "✓" else "＋",
-                            style = mono(12f, 700, if (id in shown) LocalAccentColor.current else OverclockedColors.TextMuted),
+                            if (id in chosenSet) "✓" else "＋",
+                            style = mono(12f, 700, if (id in chosenSet) LocalAccentColor.current else OverclockedColors.TextMuted),
                             maxLines = 1,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
@@ -3316,7 +5530,7 @@ private fun QuickTogglesWidgetCard(
             }
         } else {
         Column(
-            Modifier.fillMaxSize().padding(14.dp),
+            Modifier.fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.Center
         ) {
             NewWidgetHeader(
@@ -3324,125 +5538,81 @@ private fun QuickTogglesWidgetCard(
                 compact = size.heightDp < 105f
             ) {
                 Text(
-                    "Tap for panel",
+                    if (large) "All groups · tap for panel" else "Tap for panel",
                     style = mono(10f, 500, OverclockedColors.TextMuted),
                     maxLines = 1
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            if ("profiles" in shown || "fan" in shown) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if ("profiles" in shown) ClusterTune.DriveMode.entries.forEach { mode ->
-                    ToggleChip(
-                        label = mode.label,
-                        icon = null,
-                        on = clusterReady && driveModeUi?.currentMode == mode,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            if (!editing) {
-                                val ui = driveModeUi
-                                if (ui != null && clusterReady && !ui.applying) {
-                                    ui.onApply(mode)
-                                } else {
-                                    onOpenPanel()
-                                }
-                            }
-                        },
-                        onLongPress = onLongPress
-                    )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (large) {
+                // Expanded layout (phase 4): every group
+                // laid out fully — profiles, fan +
+                // brightness, then the radios in two rows
+                // of three so no chip squeezes.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ClusterTune.DriveMode.entries.forEach { mode ->
+                        profileChip(mode, Modifier.weight(1f))
+                    }
                 }
-                if ("fan" in shown) ToggleChip(
-                    label = if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
-                    icon = null,
-                    on = fan != null && fan != 0,
-                    modifier = Modifier.weight(1.2f),
-                    onClick = {
-                        if (!editing) {
-                            if (fan == null) onOpenPanel() else cycleFan()
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    fanChip(Modifier.weight(1.4f))
+                    radioChip("brightness", Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    radioChip("wifi", Modifier.weight(1f))
+                    radioChip("bluetooth", Modifier.weight(1f))
+                    radioChip("airplane", Modifier.weight(1f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    radioChip("dnd", Modifier.weight(1f))
+                    radioChip("battery", Modifier.weight(1f))
+                    Spacer(Modifier.weight(1f))
+                }
+            } else {
+                // Compact layout (S/M): the chosen set,
+                // tightened spacing.
+                if ("profiles" in shown || "fan" in shown) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if ("profiles" in shown) {
+                            ClusterTune.DriveMode.entries.forEach { mode ->
+                                profileChip(mode, Modifier.weight(1f))
+                            }
                         }
-                    },
-                    onLongPress = onLongPress
-                )
-            }
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-            if (shown.any { it in setOf("wifi", "bluetooth", "airplane", "brightness", "dnd", "battery") }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if ("wifi" in shown) ToggleChip(
-                    label = "Wi-Fi",
-                    icon = com.overclocked.launcher.controlcenter.CcIcons.Wifi,
-                    on = wifi,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (!editing) {
-                            openSettings(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                        if ("fan" in shown) fanChip(Modifier.weight(1.2f))
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                }
+                val radioIds = listOf(
+                    "wifi", "bluetooth", "airplane", "brightness", "dnd", "battery"
+                ).filter { it in shown }
+                if (radioIds.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        radioIds.forEach { id ->
+                            radioChip(id, Modifier.weight(1f))
                         }
-                    },
-                    onLongPress = onLongPress
-                )
-                if ("bluetooth" in shown) ToggleChip(
-                    label = "Bluetooth",
-                    icon = com.overclocked.launcher.controlcenter.CcIcons.Bluetooth,
-                    on = bluetooth,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (!editing) {
-                            openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                        }
-                    },
-                    onLongPress = onLongPress
-                )
-                if ("airplane" in shown) ToggleChip(
-                    label = "Airplane",
-                    icon = com.overclocked.launcher.controlcenter.CcIcons.Plane,
-                    on = airplane,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (!editing) {
-                            openSettings(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
-                        }
-                    },
-                    onLongPress = onLongPress
-                )
-                if ("brightness" in shown) ToggleChip(
-                    label = brightnessPct?.let { "$it%" } ?: "—",
-                    icon = com.overclocked.launcher.controlcenter.CcIcons.Sun,
-                    on = false,
-                    modifier = Modifier.weight(1f),
-                    onClick = { if (!editing) cycleBrightness() },
-                    onLongPress = onLongPress
-                )
-                if ("dnd" in shown) ToggleChip(
-                    label = "DND",
-                    icon = com.overclocked.launcher.controlcenter.CcIcons.Moon,
-                    on = dnd,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (!editing) {
-                            openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                        }
-                    },
-                    onLongPress = onLongPress
-                )
-                if ("battery" in shown) ToggleChip(
-                    label = "Saver",
-                    icon = com.overclocked.launcher.controlcenter.CcIcons.Bolt,
-                    on = batterySaver,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (!editing) {
-                            openSettings(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-                        }
-                    },
-                    onLongPress = onLongPress
-                )
-            }
+                    }
+                }
             }
             if (profileNote != null && !compact) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -3467,21 +5637,23 @@ private fun ToggleChip(
     on: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     val fg = if (on) accent.readableOn() else OverclockedColors.TextPrimary
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (on) accent else OverclockedColors.CardElevated)
+            .background(if (on) accent else Color.White.copy(alpha = 0.06f))
             .border(
                 1.dp,
-                if (on) accent else Color.White.copy(alpha = 0.08f),
+                if (on) accent else Color.White.copy(alpha = 0.16f),
                 RoundedCornerShape(999.dp)
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .focusOutline()
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(16.dp)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -3521,6 +5693,7 @@ private fun ToggleChip(
 private fun RecentCapturesWidgetCard(
     size: TileSize,
     editing: Boolean,
+    onTap: (() -> Unit)? = null,
     onLongPress: () -> Unit,
     onRequestPermission: () -> Unit,
     onFocused: () -> Unit
@@ -3533,10 +5706,15 @@ private fun RecentCapturesWidgetCard(
     var thumbs by remember { mutableStateOf<Map<String, ImageBitmap>>(emptyMap()) }
     var loaded by remember { mutableStateOf(false) }
 
+    // Large audit (Dec 19, 2026): Large shows eight captures
+    // in two rows of four instead of four stretched taller.
+    val large = size.gridRows() >= 3
+    val captureCount = if (large) 8 else 4
+
     fun refresh() {
         granted = Permissions.hasMediaAccess(context)
         scope.launch {
-            val latest = withContext(Dispatchers.IO) { RecentCaptures.latest(context, 4) }
+            val latest = withContext(Dispatchers.IO) { RecentCaptures.latest(context, captureCount) }
             val week = withContext(Dispatchers.IO) { RecentCaptures.countThisWeek(context) }
             val loadedThumbs = withContext(Dispatchers.IO) {
                 latest.mapNotNull { capture ->
@@ -3553,7 +5731,7 @@ private fun RecentCapturesWidgetCard(
             loaded = true
         }
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(captureCount) { refresh() }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -3564,27 +5742,21 @@ private fun RecentCapturesWidgetCard(
     }
 
     val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = {
-                    if (!editing) {
-                        when {
-                            !granted -> onRequestPermission()
-                            captures.isNotEmpty() ->
-                                RecentCaptures.openCapture(context, captures.first())
-                        }
-                    }
-                },
-                onLongClick = onLongPress
-            )
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        onClick = {
+            if (!editing) {
+                if (onTap != null) onTap()
+                else when {
+                    !granted -> onRequestPermission()
+                    captures.isNotEmpty() ->
+                        RecentCaptures.openCapture(context, captures.first())
+                }
+            }
+        },
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
             Modifier.fillMaxSize().padding(14.dp),
@@ -3594,13 +5766,7 @@ private fun RecentCapturesWidgetCard(
                 com.overclocked.launcher.controlcenter.CcIcons.Cam, "RECENT CAPTURES",
                 compact = size.heightDp < 105f
             ) {
-                if (granted) {
-                    Text(
-                        "This week: $weekCount",
-                        style = mono(10.5f, 600, OverclockedColors.TextMuted),
-                        maxLines = 1
-                    )
-                }
+                if (granted) HomePlainChip("This week: $weekCount")
             }
             Spacer(modifier = Modifier.height(10.dp))
             when {
@@ -3641,32 +5807,38 @@ private fun RecentCapturesWidgetCard(
                     maxLines = 2
                 )
                 else -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        captures.forEach { capture ->
-                            CaptureThumb(
-                                capture = capture,
-                                thumb = thumbs[capture.uri.toString()],
-                                modifier = Modifier.weight(1f),
-                                onClick = {
-                                    if (!editing) {
-                                        RecentCaptures.openCapture(context, capture)
-                                    }
-                                },
-                                onLongPress = onLongPress,
-                                onFocused = onFocused
-                            )
-                        }
-                        repeat(4 - captures.size) {
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .aspectRatio(16f / 10f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(OverclockedColors.CardElevated.copy(alpha = 0.5f))
-                            )
+                    // Rows of four; Large carries a second row
+                    // (captureCount 8), smaller sizes one row.
+                    captures.chunked(4).forEachIndexed { rowIndex, rowCaptures ->
+                        if (rowIndex > 0) Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowCaptures.forEach { capture ->
+                                CaptureThumb(
+                                    capture = capture,
+                                    thumb = thumbs[capture.uri.toString()],
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        if (!editing) {
+                                            RecentCaptures.openCapture(context, capture)
+                                        }
+                                    },
+                                    onLongPress = onLongPress,
+                                    onFocused = onFocused
+                                )
+                            }
+                            repeat(4 - rowCaptures.size) {
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .aspectRatio(16f / 10f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.05f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                )
+                            }
                         }
                     }
                     if (!compact) {
@@ -3698,11 +5870,11 @@ private fun CaptureThumb(
     Box(
         modifier = modifier
             .aspectRatio(16f / 10f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(OverclockedColors.CardElevated)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.05f))
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
+            .focusOutline(12.dp),
         contentAlignment = Alignment.Center
     ) {
         if (thumb != null) {
@@ -3719,6 +5891,7 @@ private fun CaptureThumb(
                 modifier = Modifier.size(18.dp)
             )
         }
+        Box(Modifier.fillMaxSize().homeGlassBorderOverlay(12.dp))
         if (capture.isVideo) {
             val duration = RecentCaptures.durationLabel(capture.durationMs)
             Box(
@@ -3748,19 +5921,29 @@ private fun CaptureThumb(
  * no fake deadlines.
  */
 
-/** Up next queue ids from a widget target ("id1,id2,id3", max 3). */
+/**
+ * Up next queue capacity (Chris, Dec 19, 2026: raised from 3
+ * to 10 so the card's slow auto-scroll has a real queue to
+ * walk). Every cap site reads this: target parse/write, the
+ * picker pre-selection, and both queue editors.
+ */
+internal const val UP_NEXT_MAX_GAMES = 10
+
+/** Up next queue ids from a widget target ("id1,id2,…", max [UP_NEXT_MAX_GAMES]). */
 internal fun parseUpNextTarget(target: String): List<String> =
     target.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        .distinct().take(3)
+        .distinct().take(UP_NEXT_MAX_GAMES)
 
-/** The target string for an up next queue (max 3, order kept). */
+/** The target string for an up next queue (max [UP_NEXT_MAX_GAMES], order kept). */
 internal fun upNextTarget(ids: List<String>): String =
-    ids.distinct().take(3).joinToString(",")
+    ids.distinct().take(UP_NEXT_MAX_GAMES).joinToString(",")
 
 /**
  * The queue the picker pre-selects: games already started, most
  * recently played first (continue playing), then unplayed games
- * in library order. Max 3.
+ * in library order. Seeds up to the full queue capacity — the
+ * picker shows every pin numbered, so the user trims before
+ * adding.
  */
 internal fun upNextDefaults(
     games: List<GameEntry>,
@@ -3770,7 +5953,7 @@ internal fun upNextDefaults(
         .filter { (playtime["game:${it.id}"]?.totalMinutes ?: 0) > 0 }
         .sortedByDescending { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
     val unplayed = games.filter { (playtime["game:${it.id}"]?.totalMinutes ?: 0) <= 0 }
-    return (started + unplayed).take(3)
+    return (started + unplayed).take(UP_NEXT_MAX_GAMES)
 }
 
 /** "played today" / "played 2d ago" / "" when never played. */
@@ -3902,8 +6085,9 @@ private fun WidgetGameThumb(game: GameEntry, artPath: String?, modifier: Modifie
     val gradient = gradients[(game.title.hashCode() and 0x7fffffff) % gradients.size]
     Box(
         modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(androidx.compose.ui.graphics.Brush.linearGradient(gradient)),
+            .clip(RoundedCornerShape(12.dp))
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(gradient))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (bitmap != null) {
@@ -3963,22 +6147,47 @@ private fun rememberWidgetRaBadge(badgeName: String?, unlocked: Boolean): ImageB
 }
 
 /**
+ * Home refresh (Dec 19, 2026): the Next unlock widget's
+ * milestones source — the widget target value that switches
+ * the card from RetroAchievements to Rift milestones (the Y
+ * Source row writes it through retargetHomeWidget, the same
+ * per-widget option storage the Clock's "12h" and Thermals'
+ * "F" use). Empty (the default) is achievements, so existing
+ * placements are unchanged. The constant lives in the data
+ * layer (WidgetSources.kt, phase 6) beside the other
+ * dual-source encodings the repository dedups by.
+ */
+
+/** Coral for the milestone flags (the Rift brand coral). */
+private val MilestoneCoral = Color(0xFFE05A4E)
+
+/**
  * 0.5.6: the closest RetroAchievements unlock across the matched
  * sets (see RetroAchievements.closestUnlock for the heuristic),
  * with the account's total points and rank from
  * API_GetUserSummary. Progress comes through the same
  * resolveGame path and caches the Achievements tab uses, so the
- * widget adds no extra fetch cadence. Tap opens the
- * Achievements tab on that game (MainActivity routes signed-out
- * taps to Settings → Accounts instead). Footer parts (last
- * unlock, streak, rank) appear only when real data backs them.
+ * widget adds no extra fetch cadence. Tap opens the widget
+ * detail. Footer parts (last unlock, streak, rank) appear only
+ * when real data backs them.
+ *
+ * Home refresh (Dec 19, 2026): the count follows the size —
+ * Small shows the next 1 unlock, Medium the next 2, Large the
+ * next 5, closest-first with a progress bar each (the ranked
+ * list is RetroAchievements.closestUnlocks, whose first entry
+ * is the old closest unlock). The Y Source row switches the
+ * widget to Rift milestones instead: the next 1/2/5 locked
+ * milestones from the shared evaluation, coral flags in place
+ * of the gold medallions, milestone points in the header.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RaNextUnlockWidgetCard(
     size: TileSize,
+    widget: HomeWidget,
     games: List<GameEntry>,
     playtime: Map<String, PlaytimeEntry>,
+    milestoneStates: List<com.overclocked.launcher.data.Milestones.State> = emptyList(),
     editing: Boolean,
     onOpenAchievements: (String?) -> Unit,
     onLongPress: () -> Unit,
@@ -3986,6 +6195,15 @@ private fun RaNextUnlockWidgetCard(
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
+    val milestonesSource = widget.target == NEXT_UNLOCK_MILESTONES_TARGET
+    // Size classes by grid footprint (Wide presets: S 2x2,
+    // M 4x2, L 4x3): narrow tiles are Small even at 2 rows,
+    // the same rule the Clock uses.
+    val unlockCount = when {
+        size.gridRows() >= 3 -> 5
+        size.spanCols() <= 2 -> 1
+        else -> 2
+    }
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
     var matched by remember(username) {
         mutableStateOf<List<Pair<GameEntry, com.overclocked.launcher.data.RetroAchievements.RaGameProgress>>?>(null)
@@ -3993,8 +6211,8 @@ private fun RaNextUnlockWidgetCard(
     var summary by remember(username) {
         mutableStateOf<com.overclocked.launcher.data.RetroAchievements.RaUserSummary?>(null)
     }
-    LaunchedEffect(username, games) {
-        if (username == null) {
+    LaunchedEffect(username, games, milestonesSource) {
+        if (milestonesSource || username == null) {
             matched = null
             summary = null
             return@LaunchedEffect
@@ -4002,165 +6220,144 @@ private fun RaNextUnlockWidgetCard(
         summary = com.overclocked.launcher.data.RetroAchievements.userSummary(context)
         matched = com.overclocked.launcher.data.RetroAchievements.matchedProgress(context, games)
     }
-    val next = matched?.let { pairs ->
-        com.overclocked.launcher.data.RetroAchievements.closestUnlock(pairs) { id ->
+    val ranked = matched?.let { pairs ->
+        com.overclocked.launcher.data.RetroAchievements.closestUnlocks(pairs, { id ->
             playtime["game:$id"]?.lastPlayedEpochMs ?: 0L
-        }
+        }, limit = unlockCount)
+    }.orEmpty()
+    val nextMilestones = remember(milestoneStates, unlockCount) {
+        com.overclocked.launcher.data.Milestones.nextMilestones(milestoneStates, unlockCount)
     }
     val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = { if (!editing) onOpenAchievements(next?.game?.id) },
-                onLongClick = onLongPress
-            )
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        onClick = { if (!editing) onOpenAchievements(ranked.firstOrNull()?.game?.id) },
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
-            Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.Center
+            Modifier.fillMaxSize().padding(14.dp)
         ) {
             NewWidgetHeader(
-                com.overclocked.launcher.controlcenter.CcIcons.Trophy, "RETROACHIEVEMENTS",
+                if (milestonesSource) {
+                    com.overclocked.launcher.controlcenter.CcIcons.Flag
+                } else {
+                    com.overclocked.launcher.controlcenter.CcIcons.Trophy
+                },
+                if (milestonesSource) "MILESTONES" else "RETROACHIEVEMENTS",
                 compact = size.heightDp < 105f
             ) {
-                summary?.totalPoints?.let { points ->
+                if (milestonesSource) {
                     Text(
-                        "%,d pts".format(java.util.Locale.US, points),
-                        style = mono(11f, 700, accent),
+                        "%,d pts".format(
+                            java.util.Locale.US,
+                            com.overclocked.launcher.data.Milestones.totalPoints(milestoneStates)
+                        ),
+                        style = mono(11f, 700, MilestoneCoral),
                         maxLines = 1
                     )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            when {
-                username == null -> Text(
-                    "Sign in to RetroAchievements in Settings",
-                    style = sans(13f, 700, OverclockedColors.TextPrimary),
-                    maxLines = 2
-                )
-                matched == null -> Text(
-                    "Checking your sets…",
-                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
-                    maxLines = 1
-                )
-                matched.isNullOrEmpty() -> Text(
-                    "No matched achievement sets yet — games with RetroAchievements sets show up here.",
-                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
-                    maxLines = 2
-                )
-                next == null -> Text(
-                    "Every matched set is complete. Nice work.",
-                    style = sans(13f, 700, OverclockedColors.TextPrimary),
-                    maxLines = 2
-                )
-                else -> {
-                    val achievement = next.achievement
-                    val progress = next.progress
-                    val badge = rememberWidgetRaBadge(achievement.badgeName, achievement.unlocked)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(
-                                    androidx.compose.ui.graphics.Brush.linearGradient(
-                                        listOf(Color(0xFFE8B93E), Color(0xFF9A6B12))
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (badge != null) {
-                                Image(
-                                    bitmap = badge,
-                                    contentDescription = achievement.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            } else {
-                                Text(
-                                    "RA",
-                                    style = mono(14f, 800, Color(0xFF2A1D04)),
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "Closest unlock: \"${achievement.title}\"",
-                                style = sans(14.5f, 800, OverclockedColors.TextPrimary),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                "${next.game.title} · ${progress.unlockedCount} of ${progress.achievements.size} in set",
-                                style = sans(11.5f, 600, OverclockedColors.TextMuted),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
+                } else {
+                    summary?.totalPoints?.let { points ->
                         Text(
-                            "${achievement.points} pts",
-                            style = mono(12f, 700, accent),
+                            "%,d pts".format(java.util.Locale.US, points),
+                            style = mono(11f, 700, accent),
                             maxLines = 1
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    WidgetBar(
-                        if (progress.achievements.isNotEmpty()) {
-                            progress.unlockedCount.toFloat() /
-                                progress.achievements.size.toFloat()
-                        } else {
-                            0f
-                        },
-                        accent
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            if (milestonesSource) {
+                when {
+                    milestoneStates.isEmpty() -> Text(
+                        "Milestones start with your first session.",
+                        style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 2
                     )
-                    if (!compact) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        val allProgress = matched.orEmpty().map { it.second }
-                        val footerParts = buildList {
-                            com.overclocked.launcher.data.RetroAchievements
-                                .lastUnlockAgoLabel(allProgress)
-                                ?.let { add("Last unlock $it") }
-                            val streak = com.overclocked.launcher.data.RetroAchievements
-                                .unlockStreakDays(
-                                    com.overclocked.launcher.data.RetroAchievements
-                                        .earnedDays(allProgress)
-                                )
-                            if (streak >= 2) add("$streak-day streak")
+                    nextMilestones.isEmpty() -> Text(
+                        "Every milestone earned. Rift legend.",
+                        style = sans(13f, 700, OverclockedColors.TextPrimary),
+                        maxLines = 2
+                    )
+                    else -> {
+                        nextMilestones.forEachIndexed { index, state ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            MilestoneUnlockRow(state, unlockCount)
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                if (footerParts.isEmpty()) {
-                                    "${allProgress.size} matched sets"
-                                } else {
-                                    footerParts.joinToString(" · ")
-                                },
-                                style = sans(11f, 600, OverclockedColors.TextMuted),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            summary?.rank?.let { rank ->
+                        Spacer(modifier = Modifier.weight(1f))
+                        val earned = milestoneStates.count { it.unlocked }
+                        Text(
+                            "$earned of ${milestoneStates.size} milestones earned",
+                            style = sans(11f, 600, OverclockedColors.TextMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
+                when {
+                    username == null -> Text(
+                        "Sign in to RetroAchievements in Settings",
+                        style = sans(13f, 700, OverclockedColors.TextPrimary),
+                        maxLines = 2
+                    )
+                    matched == null -> Text(
+                        "Checking your sets…",
+                        style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                    matched.isNullOrEmpty() -> Text(
+                        "No matched achievement sets yet — games with RetroAchievements sets show up here.",
+                        style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 2
+                    )
+                    ranked.isEmpty() -> Text(
+                        "Every matched set is complete. Nice work.",
+                        style = sans(13f, 700, OverclockedColors.TextPrimary),
+                        maxLines = 2
+                    )
+                    else -> {
+                        ranked.forEachIndexed { index, unlock ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            RaUnlockRow(unlock, unlockCount)
+                        }
+                        if (!compact) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            val allProgress = matched.orEmpty().map { it.second }
+                            val footerParts = buildList {
+                                com.overclocked.launcher.data.RetroAchievements
+                                    .lastUnlockAgoLabel(allProgress)
+                                    ?.let { add("Last unlock $it") }
+                                val streak = com.overclocked.launcher.data.RetroAchievements
+                                    .unlockStreakDays(
+                                        com.overclocked.launcher.data.RetroAchievements
+                                            .earnedDays(allProgress)
+                                    )
+                                if (streak >= 2) add("$streak-day streak")
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    "Rank #%,d".format(java.util.Locale.US, rank),
-                                    style = mono(11f, 600, OverclockedColors.TextMuted),
-                                    maxLines = 1
+                                    if (footerParts.isEmpty()) {
+                                        "${allProgress.size} matched sets"
+                                    } else {
+                                        footerParts.joinToString(" · ")
+                                    },
+                                    style = sans(11f, 600, OverclockedColors.TextMuted),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                summary?.rank?.let { rank ->
+                                    Text(
+                                        "Rank #%,d".format(java.util.Locale.US, rank),
+                                        style = mono(11f, 600, OverclockedColors.TextMuted),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -4171,12 +6368,170 @@ private fun RaNextUnlockWidgetCard(
 }
 
 /**
- * 0.5.6: the user's backlog queue — up to 3 pinned games, stored
- * as comma-separated ids in the widget target. Rows launch
- * through the same onLaunchGame path the GAME and JUMP_BACK_IN
- * tiles use; Y (via the focus report) opens Edit queue. Sub-lines
- * show real playtime and last played — Rift has no beat-time
- * data, so nothing here estimates hours left.
+ * One ranked RA unlock row: gold medallion (the badge, or the
+ * RA monogram until it loads), title + set progress, points
+ * chip, and the set's progress bar. [count] is how many rows
+ * the tile shows — 1 keeps the hero medallion, 5 tightens so
+ * the Large list fills its tile without clipping.
+ */
+@Composable
+private fun RaUnlockRow(
+    unlock: com.overclocked.launcher.data.RetroAchievements.RaNextUnlock,
+    count: Int
+) {
+    val accent = LocalAccentColor.current
+    val achievement = unlock.achievement
+    val progress = unlock.progress
+    val badge = rememberWidgetRaBadge(achievement.badgeName, achievement.unlocked)
+    val medallionSize = when (count) {
+        1 -> 46.dp
+        2 -> 38.dp
+        else -> 30.dp
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(medallionSize)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(Color(0xFFF2D06B), Color(0xFFB8860B))
+                        )
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (badge != null) {
+                    Image(
+                        bitmap = badge,
+                        contentDescription = achievement.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        "RA",
+                        style = mono(if (count >= 5) 10f else 14f, 800, Color(0xFF2A1D04)),
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    if (count == 1) {
+                        "Closest unlock: \"${achievement.title}\""
+                    } else {
+                        achievement.title
+                    },
+                    style = sans(if (count >= 5) 12.5f else 14.5f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "${unlock.game.title} · ${progress.unlockedCount} of ${progress.achievements.size} in set",
+                    style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            HomeAccentChip("${achievement.points} pts")
+        }
+        Spacer(modifier = Modifier.height(if (count >= 5) 4.dp else 8.dp))
+        WidgetBar(
+            if (progress.achievements.isNotEmpty()) {
+                progress.unlockedCount.toFloat() /
+                    progress.achievements.size.toFloat()
+            } else {
+                0f
+            },
+            accent
+        )
+    }
+}
+
+/**
+ * One ranked milestone row: the coral flag tile (gold
+ * medallions are achievements; milestones fly the flag),
+ * title + live progress, points chip, coral progress bar.
+ */
+@Composable
+private fun MilestoneUnlockRow(
+    state: com.overclocked.launcher.data.Milestones.State,
+    count: Int
+) {
+    val tileSize = when (count) {
+        1 -> 46.dp
+        2 -> 38.dp
+        else -> 30.dp
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(tileSize)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(MilestoneCoral, Color(0xFFB23A30))
+                        )
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    com.overclocked.launcher.controlcenter.CcIcons.Flag,
+                    contentDescription = state.def.title,
+                    tint = Color.White,
+                    modifier = Modifier.size(if (count >= 5) 16.dp else 22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    state.def.title,
+                    style = sans(if (count >= 5) 12.5f else 14.5f, 800, OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    buildString {
+                        append(state.progressText)
+                        state.bestGameTitle?.let { append(" · $it") }
+                        if (state.remainingText.isNotEmpty()) {
+                            append(" · ${state.remainingText}")
+                        }
+                    },
+                    style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            HomeAccentChip("${state.def.points} pts")
+        }
+        Spacer(modifier = Modifier.height(if (count >= 5) 4.dp else 8.dp))
+        WidgetBar(state.progressFraction, MilestoneCoral)
+    }
+}
+
+/**
+ * 0.5.6: the user's backlog queue — up to [UP_NEXT_MAX_GAMES]
+ * pinned games, stored as comma-separated ids in the widget
+ * target. Rows launch through the same onLaunchGame path the
+ * GAME and JUMP_BACK_IN tiles use; Y (via the focus report)
+ * opens Edit queue. The queue slow-scrolls when it overflows
+ * the tile and holds still while focused (Dec 19, 2026).
+ * Sub-lines show real playtime and last played — Rift has no
+ * beat-time data, so nothing here estimates hours left.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -4187,31 +6542,40 @@ private fun UpNextWidgetCard(
     playtime: Map<String, PlaytimeEntry>,
     gameArtwork: Map<String, String>,
     editing: Boolean,
+    onTap: () -> Unit = {},
     onLaunchGame: (GameEntry) -> Unit,
     onLongPress: () -> Unit,
     onFocused: () -> Unit
 ) {
     val queue = parseUpNextTarget(widget.target)
         .mapNotNull { id -> games.firstOrNull { it.id == id } }
-    val compact = size.heightDp < 140f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    val compact = size.gridRows() <= 1
+    // Auto-scroll pause (Chris, Dec 19, 2026): focusing the
+    // widget or any queue row holds the scroll still so a game
+    // can be picked; it resumes when focus leaves. Card focus
+    // arrives via onFocusState, row focus via hasFocus on the
+    // content column (the card's own focus node is an ancestor
+    // of the column, so neither signal alone covers both).
+    var cardFocused by remember { mutableStateOf(false) }
+    var rowsFocused by remember { mutableStateOf(false) }
+    val reduceEffects = LocalReduceEffects.current
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
+        onFocusState = { cardFocused = it },
     ) {
         Column(
-            Modifier.fillMaxSize().padding(14.dp),
-            verticalArrangement = Arrangement.Center
+            Modifier
+                .fillMaxSize()
+                .padding(14.dp)
+                .onFocusChanged { rowsFocused = it.hasFocus }
         ) {
             NewWidgetHeader(
                 com.overclocked.launcher.controlcenter.CcIcons.ListIcon, "UP NEXT",
-                compact = size.heightDp < 105f
+                compact = compact
             ) {
                 Text(
                     "${queue.size} pinned",
@@ -4221,49 +6585,65 @@ private fun UpNextWidgetCard(
             }
             Spacer(modifier = Modifier.height(8.dp))
             if (queue.isEmpty()) {
-                Text(
-                    if (widget.target.isBlank()) {
-                        "Pin up to 3 games — Y to edit."
-                    } else {
-                        "Queued games left your library — Y to edit."
-                    },
-                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
-                    maxLines = 2
-                )
+                Box(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        if (widget.target.isBlank()) {
+                            "Pin up to $UP_NEXT_MAX_GAMES games — Y to edit."
+                        } else {
+                            "Queued games left your library — Y to edit."
+                        },
+                        style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                        maxLines = 2
+                    )
+                }
             } else {
-                queue.take(if (compact) 2 else 3).forEach { game ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .combinedClickable(
-                                onClick = { if (!editing) onLaunchGame(game) },
-                                onLongClick = onLongPress
+                // The whole queue (up to 10) in one slow
+                // auto-scroll: one 44dp row per glide, loop
+                // back to the top. A queue that fits the
+                // viewport never moves (maxValue 0).
+                AutoScrollColumn(
+                    autoScroll = !cardFocused && !rowsFocused && !editing && !reduceEffects,
+                    stepDp = 44.dp,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                ) {
+                    queue.forEach { game ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .combinedClickable(
+                                    onClick = { if (!editing) onLaunchGame(game) },
+                                    onLongClick = onLongPress
+                                )
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                .focusOutline(12.dp)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WidgetGameThumb(
+                                game = game,
+                                artPath = gameArtwork[game.id],
+                                modifier = Modifier.size(36.dp)
                             )
-                            .onFocusChanged { if (it.isFocused) onFocused() }
-                            .focusOutline()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        WidgetGameThumb(
-                            game = game,
-                            artPath = gameArtwork[game.id],
-                            modifier = Modifier.size(36.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                game.title,
-                                style = sans(13.5f, 800, OverclockedColors.TextPrimary),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                upNextSub(game, playtime["game:${game.id}"]),
-                                style = sans(11f, 600, OverclockedColors.TextMuted),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    game.title,
+                                    style = sans(13.5f, 800, OverclockedColors.TextPrimary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    upNextSub(game, playtime["game:${game.id}"]),
+                                    style = sans(11f, 600, OverclockedColors.TextMuted),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -4291,6 +6671,8 @@ private fun PickForMeWidgetCard(
     playtime: Map<String, PlaytimeEntry>,
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String> = emptyMap(),
+    // Scraped SteamGridDB icons, for the Small icon-tile face.
+    gameIconArtwork: Map<String, String> = emptyMap(),
     editing: Boolean,
     onLaunchGame: (GameEntry) -> Unit,
     onRetarget: (String, String) -> Unit,
@@ -4331,12 +6713,14 @@ private fun PickForMeWidgetCard(
         pickId = drawn.id
         onRetarget(pickTarget(drawn.id, unplayedOnly), widget.label)
     }
-    // Round 2: the pick takes over the tile like a pinned Game
-    // widget — hero art fills it, the game's logo rides in
-    // front, a dice badge marks it as the random pick. Box art
-    // stands in when there's no hero; the title stands in when
-    // there's no logo. Tap launches, the pills (and Y) reroll —
-    // behavior unchanged, only the face changed.
+    // Size faces by grid footprint (Chris, Dec 19, 2026):
+    // Small (1 row) is the scraped game icon filling the
+    // whole square tile with the label, title, and reroll
+    // control overlaid (phase 4); Medium (2 rows) is the box
+    // art face; Large (3+ rows) is hero art with the logo on
+    // top. Every face keeps the dice badge, tap-to-launch, and
+    // reroll (pills at Medium/Large, round button + Y at
+    // Small); the Only-unplayed toggle stays in the Y band.
     val context = LocalContext.current
     val lookCfg = LocalGameLook.current
     val tileMaxDim = (size.heightDp * LocalDensity.current.density * 1.5f)
@@ -4352,22 +6736,25 @@ private fun PickForMeWidgetCard(
     val coverLoad = rememberArtworkLoad(
         context, pick?.let { gameArtwork[it.id] }, tileMaxDim
     )
-    val bgBitmap = heroLoad.bitmap ?: coverLoad.bitmap
+    val iconLoad = rememberArtworkLoad(
+        context, pick?.let { gameIconArtwork[it.id] }, 256
+    )
+    val heroBitmap = heroLoad.bitmap
+    val coverBitmap = coverLoad.bitmap
     val logoBitmap = logoLoad.bitmap
-    val tiny = size.heightDp < 105f
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = { if (!editing && pick != null) onLaunchGame(pick) },
-                onLongClick = onLongPress
-            )
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    val iconBitmap = iconLoad.bitmap
+    val gridRows = size.gridRows()
+    val small = gridRows <= 1
+    val medium = gridRows == 2
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        // Phase 4: Small is a full-bleed art face too, so
+        // every face with a pick carries the art border.
+        artVariant = pick != null,
+        onClick = { if (!editing && pick != null) onLaunchGame(pick) },
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         if (pick == null) {
             Column(
@@ -4376,7 +6763,7 @@ private fun PickForMeWidgetCard(
             ) {
                 NewWidgetHeader(
                     com.overclocked.launcher.controlcenter.CcIcons.Dice, "PICK FOR ME",
-                    compact = tiny
+                    compact = small
                 ) {
                     if (unplayedOnly) {
                         Text(
@@ -4400,153 +6787,402 @@ private fun PickForMeWidgetCard(
                 )
             }
         } else {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (bgBitmap != null) {
-                    Image(
-                        bitmap = bgBitmap,
-                        contentDescription = pick.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    // No art at all: the letter-tile gradient the
-                    // other widgets fall back to, so the tile is
-                    // never blank while art loads or is missing.
-                    val gradients = listOf(
-                        listOf(Color(0xFF7C3AED), Color(0xFFDB2777)),
-                        listOf(Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
-                        listOf(Color(0xFFF59E0B), Color(0xFFB91C1C)),
-                        listOf(Color(0xFF10B981), Color(0xFF065F46)),
-                        listOf(Color(0xFFFF8585), Color(0xFF6D28D9))
-                    )
-                    val gradient = gradients[
-                        (pick.title.hashCode() and 0x7fffffff) % gradients.size
-                    ]
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            androidx.compose.ui.graphics.Brush.linearGradient(gradient)
-                        )
-                    )
-                }
-                // Legibility scrim for the logo / title / pills.
-                Box(
-                    Modifier.fillMaxSize().background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.18f),
-                                Color.Black.copy(alpha = 0.42f)
+            // Letter-tile gradient fallback shared by all faces,
+            // so the tile is never blank while art loads or is
+            // missing.
+            val gradients = listOf(
+                listOf(Color(0xFF7C3AED), Color(0xFFDB2777)),
+                listOf(Color(0xFF0EA5E9), Color(0xFF1E3A8A)),
+                listOf(Color(0xFFF59E0B), Color(0xFFB91C1C)),
+                listOf(Color(0xFF10B981), Color(0xFF065F46)),
+                listOf(Color(0xFFFF8585), Color(0xFF6D28D9))
+            )
+            val gradient = gradients[
+                (pick.title.hashCode() and 0x7fffffff) % gradients.size
+            ]
+            when {
+                small -> {
+                    // Small (Chris, Dec 19, phase 4): the
+                    // scraped game icon fills the whole
+                    // square tile; the "Pick for me" label,
+                    // the game title, and the reroll control
+                    // overlay it on a scrim. Fallbacks keep
+                    // the full-bleed shape: logo over the
+                    // letter gradient, then cover, then the
+                    // letter tile. Tap launches; the round
+                    // reroll button (and Y) redraws.
+                    Box(Modifier.fillMaxSize()) {
+                        when {
+                            iconBitmap != null -> Image(
+                                bitmap = iconBitmap,
+                                contentDescription = pick.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            logoBitmap != null -> {
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                    )
+                                )
+                                Image(
+                                    bitmap = logoBitmap,
+                                    contentDescription = pick.title,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(14.dp)
+                                )
+                            }
+                            coverBitmap != null -> Image(
+                                bitmap = coverBitmap,
+                                contentDescription = pick.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            else -> Box(
+                                Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    pick.title.take(1).uppercase(),
+                                    style = sans(34f, 800, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        // Legibility scrim: light at the top
+                        // for the label, deep at the bottom
+                        // for the title + reroll row.
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.34f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.72f)
+                                    )
+                                )
                             )
                         )
-                    )
-                )
-                if (logoBitmap != null) {
-                    Image(
-                        bitmap = logoBitmap,
-                        contentDescription = pick.title,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(
-                                start = 18.dp, end = 18.dp, top = 14.dp,
-                                bottom = if (tiny) 14.dp else 52.dp
+                        // "Pick for me" label chip, top-start.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color.Black.copy(alpha = 0.5f))
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                "PICK FOR ME",
+                                style = mono(8.5f, 700, Color.White, 0.14f),
+                                maxLines = 1
                             )
-                    )
-                } else {
-                    Text(
-                        pick.title,
-                        style = com.overclocked.launcher.controlcenter.riftTitle(
-                            if (tiny) 15f else 19f, 800, Color.White
-                        ),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(
-                                start = 16.dp, end = 16.dp,
-                                bottom = if (tiny) 0.dp else 36.dp
-                            )
-                    )
-                }
-                // Dice badge: this tile is the random pick.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .size(28.dp)
-                        .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(accent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        com.overclocked.launcher.controlcenter.CcIcons.Dice,
-                        contentDescription = null,
-                        tint = accent.readableOn(),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                if (unplayedOnly) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.Black.copy(alpha = 0.5f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            "Unplayed only",
-                            style = mono(9.5f, 600, Color.White),
-                            maxLines = 1
+                        }
+                        PickForMeDiceBadge(
+                            accent, Modifier.align(Alignment.TopEnd).padding(8.dp), 20.dp
                         )
+                        // Title + reroll control over the
+                        // bottom scrim.
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    pick.title,
+                                    style = sans(13f, 800, Color.White),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (size.heightDp >= 120f) {
+                                    Text(
+                                        upNextSub(pick, playtime["game:${pick.id}"]) +
+                                            if (unplayedOnly) " · unplayed only" else "",
+                                        style = sans(10f, 600, Color.White.copy(alpha = 0.78f)),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            // Reroll control: a round button
+                            // that redraws without launching.
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .border(
+                                        1.dp, Color.White.copy(alpha = 0.28f),
+                                        androidx.compose.foundation.shape.CircleShape
+                                    )
+                                    .combinedClickable(
+                                        onClick = { if (!editing) reroll() },
+                                        onLongClick = onLongPress
+                                    )
+                                    .onFocusChanged { if (it.isFocused) onFocused() }
+                                    .focusOutline(15.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "↻",
+                                    style = sans(16f, 800, Color.White),
+                                    maxLines = 1
+                                )
+                            }
+                        }
                     }
                 }
-                if (!tiny) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(accent)
-                                .combinedClickable(
-                                    onClick = { if (!editing) onLaunchGame(pick) },
-                                    onLongClick = onLongPress
+                medium -> {
+                    // Medium: the box art face — cover fills the
+                    // tile (hero stands in when there is no
+                    // cover), title + sub + pills over the
+                    // bottom scrim.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val boxBitmap = coverBitmap ?: heroBitmap
+                        if (boxBitmap != null) {
+                            Image(
+                                bitmap = boxBitmap,
+                                contentDescription = pick.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(gradient)
                                 )
-                                .onFocusChanged { if (it.isFocused) onFocused() }
-                                .focusOutline()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                "▶ Play this",
-                                style = sans(12f, 800, accent.readableOn()),
-                                maxLines = 1
                             )
                         }
                         Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.Black.copy(alpha = 0.55f))
-                                .combinedClickable(
-                                    onClick = { if (!editing) reroll() },
-                                    onLongClick = onLongPress
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.12f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.62f)
+                                    )
                                 )
-                                .onFocusChanged { if (it.isFocused) onFocused() }
-                                .focusOutline()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(12.dp)
                         ) {
                             Text(
-                                "↻ Reroll",
-                                style = sans(12f, 800, Color.White),
-                                maxLines = 1
+                                pick.title,
+                                style = com.overclocked.launcher.controlcenter.riftTitle(
+                                    17f, 800, Color.White
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                upNextSub(pick, playtime["game:${pick.id}"]),
+                                style = sans(11f, 600, Color.White.copy(alpha = 0.75f)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            PickForMePills(
+                                accent = accent,
+                                editing = editing,
+                                onPlay = { onLaunchGame(pick) },
+                                onReroll = { reroll() },
+                                onLongPress = onLongPress,
+                                onFocused = onFocused,
                             )
                         }
+                        PickForMeDiceBadge(
+                            accent, Modifier.align(Alignment.TopEnd).padding(10.dp), 28.dp
+                        )
+                        if (unplayedOnly) {
+                            PickForMeUnplayedPill(
+                                Modifier.align(Alignment.TopStart).padding(10.dp)
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    // Large: hero art with the logo on top (the
+                    // Round 2 face). Cover stands in when there
+                    // is no hero; the title stands in when there
+                    // is no logo.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val bgBitmap = heroBitmap ?: coverBitmap
+                        if (bgBitmap != null) {
+                            Image(
+                                bitmap = bgBitmap,
+                                contentDescription = pick.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize().background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(gradient)
+                                )
+                            )
+                        }
+                        // Legibility scrim for the logo / title / pills.
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.18f),
+                                        Color.Black.copy(alpha = 0.42f)
+                                    )
+                                )
+                            )
+                        )
+                        if (logoBitmap != null) {
+                            Image(
+                                bitmap = logoBitmap,
+                                contentDescription = pick.title,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        start = 18.dp, end = 18.dp, top = 14.dp,
+                                        bottom = 52.dp
+                                    )
+                            )
+                        } else {
+                            Text(
+                                pick.title,
+                                style = com.overclocked.launcher.controlcenter.riftTitle(
+                                    19f, 800, Color.White
+                                ),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .padding(
+                                        start = 16.dp, end = 16.dp,
+                                        bottom = 36.dp
+                                    )
+                            )
+                        }
+                        PickForMeDiceBadge(
+                            accent, Modifier.align(Alignment.TopEnd).padding(10.dp), 28.dp
+                        )
+                        if (unplayedOnly) {
+                            PickForMeUnplayedPill(
+                                Modifier.align(Alignment.TopStart).padding(10.dp)
+                            )
+                        }
+                        PickForMePills(
+                            accent = accent,
+                            editing = editing,
+                            onPlay = { onLaunchGame(pick) },
+                            onReroll = { reroll() },
+                            onLongPress = onLongPress,
+                            onFocused = onFocused,
+                            modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+/** Dice badge marking the random pick (all Pick for me faces). */
+@Composable
+private fun PickForMeDiceBadge(accent: Color, modifier: Modifier = Modifier, size: Dp) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(accent),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            com.overclocked.launcher.controlcenter.CcIcons.Dice,
+            contentDescription = null,
+            tint = accent.readableOn(),
+            modifier = Modifier.size(size * 0.57f)
+        )
+    }
+}
+
+/** "Unplayed only" marker for the art faces. */
+@Composable
+private fun PickForMeUnplayedPill(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.Black.copy(alpha = 0.5f))
+            .padding(horizontal = 8.dp, vertical = 3.dp)
+    ) {
+        Text(
+            "Unplayed only",
+            style = mono(9.5f, 600, Color.White),
+            maxLines = 1
+        )
+    }
+}
+
+/** Play / Reroll pills for the Medium and Large faces. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PickForMePills(
+    accent: Color,
+    editing: Boolean,
+    onPlay: () -> Unit,
+    onReroll: () -> Unit,
+    onLongPress: () -> Unit,
+    onFocused: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(accent)
+                .combinedClickable(
+                    onClick = { if (!editing) onPlay() },
+                    onLongClick = onLongPress
+                )
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .focusOutline(14.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                "▶ Play this",
+                style = sans(12f, 800, accent.readableOn()),
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                .combinedClickable(
+                    onClick = { if (!editing) onReroll() },
+                    onLongClick = onLongPress
+                )
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .focusOutline(14.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                "↻ Reroll",
+                style = sans(12f, 800, Color.White),
+                maxLines = 1
+            )
         }
     }
 }
@@ -4565,6 +7201,7 @@ private fun PickForMeWidgetCard(
 private fun FreeThisWeekWidgetCard(
     size: TileSize,
     editing: Boolean,
+    onTap: (() -> Unit)? = null,
     onLongPress: () -> Unit,
     onFocused: () -> Unit
 ) {
@@ -4595,24 +7232,18 @@ private fun FreeThisWeekWidgetCard(
     // storefront chip stays at every size — which store a
     // pick is free on is the first thing worth seeing.
     val namesOnly = size.heightDp < 170f || size.spanCols() <= 3
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(
-                onClick = {
-                    if (!editing) {
-                        if (current?.failed == true) reloadTick++
-                        else if (current != null) openUrl(current.issueUrl)
-                    }
-                },
-                onLongClick = onLongPress
-            )
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(),
-        colors = CardDefaults.cardColors(containerColor = tileCardColor()),
-        border = com.overclocked.launcher.ui.theme.TileBorder
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        onClick = {
+            if (!editing) {
+                if (onTap != null) onTap()
+                else if (current?.failed == true) reloadTick++
+                else if (current != null) openUrl(current.issueUrl)
+            }
+        },
+        onLongClick = onLongPress,
+        onFocused = onFocused,
     ) {
         Column(
             Modifier.fillMaxSize().padding(14.dp),
@@ -4621,13 +7252,13 @@ private fun FreeThisWeekWidgetCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .combinedClickable(
                         onClick = { if (current != null) openUrl(current.issueUrl) },
                         onLongClick = onLongPress
                     )
                     .onFocusChanged { if (it.isFocused) onFocused() }
-                    .focusOutline()
+                    .focusOutline(12.dp)
             ) {
                 // Round 2: the kicker and the ends date shared
                 // one row and meshed at narrow widths. Wide
@@ -4721,13 +7352,13 @@ private fun FreeThisWeekWidgetCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .combinedClickable(
                                     onClick = { openUrl(pick.claimUrl) },
                                     onLongClick = onLongPress
                                 )
                                 .onFocusChanged { if (it.isFocused) onFocused() }
-                                .focusOutline()
+                                .focusOutline(12.dp)
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -4743,12 +7374,13 @@ private fun FreeThisWeekWidgetCard(
                             ]
                             if (!namesOnly) Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         androidx.compose.ui.graphics.Brush
                                             .linearGradient(gradient)
-                                    ),
+                                    )
+                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -4792,41 +7424,10 @@ private fun FreeThisWeekWidgetCard(
                                 .FreeThisWeek.storefrontLabel(pick)
                             if (storefront != null && size.spanCols() >= 2) {
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            LocalAccentColor.current.copy(alpha = 0.14f)
-                                        )
-                                        .border(
-                                            1.dp,
-                                            LocalAccentColor.current.copy(alpha = 0.55f),
-                                            RoundedCornerShape(999.dp)
-                                        )
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        storefront.uppercase(),
-                                        style = mono(
-                                            9.5f, 800, LocalAccentColor.current
-                                        ),
-                                        maxLines = 1
-                                    )
-                                }
+                                HomePlainChip(storefront.uppercase())
                             }
                             if (!namesOnly) Spacer(modifier = Modifier.width(8.dp))
-                            if (!namesOnly) Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(WidgetGreen)
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    "FREE",
-                                    style = mono(9.5f, 800, Color(0xFF08130D)),
-                                    maxLines = 1
-                                )
-                            }
+                            if (!namesOnly) HomeAccentChip("FREE")
                         }
                     }
                 }
@@ -4835,13 +7436,13 @@ private fun FreeThisWeekWidgetCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .combinedClickable(
                         onClick = { if (current != null) openUrl(current.issueUrl) },
                         onLongClick = onLongPress
                     )
                     .onFocusChanged { if (it.isFocused) onFocused() }
-                    .focusOutline()
+                    .focusOutline(12.dp)
             ) {
                 Text(
                     buildString {

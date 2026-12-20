@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -17,7 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,11 +35,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +102,11 @@ fun MenuSheet(
         ControllerHint("D-pad", "Move", null)
     ),
     footerRightContent: (@Composable () -> Unit)? = null,
+    // False for bodies that manage their own bounded scroll
+    // regions (the widget detail panel's two columns): the
+    // body then fills the panel height without scrolling, so
+    // weighted children get finite constraints.
+    scrollBody: Boolean = true,
     header: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -160,7 +174,10 @@ fun MenuSheet(
                     Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .verticalScroll(bodyScroll)
+                        .then(
+                            if (scrollBody) Modifier.verticalScroll(bodyScroll)
+                            else Modifier
+                        )
                 ) {
                     content()
                 }
@@ -576,6 +593,421 @@ fun SheetPill(
             ),
             maxLines = 1
         )
+    }
+}
+
+/**
+ * Home refresh (Dec 19, 2026): the Home Y sheets' right-side
+ * panel — 47% of the screen width (clamped 420-560dp), the
+ * mockup sheet gradient over a dim scrim, sliding in from the
+ * right edge. The shared centered [MenuSheet] is untouched:
+ * All Apps and Rift Radio keep theirs. The body is the single
+ * bounded scrollable between the pinned header and footer,
+ * the same scroll contract MenuSheet documents.
+ */
+@Composable
+fun HomeRightPanel(
+    onDismiss: () -> Unit,
+    widthFraction: Float = 0.47f,
+    minWidth: androidx.compose.ui.unit.Dp = 420.dp,
+    maxWidth: androidx.compose.ui.unit.Dp = 560.dp,
+    footerHints: List<ControllerHint> = listOf(
+        ControllerHint("A", "Select", MenuSheetColors.Green),
+        ControllerHint("B", "Back", OverclockedColors.Bad)
+    ),
+    footerRightContent: (@Composable () -> Unit)? = null,
+    // False for bodies that manage their own bounded scroll
+    // regions (the widget detail panel's two columns): the
+    // body then fills the panel height without scrolling, so
+    // weighted children get finite constraints.
+    scrollBody: Boolean = true,
+    header: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val accent = LocalAccentColor.current
+    val bodyScroll = rememberScrollState()
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight()
+        ) {
+            // Explicit receiver: the maxWidth parameter (the
+            // panel cap) would otherwise shadow the constraint.
+            val screenW = this.maxWidth
+            val panelWidth = if (screenW < minWidth) screenW
+            else (screenW * widthFraction).coerceIn(minWidth, maxWidth)
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            val panelWidthPx = with(density) { panelWidth.toPx() }
+            val inspection = androidx.compose.ui.platform.LocalInspectionMode.current
+            val progress = remember {
+                androidx.compose.animation.core.Animatable(if (inspection) 1f else 0f)
+            }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                progress.animateTo(
+                    1f,
+                    androidx.compose.animation.core.tween(
+                        320,
+                        easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)
+                    )
+                )
+            }
+            // Scrim: a tap outside the panel closes the sheet.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .background(Color(0x8C050508))
+                    .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(panelWidth)
+                    .fillMaxHeight()
+                    .graphicsLayer {
+                        translationX = (1f - progress.value) * panelWidthPx
+                        alpha = progress.value
+                    }
+                    .clip(RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(Color(0xF71E1E28), Color(0xFA0F0F15))
+                        )
+                    )
+                    .border(
+                        1.dp,
+                        Color.White.copy(alpha = 0.11f),
+                        RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+                    )
+                    .consumeAllPointers()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) { header() }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .then(
+                                if (scrollBody) Modifier.verticalScroll(bodyScroll)
+                                else Modifier
+                            )
+                    ) {
+                        content()
+                    }
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF121118))
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        ModalHints(footerHints)
+                        Spacer(Modifier.weight(1f))
+                        footerRightContent?.invoke()
+                    }
+                }
+            }
+            // Keep the accent referenced so the panel recomposes
+            // with the live accent like every other surface.
+            accent
+        }
+    }
+}
+
+/**
+ * The Home panel header: thumb, kicker, title, sub — the
+ * mockup sheet header. [thumb] draws inside the 52x68 frame.
+ */
+@Composable
+fun HomePanelHeader(
+    kicker: String,
+    title: String,
+    sub: String?,
+    thumb: @Composable () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(width = 52.dp, height = 68.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(accent.copy(alpha = 0.35f), Color(0xFF1A1920))
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
+            contentAlignment = Alignment.Center
+        ) { thumb() }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                kicker.uppercase(),
+                style = mono(10f, 800, accent, 0.26f),
+                maxLines = 1
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                title,
+                style = riftTitle(22f, 800, MenuSheetColors.Text),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            sub?.let {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    it,
+                    style = sans(12f, 700, MenuSheetColors.Muted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/** A Home panel section label: tracked kicker + optional value chip. */
+@Composable
+fun HomeSectionLabel(text: String, value: String? = null) {
+    val accent = LocalAccentColor.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text.uppercase(),
+            style = mono(10f, 800, Color(0xFFB9B4C2), 0.22f),
+            maxLines = 1
+        )
+        value?.let {
+            Box(
+                modifier = Modifier
+                    .background(accent.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
+                    .border(1.dp, accent.copy(alpha = 0.40f), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(it, style = mono(11f, 700, accent), maxLines = 1)
+            }
+        }
+    }
+}
+
+/**
+ * One Home panel row (mockup chrome): radius 12, white-9%
+ * border, focused = accent border + accent wash. Values ride
+ * as chips / toggles / mono values, never bare text.
+ */
+@Composable
+fun HomeSheetRow(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    sublabel: String? = null,
+    badge: String? = null,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    primary: Boolean = false,
+    chevron: Boolean = false,
+    toggle: Boolean? = null,
+    monoValue: String? = null,
+    firstFocus: FocusRequester? = null
+) {
+    val accent = LocalAccentColor.current
+    var focused by remember { mutableStateOf(false) }
+    val dangerColor = Color(0xFFFF9A8D)
+    val labelColor = when {
+        !enabled -> MenuSheetColors.Faint
+        danger -> dangerColor
+        primary -> accent.readableOn()
+        else -> MenuSheetColors.Text
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .background(
+                when {
+                    primary -> accent
+                    focused -> accent.copy(alpha = 0.10f)
+                    else -> Color.White.copy(alpha = 0.035f)
+                },
+                RoundedCornerShape(12.dp)
+            )
+            .border(
+                1.dp,
+                when {
+                    primary -> accent
+                    focused -> accent
+                    danger -> dangerColor.copy(alpha = 0.45f)
+                    else -> Color.White.copy(alpha = 0.09f)
+                },
+                RoundedCornerShape(12.dp)
+            )
+            .clip(RoundedCornerShape(12.dp))
+            .then(
+                if (firstFocus != null) Modifier.focusRequester(firstFocus)
+                else Modifier
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(enabled = enabled) { onClick() }
+            .focusOutline()
+            .padding(start = 10.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .background(
+                    if (primary) Color.White.copy(alpha = 0.18f)
+                    else Color.White.copy(alpha = 0.06f),
+                    RoundedCornerShape(11.dp)
+                )
+                .border(
+                    1.dp,
+                    if (primary) Color.Transparent else Color.White.copy(alpha = 0.09f),
+                    RoundedCornerShape(11.dp)
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = when {
+                    !enabled -> MenuSheetColors.Faint
+                    danger -> dangerColor
+                    primary -> accent.readableOn()
+                    else -> accent
+                },
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                label,
+                style = sans(14f, 800, labelColor),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            sublabel?.let {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    it,
+                    style = sans(
+                        11.5f, 600,
+                        if (primary) accent.readableOn().copy(alpha = 0.82f)
+                        else MenuSheetColors.Faint
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        monoValue?.let { v ->
+            Spacer(Modifier.width(12.dp))
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (primary) Color.White.copy(alpha = 0.18f)
+                        else accent.copy(alpha = 0.14f),
+                        RoundedCornerShape(999.dp)
+                    )
+                    .border(
+                        1.dp,
+                        if (primary) Color.Transparent else accent.copy(alpha = 0.40f),
+                        RoundedCornerShape(999.dp)
+                    )
+                    .padding(horizontal = 9.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    v,
+                    style = mono(11.5f, 700, if (primary) accent.readableOn() else accent),
+                    maxLines = 1
+                )
+            }
+        }
+        badge?.let { b ->
+            Spacer(Modifier.width(12.dp))
+            if (b.length == 1) {
+                HintGlyph(b, if (b == "Y") MenuSheetColors.Gold else null)
+            } else {
+                Text(b, style = mono(11.5f, 700, accent), maxLines = 1)
+            }
+        }
+        toggle?.let { on ->
+            Spacer(Modifier.width(12.dp))
+            SheetToggle(on)
+        }
+        if (chevron) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                com.overclocked.launcher.controlcenter.CcIcons.ChevRight,
+                contentDescription = null,
+                tint = if (primary) accent.readableOn() else MenuSheetColors.Faint,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+/** The Home panel segmented control: pill track, accent pick. */
+@Composable
+fun HomeSegmented(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    firstFocus: FocusRequester? = null
+) {
+    val accent = LocalAccentColor.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(999.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(999.dp))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        options.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(
+                        if (selected) accent else Color.Transparent,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .clip(RoundedCornerShape(999.dp))
+                    .then(
+                        if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus)
+                        else Modifier
+                    )
+                    .clickable { onSelect(index) }
+                    .focusOutline()
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    style = sans(
+                        12.5f, 800,
+                        if (selected) accent.readableOn() else MenuSheetColors.Muted
+                    ),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 

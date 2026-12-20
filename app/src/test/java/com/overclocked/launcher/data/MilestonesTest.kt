@@ -164,6 +164,20 @@ class MilestonesTest {
         assertEquals(100, Milestones.percentOf(mastered))
     }
 
+    @Test fun nextMilestonesRanksClosestFirst() {
+        val states = Milestones.forGame(entry(minutes = 61, sessions = 3, longest = 61), "Test Game")
+        val ranked = Milestones.nextMilestones(states, limit = 5)
+        // Ranked by progress fraction, highest first; the head
+        // is the single next milestone.
+        assertEquals(Milestones.nextMilestone(states)?.def?.id, ranked.first().def.id)
+        assertTrue(ranked.all { !it.unlocked })
+        assertTrue(
+            ranked.zipWithNext().all { (a, b) -> a.progressFraction >= b.progressFraction }
+        )
+        assertEquals(2, Milestones.nextMilestones(states, limit = 2).size)
+        assertEquals(0, Milestones.nextMilestones(states, limit = 0).size)
+    }
+
     // ---- 0.6.0 new kinds ----
 
     @Test fun games15MinUsesTheHonestyRule() {

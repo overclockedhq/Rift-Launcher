@@ -144,7 +144,7 @@ val LocalFocusOutlineReady = staticCompositionLocalOf { true }
  * they are not focus targets, and adding it would create a spurious
  * focus stop.
  */
-fun Modifier.focusOutline(): Modifier = composed {
+fun Modifier.focusOutline(cornerRadius: androidx.compose.ui.unit.Dp = 16.dp): Modifier = composed {
     val color = LocalFocusOutlineColor.current
     val style = LocalFocusOutlineStyle.current
     val thicknessDp = LocalFocusOutlineThickness.current
@@ -154,34 +154,44 @@ fun Modifier.focusOutline(): Modifier = composed {
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()
-            if (focused && ready) drawFocusOutline(color, style, thicknessDp)
+            if (focused && ready) drawFocusOutline(color, style, thicknessDp, cornerRadius.toPx())
         }
 }
 
 /** Draw the outline for [style] inside the item's bounds. Shared by
  * the indication node above and the explicit [focusOutline] modifier,
- * so both draw exactly the same thing. */
-internal fun DrawScope.drawFocusOutline(color: Color, style: FocusOutlineStyle, thicknessDp: Float = 3f) {
+ * so both draw exactly the same thing. [cornerRadiusPx] lets a
+ * surface match the ring to its own corner radius (the home glass
+ * frame passes its 16dp; pills pass their half-height) instead of
+ * the old hardcoded 16dp everywhere. */
+internal fun DrawScope.drawFocusOutline(
+    color: Color,
+    style: FocusOutlineStyle,
+    thicknessDp: Float = 3f,
+    cornerRadiusPx: Float = -1f,
+) {
+    val radiusPx = if (cornerRadiusPx >= 0f) cornerRadiusPx else 16.dp.toPx()
     // Contrast underlay (v0.1.10, item 5): a slightly wider dark
     // stroke underneath the accent one, so the outline stays visible
     // on ANY tile — light artwork, pink art, white cards — instead
     // of vanishing into a tile of a similar color. The accent stroke
     // itself is unchanged on top of it.
-    drawOutlineShape(Color.Black.copy(alpha = 0.55f), style, underlay = true, thicknessDp = thicknessDp)
-    drawOutlineShape(color, style, underlay = false, thicknessDp = thicknessDp)
+    drawOutlineShape(Color.Black.copy(alpha = 0.55f), style, underlay = true, thicknessDp = thicknessDp, cornerRadiusPx = radiusPx)
+    drawOutlineShape(color, style, underlay = false, thicknessDp = thicknessDp, cornerRadiusPx = radiusPx)
 }
 
 private fun DrawScope.drawOutlineShape(
     color: Color,
     style: FocusOutlineStyle,
     underlay: Boolean,
-    thicknessDp: Float
+    thicknessDp: Float,
+    cornerRadiusPx: Float,
 ) {
     // Dec 16 settings redo: the ring's weight is the user's thickness
     // setting (1..6dp, default 3 — the old fixed stroke). The dark
     // underlay rides 2.5dp wider, as before.
     val stroke = (if (underlay) thicknessDp + 2.5f else thicknessDp).dp.toPx()
-    val radius = 16.dp.toPx()
+    val radius = cornerRadiusPx.coerceAtMost(size.minDimension / 2f)
     val inset = stroke / 2f
     when (style) {
         FocusOutlineStyle.FULL -> {

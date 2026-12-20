@@ -58,7 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.GenericShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
@@ -786,7 +786,7 @@ private fun MagazineCover(
         )
         // Page stack along the bottom edge.
         PageStackStrip(
-            cu = unit,
+            unit = cu,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -915,7 +915,7 @@ private fun MagazineCover(
                             game = game,
                             gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
-                            cu = unit,
+                            unit = cu,
                             rotation = if (index % 2 == 0) -3f else 2.4f
                         )
                     }
@@ -925,14 +925,14 @@ private fun MagazineCover(
                         userName = userName,
                         count = games.size,
                         totalMinutes = totalMinutes,
-                        cu = unit
+                        unit = cu
                     )
                 }
                 Spacer(Modifier.weight(1f))
                 BarcodeSticker(
                     count = games.size,
                     seed = playlistIssueNumber(games, playtime) * 31 + games.size,
-                    cu = unit
+                    unit = cu
                 )
             }
         }

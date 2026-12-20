@@ -132,8 +132,8 @@ class LauncherScreensRenderTest {
     @Composable
     fun HomeTab(extraWidgets: List<com.overclocked.launcher.data.HomeWidget> = emptyList(), editing: Boolean = false, free: Boolean = false, jumpUp: Boolean = false, scrolled: Boolean = false, gamesWidget: Boolean = false) {
             UnifiedHomeScreen(
-                device = ShowroomDevice.ODIN_3, games = Fake.games, pinnedItems = if (extraWidgets.isNotEmpty()) emptyList() else if (free) Fake.pinned.map { it.copy(gridRow = it.gridRow + 4) } else Fake.pinned,
-                widgets = extraWidgets + if (free) (if (jumpUp) Fake.freeWidgets.map { w -> when (w.type) { com.overclocked.launcher.data.HomeWidgetType.JUMP_BACK_IN -> w.copy(gridCol = 3, gridRow = 2, size = w.size.copy(widthFraction = 0.5f, heightDp = 150f)); com.overclocked.launcher.data.HomeWidgetType.DRIVE_MODES -> w.copy(gridRow = 4); else -> w } } else if (gamesWidget) Fake.freeWidgets.filter { it.type != com.overclocked.launcher.data.HomeWidgetType.DEVICE_VISUAL && it.id != "stat-storage" }.map { w -> when (w.id) { "stat-games" -> w.copy(gridCol = 0, gridRow = 3, size = com.overclocked.launcher.data.TileSize(1f, 130f)); "hero-g1" -> w; else -> w.copy(gridRow = w.gridRow + 2) } } else Fake.freeWidgets) else Fake.widgets, statsStripVisible = !free,
+                games = Fake.games, pinnedItems = if (extraWidgets.isNotEmpty()) emptyList() else if (free) Fake.pinned.map { it.copy(gridRow = it.gridRow + 4) } else Fake.pinned,
+                widgets = extraWidgets + if (free) (if (jumpUp) Fake.freeWidgets.map { w -> when (w.type) { com.overclocked.launcher.data.HomeWidgetType.JUMP_BACK_IN -> w.copy(gridCol = 3, gridRow = 2, size = w.size.copy(widthFraction = 0.5f, heightDp = 150f)); com.overclocked.launcher.data.HomeWidgetType.DRIVE_MODES -> w.copy(gridRow = 4); else -> w } } else if (gamesWidget) Fake.freeWidgets.filter { it.id != "stat-storage" }.map { w -> when (w.id) { "stat-games" -> w.copy(gridCol = 0, gridRow = 3, size = com.overclocked.launcher.data.TileSize(1f, 130f)); "hero-g1" -> w; else -> w.copy(gridRow = w.gridRow + 2) } } else Fake.freeWidgets) else Fake.widgets, statsStripVisible = !free,
                 apps = Fake.apps, playtime = Fake.playtime, driveModeUi = Fake.drive,
                 onLaunchApp = {}, onOpenLibrary = {}, onLaunchGame = {},
                 gameArtwork = Fake.art, gameHeroArtwork = Fake.art, bottomClearance = 94.dp, previewScrollToEnd = scrolled,
@@ -348,7 +348,7 @@ class LauncherScreensRenderTest {
                 ),
                 lockWidgets = listOf(HomeWidget("w-jbi", HomeWidgetType.JUMP_BACK_IN, "Jump back in", "", 0)),
                 games = Fake.games, playtime = Fake.playtime, gameArtwork = Fake.art, installedApps = emptyList(),
-                batterySamples = emptyList(), showroomDevice = ShowroomDevice.ODIN_3, recentGame = Fake.games[0],
+                batterySamples = emptyList(), recentGame = Fake.games[0],
                 dragOffset = { 0f }, onLongPress = {}, onOpenNotification = {}, onLaunchGame = {}, onDismiss = {},
                 previewBackground = painterResource(R.drawable.cc_preview_wallpaper),
             )
@@ -473,7 +473,7 @@ class LauncherScreensRenderTest {
     @Test fun settings() = shoot("14-settings") {
         Frame(3) {
             SettingsScreen(
-                showroomDevice = ShowroomDevice.ODIN_3, onShowroomDeviceSelected = {}, userName = "TournamentChris", onUserNameChanged = {},
+                userName = "TournamentChris", onUserNameChanged = {},
                 uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFC258A0.toInt(), onAccentChanged = {},
                 dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
                 gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(customImageUri = "x"),
@@ -487,7 +487,7 @@ class LauncherScreensRenderTest {
     @Test fun v076SettingsArtwork() = shoot("76-settings-artwork-sources") {
         Frame(3) {
             SettingsScreen(
-                showroomDevice = ShowroomDevice.ODIN_3, onShowroomDeviceSelected = {}, userName = "TournamentChris", onUserNameChanged = {},
+                userName = "TournamentChris", onUserNameChanged = {},
                 uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFC258A0.toInt(), onAccentChanged = {},
                 dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
                 gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(customImageUri = "x"),
@@ -502,7 +502,7 @@ class LauncherScreensRenderTest {
     @Test fun v041ControlPanel() = shoot("41a-control-panel-tab") {
         Frame(3) {
             SettingsScreen(
-                showroomDevice = ShowroomDevice.ODIN_3, onShowroomDeviceSelected = {}, userName = "TournamentChris", onUserNameChanged = {},
+                userName = "TournamentChris", onUserNameChanged = {},
                 uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFC258A0.toInt(), onAccentChanged = {},
                 dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
                 gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(customImageUri = "x"),
@@ -516,7 +516,7 @@ class LauncherScreensRenderTest {
     @Test fun v042SettingsAbout() = shoot("42a-settings-sidebar-about") {
         Frame(3) {
             SettingsScreen(
-                showroomDevice = ShowroomDevice.ODIN_3, onShowroomDeviceSelected = {}, userName = "TournamentChris", onUserNameChanged = {},
+                userName = "TournamentChris", onUserNameChanged = {},
                 uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFC258A0.toInt(), onAccentChanged = {},
                 dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
                 gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(customImageUri = "x"),

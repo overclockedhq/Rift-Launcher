@@ -657,9 +657,7 @@ fun ShelfShiftDetail(
                     .size(unit * 3.4f)
                     .focusRequester(starFocus)
                     .focusProperties {
-                        down = {
-                            if (activeColumn == ShelfColumn.ABOUT) aboutAnchor else milestonesAnchor
-                        }
+                        down = if (activeColumn == ShelfColumn.ABOUT) aboutAnchor else milestonesAnchor
                     }
                     .then(
                         if (favorite) Modifier.glow(ShelfStarYellow.copy(alpha = 0.35f), unit * 1.2f, CircleShape)
@@ -846,7 +844,7 @@ private fun ShelfDetails(
                 Modifier
                     .focusRequester(playFocus)
                     .focusProperties {
-                        up = { if (aboutActive) aboutAnchor else milestonesAnchor }
+                        up = if (aboutActive) aboutAnchor else milestonesAnchor
                     }
                     .glow(accent.copy(alpha = 0.40f), unit * 1.4f, RoundedCornerShape(999.dp))
                     .clip(RoundedCornerShape(999.dp))
@@ -869,7 +867,7 @@ private fun ShelfDetails(
                 pressed = beaten,
                 unit = unit,
                 modifier = Modifier.focusProperties {
-                    up = { if (aboutActive) aboutAnchor else milestonesAnchor }
+                    up = if (aboutActive) aboutAnchor else milestonesAnchor
                 },
                 onClick = onToggleBeaten
             )
@@ -970,8 +968,8 @@ private fun ShelfAboutColumn(
             .onFocusChanged { onFocus(it.isFocused) }
             .focusRequester(anchor)
             .focusProperties {
-                up = { starFocus }
-                down = { playFocus }
+                up = starFocus
+                down = playFocus
             }
             .focusable()
     ) {
@@ -1040,8 +1038,8 @@ private fun ShelfMilestonesColumn(
             .onFocusChanged { onFocus(it.isFocused) }
             .focusRequester(anchor)
             .focusProperties {
-                up = { starFocus }
-                down = { playFocus }
+                up = starFocus
+                down = playFocus
             }
             .focusable()
     ) {

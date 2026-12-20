@@ -62,7 +62,7 @@ object DiveVeilOverlay {
      * the overlay cannot be shown (no permission, addView
      * failure) so the caller can use the in-window veil.
      */
-    fun show(context: Context): Boolean {
+    fun show(context: Context, accentArgb: Int = 0xFFA855F7.toInt()): Boolean {
         if (view != null) return true
         if (!Settings.canDrawOverlays(context)) {
             Log.d(TAG, "show skipped: overlay permission not granted")
@@ -72,7 +72,7 @@ object DiveVeilOverlay {
             val appContext = context.applicationContext
             val wm = appContext.getSystemService(WindowManager::class.java)
                 ?: return false
-            val veil = DiveVeilView(appContext)
+            val veil = DiveVeilView(appContext, accentArgb)
             // Full-screen, display-only: not focusable and
             // not touchable, so it never steals input from
             // the game coming forward underneath it — the
@@ -149,24 +149,34 @@ object DiveVeilOverlay {
  * reuses [ResumeMath] (ring factors, crack lines) so the
  * motif matches the in-window dive.
  */
-private class DiveVeilView(context: Context) : View(context) {
+private class DiveVeilView(context: Context, accentArgb: Int) : View(context) {
+    // The veil follows the accent like every other Resume
+    // surface (see riftResumePalette): Energy paints the ring
+    // and cracks, VoidFill the tear's fill.
+    private val palette = riftResumePalette(androidx.compose.ui.graphics.Color(accentArgb))
     private val fillPaint = Paint().apply {
         color = Color.BLACK
         style = Paint.Style.FILL
     }
     private val voidPaint = Paint().apply {
-        color = VOID_FILL
+        color = androidx.compose.ui.graphics.Color(
+            palette.VoidFill.red, palette.VoidFill.green, palette.VoidFill.blue, 1f,
+        ).let { Color.rgb((it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
         style = Paint.Style.FILL
     }
     private val ringPaint = Paint().apply {
-        color = ENERGY
+        color = Color.rgb(
+            (palette.Energy.red * 255).toInt(),
+            (palette.Energy.green * 255).toInt(),
+            (palette.Energy.blue * 255).toInt(),
+        )
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
         alpha = 110
         isAntiAlias = true
     }
     private val crackPaint = Paint().apply {
-        color = ENERGY
+        color = ringPaint.color
         style = Paint.Style.STROKE
         strokeWidth = 1.8f
         alpha = 80
@@ -210,9 +220,4 @@ private class DiveVeilView(context: Context) : View(context) {
         }
     }
 
-    private companion object {
-        // RiftResumeColors, as plain ARGB for the View canvas.
-        const val ENERGY: Int = 0xFFA855F7.toInt()
-        const val VOID_FILL: Int = 0xFF0B0614.toInt()
-    }
 }
