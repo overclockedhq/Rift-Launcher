@@ -187,6 +187,7 @@ import com.overclocked.launcher.data.QuickSettingsToggleDefaults
 import com.overclocked.launcher.data.SteamGridDb
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.components.AddWidgetPickerSheet
+import com.overclocked.launcher.ui.components.FOCUS_LOST_PREFIX
 import com.overclocked.launcher.ui.components.ArtworkFitSheet
 import com.overclocked.launcher.ui.components.StatusBarContent
 import com.overclocked.launcher.ui.components.BatteryDetailSheet
@@ -1173,14 +1174,14 @@ fun LauncherApp(
     val gameIconArtwork by repository.gameIconArtwork.collectAsState(initial = emptyMap())
     val gameSpineArtwork by repository.gameSpineArtwork.collectAsState(initial = emptyMap())
     val scrapeTypesOff by repository.scrapeTypesOff.collectAsState(initial = emptySet())
-    // v0.4.0 (31): per-game home look and the X style menu target.
+    // v0.4.0 (31): per-game home look. Fix round (Note 12):
+    // the X style menu is the game/app X panel ([xMenuTarget]
+    // below); the old centered look menus are gone.
     val gameHomeLook by repository.gameHomeLook.collectAsState(initial = emptyMap())
-    var lookMenuGame by remember { mutableStateOf<GameEntry?>(null) }
-    // Build 36: the same look storage per Android app package, and the X look menu target (label, package).
+    // Build 36: the same look storage per Android app package.
     val appHeroArtwork by repository.appHeroArtwork.collectAsState(initial = emptyMap())
     val appLogoArtwork by repository.appLogoArtwork.collectAsState(initial = emptyMap())
     val appHomeLook by repository.appHomeLook.collectAsState(initial = emptyMap())
-    var lookMenuApp by remember { mutableStateOf<Pair<String, String>?>(null) }
     val consoleHeroArtwork by repository.consoleHeroArtwork.collectAsState(initial = emptyMap())
     val consoleLogoArtwork by repository.consoleLogoArtwork.collectAsState(initial = emptyMap())
     val quickSettingsToggles by repository.quickSettingsToggles.collectAsState(
@@ -1489,8 +1490,25 @@ fun LauncherApp(
     var achievementsFocusGameId by remember { mutableStateOf<String?>(null) }
     // v0.2.3, bug 48: the home item that holds focus (reported by the
     // tiles) and the Y context menu it opened, if any.
+    // Fix round (Dec 19, 2026, Notes 12/22): X is the focused
+    // item's options key and Y is Home Options, always. The
+    // game/app sheet below is the X panel now ([xMenuTarget]);
+    // widgets open the X widget panel ([xWidgetPanelOpen]);
+    // strip stats and the Cluster Tune section card open their
+    // tile panels ([xStatKey] / [xDriveModeOpen]).
     var focusedHomeItem by remember { mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null) }
-    var yMenuTarget by remember { mutableStateOf<YMenuTarget?>(null) }
+    var xMenuTarget by remember { mutableStateOf<XMenuTarget?>(null) }
+    var xWidgetPanelOpen by remember { mutableStateOf(false) }
+    var xStatKey by remember { mutableStateOf<String?>(null) }
+    var xDriveModeOpen by remember { mutableStateOf(false) }
+    // Fix round (Note 12): X panels snapshot their target at
+    // open time. The panels render in their own window, and
+    // focus reports from the tiles underneath must never
+    // retarget an open panel mid-flight.
+    var xWidgetPanelItem by remember {
+        mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null)
+    }
+    var xMenuWidgetId by remember { mutableStateOf<String?>(null) }
     val favoriteGameIds by repository.favoriteGameIds.collectAsState(initial = emptySet())
     // SteamGridDB artwork browser (v0.1.8, item 7): which game or
     // console is being browsed, or null when it is closed.
@@ -1897,40 +1915,68 @@ fun LauncherApp(
     }
     // Any tab change re-shows the dock (item 1: reappears on tab change).
     LaunchedEffect(screen) { pokeDock() }
-    // v0.2.3, bug 48: Y over a focused game/app opens its option menu;
-    // Y over nothing opens the add-widget picker (existing behavior).
+    // Fix round (Dec 19, 2026, Note 12 — locked mapping):
+    // Y = Home Options, always, whatever is focused. The
+    // focused item's own options moved to X (below).
     LaunchedEffect(yCount) {
         if (yCount > 0 && screen == Screen.HOME &&
-            detailWidgetId == null && playlistPickerGame == null
+            detailWidgetId == null && playlistPickerGame == null &&
+            xMenuTarget == null && !xWidgetPanelOpen &&
+            xStatKey == null && !xDriveModeOpen &&
+            !addWidgetPickerOpen && !quickSettingsOpen && !setupOpen
         ) {
-            val item = focusedHomeItem?.takeIf { homeContentHasFocus && !dockHasFocus }
-            val game = item?.gameId?.let { id -> scannedGames.firstOrNull { it.id == id } }
-            val pkg = item?.appPackage?.removePrefix("pinned:")
-            yMenuTarget = when {
-                game != null -> YMenuTarget.Game(game)
-                pkg != null -> YMenuTarget.App(pkg)
-                else -> null
-            }
-            // Y over nothing: the Home menu (add widget / edit /
-            // layout & pages), not straight into the picker — home
-            // layout editing has to be findable from home.
-            if (yMenuTarget == null) homeLayoutMenuOpen = true
+            homeLayoutMenuOpen = true
         }
     }
-    // Build 35: X is "edit" for whatever home item is focused. A pinned game's own handler
-    // (look menu) runs first; this covers every other tile: an app opens its menu, anything
-    // else (clock, stats, device card) enters home editing.
+    // Fix round (Note 12): X = options for the focused thing.
+    // A game/app pin (or the Hero) opens its game/app X panel
+    // (actions + Look); any other widget opens the widget X
+    // panel (source / size / style / move / remove + its own
+    // rows); a strip stat and the Cluster Tune section card
+    // open their tile panels. Focus capture is the tiles'
+    // gain+loss reporting (see HomeWidgetsSection), so the
+    // item read here is the tile actually focused — never a
+    // stale one. X also works in edit mode (the edit bar's
+    // "X Options"), except mid-pickup, where A places first.
     LaunchedEffect(xCount) {
-        if (xCount > 0 && screen == Screen.HOME && yMenuTarget == null && lookMenuGame == null && lookMenuApp == null &&
-            !quickSettingsOpen && !addWidgetPickerOpen && !setupOpen && !homeEditing &&
-            detailWidgetId == null && playlistPickerGame == null && !homeLayoutMenuOpen
+        if (xCount > 0 && screen == Screen.HOME && xMenuTarget == null &&
+            !xWidgetPanelOpen && xStatKey == null && !xDriveModeOpen &&
+            !quickSettingsOpen && !addWidgetPickerOpen && !setupOpen &&
+            detailWidgetId == null && playlistPickerGame == null && !homeLayoutMenuOpen &&
+            pickedUpWidgetId == null && pickedUpPinned == null &&
+            pickedUpStat == null && !pickedUpDriveMode
         ) {
             val item = focusedHomeItem?.takeIf { homeContentHasFocus && !dockHasFocus }
+            val widgetId = item?.widgetId
+            val widget = widgetId?.let { id -> homeWidgets.firstOrNull { it.id == id } }
             val game = item?.gameId?.let { id -> scannedGames.firstOrNull { it.id == id } }
             val pkg = item?.appPackage?.removePrefix("pinned:")
+                ?: widgetId?.takeIf { it.startsWith("pinned:") }?.removePrefix("pinned:")
             when {
-                game != null -> lookMenuGame = game
-                pkg != null -> lookMenuApp = (installedApps.firstOrNull { it.packageName == pkg }?.label ?: pkg) to pkg
+                widgetId?.startsWith("stat:") == true ->
+                    xStatKey = widgetId.removePrefix("stat:")
+                widgetId == "drive-mode" -> xDriveModeOpen = true
+                (widget?.type == HomeWidgetType.GAME ||
+                    widget?.type == HomeWidgetType.HERO) && game != null -> {
+                    xMenuWidgetId = widgetId
+                    xMenuTarget = XMenuTarget.Game(game)
+                }
+                widget?.type == HomeWidgetType.APP && pkg != null -> {
+                    xMenuWidgetId = widgetId
+                    xMenuTarget = XMenuTarget.App(pkg)
+                }
+                widget != null -> {
+                    xWidgetPanelItem = item
+                    xWidgetPanelOpen = true
+                }
+                game != null -> {
+                    xMenuWidgetId = null
+                    xMenuTarget = XMenuTarget.Game(game)
+                }
+                pkg != null -> {
+                    xMenuWidgetId = null
+                    xMenuTarget = XMenuTarget.App(pkg)
+                }
                 item != null -> homeEditing = true
             }
         }
@@ -2725,6 +2771,10 @@ fun LauncherApp(
     // The placement chosen in the picker, applied when the photo lands;
     // cancelling the system picker writes nothing (no reflow either).
     var pendingPhotoPlacement by remember { mutableStateOf<HomePlacement?>(null) }
+    // Fix round (Note 22): the X panel's Change photo reuses
+    // this picker against an existing Photo widget; null means
+    // the picker is adding a new widget as before.
+    var pendingPhotoRetargetId by remember { mutableStateOf<String?>(null) }
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -2735,25 +2785,48 @@ fun LauncherApp(
                         uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
                     )
                 }
-                repository.addHomeWidget(
-                    HomeWidget(
-                        id = "photo-${uri.toString().hashCode()}",
-                        type = HomeWidgetType.PHOTO,
-                        label = "Photo",
-                        target = uri.toString(),
-                        position = 0,
-                        size = pendingPhotoSize,
-                        page = currentHomePage
-                    ),
-                    pendingPhotoPlacement
-                )
+                val retargetId = pendingPhotoRetargetId
+                if (retargetId != null) {
+                    val current = homeWidgets.firstOrNull { it.id == retargetId }
+                    val fitSuffix = if (current?.target?.endsWith("|fit") == true) "|fit" else ""
+                    repository.retargetHomeWidget(
+                        retargetId,
+                        uri.toString() + fitSuffix,
+                        current?.label ?: "Photo"
+                    )
+                } else {
+                    repository.addHomeWidget(
+                        HomeWidget(
+                            id = "photo-${uri.toString().hashCode()}",
+                            type = HomeWidgetType.PHOTO,
+                            label = "Photo",
+                            target = uri.toString(),
+                            position = 0,
+                            size = pendingPhotoSize,
+                            page = currentHomePage
+                        ),
+                        pendingPhotoPlacement
+                    )
+                }
                 pendingPhotoPlacement = null
+                pendingPhotoRetargetId = null
             }
+        } else {
+            pendingPhotoPlacement = null
+            pendingPhotoRetargetId = null
         }
     }
     fun pickPhoto(size: TileSize = TileSize(1f, 120f), placement: HomePlacement? = null) {
         pendingPhotoSize = size
         pendingPhotoPlacement = placement
+        pendingPhotoRetargetId = null
+        photoPicker.launch(arrayOf("image/*"))
+    }
+
+    /** Fix round (Note 22): swap an existing Photo widget's picture. */
+    fun changePhoto(widget: HomeWidget) {
+        pendingPhotoRetargetId = widget.id
+        pendingPhotoPlacement = null
         photoPicker.launch(arrayOf("image/*"))
     }
 
@@ -5001,7 +5074,11 @@ fun LauncherApp(
     // long-press spacer in the home column is extra. Hidden dock stays a
     // few dp, as before.
     val dockClearance by animateDpAsState(
-        targetValue = if (dockVisible) dockSize.barHeight + 10.dp + 24.dp else 8.dp,
+        targetValue = (if (dockVisible) dockSize.barHeight + 10.dp + 24.dp else 8.dp) +
+            // Fix round (Note 2): the bottom edit bar reserves
+            // its strip while editing so the last row can scroll
+            // clear of it.
+            if (homeEditing) 56.dp else 0.dp,
         animationSpec = tween(300, easing = FastOutSlowInEasing),
         label = "dock-clearance"
     )
@@ -5341,9 +5418,9 @@ fun LauncherApp(
                             com.overclocked.launcher.ui.components.LocalHomeAnimationsPaused provides
                                 (statDetail != null || quickSettingsOpen || addWidgetPickerOpen || setupOpen || reduceEffects),
                             com.overclocked.launcher.ui.components.LocalGameLook provides com.overclocked.launcher.ui.components.GameLookConfig(
-                                gameHomeLook, gameHeroArtwork, gameLogoArtwork, onStyle = { lookMenuGame = it },
+                                gameHomeLook, gameHeroArtwork, gameLogoArtwork, onStyle = { xMenuWidgetId = focusedHomeItem?.widgetId; xMenuTarget = XMenuTarget.Game(it) },
                                 appLooks = appHomeLook, appHero = appHeroArtwork, appLogo = appLogoArtwork,
-                                onStyleApp = { label, pkg -> lookMenuApp = label to pkg }
+                                onStyleApp = { _, pkg -> xMenuWidgetId = focusedHomeItem?.widgetId; xMenuTarget = XMenuTarget.App(pkg) }
                             )
                         ) {
                             // v0.1.12: one unified home — the three styles are
@@ -5473,6 +5550,7 @@ fun LauncherApp(
                                         repository.retargetHomeWidget(widget.id, target, label)
                                     }
                                 },
+                                onChangePhotoWidget = ::changePhoto,
                                 onRemoveStat = onRemoveStat,
                                 onResizeStat = { statKey, size ->
                                     scope.launch { repository.setStatSize(statKey, size) }
@@ -5517,7 +5595,23 @@ fun LauncherApp(
                                 onAddWidget = { addWidgetPickerOpen = true },
                                 dockPosition = dockPosition,
                                 onFloatingButtonFocused = { focusedHomeItem = null },
-                                onFocusedItem = { focusedHomeItem = it },
+                                onFocusedItem = { item ->
+                                    // Fix round (Note 12): focus-loss
+                                    // reports clear the held item only
+                                    // when they still name it, so a late
+                                    // loss can never erase a newer gain
+                                    // and X never targets a stale tile.
+                                    val lostId = item?.widgetId
+                                        ?.takeIf { it.startsWith(FOCUS_LOST_PREFIX) }
+                                        ?.removePrefix(FOCUS_LOST_PREFIX)
+                                    if (lostId != null) {
+                                        if (focusedHomeItem?.widgetId == lostId) {
+                                            focusedHomeItem = null
+                                        }
+                                    } else {
+                                        focusedHomeItem = item
+                                    }
+                                },
                                 onOpenWidgetDetail = { detailWidgetId = it.id },
                                 quickTogglesPickerTick = quickTogglesPickerTick,
                                 contentFocusRequester = homeContentFocusRequester,
@@ -6367,28 +6461,19 @@ fun LauncherApp(
                     }
                 }
 
-                // Edit-mode chrome (v0.1.3, item 6): Done + Add widget,
-                // so leaving edit mode or adding something new
-                // never needs the separate Edit screen.
-                // v0.2.1, item 22: moved to the TOP-RIGHT corner,
-                // just below the pinned top bar (~48-56dp tall) —
-                // the old BottomCenter spot just above the dock sat
-                // mid-screen on the short landscape display and
-                // covered tiles while dragging. Up here it never
-                // covers the tile drag area. Buttons, styling and
-                // behavior are unchanged.
+                // Edit-mode chrome. Fix round (Dec 19, 2026,
+                // Note 2): ONE compact bottom row — Done /
+                // Layout & pages / + Add widget with slim
+                // hints — sitting just above the dock's
+                // clearance strip (dockClearance grows by the
+                // bar's height while editing, so content
+                // scrolls clear). Up returns focus to the
+                // last tile frame.
                 if (homeEditing && screen == Screen.HOME) {
-                    // Home refresh (Dec 19): the edit bar moves
-                    // top-center as a glass pill — title, the
-                    // same three actions, and the edit hints
-                    // (A pick up/drop · Y remove · B done).
-                    // Focus behavior is unchanged: the bar holds
-                    // editChromeFocus and Down returns to the
-                    // last tile frame.
-                    Column(
+                    Row(
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 56.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = (dockClearance - 50.dp).coerceAtLeast(8.dp))
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                             .background(androidx.compose.ui.graphics.Color(0xF5141318))
                             .border(
@@ -6396,35 +6481,26 @@ fun LauncherApp(
                                 androidx.compose.ui.graphics.Color.White.copy(alpha = 0.11f),
                                 androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
                             )
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                             .focusRequester(editChromeFocus)
                             .onPreviewKeyEvent { e ->
                                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
-                                    e.key == androidx.compose.ui.input.key.Key.DirectionDown
+                                    e.key == androidx.compose.ui.input.key.Key.DirectionUp
                                 ) {
                                     runCatching { lastEditFrameFocus?.requestFocus() }
                                     true
                                 } else false
                             },
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                "Editing Home — drag to move, × removes",
-                                style = com.overclocked.launcher.controlcenter
-                                    .sans(13f, 800, androidx.compose.ui.graphics.Color.White)
-                            )
-                            com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent)
-                            com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { homeLayoutMenuOpen = true })
-                            com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = {
-                                // On the ghost page there is no page to add to yet.
-                                if (currentHomePage >= homePages.size) addPageDialogOpen = true
-                                else addWidgetPickerOpen = true
-                            }, primary = true)
-                        }
+                        com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent)
+                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { homeLayoutMenuOpen = true })
+                        com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = {
+                            // On the ghost page there is no page to add to yet.
+                            if (currentHomePage >= homePages.size) addPageDialogOpen = true
+                            else addWidgetPickerOpen = true
+                        }, primary = true)
                         com.overclocked.launcher.ui.components.ModalHints(
                             hints = listOf(
                                 com.overclocked.launcher.ui.components.ControllerHint(
@@ -6432,7 +6508,12 @@ fun LauncherApp(
                                     com.overclocked.launcher.ui.components.MenuSheetColors.Green
                                 ),
                                 com.overclocked.launcher.ui.components.ControllerHint(
-                                    "Y", "Remove", null
+                                    "X", "Options",
+                                    androidx.compose.ui.graphics.Color(0xFF5AA0E8)
+                                ),
+                                com.overclocked.launcher.ui.components.ControllerHint(
+                                    "Y", "Remove",
+                                    com.overclocked.launcher.ui.theme.OverclockedColors.Bad
                                 ),
                                 com.overclocked.launcher.ui.components.ControllerHint(
                                     "B", "Done",
@@ -6894,437 +6975,104 @@ fun LauncherApp(
                 if (currentHomePage >= homePages.size) addPageDialogOpen = true
                 else addWidgetPickerOpen = true
             }
-            yMenuTarget?.let { target ->
+            xMenuTarget?.let { target ->
                 when (target) {
-                    is YMenuTarget.Game -> {
-                        val game = target.game
-                        val hidden = game.id in hiddenGameIds
-                        val favorite = game.id in favoriteGameIds
-                        val beaten = game.id in beatenGameIds
-                        // Pin controls only make sense on an actual
-                        // GAME pin (not Jump Back In / Hero focus).
-                        val gameWidget = homeWidgets.firstOrNull {
-                            it.id == focusedHomeItem?.widgetId &&
-                                it.type == HomeWidgetType.GAME
-                        }
-                        val heroWidget = homeWidgets.firstOrNull {
-                            it.id == focusedHomeItem?.widgetId &&
-                                it.type == HomeWidgetType.HERO
-                        }
-                        val look = com.overclocked.launcher.data.GameHomeLook.of(gameHomeLook[game.id])
-                        val inPlaylists = playlists.count { game.id in it.gameIds }
-                        val coverBitmap = com.overclocked.launcher.ui.components
-                            .rememberArtworkBitmap(context, gameArtwork[game.id], maxDim = 240)
-                        // Extracted to local funs (preflight, Dec 19, 2026):
-                        // LauncherApp's invoke method hit the JVM 64KB limit
-                        // with the row constructions inline; local funs
-                        // compile to their own methods, same captures.
-                        fun gameContextualRows(): List<com.overclocked.launcher.ui.components.CtxRow> =
-                            listOf(
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Play,
-                                    "Open", "Launch it now", primary = true, badge = "A"
-                                ) { launchGame(game) },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Info,
-                                    "Game details", "About, milestones and more", chevron = true
-                                ) {
-                                    homeDetailRequest = game
-                                    screen = Screen.LIBRARY
-                                },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
-                                    "Edit artwork", "SteamGridDB and your own images", chevron = true
-                                ) { artworkBrowserTarget = ArtworkBrowserTarget.forGame(game) },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Star,
-                                    "Favorite",
-                                    if (favorite) "On — tap to remove" else "Off — tap to add",
-                                    toggle = favorite, dismissOnClick = false
-                                ) { scope.launch { repository.setGameFavorite(game.id, !favorite) } },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.EyeOff,
-                                    if (hidden) "Unhide" else "Hide",
-                                    if (hidden) "Show it on Home again" else "Off Home, still in the library"
-                                ) { scope.launch { repository.setGameHidden(game.id, !hidden) } }
-                            )
-                        fun gameArrangeRows(): List<com.overclocked.launcher.ui.components.CtxRow> = buildList {
-                                add(
-                                    com.overclocked.launcher.ui.components.CtxRow(
-                                        com.overclocked.launcher.controlcenter.CcIcons.ListIcon,
-                                        "Add to playlist",
-                                        if (inPlaylists > 0) "In $inPlaylists already"
-                                        else "Put it on a list",
-                                        chevron = true,
-                                        monoValue = if (inPlaylists > 0) "In $inPlaylists" else null
-                                    ) { playlistPickerGame = game }
-                                )
-                                add(
-                                    com.overclocked.launcher.ui.components.CtxRow(
-                                        com.overclocked.launcher.controlcenter.CcIcons.Check,
-                                        "Mark as beaten",
-                                        if (beaten) "Beaten — tap to clear" else "Finished it? Mark it",
-                                        toggle = beaten, dismissOnClick = false
-                                    ) { scope.launch { repository.setGameBeaten(game.id, !beaten) } }
-                                )
-                                if (gameWidget != null) {
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Swap,
-                                            "Move",
-                                            "Pick it up and place it",
-                                            chevron = true
-                                        ) { pickUpWidget(gameWidget) }
-                                    )
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Trash,
-                                            "Remove from Home",
-                                            "The game stays in your library",
-                                            danger = true
-                                        ) { onRemoveWidget(gameWidget) }
-                                    )
-                                } else if (heroWidget != null) {
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Swap,
-                                            "Move",
-                                            "Pick the hero up and place it",
-                                            chevron = true
-                                        ) { pickUpWidget(heroWidget) }
-                                    )
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Trash,
-                                            "Remove hero from Home",
-                                            "The game stays in your library",
-                                            danger = true
-                                        ) { onRemoveWidget(heroWidget) }
-                                    )
-                                }
-                        }
-                        com.overclocked.launcher.ui.components.HomeMenuSheet(
-                            contextualWhere = "Game options",
-                            contextualTitle = game.title,
-                            contextualRows = gameContextualRows(),
-                            layoutMode = homeLayoutMode,
-                            onLayoutModeSelected = homeSheetLayout,
-                            pages = homePages,
-                            currentPage = currentHomePage,
-                            tileCounts = homeSheetTileCounts,
-                            onSelectPage = homeSheetSelectPage,
-                            onDeletePage = { index -> deleteHomePage(index) },
-                            onAddPage = { kind -> addHomePage(kind) },
-                            onPagesOverview = { pagesOverviewOpen = true },
-                            onAddWidget = homeSheetAddWidget,
-                            onEditHome = { homeEditing = true },
-                            onDismiss = { yMenuTarget = null },
-                            headerKicker = "Game options",
-                            headerTitle = game.title,
-                            headerSub = buildString {
-                                append(game.system.label)
-                                append(" · ")
-                                append(look.label)
-                                if (gameWidget != null) {
-                                    append(" · ")
-                                    append(
-                                        com.overclocked.launcher.ui.components
-                                            .homeSizeOptionsFor(HomeWidgetType.GAME)[
-                                            com.overclocked.launcher.ui.components
-                                                .homeSizeIndexFor(gameWidget)
-                                        ]
-                                    )
-                                }
-                            },
-                            headerThumb = {
-                                if (coverBitmap != null) {
-                                    androidx.compose.foundation.Image(
-                                        bitmap = coverBitmap,
-                                        contentDescription = null,
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    androidx.compose.material3.Icon(
-                                        com.overclocked.launcher.controlcenter.CcIcons.Pad,
-                                        contentDescription = null,
-                                        tint = LocalAccentColor.current.readableOn(),
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                }
-                            },
-                            showHomeSections = false,
-                            sizeLabel = "Pin size",
-                            sizeOptions = if (gameWidget != null) {
-                                com.overclocked.launcher.ui.components
-                                    .homeSizeOptionsFor(HomeWidgetType.GAME)
-                            } else null,
-                            sizeSelectedIndex = gameWidget?.let {
-                                com.overclocked.launcher.ui.components.homeSizeIndexFor(it)
-                            } ?: 1,
-                            onSizeSelected = if (gameWidget != null) {
-                                { index: Int ->
-                                    scope.launch {
-                                        repository.resizeHomeWidget(
-                                            gameWidget.id,
-                                            com.overclocked.launcher.ui.components
-                                                .homeSizePreset(HomeWidgetType.GAME, index)
-                                        )
-                                    }
-                                }
-                            } else null,
-                            pinStyleSection = if (gameWidget != null) {
-                                {
-                                    com.overclocked.launcher.ui.components.HomePinStyleSection(
-                                        current = look,
-                                        coverPath = gameArtwork[game.id],
-                                        heroPath = gameHeroArtwork[game.id],
-                                        logoPath = gameLogoArtwork[game.id],
-                                        onSelect = { picked ->
-                                            scope.launch {
-                                                repository.setGameHomeLook(game.id, picked)
-                                            }
-                                        }
-                                    )
-                                }
-                            } else null,
-                            arrangeLabel = "Organize",
-                            arrangeRows = gameArrangeRows(),
-                            moveToPageCurrent = gameWidget?.page ?: heroWidget?.page,
-                            onMoveToPage = (gameWidget ?: heroWidget)?.let { movable ->
-                                { page: Int ->
-                                    scope.launch {
-                                        repository.moveHomeWidgetToPage(movable.id, page)
-                                    }
-                                    currentHomePage = page
-                                }
-                            }
-                        )
-                    }
-                    is YMenuTarget.App -> {
-                        val targetApp = installedApps.firstOrNull { it.packageName == target.packageName }
-                        val label = targetApp?.label ?: target.packageName
-                        val appIsGame = targetApp?.isGame(appGameOverrides) ?: false
-                        val appFavorite = target.packageName in favoriteAppPackages
-                        // Pin controls: an APP widget or a pinned
-                        // app tile both count as pins.
-                        val appWidget = homeWidgets.firstOrNull {
-                            it.id == focusedHomeItem?.widgetId &&
-                                it.type == HomeWidgetType.APP
-                        }
-                        val pinnedItem = pinnedItems.firstOrNull {
-                            it.packageName == target.packageName
-                        }
-                        val appLook = com.overclocked.launcher.data.GameHomeLook.of(appHomeLook[target.packageName])
-                        val pinSizeIndex = when {
-                            appWidget != null ->
-                                com.overclocked.launcher.ui.components.homeSizeIndexFor(appWidget)
-                            pinnedItem != null -> (0..2).minByOrNull { idx ->
-                                val preset = com.overclocked.launcher.ui.components
-                                    .homeSizePreset(HomeWidgetType.APP, idx)
-                                kotlin.math.abs(preset.spanCols() - pinnedItem.size.spanCols()) +
-                                    kotlin.math.abs(preset.gridRows() - pinnedItem.size.gridRows())
-                            } ?: 1
-                            else -> 1
-                        }
-                        // Extracted to local funs (preflight, Dec 19, 2026):
-                        // LauncherApp's invoke method hit the JVM 64KB limit
-                        // with the row constructions inline; local funs
-                        // compile to their own methods, same captures.
-                        fun appContextualRows(): List<com.overclocked.launcher.ui.components.CtxRow> =
-                            listOf(
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Play,
-                                    "Open", "Open it now", primary = true
-                                ) { launchPackage(target.packageName) },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
-                                    "Change icon", "Pick a different icon for the tile", chevron = true
-                                ) { artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, target.packageName) },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Star,
-                                    "Favorite",
-                                    if (appFavorite) "On — tap to remove" else "Off — tap to add",
-                                    toggle = appFavorite, dismissOnClick = false
-                                ) { scope.launch { repository.setAppFavorite(target.packageName, !appFavorite) } },
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Swap,
-                                    if (appIsGame) "Mark as app" else "Mark as game",
-                                    if (appIsGame) "Treat it as an app everywhere" else "Treat it as a game everywhere",
-                                    dismissOnClick = false
-                                ) { scope.launch { repository.setAppGameOverride(target.packageName, !appIsGame) } },
-                            ) + (if (appArtwork.containsKey(target.packageName)) listOf(
-                                com.overclocked.launcher.ui.components.CtxRow(
-                                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
-                                    "Reset icon", "Back to the app's own icon"
-                                ) { scope.launch { repository.setAppArtwork(target.packageName, null) } }
-                            ) else emptyList())
-                        fun appArrangeRows(): List<com.overclocked.launcher.ui.components.CtxRow> = buildList {
-                                if (appWidget != null) {
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Swap,
-                                            "Move",
-                                            "Pick it up and place it",
-                                            chevron = true
-                                        ) { pickUpWidget(appWidget) }
-                                    )
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Trash,
-                                            "Remove from Home",
-                                            "The app stays installed",
-                                            danger = true
-                                        ) { onRemoveWidget(appWidget) }
-                                    )
-                                } else if (pinnedItem != null) {
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Swap,
-                                            "Move",
-                                            "Pick it up and place it",
-                                            chevron = true
-                                        ) { pickUpPinned(pinnedItem) }
-                                    )
-                                    add(
-                                        com.overclocked.launcher.ui.components.CtxRow(
-                                            com.overclocked.launcher.controlcenter.CcIcons.Pin,
-                                            "Unpin",
-                                            "Take it off Home",
-                                            danger = true
-                                        ) { onRemovePinned(pinnedItem) }
-                                    )
-                                }
-                        }
-                        com.overclocked.launcher.ui.components.HomeMenuSheet(
-                            contextualWhere = "App options",
-                            contextualTitle = label,
-                            contextualRows = appContextualRows(),
-                            layoutMode = homeLayoutMode,
-                            onLayoutModeSelected = homeSheetLayout,
-                            pages = homePages,
-                            currentPage = currentHomePage,
-                            tileCounts = homeSheetTileCounts,
-                            onSelectPage = homeSheetSelectPage,
-                            onDeletePage = { index -> deleteHomePage(index) },
-                            onAddPage = { kind -> addHomePage(kind) },
-                            onPagesOverview = { pagesOverviewOpen = true },
-                            onAddWidget = homeSheetAddWidget,
-                            onEditHome = { homeEditing = true },
-                            onDismiss = { yMenuTarget = null },
-                            headerKicker = "App options",
-                            headerTitle = label,
-                            headerSub = buildString {
-                                append(if (appIsGame) "Game" else "App")
-                                append(" · ")
-                                append(appLook.label)
-                                if (appWidget != null || pinnedItem != null) {
-                                    append(" · ")
-                                    append(
-                                        com.overclocked.launcher.ui.components
-                                            .homeSizeOptionsFor(HomeWidgetType.APP)[pinSizeIndex]
-                                    )
-                                }
-                            },
-                            headerThumb = {
-                                com.overclocked.launcher.ui.components.AppIconTile(
-                                    label = label,
-                                    icon = targetApp?.icon,
-                                    size = 46.dp,
-                                    packageName = target.packageName
-                                )
-                            },
-                            showHomeSections = false,
-                            sizeLabel = "Pin size",
-                            sizeOptions = if (appWidget != null || pinnedItem != null) {
-                                com.overclocked.launcher.ui.components
-                                    .homeSizeOptionsFor(HomeWidgetType.APP)
-                            } else null,
-                            sizeSelectedIndex = pinSizeIndex,
-                            onSizeSelected = if (appWidget != null || pinnedItem != null) {
-                                { index: Int ->
-                                    val preset = com.overclocked.launcher.ui.components
-                                        .homeSizePreset(HomeWidgetType.APP, index)
-                                    scope.launch {
-                                        if (appWidget != null) {
-                                            repository.resizeHomeWidget(appWidget.id, preset)
-                                        } else if (pinnedItem != null) {
-                                            repository.resizePinnedItem(
-                                                pinnedItem.packageName, preset
-                                            )
-                                        }
-                                    }
-                                }
-                            } else null,
-                            pinStyleSection = if (appWidget != null || pinnedItem != null) {
-                                {
-                                    com.overclocked.launcher.ui.components.HomePinStyleSection(
-                                        current = appLook,
-                                        coverPath = appArtwork[target.packageName],
-                                        heroPath = appHeroArtwork[target.packageName],
-                                        logoPath = appLogoArtwork[target.packageName],
-                                        onSelect = { picked ->
-                                            scope.launch {
-                                                repository.setAppHomeLook(
-                                                    target.packageName, picked
-                                                )
-                                            }
-                                        }
-                                    )
-                                }
-                            } else null,
-                            arrangeLabel = "Organize",
-                            arrangeRows = appArrangeRows(),
-                            moveToPageCurrent = appWidget?.page,
-                            onMoveToPage = appWidget?.let { movable ->
-                                { page: Int ->
-                                    scope.launch {
-                                        repository.moveHomeWidgetToPage(movable.id, page)
-                                    }
-                                    currentHomePage = page
-                                }
-                            }
-                        )
-                    }
+                    is XMenuTarget.Game -> GameXPanel(
+                        game = target.game,
+                        panelWidgetId = xMenuWidgetId,
+                        homeWidgets = homeWidgets,
+                        hiddenGameIds = hiddenGameIds,
+                        favoriteGameIds = favoriteGameIds,
+                        beatenGameIds = beatenGameIds,
+                        playlists = playlists,
+                        gameHomeLook = gameHomeLook,
+                        gameArtwork = gameArtwork,
+                        gameHeroArtwork = gameHeroArtwork,
+                        gameLogoArtwork = gameLogoArtwork,
+                        repository = repository,
+                        homeLayoutMode = homeLayoutMode,
+                        homeSheetLayout = homeSheetLayout,
+                        homePages = homePages,
+                        currentHomePage = currentHomePage,
+                        homeSheetTileCounts = homeSheetTileCounts,
+                        homeSheetSelectPage = homeSheetSelectPage,
+                        homeSheetAddWidget = homeSheetAddWidget,
+                        onLaunchGame = { launchGame(it) },
+                        onOpenGameDetails = { game ->
+                            homeDetailRequest = game
+                            screen = Screen.LIBRARY
+                        },
+                        onEditArtwork = { artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
+                        onAddToPlaylist = { playlistPickerGame = it },
+                        onRetargetHero = { retargetHeroWidget = it },
+                        onDeletePage = { deleteHomePage(it) },
+                        onAddPage = { addHomePage(it) },
+                        onPagesOverview = { pagesOverviewOpen = true },
+                        onEditHome = { homeEditing = true },
+                        onDismiss = { xMenuTarget = null; xMenuWidgetId = null },
+                        onPickUpWidget = { pickUpWidget(it) },
+                        onRemoveWidget = { onRemoveWidget(it) },
+                        onCurrentPageChange = { currentHomePage = it }
+                    )
+                    is XMenuTarget.App -> AppXPanel(
+                        packageName = target.packageName,
+                        panelWidgetId = xMenuWidgetId,
+                        installedApps = installedApps,
+                        appGameOverrides = appGameOverrides,
+                        favoriteAppPackages = favoriteAppPackages,
+                        homeWidgets = homeWidgets,
+                        pinnedItems = pinnedItems,
+                        appHomeLook = appHomeLook,
+                        appArtwork = appArtwork,
+                        appHeroArtwork = appHeroArtwork,
+                        appLogoArtwork = appLogoArtwork,
+                        repository = repository,
+                        homeLayoutMode = homeLayoutMode,
+                        homeSheetLayout = homeSheetLayout,
+                        homePages = homePages,
+                        currentHomePage = currentHomePage,
+                        homeSheetTileCounts = homeSheetTileCounts,
+                        homeSheetSelectPage = homeSheetSelectPage,
+                        homeSheetAddWidget = homeSheetAddWidget,
+                        onLaunchApp = { launchPackage(it) },
+                        onChangeIcon = { label, pkg ->
+                            artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, pkg)
+                        },
+                        onDeletePage = { deleteHomePage(it) },
+                        onAddPage = { addHomePage(it) },
+                        onPagesOverview = { pagesOverviewOpen = true },
+                        onEditHome = { homeEditing = true },
+                        onDismiss = { xMenuTarget = null; xMenuWidgetId = null },
+                        onPickUpWidget = { pickUpWidget(it) },
+                        onPickUpPinned = { pickUpPinned(it) },
+                        onRemoveWidget = { onRemoveWidget(it) },
+                        onRemovePinned = { onRemovePinned(it) },
+                        onCurrentPageChange = { currentHomePage = it }
+                    )
                 }
             }
-            // v0.4.0 (31): X on a pinned home game: how it looks on home only.
-            lookMenuGame?.let { game ->
-                val current = com.overclocked.launcher.data.GameHomeLook.of(gameHomeLook[game.id])
-                com.overclocked.launcher.ui.components.YContextMenu(
-                    title = "${game.title} look",
-                    rows = com.overclocked.launcher.data.GameHomeLook.entries.map { look ->
-                        val missing = when (look) {
-                            com.overclocked.launcher.data.GameHomeLook.COVER -> gameArtwork[game.id] == null
-                            com.overclocked.launcher.data.GameHomeLook.HERO -> gameHeroArtwork[game.id] == null
-                            com.overclocked.launcher.data.GameHomeLook.LOGO -> gameLogoArtwork[game.id] == null
-                        }
-                        com.overclocked.launcher.ui.components.YMenuRow(
-                            look.label + if (missing) " (no art yet)" else "",
-                            if (look == current) androidx.compose.material.icons.Icons.Filled.Star else androidx.compose.material.icons.Icons.Filled.Edit,
-                            badge = if (look == current) "On" else null
-                        ) { scope.launch { repository.setGameHomeLook(game.id, look) } }
-                    },
-                    onDismiss = { lookMenuGame = null }
+            // Fix round (Note 12): the X panels for tiles that
+            // are not flow widgets — a strip stat and the
+            // Cluster Tune section card — in the same Home
+            // Options glass pattern as the widget/game panels.
+            xStatKey?.let { statKey ->
+                StatXPanel(
+                    statKey = statKey,
+                    statSizes = statSizes,
+                    repository = repository,
+                    onOpenStatDetail = { statDetail = it },
+                    onPickUpStat = { pickUpStat(it) },
+                    onRemoveStat = { onRemoveStat(it) },
+                    onDismiss = { xStatKey = null }
                 )
             }
-            // Build 36: X on a pinned Android app opens the same look menu as a pinned game, keyed per package.
-            lookMenuApp?.let { (label, pkg) ->
-                val current = com.overclocked.launcher.data.GameHomeLook.of(appHomeLook[pkg])
-                val slotPaths = mapOf(
-                    com.overclocked.launcher.data.ArtworkSlot.ICON to appArtwork[pkg],
-                    com.overclocked.launcher.data.ArtworkSlot.HERO to appHeroArtwork[pkg],
-                    com.overclocked.launcher.data.ArtworkSlot.LOGO to appLogoArtwork[pkg],
-                )
-                com.overclocked.launcher.ui.components.YContextMenu(
-                    title = "$label look",
-                    rows = appLookMenuRows(
-                        current = current, slotPaths = slotPaths,
-                        onLook = { look -> scope.launch { repository.setAppHomeLook(pkg, look) } },
-                        onChangeArt = { artworkBrowserTarget = ArtworkBrowserTarget.forApp(label, pkg) },
-                        onReset = { slot -> scope.launch { repository.setAppArtworkSlot(pkg, slot, null) } },
-                    ),
-                    onDismiss = { lookMenuApp = null }
+            if (xDriveModeOpen) {
+                DriveModeXPanel(
+                    driveModeCompact = driveModeCompact,
+                    driveModeAtTop = driveModeAtTop,
+                    repository = repository,
+                    onRemoveDriveMode = { onRemoveDriveMode() },
+                    onDismiss = { xDriveModeOpen = false }
                 )
             }
             // v0.2.4: swipe in from the right edge opens the control center.
@@ -7333,40 +7081,56 @@ fun LauncherApp(
             // edit-mode pill): layout mode, add a page, manage/delete
             // pages — from home, where Chris looks for it. Settings >
             // Customization keeps the same layout-mode control.
-            if (homeLayoutMenuOpen) {
-                // Hosted outside LauncherApp (64KB invoke limit);
-                // see HomeLayoutMenuSheetHost below.
-                HomeLayoutMenuSheetHost(
-                    homeWidgets = homeWidgets,
-                    focusedHomeItem = focusedHomeItem,
-                    visibleGames = visibleGames,
-                    playtime = playtime,
-                    repository = repository,
-                    homeLayoutMode = homeLayoutMode,
-                    homeSheetLayout = homeSheetLayout,
-                    homePages = homePages,
-                    currentHomePage = currentHomePage,
-                    homeSheetTileCounts = homeSheetTileCounts,
-                    homeSheetSelectPage = homeSheetSelectPage,
-                    homeSheetAddWidget = homeSheetAddWidget,
-                    homeBackground = homeBackground,
-                    solidTiles = solidTiles,
-                    tileOpacity = tileOpacity,
-                    onRetargetAchievement = { retargetAchievementWidget = it },
-                    onEditUpNext = { editUpNextWidget = it },
-                    onQuickTogglesPicker = { quickTogglesPickerTick++ },
-                    onDeletePage = { deleteHomePage(it) },
-                    onAddPage = { addHomePage(it) },
-                    onPagesOverview = { pagesOverviewOpen = true },
-                    onEditHome = { homeEditing = true },
-                    onDismiss = { homeLayoutMenuOpen = false },
-                    onPickUpWidget = { pickUpWidget(it) },
-                    onRemoveWidget = { onRemoveWidget(it) },
-                    onAddWidgetPicker = { addWidgetPickerOpen = true },
-                    onPickPhoto = { pickPhoto() },
-                    onCurrentPageChange = { currentHomePage = it }
-                )
-            }
+            HomeOptionsSheets(
+                homeLayoutMenuOpen = homeLayoutMenuOpen,
+                xWidgetPanelOpen = xWidgetPanelOpen,
+                homeWidgets = homeWidgets,
+                focusedHomeItem = focusedHomeItem,
+                widgetFocusedItem = xWidgetPanelItem ?: focusedHomeItem,
+                visibleGames = visibleGames,
+                playtime = playtime,
+                repository = repository,
+                homeLayoutMode = homeLayoutMode,
+                homeSheetLayout = homeSheetLayout,
+                homePages = homePages,
+                currentHomePage = currentHomePage,
+                homeSheetTileCounts = homeSheetTileCounts,
+                homeSheetSelectPage = homeSheetSelectPage,
+                homeSheetAddWidget = homeSheetAddWidget,
+                homeBackground = homeBackground,
+                solidTiles = solidTiles,
+                tileOpacity = tileOpacity,
+                onRetargetAchievement = { retargetAchievementWidget = it },
+                onEditUpNext = { editUpNextWidget = it },
+                onQuickTogglesPicker = { quickTogglesPickerTick++ },
+                onDeletePage = { deleteHomePage(it) },
+                onAddPage = { addHomePage(it) },
+                onPagesOverview = { pagesOverviewOpen = true },
+                onEditHome = { homeEditing = true },
+                onDismissHome = { homeLayoutMenuOpen = false },
+                onDismissWidget = { xWidgetPanelOpen = false; xWidgetPanelItem = null },
+                onPickUpWidget = { pickUpWidget(it) },
+                onRemoveWidget = { onRemoveWidget(it) },
+                onAddWidgetPicker = { addWidgetPickerOpen = true },
+                onPickPhoto = { pickPhoto() },
+                onCurrentPageChange = { currentHomePage = it },
+                onRetargetHero = { retargetHeroWidget = it },
+                onChangePhoto = { changePhoto(it) },
+                onOpenStatDetail = { statDetail = it },
+                onCheckUpdates = { checkUpdatesFromWidget() },
+                onLaunchGame = { launchGame(it) },
+                onOpenGameDetails = { game ->
+                    homeDetailRequest = game
+                    screen = Screen.LIBRARY
+                },
+                onEditGameArtwork = { artworkBrowserTarget = ArtworkBrowserTarget.forGame(it) },
+                onLaunchApp = { launchPackage(it) },
+                favoriteGameIds = favoriteGameIds,
+                hiddenGameIds = hiddenGameIds,
+                favoriteAppPackages = favoriteAppPackages,
+                driveModeCompact = driveModeCompact,
+                gamesWidgetStyle = gamesWidgetStyle
+            )
             // Home refresh (Dec 19): A-on-widget detail panel +
             // add-to-playlist picker. Extracted to
             // HomeDetailAndPlaylistSheets below: LauncherApp's
@@ -7390,10 +7154,16 @@ fun LauncherApp(
                 onEditUpNext = { editUpNextWidget = it },
                 onWidgetOptions = { widget ->
                     detailWidgetId = null
-                    focusedHomeItem =
-                        com.overclocked.launcher.ui.components
-                            .FocusedHomeItem(widgetId = widget.id)
-                    homeLayoutMenuOpen = true
+                    val item = com.overclocked.launcher.ui.components
+                        .FocusedHomeItem(
+                            widgetId = widget.id,
+                            gameId = if (widget.type == HomeWidgetType.JUMP_BACK_IN) {
+                                jumpBackInGame?.id
+                            } else null
+                        )
+                    focusedHomeItem = item
+                    xWidgetPanelItem = item
+                    xWidgetPanelOpen = true
                 },
                 playlistPickerGame = playlistPickerGame,
                 playlists = playlists,
@@ -7560,6 +7330,7 @@ fun LauncherApp(
                     playtime = playtime,
                     jumpBackInGame = jumpBackInGame,
                     driveModeUi = driveModeUi,
+                    driveModeCompact = driveModeCompact,
                     gameArtwork = gameArtwork,
                     gameHeroArtwork = gameHeroArtwork,
                     batterySamples = batterySamples,
@@ -7594,6 +7365,15 @@ fun LauncherApp(
                         scope.launch {
                             repository.addStatWidget(
                                 "games", size,
+                                placement.page.takeIf { it >= 0 } ?: currentHomePage,
+                                placement
+                            )
+                        }
+                    },
+                    onAddStorageStat = { size, placement ->
+                        scope.launch {
+                            repository.addStatWidget(
+                                "storage", size,
                                 placement.page.takeIf { it >= 0 } ?: currentHomePage,
                                 placement
                             )
@@ -7849,11 +7629,826 @@ fun LauncherApp(
 
 
 /**
+ * Fix round (Dec 19, 2026, Notes 4/12): the game X panel —
+ * actions + Look (Auto / Box / Hero / Logo with live previews,
+ * per-slot resets), in the Home Options glass pattern. Hosted
+ * outside LauncherApp so its invoke method stays under the JVM
+ * 64KB limit. [panelWidgetId] is the widget snapshotted when
+ * the panel opened (a GAME pin or HERO), so pin controls keep
+ * targeting it even if focus reports change underneath.
+ */
+@Composable
+private fun GameXPanel(
+    game: GameEntry,
+    panelWidgetId: String?,
+    homeWidgets: List<HomeWidget>,
+    hiddenGameIds: Set<String>,
+    favoriteGameIds: Set<String>,
+    beatenGameIds: Set<String>,
+    playlists: List<Playlist>,
+    gameHomeLook: Map<String, String>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    gameLogoArtwork: Map<String, String>,
+    repository: LauncherRepository,
+    homeLayoutMode: HomeLayoutMode,
+    homeSheetLayout: (HomeLayoutMode) -> Unit,
+    homePages: List<com.overclocked.launcher.data.HomePage>,
+    currentHomePage: Int,
+    homeSheetTileCounts: List<Int>,
+    homeSheetSelectPage: (Int) -> Unit,
+    homeSheetAddWidget: () -> Unit,
+    onLaunchGame: (GameEntry) -> Unit,
+    onOpenGameDetails: (GameEntry) -> Unit,
+    onEditArtwork: (GameEntry) -> Unit,
+    onAddToPlaylist: (GameEntry) -> Unit,
+    onRetargetHero: (HomeWidget) -> Unit,
+    onDeletePage: (Int) -> Unit,
+    onAddPage: (HomePageKind) -> Unit,
+    onPagesOverview: () -> Unit,
+    onEditHome: () -> Unit,
+    onDismiss: () -> Unit,
+    onPickUpWidget: (HomeWidget) -> Unit,
+    onRemoveWidget: (HomeWidget) -> Unit,
+    onCurrentPageChange: (Int) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val hidden = game.id in hiddenGameIds
+    val favorite = game.id in favoriteGameIds
+    val beaten = game.id in beatenGameIds
+    // Pin controls only make sense on an actual
+    // GAME pin (not Jump Back In / Hero focus).
+    val gameWidget = homeWidgets.firstOrNull {
+        it.id == panelWidgetId &&
+            it.type == HomeWidgetType.GAME
+    }
+    val heroWidget = homeWidgets.firstOrNull {
+        it.id == panelWidgetId &&
+            it.type == HomeWidgetType.HERO
+    }
+    val look = com.overclocked.launcher.data.GameHomeLook.of(gameHomeLook[game.id])
+    val inPlaylists = playlists.count { game.id in it.gameIds }
+    val coverBitmap = com.overclocked.launcher.ui.components
+        .rememberArtworkBitmap(context, gameArtwork[game.id], maxDim = 240)
+    // Extracted to local funs (preflight, Dec 19, 2026):
+    // LauncherApp's invoke method hit the JVM 64KB limit
+    // with the row constructions inline; local funs
+    // compile to their own methods, same captures.
+    fun gameContextualRows(): List<com.overclocked.launcher.ui.components.CtxRow> =
+        listOf(
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Play,
+                "Open", "Launch it now", primary = true, badge = "A"
+            ) { onLaunchGame(game) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Info,
+                "Game details", "About, milestones and more", chevron = true
+            ) { onOpenGameDetails(game) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                "Edit artwork", "SteamGridDB and your own images", chevron = true
+            ) { onEditArtwork(game) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Star,
+                "Favorite",
+                if (favorite) "On — tap to remove" else "Off — tap to add",
+                toggle = favorite, dismissOnClick = false
+            ) { scope.launch { repository.setGameFavorite(game.id, !favorite) } },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.EyeOff,
+                if (hidden) "Unhide" else "Hide",
+                if (hidden) "Show it on Home again" else "Off Home, still in the library"
+            ) { scope.launch { repository.setGameHidden(game.id, !hidden) } }
+        ) + buildList {
+            // Fix round (Note 4): the old Look
+            // menu's per-slot resets, as rows
+            // under the live style previews.
+            if (gameArtwork[game.id] != null) add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                    "Reset box cover", "Back to no cover art"
+                ) {
+                    scope.launch {
+                        repository.setGameArtworkSlot(
+                            game.id,
+                            com.overclocked.launcher.data.ArtworkSlot.BOX, null
+                        )
+                    }
+                }
+            )
+            if (gameHeroArtwork[game.id] != null) add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                    "Reset hero image", "Back to no hero art"
+                ) {
+                    scope.launch {
+                        repository.setGameArtworkSlot(
+                            game.id,
+                            com.overclocked.launcher.data.ArtworkSlot.HERO, null
+                        )
+                    }
+                }
+            )
+            if (gameLogoArtwork[game.id] != null) add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                    "Reset logo", "Back to no logo art"
+                ) {
+                    scope.launch {
+                        repository.setGameArtworkSlot(
+                            game.id,
+                            com.overclocked.launcher.data.ArtworkSlot.LOGO, null
+                        )
+                    }
+                }
+            )
+        }
+    fun gameArrangeRows(): List<com.overclocked.launcher.ui.components.CtxRow> = buildList {
+            add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.ListIcon,
+                    "Add to playlist",
+                    if (inPlaylists > 0) "In $inPlaylists already"
+                    else "Put it on a list",
+                    chevron = true,
+                    monoValue = if (inPlaylists > 0) "In $inPlaylists" else null
+                ) { onAddToPlaylist(game) }
+            )
+            add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Check,
+                    "Mark as beaten",
+                    if (beaten) "Beaten — tap to clear" else "Finished it? Mark it",
+                    toggle = beaten, dismissOnClick = false
+                ) { scope.launch { repository.setGameBeaten(game.id, !beaten) } }
+            )
+            if (gameWidget != null) {
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                        "Move",
+                        "Pick it up and place it",
+                        chevron = true
+                    ) { onPickUpWidget(gameWidget) }
+                )
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Trash,
+                        "Remove from Home",
+                        "The game stays in your library",
+                        danger = true
+                    ) { onRemoveWidget(gameWidget) }
+                )
+            } else if (heroWidget != null) {
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Pad,
+                        "Change game",
+                        "Point the hero at another game",
+                        chevron = true
+                    ) { onRetargetHero(heroWidget) }
+                )
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                        "Move",
+                        "Pick the hero up and place it",
+                        chevron = true
+                    ) { onPickUpWidget(heroWidget) }
+                )
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Trash,
+                        "Remove hero from Home",
+                        "The game stays in your library",
+                        danger = true
+                    ) { onRemoveWidget(heroWidget) }
+                )
+            }
+    }
+    com.overclocked.launcher.ui.components.HomeMenuSheet(
+        contextualWhere = "Options",
+        contextualTitle = game.title,
+        contextualRows = gameContextualRows(),
+        layoutMode = homeLayoutMode,
+        onLayoutModeSelected = homeSheetLayout,
+        pages = homePages,
+        currentPage = currentHomePage,
+        tileCounts = homeSheetTileCounts,
+        onSelectPage = homeSheetSelectPage,
+        onDeletePage = onDeletePage,
+        onAddPage = onAddPage,
+        onPagesOverview = onPagesOverview,
+        onAddWidget = homeSheetAddWidget,
+        onEditHome = onEditHome,
+        onDismiss = onDismiss,
+        headerKicker = "${game.title} · Look",
+        headerTitle = game.title,
+        headerSub = buildString {
+            append(game.system.label)
+            append(" · ")
+            append(look.label)
+            if (gameWidget != null) {
+                append(" · ")
+                append(
+                    com.overclocked.launcher.ui.components
+                        .homeSizeOptionsFor(HomeWidgetType.GAME)[
+                        com.overclocked.launcher.ui.components
+                            .homeSizeIndexFor(gameWidget)
+                    ]
+                )
+            }
+        },
+        headerThumb = {
+            if (coverBitmap != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = coverBitmap,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                androidx.compose.material3.Icon(
+                    com.overclocked.launcher.controlcenter.CcIcons.Pad,
+                    contentDescription = null,
+                    tint = LocalAccentColor.current.readableOn(),
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        },
+        showHomeSections = false,
+        sizeLabel = if (heroWidget != null) "Hero size" else "Pin size",
+        sizeOptions = when {
+            gameWidget != null -> com.overclocked.launcher.ui.components
+                .homeSizeOptionsFor(HomeWidgetType.GAME)
+            heroWidget != null -> com.overclocked.launcher.ui.components
+                .homeSizeOptionsFor(HomeWidgetType.HERO)
+            else -> null
+        },
+        sizeSelectedIndex = (gameWidget ?: heroWidget)?.let {
+            com.overclocked.launcher.ui.components.homeSizeIndexFor(it)
+        } ?: 1,
+        onSizeSelected = (gameWidget ?: heroWidget)?.let { sized ->
+            { index: Int ->
+                scope.launch {
+                    repository.resizeHomeWidget(
+                        sized.id,
+                        com.overclocked.launcher.ui.components
+                            .homeSizePreset(sized.type, index)
+                    )
+                }
+            }
+        },
+        pinStyleSection = if (gameWidget != null) {
+            {
+                com.overclocked.launcher.ui.components.HomePinStyleSection(
+                    current = look,
+                    coverPath = gameArtwork[game.id],
+                    heroPath = gameHeroArtwork[game.id],
+                    logoPath = gameLogoArtwork[game.id],
+                    onSelect = { picked ->
+                        scope.launch {
+                            repository.setGameHomeLook(game.id, picked)
+                        }
+                    }
+                )
+            }
+        } else null,
+        arrangeLabel = "Organize",
+        arrangeRows = gameArrangeRows(),
+        moveToPageCurrent = gameWidget?.page ?: heroWidget?.page,
+        onMoveToPage = (gameWidget ?: heroWidget)?.let { movable ->
+            { page: Int ->
+                scope.launch {
+                    repository.moveHomeWidgetToPage(movable.id, page)
+                }
+                onCurrentPageChange(page)
+            }
+        }
+    )
+}
+
+/**
+ * Fix round (Dec 19, 2026, Notes 4/12): the app X panel —
+ * actions + Look, in the Home Options glass pattern. Hosted
+ * outside LauncherApp (64KB invoke limit); [panelWidgetId]
+ * is the APP widget snapshotted when the panel opened.
+ */
+@Composable
+private fun AppXPanel(
+    packageName: String,
+    panelWidgetId: String?,
+    installedApps: List<InstalledApp>,
+    appGameOverrides: Map<String, Boolean>,
+    favoriteAppPackages: Set<String>,
+    homeWidgets: List<HomeWidget>,
+    pinnedItems: List<PinnedItem>,
+    appHomeLook: Map<String, String>,
+    appArtwork: Map<String, String>,
+    appHeroArtwork: Map<String, String>,
+    appLogoArtwork: Map<String, String>,
+    repository: LauncherRepository,
+    homeLayoutMode: HomeLayoutMode,
+    homeSheetLayout: (HomeLayoutMode) -> Unit,
+    homePages: List<com.overclocked.launcher.data.HomePage>,
+    currentHomePage: Int,
+    homeSheetTileCounts: List<Int>,
+    homeSheetSelectPage: (Int) -> Unit,
+    homeSheetAddWidget: () -> Unit,
+    onLaunchApp: (String) -> Unit,
+    onChangeIcon: (String, String) -> Unit,
+    onDeletePage: (Int) -> Unit,
+    onAddPage: (HomePageKind) -> Unit,
+    onPagesOverview: () -> Unit,
+    onEditHome: () -> Unit,
+    onDismiss: () -> Unit,
+    onPickUpWidget: (HomeWidget) -> Unit,
+    onPickUpPinned: (PinnedItem) -> Unit,
+    onRemoveWidget: (HomeWidget) -> Unit,
+    onRemovePinned: (PinnedItem) -> Unit,
+    onCurrentPageChange: (Int) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val targetApp = installedApps.firstOrNull { it.packageName == packageName }
+    val label = targetApp?.label ?: packageName
+    val appIsGame = targetApp?.isGame(appGameOverrides) ?: false
+    val appFavorite = packageName in favoriteAppPackages
+    // Pin controls: an APP widget or a pinned
+    // app tile both count as pins.
+    val appWidget = homeWidgets.firstOrNull {
+        it.id == panelWidgetId &&
+            it.type == HomeWidgetType.APP
+    }
+    val pinnedItem = pinnedItems.firstOrNull {
+        it.packageName == packageName
+    }
+    val appLook = com.overclocked.launcher.data.GameHomeLook.of(appHomeLook[packageName])
+    val pinSizeIndex = when {
+        appWidget != null ->
+            com.overclocked.launcher.ui.components.homeSizeIndexFor(appWidget)
+        pinnedItem != null -> (0..2).minByOrNull { idx ->
+            val preset = com.overclocked.launcher.ui.components
+                .homeSizePreset(HomeWidgetType.APP, idx)
+            kotlin.math.abs(preset.spanCols() - pinnedItem.size.spanCols()) +
+                kotlin.math.abs(preset.gridRows() - pinnedItem.size.gridRows())
+        } ?: 1
+        else -> 1
+    }
+    // Extracted to local funs (preflight, Dec 19, 2026):
+    // LauncherApp's invoke method hit the JVM 64KB limit
+    // with the row constructions inline; local funs
+    // compile to their own methods, same captures.
+    fun appContextualRows(): List<com.overclocked.launcher.ui.components.CtxRow> =
+        listOf(
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Play,
+                "Open", "Open it now", primary = true
+            ) { onLaunchApp(packageName) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                "Change icon", "Pick a different icon for the tile", chevron = true
+            ) { onChangeIcon(label, packageName) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Star,
+                "Favorite",
+                if (appFavorite) "On — tap to remove" else "Off — tap to add",
+                toggle = appFavorite, dismissOnClick = false
+            ) { scope.launch { repository.setAppFavorite(packageName, !appFavorite) } },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                if (appIsGame) "Mark as app" else "Mark as game",
+                if (appIsGame) "Treat it as an app everywhere" else "Treat it as a game everywhere",
+                dismissOnClick = false
+            ) { scope.launch { repository.setAppGameOverride(packageName, !appIsGame) } },
+        ) + buildList {
+            // Fix round (Note 4): per-slot
+            // resets from the old Look menu.
+            if (appArtwork.containsKey(packageName)) add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                    "Reset icon", "Back to the app's own icon"
+                ) { scope.launch { repository.setAppArtwork(packageName, null) } }
+            )
+            if (appHeroArtwork[packageName] != null) add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                    "Reset hero image", "Back to no hero art"
+                ) {
+                    scope.launch {
+                        repository.setAppArtworkSlot(
+                            packageName,
+                            com.overclocked.launcher.data.ArtworkSlot.HERO, null
+                        )
+                    }
+                }
+            )
+            if (appLogoArtwork[packageName] != null) add(
+                com.overclocked.launcher.ui.components.CtxRow(
+                    com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                    "Reset logo", "Back to no logo art"
+                ) {
+                    scope.launch {
+                        repository.setAppArtworkSlot(
+                            packageName,
+                            com.overclocked.launcher.data.ArtworkSlot.LOGO, null
+                        )
+                    }
+                }
+            )
+        }
+    fun appArrangeRows(): List<com.overclocked.launcher.ui.components.CtxRow> = buildList {
+            if (appWidget != null) {
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                        "Move",
+                        "Pick it up and place it",
+                        chevron = true
+                    ) { onPickUpWidget(appWidget) }
+                )
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Trash,
+                        "Remove from Home",
+                        "The app stays installed",
+                        danger = true
+                    ) { onRemoveWidget(appWidget) }
+                )
+            } else if (pinnedItem != null) {
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                        "Move",
+                        "Pick it up and place it",
+                        chevron = true
+                    ) { onPickUpPinned(pinnedItem) }
+                )
+                add(
+                    com.overclocked.launcher.ui.components.CtxRow(
+                        com.overclocked.launcher.controlcenter.CcIcons.Pin,
+                        "Unpin",
+                        "Take it off Home",
+                        danger = true
+                    ) { onRemovePinned(pinnedItem) }
+                )
+            }
+    }
+    com.overclocked.launcher.ui.components.HomeMenuSheet(
+        contextualWhere = "Options",
+        contextualTitle = label,
+        contextualRows = appContextualRows(),
+        layoutMode = homeLayoutMode,
+        onLayoutModeSelected = homeSheetLayout,
+        pages = homePages,
+        currentPage = currentHomePage,
+        tileCounts = homeSheetTileCounts,
+        onSelectPage = homeSheetSelectPage,
+        onDeletePage = onDeletePage,
+        onAddPage = onAddPage,
+        onPagesOverview = onPagesOverview,
+        onAddWidget = homeSheetAddWidget,
+        onEditHome = onEditHome,
+        onDismiss = onDismiss,
+        headerKicker = "$label · Look",
+        headerTitle = label,
+        headerSub = buildString {
+            append(if (appIsGame) "Game" else "App")
+            append(" · ")
+            append(appLook.label)
+            if (appWidget != null || pinnedItem != null) {
+                append(" · ")
+                append(
+                    com.overclocked.launcher.ui.components
+                        .homeSizeOptionsFor(HomeWidgetType.APP)[pinSizeIndex]
+                )
+            }
+        },
+        headerThumb = {
+            com.overclocked.launcher.ui.components.AppIconTile(
+                label = label,
+                icon = targetApp?.icon,
+                size = 46.dp,
+                packageName = packageName
+            )
+        },
+        showHomeSections = false,
+        sizeLabel = "Pin size",
+        sizeOptions = if (appWidget != null || pinnedItem != null) {
+            com.overclocked.launcher.ui.components
+                .homeSizeOptionsFor(HomeWidgetType.APP)
+        } else null,
+        sizeSelectedIndex = pinSizeIndex,
+        onSizeSelected = if (appWidget != null || pinnedItem != null) {
+            { index: Int ->
+                val preset = com.overclocked.launcher.ui.components
+                    .homeSizePreset(HomeWidgetType.APP, index)
+                scope.launch {
+                    if (appWidget != null) {
+                        repository.resizeHomeWidget(appWidget.id, preset)
+                    } else if (pinnedItem != null) {
+                        repository.resizePinnedItem(
+                            pinnedItem.packageName, preset
+                        )
+                    }
+                }
+            }
+        } else null,
+        pinStyleSection = if (appWidget != null || pinnedItem != null) {
+            {
+                com.overclocked.launcher.ui.components.HomePinStyleSection(
+                    current = appLook,
+                    coverPath = appArtwork[packageName],
+                    heroPath = appHeroArtwork[packageName],
+                    logoPath = appLogoArtwork[packageName],
+                    onSelect = { picked ->
+                        scope.launch {
+                            repository.setAppHomeLook(
+                                packageName, picked
+                            )
+                        }
+                    }
+                )
+            }
+        } else null,
+        arrangeLabel = "Organize",
+        arrangeRows = appArrangeRows(),
+        moveToPageCurrent = appWidget?.page,
+        onMoveToPage = appWidget?.let { movable ->
+            { page: Int ->
+                scope.launch {
+                    repository.moveHomeWidgetToPage(movable.id, page)
+                }
+                onCurrentPageChange(page)
+            }
+        }
+    )
+}
+
+/**
+ * Fix round (Dec 19, 2026, Note 12): the X panel for a stats
+ * strip tile (Battery / Storage / All games) — size presets
+ * (storage clamps to S/M), details, move, remove. Hosted
+ * outside LauncherApp (64KB invoke limit).
+ */
+@Composable
+private fun StatXPanel(
+    statKey: String,
+    statSizes: Map<String, TileSize>,
+    repository: LauncherRepository,
+    onOpenStatDetail: (String) -> Unit,
+    onPickUpStat: (String) -> Unit,
+    onRemoveStat: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val statLabel = when (statKey) {
+        "battery" -> "Battery"
+        "storage" -> "Storage"
+        else -> "All games"
+    }
+    val statSize = statSizes[statKey] ?: TileSize(0.31f, 110f)
+    val statPresets = listOf(
+        TileSize(1f / 6f, 96f), TileSize(2f / 6f, 96f), TileSize(2f / 6f, 192f)
+    )
+    val statSizeIndex = statPresets.indices.minByOrNull { idx ->
+        kotlin.math.abs(statPresets[idx].spanCols() - statSize.spanCols()) +
+            kotlin.math.abs(statPresets[idx].gridRows() - statSize.gridRows())
+    } ?: 1
+    com.overclocked.launcher.ui.components.HomeTileOptionsSheet(
+        kicker = "$statLabel · Options",
+        title = statLabel,
+        sub = "Stat tile",
+        icon = when (statKey) {
+            "battery" -> com.overclocked.launcher.controlcenter.CcIcons.Battery
+            "storage" -> com.overclocked.launcher.controlcenter.CcIcons.Disk
+            else -> com.overclocked.launcher.controlcenter.CcIcons.Pad
+        },
+        rows = listOf(
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Info,
+                "Open details", "The full $statLabel view", chevron = true
+            ) { onOpenStatDetail(statKey) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                "Move", "Pick it up and place it", chevron = true
+            ) { onPickUpStat(statKey) },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Trash,
+                "Remove from Home", "You can add it back from the picker",
+                danger = true
+            ) { onRemoveStat(statKey) }
+        ),
+        // The storage stat stops at M, like Storage.
+        sizeOptions = if (statKey == "storage") listOf("S", "M") else listOf("S", "M", "L"),
+        sizeSelectedIndex = statSizeIndex.coerceAtMost(if (statKey == "storage") 1 else 2),
+        onSizeSelected = { index ->
+            scope.launch { repository.setStatSize(statKey, statPresets[index]) }
+        },
+        onDismiss = onDismiss
+    )
+}
+
+/**
+ * Fix round (Dec 19, 2026, Note 12): the X panel for the
+ * Cluster Tune section card — compact toggle, move to
+ * top/bottom, remove. Hosted outside LauncherApp (64KB
+ * invoke limit).
+ */
+@Composable
+private fun DriveModeXPanel(
+    driveModeCompact: Boolean,
+    driveModeAtTop: Boolean,
+    repository: LauncherRepository,
+    onRemoveDriveMode: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    com.overclocked.launcher.ui.components.HomeTileOptionsSheet(
+        kicker = "Cluster Tune · Options",
+        title = "Cluster Tune",
+        sub = "Performance profile card",
+        icon = com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+        rows = listOf(
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+                "Compact",
+                if (driveModeCompact) "Modes only" else "Modes and status",
+                toggle = driveModeCompact, dismissOnClick = false
+            ) {
+                scope.launch { repository.setDriveModeCompact(!driveModeCompact) }
+            },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Swap,
+                if (driveModeAtTop) "Move to bottom" else "Move to top",
+                if (driveModeAtTop) "Under your widgets" else "Under the stats strip",
+                chevron = true
+            ) {
+                scope.launch { repository.setDriveModeAtTop(!driveModeAtTop) }
+            },
+            com.overclocked.launcher.ui.components.CtxRow(
+                com.overclocked.launcher.controlcenter.CcIcons.Trash,
+                "Remove from Home", "You can add it back from the picker",
+                danger = true
+            ) { onRemoveDriveMode() }
+        ),
+        onDismiss = onDismiss
+    )
+}
+
+/**
+ * Fix round (Dec 19, 2026, Note 12): the two doors of
+ * [HomeLayoutMenuSheetHost] — Y's Home Options
+ * ([homeLayoutMenuOpen]) and X's widget panel
+ * ([xWidgetPanelOpen], targeting [widgetFocusedItem], the
+ * item snapshotted when X opened it). Hosted outside
+ * LauncherApp so its invoke method stays under the JVM 64KB
+ * limit; the shared arguments are passed once here.
+ */
+@Composable
+private fun HomeOptionsSheets(
+    homeLayoutMenuOpen: Boolean,
+    xWidgetPanelOpen: Boolean,
+    homeWidgets: List<HomeWidget>,
+    focusedHomeItem: com.overclocked.launcher.ui.components.FocusedHomeItem?,
+    widgetFocusedItem: com.overclocked.launcher.ui.components.FocusedHomeItem?,
+    visibleGames: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    repository: LauncherRepository,
+    homeLayoutMode: HomeLayoutMode,
+    homeSheetLayout: (HomeLayoutMode) -> Unit,
+    homePages: List<com.overclocked.launcher.data.HomePage>,
+    currentHomePage: Int,
+    homeSheetTileCounts: List<Int>,
+    homeSheetSelectPage: (Int) -> Unit,
+    homeSheetAddWidget: () -> Unit,
+    homeBackground: com.overclocked.launcher.data.HomeBackground,
+    solidTiles: Boolean,
+    tileOpacity: Float,
+    onRetargetAchievement: (HomeWidget) -> Unit,
+    onEditUpNext: (HomeWidget) -> Unit,
+    onQuickTogglesPicker: () -> Unit,
+    onDeletePage: (Int) -> Unit,
+    onAddPage: (HomePageKind) -> Unit,
+    onPagesOverview: () -> Unit,
+    onEditHome: () -> Unit,
+    onDismissHome: () -> Unit,
+    onDismissWidget: () -> Unit,
+    onPickUpWidget: (HomeWidget) -> Unit,
+    onRemoveWidget: (HomeWidget) -> Unit,
+    onAddWidgetPicker: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onCurrentPageChange: (Int) -> Unit,
+    onRetargetHero: (HomeWidget) -> Unit,
+    onChangePhoto: (HomeWidget) -> Unit,
+    onOpenStatDetail: (String) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onLaunchGame: (GameEntry) -> Unit,
+    onOpenGameDetails: (GameEntry) -> Unit,
+    onEditGameArtwork: (GameEntry) -> Unit,
+    onLaunchApp: (String) -> Unit,
+    favoriteGameIds: Set<String>,
+    hiddenGameIds: Set<String>,
+    favoriteAppPackages: Set<String>,
+    driveModeCompact: Boolean,
+    gamesWidgetStyle: com.overclocked.launcher.data.GamesWidgetStyle
+) {
+    if (homeLayoutMenuOpen) {
+        // Hosted outside LauncherApp (64KB invoke limit);
+        // see HomeLayoutMenuSheetHost below.
+        HomeLayoutMenuSheetHost(
+            homeWidgets = homeWidgets,
+            focusedHomeItem = focusedHomeItem,
+            visibleGames = visibleGames,
+            playtime = playtime,
+            repository = repository,
+            homeLayoutMode = homeLayoutMode,
+            homeSheetLayout = homeSheetLayout,
+            homePages = homePages,
+            currentHomePage = currentHomePage,
+            homeSheetTileCounts = homeSheetTileCounts,
+            homeSheetSelectPage = homeSheetSelectPage,
+            homeSheetAddWidget = homeSheetAddWidget,
+            homeBackground = homeBackground,
+            solidTiles = solidTiles,
+            tileOpacity = tileOpacity,
+            onRetargetAchievement = onRetargetAchievement,
+            onEditUpNext = onEditUpNext,
+            onQuickTogglesPicker = onQuickTogglesPicker,
+            onDeletePage = onDeletePage,
+            onAddPage = onAddPage,
+            onPagesOverview = onPagesOverview,
+            onEditHome = onEditHome,
+            onDismiss = onDismissHome,
+            onPickUpWidget = onPickUpWidget,
+            onRemoveWidget = onRemoveWidget,
+            onAddWidgetPicker = onAddWidgetPicker,
+            onPickPhoto = onPickPhoto,
+            onCurrentPageChange = onCurrentPageChange
+        )
+    }
+    // Fix round (Note 12): X's widget panel — the same
+    // host in widget mode (focused widget's rows, size
+    // and arrange; no home sections).
+    if (xWidgetPanelOpen) {
+        HomeLayoutMenuSheetHost(
+            homeWidgets = homeWidgets,
+            focusedHomeItem = widgetFocusedItem,
+            visibleGames = visibleGames,
+            playtime = playtime,
+            repository = repository,
+            homeLayoutMode = homeLayoutMode,
+            homeSheetLayout = homeSheetLayout,
+            homePages = homePages,
+            currentHomePage = currentHomePage,
+            homeSheetTileCounts = homeSheetTileCounts,
+            homeSheetSelectPage = homeSheetSelectPage,
+            homeSheetAddWidget = homeSheetAddWidget,
+            homeBackground = homeBackground,
+            solidTiles = solidTiles,
+            tileOpacity = tileOpacity,
+            onRetargetAchievement = onRetargetAchievement,
+            onEditUpNext = onEditUpNext,
+            onQuickTogglesPicker = onQuickTogglesPicker,
+            onDeletePage = onDeletePage,
+            onAddPage = onAddPage,
+            onPagesOverview = onPagesOverview,
+            onEditHome = onEditHome,
+            onDismiss = onDismissWidget,
+            onPickUpWidget = onPickUpWidget,
+            onRemoveWidget = onRemoveWidget,
+            onAddWidgetPicker = onAddWidgetPicker,
+            onPickPhoto = onPickPhoto,
+            onCurrentPageChange = onCurrentPageChange,
+            widgetOptions = true,
+            onRetargetHero = onRetargetHero,
+            onChangePhoto = onChangePhoto,
+            onOpenStatDetail = onOpenStatDetail,
+            onCheckUpdates = onCheckUpdates,
+            onLaunchGame = onLaunchGame,
+            onOpenGameDetails = onOpenGameDetails,
+            onEditGameArtwork = onEditGameArtwork,
+            onLaunchApp = onLaunchApp,
+            favoriteGameIds = favoriteGameIds,
+            hiddenGameIds = hiddenGameIds,
+            favoriteAppPackages = favoriteAppPackages,
+            driveModeCompact = driveModeCompact,
+            gamesWidgetStyle = gamesWidgetStyle
+        )
+    }
+}
+
+/**
  * Home refresh rebase sweep (Dec 19, 2026): the Y home-options /
  * widget-options sheet, hosted outside LauncherApp so its invoke
  * method stays under the JVM 64KB limit (the phase 5/6 rows
  * pushed it back over). Same extraction pattern as
  * [HomeDetailAndPlaylistSheets]: state in, callbacks out.
+ *
+ * Fix round (Dec 19, 2026, Note 12): one host, two doors.
+ * [widgetOptions] true = the X panel for the focused widget
+ * (its rows + size + arrange, no home sections); false = Y's
+ * Home Options (Build / Layout / Pages, never item rows).
  */
 @Composable
 private fun HomeLayoutMenuSheetHost(
@@ -7884,15 +8479,34 @@ private fun HomeLayoutMenuSheetHost(
     onRemoveWidget: (HomeWidget) -> Unit,
     onAddWidgetPicker: () -> Unit,
     onPickPhoto: () -> Unit,
-    onCurrentPageChange: (Int) -> Unit
+    onCurrentPageChange: (Int) -> Unit,
+    widgetOptions: Boolean = false,
+    onRetargetHero: (HomeWidget) -> Unit = {},
+    onChangePhoto: (HomeWidget) -> Unit = {},
+    onOpenStatDetail: (String) -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
+    onLaunchGame: (GameEntry) -> Unit = {},
+    onOpenGameDetails: (GameEntry) -> Unit = {},
+    onEditGameArtwork: (GameEntry) -> Unit = {},
+    onLaunchApp: (String) -> Unit = {},
+    favoriteGameIds: Set<String> = emptySet(),
+    hiddenGameIds: Set<String> = emptySet(),
+    favoriteAppPackages: Set<String> = emptySet(),
+    driveModeCompact: Boolean = false,
+    gamesWidgetStyle: com.overclocked.launcher.data.GamesWidgetStyle =
+        com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
             // Round 2: same sheet as Y over a game/app; the band
-            // carries the focused widget's own rows.
-            val focusedWidget = homeWidgets.firstOrNull { it.id == focusedHomeItem?.widgetId }
+            // carries the focused widget's own rows. Fix round:
+            // widget rows exist only in the X panel — Y's Home
+            // Options never carries item options.
+            val focusedWidget = if (widgetOptions) {
+                homeWidgets.firstOrNull { it.id == focusedHomeItem?.widgetId }
+            } else null
             val widgetRows: List<com.overclocked.launcher.ui.components.CtxRow> =
-                (homeWidgets.firstOrNull {
+                if (!widgetOptions) emptyList() else (homeWidgets.firstOrNull {
                     it.id == focusedHomeItem?.widgetId &&
                         it.type == HomeWidgetType.ACHIEVEMENT_GAME
                 }?.let { widget ->
@@ -7905,6 +8519,20 @@ private fun HomeLayoutMenuSheetHost(
                     // duplicates.
                     val (gameId, milestones) = com.overclocked.launcher.data
                         .parseAchievementGameTarget(widget.target)
+                    val face = com.overclocked.launcher.data
+                        .achievementGameFace(widget.target)
+                    val nextFace = when (face) {
+                        null -> "icon"
+                        "icon" -> "box"
+                        "box" -> "hero"
+                        else -> null
+                    }
+                    fun faceLabel(value: String?) = when (value) {
+                        "icon" -> "Icon"
+                        "box" -> "Box art"
+                        "hero" -> "Hero + logo"
+                        else -> "Auto"
+                    }
                     listOf(
                         com.overclocked.launcher.ui.components.CtxRow(
                             com.overclocked.launcher.controlcenter.CcIcons.Trophy,
@@ -7916,22 +8544,60 @@ private fun HomeLayoutMenuSheetHost(
                             "Pick which game this widget tracks",
                             chevron = true
                         ) { onRetargetAchievement(widget) },
+                        // Fix round (Note 22): the source is two
+                        // explicit picks — Achievements in gold,
+                        // Milestones in the accent — and the
+                        // panel stays open so the widget beside
+                        // it re-renders immediately.
+                        com.overclocked.launcher.ui.components.CtxRow(
+                            com.overclocked.launcher.controlcenter.CcIcons.Trophy,
+                            "Achievements",
+                            "RetroAchievements · gold",
+                            selected = !milestones,
+                            tint = com.overclocked.launcher.ui.components.MenuSheetColors.Gold,
+                            dismissOnClick = false
+                        ) {
+                            if (milestones) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id,
+                                        com.overclocked.launcher.data
+                                            .achievementGameTarget(gameId, false, face),
+                                        widget.label
+                                    )
+                                }
+                            }
+                        },
                         com.overclocked.launcher.ui.components.CtxRow(
                             com.overclocked.launcher.controlcenter.CcIcons.Flag,
-                            "Source",
-                            "What this widget tracks",
-                            monoValue = if (milestones) {
-                                "Milestones → Achievements"
-                            } else {
-                                "Achievements → Milestones"
-                            },
+                            "Milestones",
+                            "Rift milestones · accent",
+                            selected = milestones,
+                            dismissOnClick = false
+                        ) {
+                            if (!milestones) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id,
+                                        com.overclocked.launcher.data
+                                            .achievementGameTarget(gameId, true, face),
+                                        widget.label
+                                    )
+                                }
+                            }
+                        },
+                        com.overclocked.launcher.ui.components.CtxRow(
+                            com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                            "Face",
+                            "Auto follows the tile size; a pick sticks",
+                            monoValue = "${faceLabel(face)} → ${faceLabel(nextFace)}",
                             dismissOnClick = false
                         ) {
                             scope.launch {
                                 repository.retargetHomeWidget(
                                     widget.id,
                                     com.overclocked.launcher.data
-                                        .achievementGameTarget(gameId, !milestones),
+                                        .achievementGameTarget(gameId, milestones, nextFace),
                                     widget.label
                                 )
                             }
@@ -8051,7 +8717,11 @@ private fun HomeLayoutMenuSheetHost(
                                 repository.retargetHomeWidget(
                                     widget.id,
                                     com.overclocked.launcher.ui.components
-                                        .pickTarget(pickId, !unplayedOnly),
+                                        .pickTarget(
+                                            pickId, !unplayedOnly,
+                                            com.overclocked.launcher.ui.components
+                                                .pickFace(widget.target)
+                                        ),
                                     widget.label
                                 )
                             }
@@ -8072,7 +8742,11 @@ private fun HomeLayoutMenuSheetHost(
                                     repository.retargetHomeWidget(
                                         widget.id,
                                         com.overclocked.launcher.ui.components
-                                            .pickTarget(drawn.id, unplayedOnly),
+                                            .pickTarget(
+                                                drawn.id, unplayedOnly,
+                                                com.overclocked.launcher.ui.components
+                                                    .pickFace(widget.target)
+                                            ),
                                         widget.label
                                     )
                                 }
@@ -8134,28 +8808,40 @@ private fun HomeLayoutMenuSheetHost(
                     // widget target like the Clock's "12h".
                     val milestones =
                         widget.target == com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
+                    // Fix round (Note 22): explicit source
+                    // picks, gold vs accent, panel stays open.
                     listOf(
                         com.overclocked.launcher.ui.components.CtxRow(
-                            com.overclocked.launcher.controlcenter.CcIcons.Flag,
-                            "Source",
-                            "What this widget chases",
-                            monoValue = if (milestones) {
-                                "Milestones → Achievements"
-                            } else {
-                                "Achievements → Milestones"
-                            },
+                            com.overclocked.launcher.controlcenter.CcIcons.Trophy,
+                            "Achievements",
+                            "RetroAchievements · gold",
+                            selected = !milestones,
+                            tint = com.overclocked.launcher.ui.components.MenuSheetColors.Gold,
                             dismissOnClick = false
                         ) {
-                            scope.launch {
-                                repository.retargetHomeWidget(
-                                    widget.id,
-                                    if (milestones) {
-                                        ""
-                                    } else {
-                                        com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
-                                    },
-                                    widget.label
-                                )
+                            if (milestones) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id, "", widget.label
+                                    )
+                                }
+                            }
+                        },
+                        com.overclocked.launcher.ui.components.CtxRow(
+                            com.overclocked.launcher.controlcenter.CcIcons.Flag,
+                            "Milestones",
+                            "Rift milestones · accent",
+                            selected = milestones,
+                            dismissOnClick = false
+                        ) {
+                            if (!milestones) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id,
+                                        com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET,
+                                        widget.label
+                                    )
+                                }
                             }
                         }
                     )
@@ -8173,28 +8859,40 @@ private fun HomeLayoutMenuSheetHost(
                     // placements' sources.
                     val rift = com.overclocked.launcher.data
                         .pointsRiftSource(widget.target)
+                    // Fix round (Note 22): explicit source
+                    // picks, gold vs accent, panel stays open.
                     listOf(
                         com.overclocked.launcher.ui.components.CtxRow(
-                            com.overclocked.launcher.controlcenter.CcIcons.Flag,
-                            "Source",
-                            "Which points this widget counts",
-                            monoValue = if (rift) {
-                                "Rift points → RetroAchievements"
-                            } else {
-                                "RetroAchievements → Rift points"
-                            },
+                            com.overclocked.launcher.controlcenter.CcIcons.Trophy,
+                            "Achievements",
+                            "RetroAchievements points · gold",
+                            selected = !rift,
+                            tint = com.overclocked.launcher.ui.components.MenuSheetColors.Gold,
                             dismissOnClick = false
                         ) {
-                            scope.launch {
-                                repository.retargetHomeWidget(
-                                    widget.id,
-                                    if (rift) {
-                                        ""
-                                    } else {
-                                        com.overclocked.launcher.data.POINTS_RIFT_TARGET
-                                    },
-                                    if (rift) "Achievement points" else "Rift points"
-                                )
+                            if (rift) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id, "", "Achievement points"
+                                    )
+                                }
+                            }
+                        },
+                        com.overclocked.launcher.ui.components.CtxRow(
+                            com.overclocked.launcher.controlcenter.CcIcons.Flag,
+                            "Rift points",
+                            "Rift · accent",
+                            selected = rift,
+                            dismissOnClick = false
+                        ) {
+                            if (!rift) {
+                                scope.launch {
+                                    repository.retargetHomeWidget(
+                                        widget.id,
+                                        com.overclocked.launcher.data.POINTS_RIFT_TARGET,
+                                        "Rift points"
+                                    )
+                                }
                             }
                         }
                     )
@@ -8211,10 +8909,374 @@ private fun HomeLayoutMenuSheetHost(
                             chevron = true
                         ) { onQuickTogglesPicker() }
                     )
+                } ?: emptyList()) + (focusedWidget?.let { widget ->
+                    // Fix round (Notes 12/22): the rest of the
+                    // per-widget X rows — every tile type gets
+                    // its own options here, beside Size and
+                    // Arrange below.
+                    when (widget.type) {
+                        HomeWidgetType.JUMP_BACK_IN -> {
+                            val game = focusedHomeItem?.gameId?.let { id ->
+                                visibleGames.firstOrNull { it.id == id }
+                            } ?: visibleGames
+                                .filter { (playtime["game:${it.id}"]?.totalMinutes ?: 0) > 0 }
+                                .maxByOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+                            if (game == null) emptyList() else listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Play,
+                                    "Resume",
+                                    "Jump back into ${game.title}",
+                                    chevron = true
+                                ) { onLaunchGame(game) },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Info,
+                                    "Game details",
+                                    "The full ${game.title} page",
+                                    chevron = true
+                                ) { onOpenGameDetails(game) },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Pencil,
+                                    "Edit artwork",
+                                    "Box, hero and logo art",
+                                    chevron = true
+                                ) { onEditGameArtwork(game) },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Star,
+                                    "Favorite",
+                                    if (game.id in favoriteGameIds) "On your Favorites shelf" else "Add it to Favorites",
+                                    toggle = game.id in favoriteGameIds,
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.setGameFavorite(
+                                            game.id, game.id !in favoriteGameIds
+                                        )
+                                    }
+                                },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.EyeOff,
+                                    "Hide",
+                                    if (game.id in hiddenGameIds) "Hidden from Home" else "Off Home, still in the library",
+                                    toggle = game.id in hiddenGameIds,
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.setGameHidden(
+                                            game.id, game.id !in hiddenGameIds
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        HomeWidgetType.FAVORITES -> buildList {
+                            val game = focusedHomeItem?.gameId?.let { id ->
+                                visibleGames.firstOrNull { it.id == id }
+                            }
+                            val pkg = focusedHomeItem?.appPackage
+                                ?.removePrefix("pinned:")
+                            if (game != null) {
+                                add(
+                                    com.overclocked.launcher.ui.components.CtxRow(
+                                        com.overclocked.launcher.controlcenter.CcIcons.Play,
+                                        "Open",
+                                        game.title,
+                                        chevron = true
+                                    ) { onLaunchGame(game) }
+                                )
+                                add(
+                                    com.overclocked.launcher.ui.components.CtxRow(
+                                        com.overclocked.launcher.controlcenter.CcIcons.Info,
+                                        "Game details",
+                                        "The full ${game.title} page",
+                                        chevron = true
+                                    ) { onOpenGameDetails(game) }
+                                )
+                                add(
+                                    com.overclocked.launcher.ui.components.CtxRow(
+                                        com.overclocked.launcher.controlcenter.CcIcons.Star,
+                                        "Favorite",
+                                        "On your Favorites shelf",
+                                        toggle = true,
+                                        dismissOnClick = false
+                                    ) {
+                                        scope.launch {
+                                            repository.setGameFavorite(game.id, false)
+                                        }
+                                    }
+                                )
+                            } else if (pkg != null) {
+                                add(
+                                    com.overclocked.launcher.ui.components.CtxRow(
+                                        com.overclocked.launcher.controlcenter.CcIcons.Play,
+                                        "Open app",
+                                        pkg,
+                                        chevron = true
+                                    ) { onLaunchApp(pkg) }
+                                )
+                                add(
+                                    com.overclocked.launcher.ui.components.CtxRow(
+                                        com.overclocked.launcher.controlcenter.CcIcons.Star,
+                                        "Favorite",
+                                        "On your Favorites shelf",
+                                        toggle = true,
+                                        dismissOnClick = false
+                                    ) {
+                                        scope.launch {
+                                            repository.setAppFavorite(pkg, false)
+                                        }
+                                    }
+                                )
+                            }
+                            val face = when (widget.target) {
+                                "box" -> "Box art"
+                                "hero" -> "Hero + logo"
+                                else -> "Auto"
+                            }
+                            val nextTarget = when (widget.target) {
+                                "box" -> "hero"
+                                "hero" -> ""
+                                else -> "box"
+                            }
+                            val nextFace = when (nextTarget) {
+                                "box" -> "Box art"
+                                "hero" -> "Hero + logo"
+                                else -> "Auto"
+                            }
+                            add(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                                    "Face",
+                                    "Auto follows the chip size; a pick sticks",
+                                    monoValue = "$face → $nextFace",
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.retargetHomeWidget(
+                                            widget.id, nextTarget, widget.label
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        HomeWidgetType.HERO -> listOf(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Pad,
+                                "Change game",
+                                "Point the hero at another game",
+                                chevron = true
+                            ) { onRetargetHero(widget) }
+                        )
+                        HomeWidgetType.PLAYTIME -> {
+                            val autoScroll = widget.target != "noscroll"
+                            listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Bars,
+                                    "Auto-scroll",
+                                    if (autoScroll) "The leaderboard cycles on its own" else "The leaderboard holds still",
+                                    toggle = autoScroll,
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.retargetHomeWidget(
+                                            widget.id,
+                                            if (autoScroll) "noscroll" else "",
+                                            widget.label
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        HomeWidgetType.UP_NEXT -> {
+                            val autoScroll = com.overclocked.launcher.ui.components
+                                .upNextAutoScroll(widget.target)
+                            listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.ListIcon,
+                                    "Auto-scroll",
+                                    if (autoScroll) "The queue drifts on its own" else "The queue holds still",
+                                    toggle = autoScroll,
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.retargetHomeWidget(
+                                            widget.id,
+                                            com.overclocked.launcher.ui.components
+                                                .upNextTarget(
+                                                    com.overclocked.launcher.ui.components
+                                                        .parseUpNextTarget(widget.target),
+                                                    !autoScroll
+                                                ),
+                                            widget.label
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        HomeWidgetType.PHOTO -> {
+                            val fit = widget.target.endsWith("|fit")
+                            listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                                    "Change photo",
+                                    "Pick a different picture",
+                                    chevron = true
+                                ) { onChangePhoto(widget) },
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Layers,
+                                    "Fit whole photo",
+                                    if (fit) "The whole photo is visible" else "Fills the tile, cropped",
+                                    toggle = fit,
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.retargetHomeWidget(
+                                            widget.id,
+                                            widget.target.removeSuffix("|fit") +
+                                                if (fit) "" else "|fit",
+                                            widget.label
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        HomeWidgetType.DRIVE_MODES -> listOf(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Bolt,
+                                "Compact",
+                                if (driveModeCompact) "Modes only" else "Modes and status",
+                                toggle = driveModeCompact,
+                                dismissOnClick = false
+                            ) {
+                                scope.launch {
+                                    repository.setDriveModeCompact(!driveModeCompact)
+                                }
+                            }
+                        )
+                        HomeWidgetType.STAT -> buildList {
+                            add(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.Info,
+                                    "Open details",
+                                    "The full ${widget.label} view",
+                                    chevron = true
+                                ) { onOpenStatDetail(widget.target) }
+                            )
+                            if (widget.target == "games") {
+                                val nextStyle = when (gamesWidgetStyle) {
+                                    com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART ->
+                                        com.overclocked.launcher.data.GamesWidgetStyle.HERO
+                                    com.overclocked.launcher.data.GamesWidgetStyle.HERO ->
+                                        com.overclocked.launcher.data.GamesWidgetStyle.COLLAGE
+                                    else -> com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART
+                                }
+                                add(
+                                    com.overclocked.launcher.ui.components.CtxRow(
+                                        com.overclocked.launcher.controlcenter.CcIcons.GridIcon,
+                                        "Style",
+                                        "How the library rolls by",
+                                        monoValue = "${gamesWidgetStyle.label} → ${nextStyle.label}",
+                                        dismissOnClick = false
+                                    ) {
+                                        scope.launch {
+                                            repository.setGamesWidgetStyle(nextStyle)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                        HomeWidgetType.STORAGE -> listOf(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Info,
+                                "Open details",
+                                "The full storage view",
+                                chevron = true
+                            ) { onOpenStatDetail("storage") }
+                        )
+                        HomeWidgetType.BATTERY_FORECAST -> listOf(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Info,
+                                "Open details",
+                                "The full battery view",
+                                chevron = true
+                            ) { onOpenStatDetail("battery") }
+                        )
+                        HomeWidgetType.UPDATES -> listOf(
+                            com.overclocked.launcher.ui.components.CtxRow(
+                                com.overclocked.launcher.controlcenter.CcIcons.Refresh,
+                                "Check for updates",
+                                "Ask now instead of waiting",
+                                chevron = true
+                            ) { onCheckUpdates() }
+                        )
+                        HomeWidgetType.PICK_FOR_ME -> {
+                            val (pickId, unplayedOnly) =
+                                com.overclocked.launcher.ui.components
+                                    .parsePickTarget(widget.target)
+                            val face = com.overclocked.launcher.ui.components
+                                .pickFace(widget.target)
+                            val nextFace = when (face) {
+                                null -> "icon"
+                                "icon" -> "box"
+                                "box" -> "hero"
+                                else -> null
+                            }
+                            fun faceLabel(value: String?) = when (value) {
+                                "icon" -> "Icon"
+                                "box" -> "Box art"
+                                "hero" -> "Hero + logo"
+                                else -> "Auto"
+                            }
+                            listOf(
+                                com.overclocked.launcher.ui.components.CtxRow(
+                                    com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
+                                    "Face",
+                                    "Auto follows the tile size; a pick sticks",
+                                    monoValue = "${faceLabel(face)} → ${faceLabel(nextFace)}",
+                                    dismissOnClick = false
+                                ) {
+                                    scope.launch {
+                                        repository.retargetHomeWidget(
+                                            widget.id,
+                                            com.overclocked.launcher.ui.components
+                                                .pickTarget(pickId, unplayedOnly, nextFace),
+                                            widget.label
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                        else -> emptyList()
+                    }
                 } ?: emptyList())
             val isWidgetSheet = focusedWidget != null
+            val widgetTitle = when (focusedWidget?.type) {
+                HomeWidgetType.ACHIEVEMENT_GAME ->
+                    if (com.overclocked.launcher.data
+                            .parseAchievementGameTarget(focusedWidget?.target ?: "").second
+                    ) "Milestones" else "Achievements"
+                HomeWidgetType.ACHIEVEMENT_POINTS ->
+                    if (com.overclocked.launcher.data
+                            .pointsRiftSource(focusedWidget?.target ?: "")
+                    ) "Rift points" else "Achievement points"
+                HomeWidgetType.PLAYTIME -> "Most Played"
+                HomeWidgetType.DRIVE_MODES -> "Cluster Tune"
+                HomeWidgetType.JUMP_BACK_IN -> "Jump back in"
+                HomeWidgetType.FAVORITES -> "Favorites"
+                HomeWidgetType.STAT -> when (focusedWidget?.target) {
+                    "games" -> "All games"
+                    "storage" -> "Storage"
+                    "battery" -> "Battery"
+                    else -> focusedWidget?.label ?: "Widget"
+                }
+                HomeWidgetType.TODAY_SESSION -> "Today"
+                HomeWidgetType.RECENT_CAPTURES -> "Captures"
+                HomeWidgetType.UP_NEXT -> "Up next"
+                HomeWidgetType.PICK_FOR_ME -> "Pick for me"
+                HomeWidgetType.RA_NEXT_UNLOCK -> "Next unlock"
+                else -> focusedWidget?.label ?: "Widget"
+            }
             com.overclocked.launcher.ui.components.HomeMenuSheet(
-                contextualWhere = if (widgetRows.isNotEmpty()) "What it shows" else null,
+                contextualWhere = if (widgetRows.isNotEmpty()) "Options" else null,
                 contextualTitle = when (focusedWidget?.type) {
                     HomeWidgetType.ACHIEVEMENT_GAME ->
                         if (com.overclocked.launcher.data
@@ -8244,25 +9306,8 @@ private fun HomeLayoutMenuSheetHost(
                 onAddWidget = homeSheetAddWidget,
                 onEditHome = onEditHome,
                 onDismiss = onDismiss,
-                headerKicker = if (isWidgetSheet) "Widget options" else "Home options",
-                headerTitle = if (isWidgetSheet) {
-                    when (focusedWidget?.type) {
-                        HomeWidgetType.ACHIEVEMENT_GAME ->
-                            if (com.overclocked.launcher.data
-                                    .parseAchievementGameTarget(focusedWidget?.target ?: "").second
-                            ) {
-                                "Milestones"
-                            } else {
-                                "Achievements"
-                            }
-                        HomeWidgetType.TODAY_SESSION -> "Today"
-                        HomeWidgetType.RECENT_CAPTURES -> "Captures"
-                        HomeWidgetType.UP_NEXT -> "Up next"
-                        HomeWidgetType.PICK_FOR_ME -> "Pick for me"
-                        HomeWidgetType.RA_NEXT_UNLOCK -> "Next unlock"
-                        else -> focusedWidget?.label ?: "Widget"
-                    }
-                } else "Home",
+                headerKicker = if (isWidgetSheet) "$widgetTitle · Options" else "Home options",
+                headerTitle = if (isWidgetSheet) widgetTitle else "Home",
                 headerSub = if (isWidgetSheet && focusedWidget != null) {
                     "Widget · " +
                         com.overclocked.launcher.ui.components
@@ -8302,7 +9347,7 @@ private fun HomeLayoutMenuSheetHost(
                 showHomeSections = !isWidgetSheet,
                 sizeLabel = "Size",
                 sizeOptions = focusedWidget?.let {
-                    com.overclocked.launcher.ui.components.homeSizeOptionsFor(it.type)
+                    com.overclocked.launcher.ui.components.homeSizeOptionsForWidget(it)
                 },
                 sizeSelectedIndex = focusedWidget?.let {
                     com.overclocked.launcher.ui.components.homeSizeIndexFor(it)
@@ -8449,7 +9494,9 @@ private fun AchievementRetargetDialogHost(
                                                     widget.id,
                                                     com.overclocked.launcher.data
                                                         .achievementGameTarget(
-                                                            game.id, milestonesSource
+                                                            game.id, milestonesSource,
+                                                            com.overclocked.launcher.data
+                                                                .achievementGameFace(widget.target)
                                                         ),
                                                     game.title
                                                 )
@@ -8550,7 +9597,11 @@ private fun UpNextEditDialogHost(
                             repository.retargetHomeWidget(
                                 widget.id,
                                 com.overclocked.launcher.ui.components
-                                    .upNextTarget(selectedIds),
+                                    .upNextTarget(
+                                        selectedIds,
+                                        com.overclocked.launcher.ui.components
+                                            .upNextAutoScroll(widget.target)
+                                    ),
                                 widget.label
                             )
                         }
@@ -8575,7 +9626,7 @@ private fun UpNextEditDialogHost(
  * Home refresh (Dec 19, 2026): the A-on-widget detail panel
  * and the add-to-playlist picker, hosted outside LauncherApp
  * so its invoke method stays under the JVM 64KB limit.
- * "Open full view" runs the widget's old tap target; Y routes
+ * "Open full view" runs the widget's old tap target; X routes
  * to the widget options sheet (via [onWidgetOptions]).
  */
 @Composable
@@ -8710,9 +9761,9 @@ private fun HomeDetailAndPlaylistSheets(
 }
 
 /** What a Y context menu was opened over (v0.2.3, bug 48). */
-private sealed interface YMenuTarget {
-    data class Game(val game: GameEntry) : YMenuTarget
-    data class App(val packageName: String) : YMenuTarget
+private sealed interface XMenuTarget {
+    data class Game(val game: GameEntry) : XMenuTarget
+    data class App(val packageName: String) : XMenuTarget
 }
 
 /** v0.4.0: DroidDeck package ids (current first, then known older / variant ids). */
@@ -8733,6 +9784,7 @@ internal fun appLookMenuRows(
     val icons = androidx.compose.material.icons.Icons.Filled
     val looks = com.overclocked.launcher.data.GameHomeLook.entries.map { look ->
         val slot = when (look) {
+            com.overclocked.launcher.data.GameHomeLook.AUTO,
             com.overclocked.launcher.data.GameHomeLook.COVER -> com.overclocked.launcher.data.ArtworkSlot.ICON
             com.overclocked.launcher.data.GameHomeLook.HERO -> com.overclocked.launcher.data.ArtworkSlot.HERO
             com.overclocked.launcher.data.GameHomeLook.LOGO -> com.overclocked.launcher.data.ArtworkSlot.LOGO

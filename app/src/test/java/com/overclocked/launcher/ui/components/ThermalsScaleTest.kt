@@ -24,10 +24,10 @@ class ThermalsScaleTest {
     }
 
     @Test fun bandsAreBlueYellowRedAt50And70() {
-        assertEquals(Color(0xFFE5484D), tempValueColor(85))
-        assertEquals(Color(0xFFE5484D), tempValueColor(71))
-        assertEquals(Color(0xFFE5C158), tempValueColor(70))
-        assertEquals(Color(0xFFE5C158), tempValueColor(50))
-        assertEquals(Color(0xFF6BA8E8), tempValueColor(49))
+        assertEquals(Color(0xFFFF5A4E), tempValueColor(85))
+        assertEquals(Color(0xFFFF5A4E), tempValueColor(71))
+        assertEquals(Color(0xFFF2C94C), tempValueColor(70))
+        assertEquals(Color(0xFFF2C94C), tempValueColor(50))
+        assertEquals(Color(0xFF5AA9E6), tempValueColor(49))
     }
 }

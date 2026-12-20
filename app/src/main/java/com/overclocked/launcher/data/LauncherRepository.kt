@@ -1260,7 +1260,7 @@ class LauncherRepository(private val context: Context) {
     }
 
     suspend fun setAppHomeLook(packageName: String, look: GameHomeLook) =
-        setSlotEntry(appHomeLookKey, appHomeLook, packageName, look.takeIf { it != GameHomeLook.COVER }?.name)
+        setSlotEntry(appHomeLookKey, appHomeLook, packageName, look.takeIf { it != GameHomeLook.AUTO }?.name)
 
     suspend fun setGameArtwork(gameId: String, artworkPath: String?) {
         val current = gameArtwork.first().toMutableMap()
@@ -1316,7 +1316,7 @@ class LauncherRepository(private val context: Context) {
     }
     val gameHomeLook: Flow<Map<String, String>> = slotMap(gameHomeLookKey)
     suspend fun setGameHomeLook(gameId: String, look: GameHomeLook) =
-        setSlotEntry(gameHomeLookKey, gameHomeLook, gameId, look.takeIf { it != GameHomeLook.COVER }?.name)
+        setSlotEntry(gameHomeLookKey, gameHomeLook, gameId, look.takeIf { it != GameHomeLook.AUTO }?.name)
     val consoleHeroArtwork: Flow<Map<String, String>> = slotMap(consoleHeroArtworkKey)
     val consoleLogoArtwork: Flow<Map<String, String>> = slotMap(consoleLogoArtworkKey)
 

@@ -157,7 +157,7 @@ fun HomeWidgetDetailSheet(
         scrollBody = false,
         footerHints = listOf(
             ControllerHint("A", "Select", MenuSheetColors.Green),
-            ControllerHint("Y", "Widget options", MenuSheetColors.Gold),
+            ControllerHint("X", "Widget options", Color(0xFF5AA0E8)),
             ControllerHint("B", "Back", OverclockedColors.Bad),
             ControllerHint("Stick / D-pad", "Navigate", null)
         ),
@@ -184,7 +184,10 @@ fun HomeWidgetDetailSheet(
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
-                        Key.ButtonY -> {
+                        // Fix round (Note 12): X is the item
+                        // options key everywhere on Home,
+                        // including inside this detail panel.
+                        Key.ButtonX -> {
                             onWidgetOptions()
                             true
                         }
@@ -205,7 +208,7 @@ fun HomeWidgetDetailSheet(
                 }
         ) {
             // Actions: the widget's existing tap target, plus
-            // the Y options route.
+            // the X options route.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HomeSheetRow(
                     icon = CcIcons.ChevRight,
@@ -218,7 +221,7 @@ fun HomeWidgetDetailSheet(
                 HomeSheetRow(
                     icon = CcIcons.Pencil,
                     label = "Widget options",
-                    badge = "Y",
+                    badge = "X",
                     modifier = Modifier.weight(1f),
                     onClick = onWidgetOptions
                 )
@@ -374,7 +377,7 @@ private fun rememberHomeDetailModel(
                 .sortedByDescending { it.value.totalMinutes }.take(10)
             HomeDetailModel(
                 kicker = "Widget detail",
-                title = "Playtime",
+                title = "Most Played",
                 sub = "Widget · Wide · Page ${widget.page + 1}",
                 icon = CcIcons.Clock,
                 leftTitle = "This week",
@@ -712,7 +715,14 @@ private fun rememberHomeDetailModel(
                 rightTitle = "Played",
                 leftRows = queue.mapIndexed { index, game ->
                     HomeDetailRow("${index + 1}. ${game.title}", game.system.label)
-                }.ifEmpty { listOf(HomeDetailRow("Queue", "Empty — Y to edit")) },
+                }.ifEmpty {
+                    listOf(
+                        HomeDetailRow(
+                            "Queue",
+                            "Empty — ${controllerKeyName("X", LocalControllerType.current)} to edit"
+                        )
+                    )
+                },
                 rightRows = played.map { game ->
                     HomeDetailRow(
                         game.title,

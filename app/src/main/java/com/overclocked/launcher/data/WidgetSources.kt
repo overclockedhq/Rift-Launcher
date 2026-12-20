@@ -44,9 +44,22 @@ fun nextUnlockMilestones(target: String): Boolean =
 fun pointsRiftSource(target: String): Boolean =
     target == POINTS_RIFT_TARGET
 
+/**
+ * Fix round (Dec 19, 2026, Note 9): an explicit art-face pick
+ * for a per-game achievements widget rides the target as a
+ * trailing "|face:icon" / "|face:box" / "|face:hero" segment,
+ * after the milestones suffix. No segment = Auto (the face
+ * follows the tile size: S icon, M box art, L hero + logo).
+ * The face never affects the dual-source key.
+ */
+fun achievementGameFace(target: String): String? =
+    target.split("|").firstOrNull { it.startsWith("face:") }
+        ?.removePrefix("face:")?.takeIf { it == "icon" || it == "box" || it == "hero" }
+
 /** The stored target for a per-game achievements widget. */
-fun achievementGameTarget(gameId: String, milestones: Boolean): String =
-    gameId + if (milestones) ACHIEVEMENT_GAME_MILESTONES_SUFFIX else ""
+fun achievementGameTarget(gameId: String, milestones: Boolean, face: String? = null): String =
+    gameId + (if (milestones) ACHIEVEMENT_GAME_MILESTONES_SUFFIX else "") +
+        (face?.let { "|face:$it" } ?: "")
 
 /**
  * Splits a per-game achievements target into (gameId,
@@ -54,12 +67,16 @@ fun achievementGameTarget(gameId: String, milestones: Boolean): String =
  * stripped with removeSuffix, so a game id that merely contains
  * "|" elsewhere survives intact.
  */
-fun parseAchievementGameTarget(target: String): Pair<String, Boolean> =
-    if (target.endsWith(ACHIEVEMENT_GAME_MILESTONES_SUFFIX)) {
-        target.removeSuffix(ACHIEVEMENT_GAME_MILESTONES_SUFFIX) to true
+fun parseAchievementGameTarget(target: String): Pair<String, Boolean> {
+    val noFace = target.split("|")
+        .filterNot { it.startsWith("face:") }
+        .joinToString("|")
+    return if (noFace.endsWith(ACHIEVEMENT_GAME_MILESTONES_SUFFIX)) {
+        noFace.removeSuffix(ACHIEVEMENT_GAME_MILESTONES_SUFFIX) to true
     } else {
-        target to false
+        noFace to false
     }
+}
 
 /**
  * The placement-uniqueness key for a dual-source widget, or null
@@ -155,3 +172,27 @@ fun retargetWithSourceSwap(
         }
     }
 }
+
+/**
+ * Photo widget fit (widget-conformance fix round, Dec 19,
+ * 2026): the target is the picked image URI; the
+ * [PHOTO_FIT_SUFFIX] suffix switches the face from Fill
+ * (crop, the default every existing placement already
+ * shows) to Fit (whole photo, letterboxed). Same suffix
+ * pattern as the per-game milestones source, so the X
+ * Fit / Fill action persists through the ordinary widget
+ * retarget path with no new storage.
+ */
+const val PHOTO_FIT_SUFFIX = "|fit"
+
+/** The stored target for a photo widget showing [uri] with the given fit. */
+fun photoTarget(uri: String, fit: Boolean): String =
+    uri + if (fit) PHOTO_FIT_SUFFIX else ""
+
+/** Splits a photo target into (imageUri, fitWholePhoto). */
+fun parsePhotoTarget(target: String): Pair<String, Boolean> =
+    if (target.endsWith(PHOTO_FIT_SUFFIX)) {
+        target.removeSuffix(PHOTO_FIT_SUFFIX) to true
+    } else {
+        target to false
+    }

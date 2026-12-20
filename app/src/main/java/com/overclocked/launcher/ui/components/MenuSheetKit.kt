@@ -821,11 +821,17 @@ fun HomeSheetRow(
     chevron: Boolean = false,
     toggle: Boolean? = null,
     monoValue: String? = null,
-    firstFocus: FocusRequester? = null
+    firstFocus: FocusRequester? = null,
+    // Fix round (Dec 19, 2026): a chosen-value row (the X
+    // panels' Source pick) — identity wash + a check, with an
+    // optional tint (gold for RetroAchievements).
+    selected: Boolean = false,
+    tint: Color? = null
 ) {
     val accent = LocalAccentColor.current
     var focused by remember { mutableStateOf(false) }
     val dangerColor = Color(0xFFFF9A8D)
+    val pickColor = tint ?: accent
     val labelColor = when {
         !enabled -> MenuSheetColors.Faint
         danger -> dangerColor
@@ -839,6 +845,7 @@ fun HomeSheetRow(
             .background(
                 when {
                     primary -> accent
+                    selected -> pickColor.copy(alpha = 0.16f)
                     focused -> accent.copy(alpha = 0.10f)
                     else -> Color.White.copy(alpha = 0.035f)
                 },
@@ -848,6 +855,7 @@ fun HomeSheetRow(
                 1.dp,
                 when {
                     primary -> accent
+                    selected -> pickColor
                     focused -> accent
                     danger -> dangerColor.copy(alpha = 0.45f)
                     else -> Color.White.copy(alpha = 0.09f)
@@ -887,7 +895,7 @@ fun HomeSheetRow(
                     !enabled -> MenuSheetColors.Faint
                     danger -> dangerColor
                     primary -> accent.readableOn()
-                    else -> accent
+                    else -> pickColor
                 },
                 modifier = Modifier.size(17.dp)
             )
@@ -920,22 +928,31 @@ fun HomeSheetRow(
                 modifier = Modifier
                     .background(
                         if (primary) Color.White.copy(alpha = 0.18f)
-                        else accent.copy(alpha = 0.14f),
+                        else pickColor.copy(alpha = 0.14f),
                         RoundedCornerShape(999.dp)
                     )
                     .border(
                         1.dp,
-                        if (primary) Color.Transparent else accent.copy(alpha = 0.40f),
+                        if (primary) Color.Transparent else pickColor.copy(alpha = 0.40f),
                         RoundedCornerShape(999.dp)
                     )
                     .padding(horizontal = 9.dp, vertical = 3.dp)
             ) {
                 Text(
                     v,
-                    style = mono(11.5f, 700, if (primary) accent.readableOn() else accent),
+                    style = mono(11.5f, 700, if (primary) accent.readableOn() else pickColor),
                     maxLines = 1
                 )
             }
+        }
+        if (selected) {
+            Spacer(Modifier.width(10.dp))
+            Icon(
+                com.overclocked.launcher.controlcenter.CcIcons.Check,
+                contentDescription = null,
+                tint = pickColor,
+                modifier = Modifier.size(16.dp)
+            )
         }
         badge?.let { b ->
             Spacer(Modifier.width(12.dp))
