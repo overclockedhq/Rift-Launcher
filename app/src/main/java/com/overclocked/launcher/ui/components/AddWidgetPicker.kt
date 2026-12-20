@@ -102,7 +102,7 @@ import com.overclocked.launcher.data.BuiltInBackground
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
-import com.overclocked.launcher.data.HOME_GRID_ROW_DP
+import com.overclocked.launcher.data.tileSizeForCells
 import com.overclocked.launcher.data.HomeBackground
 import com.overclocked.launcher.data.HomeLayoutMode
 import com.overclocked.launcher.data.HomeWidget
@@ -190,23 +190,26 @@ private val MockRed = Color(0xFFF87171)
 private enum class PickerStep { MAIN, GAME, HERO, APP, ACHIEVEMENT, UP_NEXT }
 private enum class FocusZone { LIST, WALLPAPER, SIZE, ADD, PANEL }
 
-/** S / M / L as grid footprints: the mockup labels (2 x 2, 4 x 2, 4 x 3). */
+/** S / M / L as square-grid footprints (Note 16, 12 columns):
+ * wide keeps the old physical widths (4/8/8 cells) with row
+ * counts the migration maps the old heights to; square is true
+ * squares (2x2, 4x4, 6x6); stat stays wide-and-short. */
 private fun wideSize(index: Int): TileSize = when (index) {
-    0 -> TileSize(2f / 6f, 192f)
-    2 -> TileSize(4f / 6f, 288f)
-    else -> TileSize(4f / 6f, 192f)
+    0 -> tileSizeForCells(4, 2)
+    2 -> tileSizeForCells(8, 3)
+    else -> tileSizeForCells(8, 2)
 }
 
 private fun squareSize(index: Int): TileSize = when (index) {
-    0 -> TileSize(1f / 6f, 96f)
-    2 -> TileSize(3f / 6f, 288f)
-    else -> TileSize(2f / 6f, 192f)
+    0 -> tileSizeForCells(2, 2)
+    2 -> tileSizeForCells(6, 6)
+    else -> tileSizeForCells(4, 4)
 }
 
 private fun statSize(index: Int): TileSize = when (index) {
-    0 -> TileSize(1f / 6f, 96f)
-    2 -> TileSize(2f / 6f, 192f)
-    else -> TileSize(2f / 6f, 96f)
+    0 -> tileSizeForCells(2, 1)
+    2 -> tileSizeForCells(4, 2)
+    else -> tileSizeForCells(4, 1)
 }
 
 private class PickerEntry(
@@ -684,8 +687,10 @@ fun AddWidgetPickerSheet(
         // (Dec 19, 2026): the corner drag clamps to the
         // Medium footprint too.
         val mediumCapped = entry.id == "performance" || entry.id == "storage"
-        val maxSpan = if (mediumCapped) 4 else HOME_GRID_COLUMNS
-        val maxRows = if (mediumCapped) 2 else 3
+        // Square-grid Medium is 8x2; the corner drag may grow
+        // other widgets to 6 rows (the frame's resize ceiling).
+        val maxSpan = if (mediumCapped) 8 else HOME_GRID_COLUMNS
+        val maxRows = if (mediumCapped) 2 else 6
         customSpan = span.coerceIn(1, maxSpan)
         customRows = rows.coerceIn(1, maxRows)
         ghostCol = clampGhostCol(ghostCol, customSpan!!)
@@ -830,7 +835,7 @@ fun AddWidgetPickerSheet(
         // off the page never confirms — existing tiles stay put.
         if (!placementValid) return
         val size = if (customSpan != null && customRows != null) {
-            TileSize(customSpan!! / HOME_GRID_COLUMNS.toFloat(), customRows!! * HOME_GRID_ROW_DP)
+            tileSizeForCells(customSpan!!, customRows!!)
         } else entry.sizeFor(sizeIndex)
         val placement = currentPlacement()
         // Phase 6: dual-source placements take the source the

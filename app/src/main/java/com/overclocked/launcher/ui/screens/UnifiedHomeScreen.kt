@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +51,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
-import com.overclocked.launcher.data.HOME_GRID_ROW_DP
+import com.overclocked.launcher.data.HOME_TOP_PADDING_DP
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
@@ -213,7 +217,7 @@ fun UnifiedHomeScreen(
     // can never trap focus in the dock.
     contentFocusRequester: FocusRequester? = null,
     // Scroll right continuous canvas: one wide column instead of
-    // a screen-width page. gridColumns grows past 6 and the
+    // a screen-width page. gridColumns grows past 12 and the
     // column takes the full canvas width; cell size, spacing and
     // the 20dp edge padding are unchanged, so tiles sit adjacent
     // across the old page seams with normal tile spacing.
@@ -228,19 +232,31 @@ fun UnifiedHomeScreen(
     var stripTopY by remember { mutableStateOf(0f) }
     var stripBottomY by remember { mutableStateOf(0f) }
     var widgetsTopY by remember { mutableStateOf(0f) }
+    // Square cells (Note 16): the row height is the cell width,
+    // measured from the real column width inside BoxWithConstraints
+    // below (grid width = viewport minus the 20dp side padding).
+    var gridCellPx by remember { mutableStateOf(1f) }
     fun widgetRowForDropY(dropY: Float): Int {
         // v0.2.1, item 21 (verified, no change needed):
         // widgetGridRowForDropY clamps the row to >= 0, so a stat
         // dropped above the widgets section lands in row 0 instead
         // of producing a negative gridRow that would render clipped
         // / overlapping.
-        val rowHeightPx = with(density) { HOME_GRID_ROW_DP.dp.toPx() }
         return widgetGridRowForDropY(
             dropY = dropY,
             sectionTopY = widgetsTopY,
-            rowHeightPx = rowHeightPx
+            rowHeightPx = gridCellPx.coerceAtLeast(1f)
         )
     }
+    // Note 3 (Dec 19) stick/D-pad tuning: a held stick fires
+    // directional repeats far faster than focus can settle, which
+    // read as overshoot/hunting across the grid. Directional
+    // REPEATS are rate-limited to one accepted move per 110ms;
+    // first presses (repeatCount 0) always pass, so single D-pad
+    // taps stay instant and a held stick still traverses — just
+    // at a pace the eye can follow. Edit mode has its own
+    // deterministic frame navigation and is exempt.
+    var lastDirectionalMoveMs by remember { mutableStateOf(0L) }
 
     // Drag auto-scroll (v0.1.12): the shared state the frames report
     // the finger into and the loop below scrolls from.
@@ -346,6 +362,9 @@ fun UnifiedHomeScreen(
     )
     BoxWithConstraints(modifier = modifier) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
+        val measuredCellPx = with(density) { ((maxWidth - 40.dp) / gridColumns).toPx() }
+            .coerceAtLeast(1f)
+        SideEffect { gridCellPx = measuredCellPx }
         // Fixed-height modes: drag drops clamp to the rows that
         // fit the page, same bound the add-widget preview uses —
         // a tile can never be dropped into the clipped zone.
@@ -416,7 +435,34 @@ fun UnifiedHomeScreen(
                         Modifier.verticalScroll(scrollState, enabled = !dragInProgress)
                     } else Modifier.clipToBounds()
                 )
-                .padding(start = 20.dp, end = 20.dp, top = 48.dp, bottom = 20.dp),
+                // Note 6 (Dec 19): the top inset is trimmed to
+                // HOME_TOP_PADDING_DP so the first row rests at
+                // the higher limit (in the pinned top bar's
+                // scrim fade, per Chris's scrolled-up shot) in
+                // scroll AND page modes, gaining vertical room;
+                // edit mode's bottom bar keeps its own bottom
+                // padding/clearance below.
+                .onPreviewKeyEvent { event ->
+                    if (editing || event.type != KeyEventType.KeyDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val code = event.nativeKeyEvent.keyCode
+                    val directional = code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                        code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
+                        code == android.view.KeyEvent.KEYCODE_DPAD_UP ||
+                        code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                    if (!directional || event.nativeKeyEvent.repeatCount == 0) {
+                        if (directional) lastDirectionalMoveMs = event.nativeKeyEvent.eventTime
+                        return@onPreviewKeyEvent false
+                    }
+                    if (event.nativeKeyEvent.eventTime - lastDirectionalMoveMs < 110L) {
+                        true // swallow the too-fast repeat
+                    } else {
+                        lastDirectionalMoveMs = event.nativeKeyEvent.eventTime
+                        false
+                    }
+                }
+                .padding(start = 20.dp, end = 20.dp, top = HOME_TOP_PADDING_DP.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp + gapBoost) // v0.2.3, bug 44
         ) {
             // v0.2.0, item 14: the "Hello, [name]" greeting lives in
@@ -513,6 +559,7 @@ fun UnifiedHomeScreen(
                     onFrameFocused = onEditFrameFocused,
                     pickedUpId = pickedUpWidgetId
                         ?: pickedUpPinned?.let { "pinned:$it" },
+                    externalPickup = pickedUpStat != null || pickedUpDriveMode,
                     onPickUp = onPickUpWidgetInFlow,
                     onDrop = handleDrop,
                     onRemoveWidget = onRemoveWidgetInFlow,

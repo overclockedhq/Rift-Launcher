@@ -119,7 +119,7 @@ import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
-import com.overclocked.launcher.data.HOME_GRID_ROW_DP
+import com.overclocked.launcher.data.effectiveForCell
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.gridRows
 import com.overclocked.launcher.data.NEXT_UNLOCK_MILESTONES_TARGET
@@ -214,6 +214,11 @@ fun HomeWidgetsSection(
     onLaunchGame: (GameEntry) -> Unit,
     editing: Boolean = false,
     pickedUpId: String? = null,
+    // Note 3 (Dec 19): a stat-strip or drive-mode pickup is in
+    // flight outside this section. Widget frames stand down
+    // (no first-frame auto-claim, no bystander heal) so the
+    // grabbed strip/drive tile is the only focus claimant.
+    externalPickup: Boolean = false,
     // Edit-mode focus (Dec 12 night): explicit grid navigation.
     // Compose focus search kept landing on the edit chrome pills
     // and the dock, which read as focus vanishing. Directions now
@@ -411,15 +416,17 @@ fun HomeWidgetsSection(
         val cellWidthPx = with(density) {
             (availableWidth / gridColumns).toPx()
         }.coerceAtLeast(1f)
-        val rowHeightPx = with(density) { HOME_GRID_ROW_DP.dp.toPx() }.coerceAtLeast(1f)
+        // Square cells (Note 16): a row is exactly one cell tall,
+        // so the row height IS the cell width — tiles render as
+        // true rectangles of square cells at any span.
+        val rowHeightPx = cellWidthPx
         val sectionHeightDp = if (ordered.isEmpty()) {
             // Editing with no widgets yet: keep a drop area visible.
             120.dp
         } else {
             val bottomPx = ordered.maxOf { widget ->
                 val cell = placed[widget.id] ?: (0 to 0)
-                cell.second * rowHeightPx +
-                    with(density) { widget.size.heightDp.dp.toPx() }
+                (cell.second + widget.size.gridRows()) * rowHeightPx
             }
             with(density) { bottomPx.toDp() }
         }
@@ -455,11 +462,21 @@ fun HomeWidgetsSection(
                                 focusedFrameId.value = null
                             }
                         },
-                        autoFocusOnEdit = widget.id == ordered.firstOrNull()?.id,
+                        // Note 3 (Dec 19): the first frame auto-claims edit
+                        // focus only when NO tile is picked up. A
+                        // press-and-hold pickup enters edit mode with
+                        // a tile already grabbed; letting the first
+                        // frame claim too raced the grabbed frame's
+                        // claim and the outline bounced between them.
+                        // A stat/drive pickup (externalPickup) counts
+                        // as grabbed for the same reason.
+                        autoFocusOnEdit = widget.id == ordered.firstOrNull()?.id &&
+                            pickedUpId == null && !externalPickup,
+                        anyPickedUp = pickedUpId != null || externalPickup,
                         pickedUp = pickedUpId == widget.id,
                         availableWidth = availableWidth,
                         minSize = minSize,
-                        maxSize = TileSize(1f, 320f),
+                        maxSize = TileSize(1f, 576f), // 6 square rows
                         onPickUp = { onPickUp(widget) },
                         onDrop = onDrop,
                         onRemove = { onRemoveWidget(widget) },
@@ -1398,6 +1415,11 @@ private fun EditableWidgetFrame(
     // into its content when edit mode starts, so the controller
     // always has a visible starting point.
     autoFocusOnEdit: Boolean = false,
+    // Note 3 (Dec 19): true while ANY tile on the page is picked
+    // up. The self-heal focus pull stands down for bystander
+    // frames during a pickup so it cannot fight the grabbed
+    // frame's claim (the press-and-hold outline bounce).
+    anyPickedUp: Boolean = false,
     externalFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onNavigate: (androidx.compose.ui.focus.FocusDirection) -> Unit = {},
     onFrameFocused: () -> Unit = {},
@@ -1410,6 +1432,13 @@ private fun EditableWidgetFrame(
     var dragOffsetY by remember { mutableStateOf(0f) }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
     val size = dragSize ?: widget.size
+    // Square cells (Note 16): storage heightDp is a row encoding,
+    // so the size handed to widget content carries the RENDERED
+    // height (rows x cell) — content thresholds and .height()
+    // calls then measure the real square tile. Placement math
+    // (spanCols/gridRows) reads the encoding size above.
+    val cellDp = with(density) { cellWidthPx.toDp().value }
+    val effectiveSize = size.effectiveForCell(cellDp)
     // Big PR: controller move-in-place. While picked up, D-pad /
     // stick directions step a provisional cell; the tile rides to
     // it visually (same translation the touch drag uses) but
@@ -1452,16 +1481,22 @@ private fun EditableWidgetFrame(
         }
         RiftEditFocus.log("claim ${widget.id} FAILED focused=$frameFocused hasFocus=$frameHasFocus")
     }
-    LaunchedEffect(editing, pickedUp) {
+    LaunchedEffect(editing, pickedUp, anyPickedUp) {
         if (pickedUp) {
             wasPickedUp = true
             provCol = widget.gridCol
             provRow = widget.gridRow
             claimFrameFocus()
-        } else if (editing && wasPickedUp) {
-            // Placed / cancelled: the frame keeps focus.
+        } else if (editing && wasPickedUp && !anyPickedUp) {
+            // Placed / cancelled: the frame keeps focus. When
+            // the pickup transferred straight to another tile
+            // (anyPickedUp), that tile's frame is the claimant
+            // — claiming here too raced it and bounced the
+            // outline between the two frames (Note 3).
             wasPickedUp = false
             claimFrameFocus()
+        } else if (editing && wasPickedUp) {
+            wasPickedUp = false
         } else if (editing && autoFocusOnEdit) {
             // Edit mode just started: first frame takes focus.
             kotlinx.coroutines.delay(60)
@@ -1481,8 +1516,11 @@ private fun EditableWidgetFrame(
     // single-shot request could lose to a recomposition and never
     // register. With the content gated by canFocus = !editing
     // this is belt-and-braces for touch/restore paths.
-    LaunchedEffect(editing, frameHasFocus, frameFocused) {
-        if (editing && frameHasFocus && !frameFocused) {
+    LaunchedEffect(editing, frameHasFocus, frameFocused, anyPickedUp, pickedUp) {
+        // Note 3: while a pickup is engaging, only the grabbed
+        // frame may pull focus; bystander heals re-ran focus
+        // search mid-lift and bounced the outline.
+        if (editing && frameHasFocus && !frameFocused && (!anyPickedUp || pickedUp)) {
             repeat(10) { attempt ->
                 if (frameFocused) return@LaunchedEffect
                 val ok = runCatching { frameFocus.requestFocus() }.getOrNull()
@@ -1497,7 +1535,7 @@ private fun EditableWidgetFrame(
     fun applyProvisional() {
         dragOffsetX = (provCol - widget.gridCol) * cellWidthPx
         dragOffsetY = (provRow - widget.gridRow) * rowHeightPx
-        val tileHeightPx = with(density) { size.heightDp.dp.toPx() }
+        val tileHeightPx = size.gridRows() * rowHeightPx
         onDragFingerY(originYPx + dragOffsetY + dragScrollCompPx + tileHeightPx / 2f)
     }
     // Width from whole cells: identical on a 6-column page
@@ -1641,7 +1679,7 @@ private fun EditableWidgetFrame(
                     // center Y below the section's top, live, with
                     // the scroll compensation included so the
                     // reported position tracks the finger.
-                    val tileHeightPx = with(density) { size.heightDp.dp.toPx() }
+                    val tileHeightPx = size.gridRows() * rowHeightPx
                     onDragFingerY(originYPx + dragOffsetY + dragScrollCompPx + tileHeightPx / 2f)
                 },
                 onDragEnd = {
@@ -1735,7 +1773,7 @@ private fun EditableWidgetFrame(
                         )
                     } else Modifier
                 )
-                .heightIn(max = (size.heightDp - 8f).coerceAtLeast(8f).dp)
+                .heightIn(max = (effectiveSize.heightDp - 8f).coerceAtLeast(8f).dp)
                 .focusRequester(contentFocus)
                 // In edit mode the frame is the sole focus target:
                 // the card and everything inside it (inner buttons,
@@ -1746,7 +1784,7 @@ private fun EditableWidgetFrame(
                 // hand-back when edit mode ends).
                 .focusProperties { canFocus = !editing }
         ) {
-            content(size)
+            content(effectiveSize)
         }
         if (editing && pickedUp) {
             // Drop-cell ghost: dashed accent outline at the
@@ -1778,7 +1816,7 @@ private fun EditableWidgetFrame(
                         IntOffset(ghostOffsetX.roundToInt(), ghostOffsetY.roundToInt())
                     }
                     .width(with(density) { (size.spanCols() * cellWidthPx).toDp() })
-                    .height(size.heightDp.dp)
+                    .height(effectiveSize.heightDp.dp)
                     .padding(4.dp)
                     .drawBehind {
                         drawRoundRect(
@@ -2036,8 +2074,8 @@ private fun AutoScrollRow(
  * mockup Option A, Chris, Dec 19, 2026): Large (3+ rows) is
  * the full hero + 2x2 four-up rail; Medium (2 rows) is
  * banner-clean — the hero banner only, no Also-recent rail;
- * Small (1 row, the seeded 6x1) compacts to art + title +
- * Resume pill with no rail. Tiles under 4 columns wide drop
+ * Small (1 row) compacts to art + title +
+ * Resume pill with no rail. Tiles under 8 columns wide drop
  * the rail at any height.
  * The crack is the BANNER variant clipped to the hero area
  * (art + main), never the rail; pulse/seal timing is the
@@ -2075,16 +2113,18 @@ private fun JumpBackInHeroCard(
     // (1 row): compact hero (art, title, Resume), no rail.
     // Medium (2 rows): banner-clean hero only, no
     // Also-recent rail. Large (3+ rows): hero + the 2x2
-    // four-up rail. A tile narrower than 4 columns has no
+    // four-up rail. A tile narrower than 8 columns has no
     // room for a 27% rail at any height, so the hero takes
-    // the full width.
+    // the full width. (Square grid, Note 16: column cutoffs
+    // doubled with the 12-column grid so a migrated tile
+    // keeps the face its physical width earned on 6 columns.)
     val gridRows = size.gridRows()
-    // Phase 3 verify: the wide S preset is 2x2 — narrow tiles
+    // Phase 3 verify: the wide S preset is 4x2 — narrow tiles
     // are Small (thumb + title + Resume) even at 2 rows.
-    val compact = gridRows <= 1 || size.spanCols() <= 2
+    val compact = gridRows <= 1 || size.spanCols() <= 4
     val medium = gridRows == 2 && !compact
     val railGames = when {
-        compact || medium || size.spanCols() < 4 -> emptyList()
+        compact || medium || size.spanCols() < 8 -> emptyList()
         else -> alsoRecent.take(4)
     }
     val showRail = railGames.isNotEmpty()
@@ -2565,10 +2605,10 @@ private fun ClockWidgetCard(
     onLongPress: () -> Unit = {},
     onFocused: () -> Unit = {},
 ) {
-    // Size classes by grid footprint (Wide presets: S 2x2,
-    // M 4x2, L 4x3): narrow tiles are Small even at 2 rows,
+    // Size classes by grid footprint (Wide presets: S 4x2,
+    // M 8x2, L 8x3): narrow tiles are Small even at 2 rows,
     // the same rule Jump Back In uses.
-    val small = size.gridRows() <= 1 || size.spanCols() <= 2
+    val small = size.gridRows() <= 1 || size.spanCols() <= 4
     val large = !small && size.gridRows() >= 3
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(large) {
@@ -2715,11 +2755,11 @@ private fun PlaytimeWidgetCard(
     // Small shows 2, Medium 3, Large 4 — past capacity the list
     // slow-scrolls (focus pauses it); at or under, it is static.
     val gridRows = size.gridRows()
-    // Span-aware (Phase 3 verify): the wide S preset is 2x2,
+    // Span-aware (Phase 3 verify): the wide S preset is 4x2,
     // so rows alone would give Small the Medium capacity.
     val capacity = when {
         gridRows >= 3 -> 4
-        size.spanCols() >= 4 -> 3
+        size.spanCols() >= 8 -> 3
         else -> 2
     }
     // The 7-day strip needs ~175dp of card height to sit above
@@ -3994,9 +4034,9 @@ private fun StorageWidgetCard(
     val compact = size.heightDp < 140f
     // Phase 4: Storage is S/M only (Large placements clamp
     // to Medium in the repository, like Cluster Tune).
-    // Small is the narrow 2-column tile: volumes only.
+    // Small is the narrow 4-column tile: volumes only.
     // Medium adds the most-games line.
-    val narrow = size.spanCols() <= 2
+    val narrow = size.spanCols() <= 4
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = false,
@@ -4874,10 +4914,10 @@ private fun ThermalsWidgetCard(
         if (fahrenheit) "${(it * 9 / 5 + 32)}°F" else "$it°C"
     } ?: "—"
     fun tempFraction(c: Int?): Float? = thermalTempFraction(c)
-    // Size classes (Wide presets: S 2x2, M 4x2, L 4x3).
+    // Size classes (Wide presets: S 4x2, M 8x2, L 8x3).
     val rows = size.gridRows()
     val large = rows >= 3
-    val small = !large && size.spanCols() <= 2
+    val small = !large && size.spanCols() <= 4
     val oneRow = rows <= 1
 
     @Composable
@@ -4970,7 +5010,7 @@ private fun ThermalsWidgetCard(
                     }
                 }
                 small -> {
-                    // Small (2x2): the four metrics as a 2x2
+                    // Small (4x2): the four metrics as a 2x2
                     // gauge grid.
                     Column(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -4993,7 +5033,7 @@ private fun ThermalsWidgetCard(
                     }
                 }
                 !large -> {
-                    // Medium (4x2): the four metrics in one
+                    // Medium (8x2): the four metrics in one
                     // row of gauge tiles.
                     Row(
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -5006,7 +5046,7 @@ private fun ThermalsWidgetCard(
                     }
                 }
                 else -> {
-                    // Large (4x3): the temp row, then the
+                    // Large (8x3): the temp row, then the
                     // extra LiveStats metrics — RAM, CPU/GPU
                     // load, battery watts, and fan duty
                     // when the device reports one. Every
@@ -6196,12 +6236,12 @@ private fun RaNextUnlockWidgetCard(
     val context = LocalContext.current
     val accent = LocalAccentColor.current
     val milestonesSource = widget.target == NEXT_UNLOCK_MILESTONES_TARGET
-    // Size classes by grid footprint (Wide presets: S 2x2,
-    // M 4x2, L 4x3): narrow tiles are Small even at 2 rows,
+    // Size classes by grid footprint (Wide presets: S 4x2,
+    // M 8x2, L 8x3): narrow tiles are Small even at 2 rows,
     // the same rule the Clock uses.
     val unlockCount = when {
         size.gridRows() >= 3 -> 5
-        size.spanCols() <= 2 -> 1
+        size.spanCols() <= 4 -> 1
         else -> 2
     }
     val username by com.overclocked.launcher.data.RetroAchievements.username.collectAsState()
@@ -7226,12 +7266,12 @@ private fun FreeThisWeekWidgetCard(
     val current = state
     val picks = current?.picks.orEmpty()
     val compact = size.heightDp < 140f
-    // Big PR: at 2x2 and down the FREE badge, cover art and
+    // Big PR: at 4x2 and down the FREE badge, cover art and
     // price line drop so full game names show (the widget's
     // whole point is they're free); the ends date stays. The
     // storefront chip stays at every size — which store a
     // pick is free on is the first thing worth seeing.
-    val namesOnly = size.heightDp < 170f || size.spanCols() <= 3
+    val namesOnly = size.heightDp < 170f || size.spanCols() <= 6
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
@@ -7288,7 +7328,7 @@ private fun FreeThisWeekWidgetCard(
                             )
                         }
                     }
-                    size.spanCols() <= 2 -> Column {
+                    size.spanCols() <= 4 -> Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 com.overclocked.launcher.controlcenter.CcIcons.Gift,
@@ -7417,12 +7457,12 @@ private fun FreeThisWeekWidgetCard(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            // At 1 column wide the chip would crush
+                            // At 2 columns wide the chip would crush
                             // the title to nothing, so it waits for
-                            // 2 columns; every wider size shows it.
+                            // 4 columns; every wider size shows it.
                             val storefront = com.overclocked.launcher.data
                                 .FreeThisWeek.storefrontLabel(pick)
-                            if (storefront != null && size.spanCols() >= 2) {
+                            if (storefront != null && size.spanCols() >= 4) {
                                 Spacer(modifier = Modifier.width(8.dp))
                                 HomePlainChip(storefront.uppercase())
                             }

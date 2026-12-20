@@ -48,61 +48,216 @@ data class ArtworkFit(
 
 /**
  * The smallest grid size any tile can shrink to (v0.1.8, items 10 &
- * 13): one grid box wide (width snaps to sixths) and one 96dp row
- * tall. This is the ONLY floor — no tile enforces a
- * content-based minimum any more, so a tile shrunk past its text just
- * clips it instead of fighting the drag.
+ * 13): one grid box wide and one grid row tall. This is the ONLY
+ * floor — no tile enforces a content-based minimum any more, so a
+ * tile shrunk past its text just clips it instead of fighting the
+ * drag.
  *
- * v0.2.0 (standard Android grid): the home screen is a STANDARD
- * launcher grid — [HOME_GRID_COLUMNS] wide columns across
- * (landscape) with rows [HOME_GRID_ROW_DP]dp tall, the way stock
- * Android launchers lay tiles out. This replaces the v0.1.11–
- * v0.1.13 custom 15-box grid: fifteen fine boxes made drops land
- * unpredictably and moving tiles felt finicky no matter how the
- * drag detector was tuned. Six wide columns make every drop land
- * where the finger is, like a stock launcher.
- * Every home tile (widgets, pinned apps, stats) lives on whole boxes
- * only ([gridCol], [gridRow] on [PinnedItem] / [HomeWidget]): a tile's
- * edges always align to box boundaries, there are no in-between
- * positions and no overlapping ever. Resizing snaps to whole boxes
- * too ([ResizableTile]), so a stretched tile always lands on exact
- * box boundaries and never cuts content off. A dropped tile always
- * snaps to a cell, so the layout stays even — but ANY cell is a valid
- * drop target, including empty ones, and nothing ever packs or
- * compacts tiles into gaps: an empty cell just stays empty.
- * [TileSize.spanCols] / [TileSize.gridRows] are a tile's footprint on
- * that grid, and [TileSize.boxQuantized] snaps a size to whole boxes
- * (sizes are quantized at every write plus a one-time
- * [com.overclocked.launcher.data.LauncherRepository.migrateStandardGrid], so
- * render code can keep using widthFraction / heightDp directly).
+ * 0.5.9 system PR (Chris, Dec 19, 2026 — Note 16, 12 columns
+ * LOCKED): the home placement grid is [HOME_GRID_COLUMNS] columns
+ * of TRUE SQUARE cells. The cell size is derived from the screen:
+ * cell = available width / 12 ([homeCellDp]), and a row is exactly
+ * one cell tall ([homeGridRowDp]), so a 4x4 tile is a real square
+ * and the smallest tile is a square too. This replaces the v0.2.0
+ * 6-column grid whose 96dp rows made every cell a wide rectangle
+ * (even a "4x4" rendered as a big rectangle, and nothing could be
+ * a true square).
+ *
+ * Storage encoding (unchanged shape, new meaning):
+ * [TileSize.widthFraction] is spanCols / 12 and [TileSize.heightDp]
+ * is spanRows x [HOME_GRID_LEGACY_ROW_DP] — an abstract row unit,
+ * NOT rendered dp. Render code must convert through the live cell
+ * size: rendered height = [TileSize.gridRows] x cellDp
+ * ([TileSize.renderedHeightDp] / [TileSize.effectiveForCell]).
+ * The one-time [com.overclocked.launcher.data.LauncherRepository.migrateSquareGrid]
+ * maps stored 6-column layouts onto the square grid.
+ *
+ * Every home tile (widgets, pinned apps, stats) lives on whole
+ * boxes only ([gridCol], [gridRow] on [PinnedItem] / [HomeWidget]):
+ * a tile's edges always align to box boundaries, there are no
+ * in-between positions and no overlapping ever. Resizing snaps to
+ * whole boxes too ([ResizableTile]), so a stretched tile always
+ * lands on exact box boundaries and never cuts content off. A
+ * dropped tile always snaps to a cell, so the layout stays even —
+ * but ANY cell is a valid drop target, including empty ones, and
+ * nothing ever packs or compacts tiles into gaps: an empty cell
+ * just stays empty.
+ * [TileSize.spanCols] / [TileSize.gridRows] are a tile's footprint
+ * on that grid, and [TileSize.boxQuantized] snaps a size to whole
+ * boxes (sizes are quantized at every write plus the one-time
+ * migrations, so placement math can read spans directly).
  * A stored coordinate of -1 means "never placed" (pre-0.1.10 data) —
  * renderers derive it from the old [PinnedItem.position] /
  * [HomeWidget.position] order, and the one-time
  * [com.overclocked.launcher.data.LauncherRepository.migrateFreePlacement]
  * persists it.
  */
-val MIN_GRID_TILE_SIZE = TileSize(1f / 6f, 96f)
-const val HOME_GRID_COLUMNS = 6
-const val HOME_GRID_ROW_DP = 96f
+val MIN_GRID_TILE_SIZE = TileSize(1f / 12f, 96f)
+const val HOME_GRID_COLUMNS = 12
 
-/** How many grid boxes this tile's width spans (min 1, max 6). */
+/** The pre-0.5.9 grid: 6 columns, 96dp rows. Kept for the
+ * square-grid migration's source math and the legacy migrations. */
+const val HOME_GRID_LEGACY_COLUMNS = 6
+const val HOME_GRID_LEGACY_ROW_DP = 96f
+
+/** Home content top padding (Note 6, Dec 19): trimmed from 48dp
+ * so the first row rests higher — in the pinned top bar's scrim
+ * fade, the position Chris picked from his scrolled-up
+ * screenshot — gaining vertical room in scroll and page modes
+ * alike. On-device proof: top-row focus ring and greeting text
+ * must stay clear of each other. */
+const val HOME_TOP_PADDING_DP = 40f
+
+/** The square cell size for [availableWidthDp] of grid width. */
+fun homeCellDp(availableWidthDp: Float): Float =
+    (availableWidthDp / HOME_GRID_COLUMNS).coerceAtLeast(1f)
+
+/** Row height on the square grid: exactly one cell. */
+fun homeGridRowDp(availableWidthDp: Float): Float = homeCellDp(availableWidthDp)
+
+/** A [TileSize] spanning [spanCols] x [spanRows] square cells. */
+fun tileSizeForCells(spanCols: Int, spanRows: Int): TileSize =
+    TileSize(
+        widthFraction = spanCols.coerceIn(1, HOME_GRID_COLUMNS) / HOME_GRID_COLUMNS.toFloat(),
+        heightDp = spanRows.coerceAtLeast(1) * HOME_GRID_LEGACY_ROW_DP
+    )
+
+/** How many grid boxes this tile's width spans (min 1, max 12). */
 fun TileSize.spanCols(): Int =
     (widthFraction * HOME_GRID_COLUMNS).roundToInt().coerceIn(1, HOME_GRID_COLUMNS)
 
 /** How many grid rows this tile's height spans (min 1). */
 fun TileSize.gridRows(): Int =
-    (heightDp / HOME_GRID_ROW_DP).roundToInt().coerceAtLeast(1)
+    (heightDp / HOME_GRID_LEGACY_ROW_DP).roundToInt().coerceAtLeast(1)
+
+/** This tile's rendered height in dp on a grid whose square cell
+ * is [cellDp] dp: rows x cell, so the tile is a true rectangle of
+ * square cells. */
+fun TileSize.renderedHeightDp(cellDp: Float): Float = gridRows() * cellDp
 
 /**
- * This size snapped to whole boxes: width to the nearest box count,
- * height to the nearest whole row. Idempotent, so it is safe to apply
- * at every write (resize, add, migration) as well as at read.
+ * This size with its height expressed in rendered dp for a grid
+ * whose square cell is [cellDp] dp. Widget content receives this
+ * so its height thresholds and .height() calls measure the real
+ * on-screen tile, while storage keeps the row encoding.
+ */
+fun TileSize.effectiveForCell(cellDp: Float): TileSize =
+    TileSize(widthFraction = widthFraction, heightDp = renderedHeightDp(cellDp))
+
+/**
+ * This size snapped to whole boxes: width to the nearest box
+ * count, height to the nearest whole row (in the row encoding).
+ * Idempotent, so it is safe to apply at every write (resize, add,
+ * migration) as well as at read.
  */
 fun TileSize.boxQuantized(): TileSize =
-    TileSize(
-        widthFraction = spanCols() / HOME_GRID_COLUMNS.toFloat(),
-        heightDp = gridRows() * HOME_GRID_ROW_DP
+    tileSizeForCells(spanCols(), gridRows())
+
+/**
+ * One tile's cell rectangle on the home grid, the unit the
+ * square-grid migration maps and de-collides. A col/row of -1
+ * means "never placed" and passes through untouched.
+ */
+data class SquareGridRect(
+    val key: String,
+    val page: Int,
+    val col: Int,
+    val row: Int,
+    val spanCols: Int,
+    val spanRows: Int
+)
+
+/**
+ * Map one stored 6-column / 96dp-row rectangle onto the 12-column
+ * square grid whose cell is [cellDp] dp (Note 16 migration spec):
+ * columns scale x2 exactly (12 = 2 x 6); rows scale by
+ * 96 / cellDp through the tile's EDGES — the top and bottom
+ * edges scale and round independently, and the span is their
+ * difference — so tiles that tiled edge-to-edge on the old grid
+ * stay edge-to-edge instead of gaining rounding gaps or
+ * overlaps. Minimum sizes are enforced (at least 1x1) and the
+ * column is clamped so the tile fits the page.
+ */
+fun migrateRectToSquareGrid(rect: SquareGridRect, cellDp: Float): SquareGridRect {
+    val cell = cellDp.coerceAtLeast(1f)
+    val rowScale = HOME_GRID_LEGACY_ROW_DP / cell
+    val newSpanCols = (rect.spanCols.coerceAtLeast(1) * 2).coerceIn(1, HOME_GRID_COLUMNS)
+    val oldRow = rect.row.coerceAtLeast(0)
+    val oldSpanRows = rect.spanRows.coerceAtLeast(1)
+    val newRow = if (rect.row < 0) rect.row
+        else (oldRow * rowScale).roundToInt().coerceAtLeast(0)
+    val newBottom = ((oldRow + oldSpanRows) * rowScale).roundToInt()
+    val newSpanRows = if (rect.row < 0) {
+        (oldSpanRows * rowScale).roundToInt().coerceAtLeast(1)
+    } else {
+        (newBottom - newRow).coerceAtLeast(1)
+    }
+    val newCol = if (rect.col < 0) rect.col
+        else clampGridCol(rect.col * 2, newSpanCols)
+    return rect.copy(col = newCol, row = newRow, spanCols = newSpanCols, spanRows = newSpanRows)
+}
+
+/**
+ * Map a stored 6-column-era [TileSize] onto the square grid: the
+ * old span is read against the legacy 6 columns / 96dp rows, then
+ * scaled exactly like [migrateRectToSquareGrid].
+ */
+fun TileSize.migratedToSquareGrid(cellDp: Float): TileSize {
+    val oldSpanCols = (widthFraction * HOME_GRID_LEGACY_COLUMNS).roundToInt()
+        .coerceIn(1, HOME_GRID_LEGACY_COLUMNS)
+    val oldSpanRows = (heightDp / HOME_GRID_LEGACY_ROW_DP).roundToInt().coerceAtLeast(1)
+    val mapped = migrateRectToSquareGrid(
+        SquareGridRect(key = "", page = 0, col = 0, row = 0, spanCols = oldSpanCols, spanRows = oldSpanRows),
+        cellDp
     )
+    return tileSizeForCells(mapped.spanCols, mapped.spanRows)
+}
+
+/**
+ * Resolve overlaps after the square-grid mapping, in reading
+ * order (page, then row, then column, stable for ties): a tile
+ * keeps its mapped cell when its footprint is free there, and
+ * otherwise pushes DOWN in its own column to the first free slot.
+ * Overflow simply extends the page's rows (scroll grows / pages
+ * keep every tile reachable through the row-capacity sanitize).
+ * Unplaced rects (col or row -1) pass through and occupy nothing.
+ */
+fun resolveSquareGridCollisions(rects: List<SquareGridRect>): List<SquareGridRect> {
+    val occupiedByPage = mutableMapOf<Int, MutableSet<Pair<Int, Int>>>()
+    fun footprintFree(page: Int, col: Int, row: Int, spanCols: Int, spanRows: Int): Boolean {
+        if (col < 0 || row < 0 || col + spanCols > HOME_GRID_COLUMNS) return false
+        val occupied = occupiedByPage[page] ?: return true
+        for (c in col until col + spanCols) {
+            for (r in row until row + spanRows) {
+                if ((c to r) in occupied) return false
+            }
+        }
+        return true
+    }
+    fun occupy(page: Int, col: Int, row: Int, spanCols: Int, spanRows: Int) {
+        val occupied = occupiedByPage.getOrPut(page) { mutableSetOf() }
+        for (c in col until col + spanCols) {
+            for (r in row until row + spanRows) occupied += (c to r)
+        }
+    }
+    val ordered = rects.withIndex()
+        .sortedWith(compareBy({ it.value.page }, { it.value.row }, { it.value.col }, { it.index }))
+    val resolved = HashMap<Int, SquareGridRect>()
+    for ((index, rect) in ordered) {
+        if (rect.col < 0 || rect.row < 0) {
+            resolved[index] = rect
+            continue
+        }
+        val spanCols = rect.spanCols.coerceIn(1, HOME_GRID_COLUMNS)
+        val spanRows = rect.spanRows.coerceAtLeast(1)
+        val col = clampGridCol(rect.col, spanCols)
+        var row = rect.row.coerceAtLeast(0)
+        while (!footprintFree(rect.page, col, row, spanCols, spanRows)) row++
+        occupy(rect.page, col, row, spanCols, spanRows)
+        resolved[index] = rect.copy(col = col, row = row, spanCols = spanCols, spanRows = spanRows)
+    }
+    return rects.indices.map { resolved.getValue(it) }
+}
 
 /** Clamp a grid column so a tile of [spanCols] columns fits on the grid. */
 fun clampGridCol(col: Int, spanCols: Int): Int =
@@ -111,26 +266,29 @@ fun clampGridCol(col: Int, spanCols: Int): Int =
 /**
  * How many whole grid rows fit on one fixed-height home page
  * (Pages / Scroll right): screen height minus the home column's
- * real chrome — 48dp top padding, the stats strip zone (88dp
- * incl. its gaps) when visible, the drive-mode card zone (96dp)
- * when visible, the 16dp spacer above the widgets flow, 20dp
- * bottom padding and the floating dock clearance. Placement in
- * the fixed modes is bounded by this: a tile may never be pushed
- * below it, because the page cannot scroll down to reveal it.
- * The add-widget preview uses the same numbers, scaled, so what
- * fits in the preview is exactly what fits on the page.
+ * real chrome — [HOME_TOP_PADDING_DP] top padding, the stats
+ * strip zone (88dp incl. its gaps) when visible, the drive-mode
+ * card zone (96dp) when visible, the 16dp spacer above the
+ * widgets flow, 20dp bottom padding and the floating dock
+ * clearance — divided by the square cell ([cellDp], one row).
+ * Placement in the fixed modes is bounded by this: a tile may
+ * never be pushed below it, because the page cannot scroll down
+ * to reveal it. The add-widget preview uses the same numbers,
+ * scaled, so what fits in the preview is exactly what fits on
+ * the page.
  */
 fun homePageRowCapacity(
     screenHeightDp: Float,
     statsStripVisible: Boolean,
     driveModeVisible: Boolean,
-    bottomClearanceDp: Float
+    bottomClearanceDp: Float,
+    cellDp: Float
 ): Int {
-    val chrome = 48f +
+    val chrome = HOME_TOP_PADDING_DP +
         (if (statsStripVisible) 88f else 0f) +
         (if (driveModeVisible) 96f else 0f) +
         16f + 20f + bottomClearanceDp
-    return ((screenHeightDp - chrome) / HOME_GRID_ROW_DP).toInt().coerceAtLeast(1)
+    return ((screenHeightDp - chrome) / cellDp.coerceAtLeast(1f)).toInt().coerceAtLeast(1)
 }
 
 /**
@@ -141,10 +299,10 @@ fun homePageRowCapacity(
  * the real home whenever the UI scale was not 100%).
  *
  * The home screen and the add-widget placement preview both read
- * this: same columns, same cell width, same 96dp rows, same
- * widgets-top offset, same row capacity. The preview may scale the
- * rendering to fit its pane, but it never recomputes the grid from
- * pane bounds.
+ * this: same columns, same square cell (row height = cell width),
+ * same widgets-top offset, same row capacity. The preview may
+ * scale the rendering to fit its pane, but it never recomputes
+ * the grid from pane bounds.
  */
 data class HomeGridMetrics(
     val viewportWidthDp: Float,
@@ -154,7 +312,7 @@ data class HomeGridMetrics(
     val widgetsTopDp: Float,
     val bottomReserveDp: Float,
     val rowCapacity: Int,
-    val topPaddingDp: Float = 48f,
+    val topPaddingDp: Float = HOME_TOP_PADDING_DP,
     val horizontalPaddingDp: Float = 40f,
     val stripHeightDp: Float = 0f,
     val driveHeightDp: Float = 0f,
@@ -184,10 +342,10 @@ fun homeGridMetrics(
     val driveTop = driveModeVisible && driveModeAtTop
     val driveBottom = driveModeVisible && !driveModeAtTop
 
-    // Mirror UnifiedHomeScreen's column exactly: 48dp top padding,
-    // arrangement gaps between children, the stats strip, the
-    // drive-mode card (top or bottom), and the 16dp spacer above
-    // the widgets flow.
+    // Mirror UnifiedHomeScreen's column exactly: HOME_TOP_PADDING_DP
+    // top padding, arrangement gaps between children, the stats
+    // strip, the drive-mode card (top or bottom), and the 16dp
+    // spacer above the widgets flow.
     val preceding = mutableListOf<Float>()
     if (stripHeight > 0f) {
         preceding += stripHeight
@@ -198,7 +356,7 @@ fun homeGridMetrics(
         preceding += driveHeight
     }
     preceding += 16f
-    val widgetsTop = 48f + preceding.sum() + gap * preceding.size
+    val widgetsTop = HOME_TOP_PADDING_DP + preceding.sum() + gap * preceding.size
 
     // Tiles must end above the floating dock (bottomClearance is
     // dock height + 10dp offset + 24dp gap, so the dock top sits
@@ -208,13 +366,17 @@ fun homeGridMetrics(
     val driveBottomZone = if (driveBottom) 16f + driveHeight + gap * 2f else 0f
     val bottomReserve = dockReserve + driveBottomZone
 
-    val rowCapacity = ((viewportHeightDp - widgetsTop - bottomReserve) / HOME_GRID_ROW_DP)
+    // Square cells (Note 16): the row height IS the cell width,
+    // derived from the viewport width the grid actually gets
+    // (viewport minus the column's 20dp side padding each side).
+    val cellDp = homeCellDp((viewportWidthDp - 40f).coerceAtLeast(0f))
+    val rowCapacity = ((viewportHeightDp - widgetsTop - bottomReserve) / cellDp)
         .toInt().coerceAtLeast(1)
     return HomeGridMetrics(
         viewportWidthDp = viewportWidthDp,
         viewportHeightDp = viewportHeightDp,
-        cellWidthDp = ((viewportWidthDp - 40f).coerceAtLeast(0f) / HOME_GRID_COLUMNS),
-        rowHeightDp = HOME_GRID_ROW_DP,
+        cellWidthDp = cellDp,
+        rowHeightDp = cellDp,
         widgetsTopDp = widgetsTop,
         bottomReserveDp = bottomReserve,
         rowCapacity = rowCapacity,
@@ -505,7 +667,7 @@ data class BatterySample(
  *
  * v0.1.10, item 4 (free placement): [gridCol] / [gridRow] are the
  * tile's cell on the invisible home grid ([HOME_GRID_COLUMNS] columns;
- * rows are [HOME_GRID_ROW_DP]dp). -1 = never placed (pre-0.1.10 data)
+ * rows are square cells, one [homeCellDp] tall). -1 = never placed (pre-0.1.10 data)
  * — renderers derive it from [position] order, and the one-time
  * migration persists it.
  *
@@ -523,7 +685,7 @@ data class PinnedItem(
     val packageName: String,
     val label: String,
     val position: Int,
-    val size: TileSize = TileSize(0.15f, 96f),
+    val size: TileSize = tileSizeForCells(2, 2),
     val gridCol: Int = -1,
     val gridRow: Int = -1,
     /** 0.5.5 home pages: which home page this tile lives on (0 = the
@@ -593,7 +755,7 @@ data class PinnedItem(
  *
  * v0.1.10, item 4 (free placement): [gridCol] / [gridRow] are the
  * widget's cell on the invisible home grid ([HOME_GRID_COLUMNS]
- * columns; rows are [HOME_GRID_ROW_DP]dp). -1 = never placed
+ * columns; rows are square cells, one [homeCellDp] tall). -1 = never placed
  * (pre-0.1.10 data) — renderers derive it from [position] order,
  * and the one-time migration persists it.
  */
@@ -620,7 +782,7 @@ data class HomeWidget(
     val label: String,
     val target: String,
     val position: Int,
-    val size: TileSize = TileSize(1f, 120f),
+    val size: TileSize = tileSizeForCells(12, 1),
     val gridCol: Int = -1,
     val gridRow: Int = -1,
     /** 0.5.5 home pages: which home page this tile lives on (0 = the

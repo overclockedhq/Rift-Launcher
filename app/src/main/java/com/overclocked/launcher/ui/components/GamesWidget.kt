@@ -147,7 +147,10 @@ fun GamesLibraryWidgetCard(
                     if (size.gridRows() >= 2) {
                         BoxArtWall(
                             entries = ordered, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork,
-                            columns = (size.spanCols() * 2).coerceIn(4, 12),
+                            // Square grid (Note 16): one wall column
+                            // per grid column keeps the cover density
+                            // the 6-column *2 formula produced.
+                            columns = size.spanCols().coerceIn(4, 12),
                             focused = cardFocused,
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )

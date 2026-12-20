@@ -579,25 +579,26 @@ fun homeSizeClassLabel(type: com.overclocked.launcher.data.HomeWidgetType): Stri
     else -> "Wide"
 }
 
-/** The S/M/L grid preset for a widget type (picker presets). */
+/** The S/M/L grid preset for a widget type (picker presets,
+ * square-grid units — Note 16: Square is true squares). */
 fun homeSizePreset(
     type: com.overclocked.launcher.data.HomeWidgetType,
     index: Int
 ): com.overclocked.launcher.data.TileSize = when (homeSizeClassLabel(type)) {
     "Square" -> when (index) {
-        0 -> com.overclocked.launcher.data.TileSize(1f / 6f, 96f)
-        2 -> com.overclocked.launcher.data.TileSize(3f / 6f, 288f)
-        else -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
+        0 -> com.overclocked.launcher.data.tileSizeForCells(2, 2)
+        2 -> com.overclocked.launcher.data.tileSizeForCells(6, 6)
+        else -> com.overclocked.launcher.data.tileSizeForCells(4, 4)
     }
     "Stat" -> when (index) {
-        0 -> com.overclocked.launcher.data.TileSize(1f / 6f, 96f)
-        2 -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
-        else -> com.overclocked.launcher.data.TileSize(2f / 6f, 96f)
+        0 -> com.overclocked.launcher.data.tileSizeForCells(2, 1)
+        2 -> com.overclocked.launcher.data.tileSizeForCells(4, 2)
+        else -> com.overclocked.launcher.data.tileSizeForCells(4, 1)
     }
     else -> when (index) {
-        0 -> com.overclocked.launcher.data.TileSize(2f / 6f, 192f)
-        2 -> com.overclocked.launcher.data.TileSize(4f / 6f, 288f)
-        else -> com.overclocked.launcher.data.TileSize(4f / 6f, 192f)
+        0 -> com.overclocked.launcher.data.tileSizeForCells(4, 2)
+        2 -> com.overclocked.launcher.data.tileSizeForCells(8, 3)
+        else -> com.overclocked.launcher.data.tileSizeForCells(8, 2)
     }
 }
 

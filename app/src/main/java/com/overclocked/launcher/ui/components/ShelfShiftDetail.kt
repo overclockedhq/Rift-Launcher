@@ -1,5 +1,6 @@
 package com.overclocked.launcher.ui.components
 
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.BuildConfig
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.controlcenter.glow
@@ -97,6 +99,8 @@ import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.Milestones
 import com.overclocked.launcher.data.Playlist
 import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RiftToastBus
+import com.overclocked.launcher.data.RiftToastKind
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
@@ -119,21 +123,41 @@ private val ShelfPanelSolid = Color(0xFF0E0E13)
 private enum class ShelfColumn { ABOUT, MILESTONES }
 
 /**
+ * Which detail control owns focus (System Notes 7 + 9): the
+ * Y manage layer remembers its entry control so B restores
+ * it, and the focus-owner log names the topmost layer's
+ * holder on every transfer.
+ */
+private enum class ShelfFocusOwner { PLAY, BEATEN, HIDE, STAR, ABOUT, MILESTONES, MANAGE, UNDO, NONE }
+
+/** Debug-gated focus-owner instrumentation (System Note 9); never visible UI. */
+private fun shelfFocusLog(message: String) {
+    if (BuildConfig.DEBUG) Log.d("RiftShelfFocus", message)
+}
+
+/**
  * Hints-bar contents per state, in canonical glyph keys
  * (ControllerGlyphs draws "D-padLR" and maps A/B/Y per the
  * user's controller layout).
  */
-private fun shelfHints(optionsOpen: Boolean): List<ControllerHint> =
-    if (optionsOpen) listOf(
-        ControllerHint("A", "Select", MenuSheetColors.Green),
-        ControllerHint("B", "Back to details", OverclockedColors.Bad),
-        ControllerHint("Y", "Close", Color(0xFFF2D38A))
-    ) else listOf(
-        ControllerHint("D-padLR", "Column", null),
-        ControllerHint("A", "Select", MenuSheetColors.Green),
-        ControllerHint("Y", "Options", Color(0xFFF2D38A)),
-        ControllerHint("B", "Back to grid", OverclockedColors.Bad)
-    )
+private fun shelfHints(optionsOpen: Boolean, undoPending: Boolean): List<ControllerHint> =
+    when {
+        undoPending -> listOf(
+            ControllerHint("A", "Undo", MenuSheetColors.Green),
+            ControllerHint("B", "Close", OverclockedColors.Bad)
+        )
+        optionsOpen -> listOf(
+            ControllerHint("A", "Select", MenuSheetColors.Green),
+            ControllerHint("B", "Back to details", OverclockedColors.Bad),
+            ControllerHint("Y", "Close", Color(0xFFF2D38A))
+        )
+        else -> listOf(
+            ControllerHint("D-padLR", "Column", null),
+            ControllerHint("A", "Select", MenuSheetColors.Green),
+            ControllerHint("Y", "Options", Color(0xFFF2D38A)),
+            ControllerHint("B", "Back to grid", OverclockedColors.Bad)
+        )
+    }
 
 /**
  * Shelf Shift V2 (0.5.9, Chris's Dec 19 lock of mockup
@@ -146,17 +170,33 @@ private fun shelfHints(optionsOpen: Boolean): List<ControllerHint> =
  * header with Genre / Released / Developer beside the
  * title, About and Milestones as two independently
  * scrolling columns (◀ ▶ switches, ▲ ▼ scrolls the focused
- * one), Play + Mark as beaten pinned under them, and a
- * gameplay strip when a real video exists. The favorites
- * star circle stays pinned top-right in both states.
+ * one), Play · Mark as beaten · Hide game pinned under
+ * them (System Note 6), and a gameplay strip when a real
+ * video exists. The favorites star circle sits immediately
+ * right of the game title in both states (System Note 8),
+ * so Genre / Released / Developer can never run under it.
  *
- * Y shifts details into options (Performance profile: Drive
- * mode + Fan mode; Manage: Full details, Add to playlist,
- * Change emulator, Pin to home, Change artwork, Scrape
- * artwork, Browse artwork, Hide game); Y again (or B at
- * the details) closes; B steps back. Y/B are handled at
- * this screen's root and focus is trapped in the panel, so
- * scrolling can never kill Y (the 0.5.9 Cover Flow fix).
+ * Y shifts details into the manage layer (Performance
+ * profile: Drive mode + Fan mode; Manage: Full details,
+ * Add to playlist, Change emulator, Pin to home, Change
+ * artwork, Scrape artwork, Browse artwork); focus lands on
+ * the first manage row and B returns to the detail with
+ * focus restored to the control Y was pressed from
+ * (System Note 7). Y again (or B at the details) closes.
+ * Y/B are handled at this screen's root and focus is
+ * trapped in the panel, so scrolling can never kill Y
+ * (the 0.5.9 Cover Flow fix). Focus always transfers to
+ * the topmost layer: entry lands on Play, a game switch
+ * re-lands on the new game's Play, and the layer beneath
+ * the manage layer is unfocusable until it closes
+ * (System Note 9).
+ *
+ * Hide game hides immediately through [onHideGame], fires
+ * the Blade confirmation toast, and swaps the action row
+ * for an Undo bar for a few seconds before the detail
+ * closes itself (System Note 6); Undo restores through
+ * [onUnhideGame]. For a game opened from the hidden
+ * section ([hidden]), the same pill reads Unhide game.
  *
  * [spineArtworkPath] is dormant in V2: the spine slot was
  * rejected on-device, so the param is accepted for
@@ -196,6 +236,18 @@ fun ShelfShiftDetail(
     onCreatePlaylist: (String) -> Unit = {},
     onFetchMetadata: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
+    /** True when this game currently sits in the hidden section: the Hide pill reads Unhide game. */
+    hidden: Boolean = false,
+    /** Unhide this game (hidden-section pill + Hide's Undo). */
+    onUnhideGame: () -> Unit = {},
+    /**
+     * Optional next/prev game paging (System Note 9): when
+     * wired, D-pad ◀ ▶ at the detail's outer edges pages to
+     * the neighbouring game's detail instead of stopping.
+     * Null keeps the locked column-switch behaviour only.
+     */
+    onNextGame: (() -> Unit)? = null,
+    onPrevGame: (() -> Unit)? = null,
     onCloseRequest: () -> Unit
 ) {
     // spineArtworkPath is dormant in V2 (spine slot rejected
@@ -233,28 +285,138 @@ fun ShelfShiftDetail(
     val focusManager = LocalFocusManager.current
     val scrollStep = with(density) { 120.dp.toPx() }
     val playFocus = remember { FocusRequester() }
+    val beatenFocus = remember { FocusRequester() }
+    val hideFocus = remember { FocusRequester() }
     val starFocus = remember { FocusRequester() }
+    val optionsStarFocus = remember { FocusRequester() }
     val aboutAnchor = remember { FocusRequester() }
     val milestonesAnchor = remember { FocusRequester() }
     val firstChipFocus = remember { FocusRequester() }
+    val undoFocus = remember { FocusRequester() }
+    // Focus ownership (System Notes 7 + 9): which control
+    // holds focus now, and which one Y opened the manage
+    // layer from (B restores it). Reset per game so a page
+    // switch can never inherit the previous game's owner.
+    var focusOwner by remember(game.id) { mutableStateOf(ShelfFocusOwner.NONE) }
+    var manageEntryOwner by remember(game.id) { mutableStateOf(ShelfFocusOwner.PLAY) }
+    // Hide's Undo window (System Note 6): the game is
+    // already hidden; the action row offers Undo, then the
+    // detail closes itself.
+    var undoPending by remember(game.id) { mutableStateOf(false) }
     val optionsOpenState = rememberUpdatedState(optionsOpen)
     val playlistOpenState = rememberUpdatedState(playlistOpen)
     val activeColumnState = rememberUpdatedState(activeColumn)
     val anchorFocusedState = rememberUpdatedState(aboutFocused || milestonesFocused)
+    val focusOwnerState = rememberUpdatedState(focusOwner)
+    val undoPendingState = rememberUpdatedState(undoPending)
+    val gameState = rememberUpdatedState(game)
+
+    fun requesterFor(owner: ShelfFocusOwner): FocusRequester = when (owner) {
+        ShelfFocusOwner.BEATEN -> beatenFocus
+        ShelfFocusOwner.HIDE -> hideFocus
+        ShelfFocusOwner.STAR -> starFocus
+        ShelfFocusOwner.ABOUT -> aboutAnchor
+        ShelfFocusOwner.MILESTONES -> milestonesAnchor
+        ShelfFocusOwner.MANAGE -> firstChipFocus
+        ShelfFocusOwner.UNDO -> undoFocus
+        else -> playFocus
+    }
+
+    // Focus requests can race the panel's entry animation
+    // and fail silently; retry briefly until one lands so
+    // the detail always owns focus (System Note 9 — a
+    // detail that never took focus is why Y once did
+    // nothing: the key never reached this subtree).
+    suspend fun requestFocusRetrying(requester: FocusRequester, label: String) {
+        // requestFocus() reports no success in this Compose
+        // version, so repeat on a short schedule — the
+        // request is idempotent once focus has landed, and
+        // the owner log line below shows where focus ended.
+        repeat(6) { attempt ->
+            runCatching { requester.requestFocus() }
+            if (attempt < 5) kotlinx.coroutines.delay(80)
+        }
+        shelfFocusLog("requested $label game=${gameState.value.id} owner=${focusOwnerState.value}")
+    }
+
+    fun openManage() {
+        manageEntryOwner = when (focusOwner) {
+            ShelfFocusOwner.NONE, ShelfFocusOwner.MANAGE, ShelfFocusOwner.UNDO -> ShelfFocusOwner.PLAY
+            else -> focusOwner
+        }
+        shelfFocusLog("manage open game=${game.id} entry=$manageEntryOwner")
+        optionsOpen = true
+    }
+
+    fun closeManage() {
+        shelfFocusLog("manage close game=${game.id} restore=$manageEntryOwner")
+        optionsOpen = false
+    }
+
+    fun handleHideToggle() {
+        if (hidden) {
+            onUnhideGame()
+            shelfFocusLog("unhide game=${game.id}")
+        } else {
+            // Immediate hide through the existing repository
+            // path, Blade confirmation, then the Undo window.
+            onHideGame()
+            RiftToastBus.enqueue(
+                kind = RiftToastKind.DOWNLOAD,
+                kicker = "GAME HIDDEN",
+                title = game.title,
+                body = "Moved to Hidden games",
+                dedupeKey = "hide:${game.id}"
+            )
+            undoPending = true
+            shelfFocusLog("hide game=${game.id} undo window open")
+        }
+    }
+
+    fun handleUndoHide() {
+        onUnhideGame()
+        undoPending = false
+        shelfFocusLog("hide undone game=${game.id} focus=HIDE")
+        scrollScope.launch {
+            kotlinx.coroutines.delay(60)
+            runCatching { hideFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(game.id) {
         if (metadata == null) onFetchMetadata()
+        // Focus transfers to the topmost page: entry and
+        // every game switch land on this game's Play, and
+        // the manage layer (keyed by game.id) starts closed
+        // so Y opens THIS game's layer (System Note 9).
+        shelfFocusLog("detail focus transfer game=${game.id} entry=PLAY")
         kotlinx.coroutines.delay(160)
-        runCatching { playFocus.requestFocus() }
+        requestFocusRetrying(playFocus, "PLAY")
     }
     LaunchedEffect(optionsOpen) {
         kotlinx.coroutines.delay(90)
-        runCatching { if (optionsOpen) firstChipFocus.requestFocus() else playFocus.requestFocus() }
+        if (optionsOpen) {
+            requestFocusRetrying(firstChipFocus, "MANAGE(first row)")
+        } else {
+            requestFocusRetrying(requesterFor(manageEntryOwner), "restore $manageEntryOwner")
+        }
+    }
+    LaunchedEffect(undoPending) {
+        if (undoPending) {
+            kotlinx.coroutines.delay(60)
+            requestFocusRetrying(undoFocus, "UNDO")
+            kotlinx.coroutines.delay(4_500)
+            if (undoPendingState.value) {
+                shelfFocusLog("undo window elapsed game=${game.id} closing detail")
+                onCloseRequest()
+            }
+        }
     }
     BackHandler {
         when {
             playlistOpen -> playlistOpen = false
-            optionsOpen -> optionsOpen = false
+            optionsOpen -> closeManage()
+            undoPending -> onCloseRequest()
             else -> onCloseRequest()
         }
     }
@@ -289,38 +451,75 @@ fun ShelfShiftDetail(
                 val down = e.type == KeyEventType.KeyDown
                 when {
                     down && e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
+                        shelfFocusLog(
+                            "Y press game=${gameState.value.id} owner=${focusOwnerState.value} " +
+                                "manage=${optionsOpenState.value} undo=${undoPendingState.value}"
+                        )
                         when {
                             playlistOpenState.value -> playlistOpen = false
+                            undoPendingState.value -> onCloseRequest()
                             optionsOpenState.value -> onCloseRequest()
-                            else -> optionsOpen = true
+                            else -> openManage()
                         }
                         true
                     }
                     down && e.key == Key.ButtonB -> {
                         when {
                             playlistOpenState.value -> playlistOpen = false
-                            optionsOpenState.value -> optionsOpen = false
+                            optionsOpenState.value -> closeManage()
+                            undoPendingState.value -> onCloseRequest()
                             else -> onCloseRequest()
                         }
+                        true
+                    }
+                    undoPendingState.value &&
+                        (e.key == Key.DirectionLeft || e.key == Key.DirectionRight ||
+                            e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                        // The Undo bar owns the detail until it
+                        // resolves: A undoes, B closes, arrows
+                        // never scroll the columns behind it.
                         true
                     }
                     !optionsOpenState.value &&
                         (e.key == Key.DirectionLeft || e.key == Key.DirectionRight) -> {
                         // Column switch while a column anchor
-                        // holds focus; consumed at the outer
-                        // edges (no wrap). Pinned row / star
-                        // keep the default focus search.
+                        // holds focus; at the outer edge the
+                        // press pages to the neighbouring game
+                        // when paging is wired (System Note 9),
+                        // else it is consumed (no wrap). On the
+                        // pinned row, the outer edges page the
+                        // same way; between Play / Beaten /
+                        // Hide the default focus search runs.
+                        val toRight = e.key == Key.DirectionRight
                         if (anchorFocusedState.value) {
                             if (down) {
                                 val targetColumn =
-                                    if (e.key == Key.DirectionLeft) ShelfColumn.ABOUT else ShelfColumn.MILESTONES
+                                    if (toRight) ShelfColumn.MILESTONES else ShelfColumn.ABOUT
                                 if (activeColumnState.value != targetColumn) {
                                     runCatching {
                                         (if (targetColumn == ShelfColumn.ABOUT) aboutAnchor else milestonesAnchor)
                                             .requestFocus()
                                     }
+                                } else if (toRight) {
+                                    onNextGame?.let {
+                                        shelfFocusLog("page next from game=${gameState.value.id}")
+                                        it()
+                                    }
+                                } else {
+                                    onPrevGame?.let {
+                                        shelfFocusLog("page prev from game=${gameState.value.id}")
+                                        it()
+                                    }
                                 }
                             }
+                            true
+                        } else if (down && toRight && focusOwnerState.value == ShelfFocusOwner.HIDE && onNextGame != null) {
+                            shelfFocusLog("page next from game=${gameState.value.id}")
+                            onNextGame()
+                            true
+                        } else if (down && !toRight && focusOwnerState.value == ShelfFocusOwner.PLAY && onPrevGame != null) {
+                            shelfFocusLog("page prev from game=${gameState.value.id}")
+                            onPrevGame()
                             true
                         } else false
                     }
@@ -491,8 +690,14 @@ fun ShelfShiftDetail(
                 .border(1.dp, Color.White.copy(alpha = 0.10f), panelShape)
                 // Focus trap (ModalSurface pattern): D-pad
                 // travel can never escape to the grid or dock
-                // behind the panel.
-                .focusProperties { exit = { FocusRequester.Cancel } }
+                // behind the panel, and focus entering the
+                // panel lands on Play — the grid beneath is
+                // unfocusable while the detail is open
+                // (System Note 9).
+                .focusProperties {
+                    exit = { FocusRequester.Cancel }
+                    enter = { playFocus }
+                }
                 .focusGroup()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -531,10 +736,16 @@ fun ShelfShiftDetail(
                 ) {
                     if (m < 1f) {
                         Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                alpha = 1f - m
-                                translationX = -24.dp.toPx() * m
-                            }
+                            Modifier
+                                .fillMaxSize()
+                                // The layer beneath the manage
+                                // layer is unfocusable until it
+                                // closes (System Note 9).
+                                .focusProperties { canFocus = !optionsOpen }
+                                .graphicsLayer {
+                                    alpha = 1f - m
+                                    translationX = -24.dp.toPx() * m
+                                }
                         ) {
                             ShelfDetails(
                                 game = game,
@@ -543,12 +754,18 @@ fun ShelfShiftDetail(
                                 playtime = playtime,
                                 playtimeMinutes = playtimeMinutes,
                                 beaten = beaten,
+                                favorite = favorite,
+                                hidden = hidden,
+                                undoPending = undoPending,
                                 aboutScroll = aboutScroll,
                                 milestonesScroll = milestonesScroll,
                                 aboutAnchor = aboutAnchor,
                                 milestonesAnchor = milestonesAnchor,
                                 playFocus = playFocus,
+                                beatenFocus = beatenFocus,
+                                hideFocus = hideFocus,
                                 starFocus = starFocus,
+                                undoFocus = undoFocus,
                                 activeColumn = activeColumn,
                                 unit = unit,
                                 unitPx = unitPx,
@@ -558,19 +775,36 @@ fun ShelfShiftDetail(
                                         ShelfColumn.ABOUT -> aboutFocused = focused
                                         ShelfColumn.MILESTONES -> milestonesFocused = focused
                                     }
-                                    if (focused) activeColumn = column
+                                    if (focused) {
+                                        activeColumn = column
+                                        focusOwner = when (column) {
+                                            ShelfColumn.ABOUT -> ShelfFocusOwner.ABOUT
+                                            ShelfColumn.MILESTONES -> ShelfFocusOwner.MILESTONES
+                                        }
+                                        shelfFocusLog("focus owner=${focusOwner} game=${game.id}")
+                                    }
+                                },
+                                onFocusOwner = { owner ->
+                                    focusOwner = owner
+                                    shelfFocusLog("focus owner=$owner game=${game.id}")
                                 },
                                 onPlay = onPlay,
-                                onToggleBeaten = onToggleBeaten
+                                onToggleBeaten = onToggleBeaten,
+                                onToggleFavorite = onToggleFavorite,
+                                onHideToggle = { handleHideToggle() },
+                                onUndoHide = { handleUndoHide() }
                             )
                         }
                     }
                     if (m > 0f) {
                         Box(
-                            Modifier.fillMaxSize().graphicsLayer {
-                                alpha = m
-                                translationX = 40.dp.toPx() * (1f - m)
-                            }
+                            Modifier
+                                .fillMaxSize()
+                                .focusProperties { canFocus = optionsOpen }
+                                .graphicsLayer {
+                                    alpha = m
+                                    translationX = 40.dp.toPx() * (1f - m)
+                                }
                         ) {
                             ShelfOptions(
                                 game = game,
@@ -578,12 +812,14 @@ fun ShelfShiftDetail(
                                 driveMode = gameDriveMode,
                                 fanMode = gameFanMode,
                                 pinned = pinnedLocal,
+                                favorite = favorite,
                                 playlists = playlists,
                                 playlistOpen = playlistOpen,
                                 newPlaylistOpen = newPlaylistOpen,
                                 newPlaylistName = newPlaylistName,
                                 scrollState = optionsScroll,
                                 firstChipFocus = firstChipFocus,
+                                starFocus = optionsStarFocus,
                                 unit = unit,
                                 onDriveModeSelected = onDriveModeSelected,
                                 onFanModeSelected = onFanModeSelected,
@@ -602,7 +838,7 @@ fun ShelfShiftDetail(
                                 },
                                 onChangeEmulator = onChangeEmulator,
                                 onPinGame = { pinnedLocal = true; onPinGame() },
-                                onHideGame = onHideGame,
+                                onToggleFavorite = onToggleFavorite,
                                 onChangeArtwork = onChangeArtwork,
                                 onScrapeArtwork = onScrapeArtwork,
                                 onBrowseArtwork = onBrowseArtwork
@@ -644,50 +880,24 @@ fun ShelfShiftDetail(
                 // column's base caption owns the screen's
                 // bottom-left now).
                 ModalHints(
-                    shelfHints(optionsOpen),
+                    shelfHints(optionsOpen, undoPending),
                     Modifier.padding(start = unit * 2.8f, top = unit * 0.6f, bottom = unit * 1.6f)
                 )
             }
-            // Favorites star circle, pinned top-right in both
-            // states.
-            Box(
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = unit * 5.5f, end = unit * 2.4f)
-                    .size(unit * 3.4f)
-                    .focusRequester(starFocus)
-                    .focusProperties {
-                        down = if (activeColumn == ShelfColumn.ABOUT) aboutAnchor else milestonesAnchor
-                    }
-                    .then(
-                        if (favorite) Modifier.glow(ShelfStarYellow.copy(alpha = 0.35f), unit * 1.2f, CircleShape)
-                        else Modifier
-                    )
-                    .clip(CircleShape)
-                    .background(if (favorite) ShelfStarYellow else Color(0x8C0C0C10))
-                    .border(
-                        1.dp,
-                        if (favorite) ShelfStarYellow.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.38f),
-                        CircleShape
-                    )
-                    .clickable(onClick = onToggleFavorite)
-                    .focusOutline(),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Filled.Star, contentDescription = null,
-                    tint = if (favorite) ShelfPanelSolid else Color.White.copy(alpha = 0.75f),
-                    modifier = Modifier.size(unit * 1.9f)
-                )
-            }
+            // The favorites star lives beside the game title
+            // in each state's header (System Note 8) — no
+            // top-right circle over the meta columns.
         }
     }
 }
 
 /**
- * The details state: header with meta beside the title,
+ * The details state: header with meta beside the title
+ * (star immediately right of the title, System Note 8),
  * About | Milestones as two independently scrolling columns,
- * Play + Mark as beaten pinned underneath.
+ * Play · Mark as beaten · Hide game pinned underneath
+ * (System Note 6) — or the Hide Undo bar while its window
+ * is open.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -698,19 +908,29 @@ private fun ShelfDetails(
     playtime: PlaytimeEntry?,
     playtimeMinutes: Int,
     beaten: Boolean,
+    favorite: Boolean,
+    hidden: Boolean,
+    undoPending: Boolean,
     aboutScroll: ScrollState,
     milestonesScroll: ScrollState,
     aboutAnchor: FocusRequester,
     milestonesAnchor: FocusRequester,
     playFocus: FocusRequester,
+    beatenFocus: FocusRequester,
+    hideFocus: FocusRequester,
     starFocus: FocusRequester,
+    undoFocus: FocusRequester,
     activeColumn: ShelfColumn,
     unit: Dp,
     unitPx: Float,
     rise: (Float) -> Float,
     onColumnFocus: (ShelfColumn, Boolean) -> Unit,
+    onFocusOwner: (ShelfFocusOwner) -> Unit,
     onPlay: () -> Unit,
-    onToggleBeaten: () -> Unit
+    onToggleBeaten: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onHideToggle: () -> Unit,
+    onUndoHide: () -> Unit
 ) {
     val accent = LocalAccentColor.current
     val coral2 = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
@@ -722,14 +942,15 @@ private fun ShelfDetails(
             .padding(top = unit * 6.2f)
     ) {
         // Header: eyebrow / title / sub on the left, Genre /
-        // Released / Developer on the right. End padding
-        // totals 4.4u (2.6u main + 1.8u here) for star
-        // clearance; the title ellipsizes inside its weight
-        // so a long title can never push meta into the star.
+        // Released / Developer on the right. The favorites
+        // star sits immediately right of the title (System
+        // Note 8) — the title ellipsizes inside its weight
+        // so it can never push the star into the meta, and
+        // the meta columns keep the full width the old
+        // top-right star used to overlap.
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(end = unit * 1.8f)
                 .graphicsLayer {
                     val a = rise(0.1f)
                     alpha = a
@@ -744,11 +965,23 @@ private fun ShelfDetails(
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(unit * 0.5f))
-                Text(
-                    game.title,
-                    style = riftTitle(u * 3.4f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        game.title,
+                        style = riftTitle(u * 3.4f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(unit * 0.9f))
+                    ShelfStarCircle(
+                        favorite = favorite,
+                        unit = unit,
+                        focusRequester = starFocus,
+                        downTarget = if (aboutActive) aboutAnchor else milestonesAnchor,
+                        onToggle = onToggleFavorite,
+                        onFocusChanged = { if (it) onFocusOwner(ShelfFocusOwner.STAR) }
+                    )
+                }
                 Spacer(Modifier.height(unit * 0.4f))
                 Text(
                     "${game.system.label} · via $emulatorLabel",
@@ -827,8 +1060,10 @@ private fun ShelfDetails(
                 modifier = Modifier.weight(0.88f)
             )
         }
-        // Pinned actions: Play + Mark as beaten only — every
-        // other action lives in the Y options.
+        // Pinned actions: Play · Mark as beaten · Hide game
+        // (System Note 6) — every other action lives in the
+        // Y manage layer. While Hide's Undo window is open
+        // the row becomes the Undo bar.
         Row(
             Modifier
                 .fillMaxWidth()
@@ -840,55 +1075,98 @@ private fun ShelfDetails(
                 },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                Modifier
-                    .focusRequester(playFocus)
-                    .focusProperties {
-                        up = if (aboutActive) aboutAnchor else milestonesAnchor
-                    }
-                    .glow(accent.copy(alpha = 0.40f), unit * 1.4f, RoundedCornerShape(999.dp))
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(accent)
-                    .clickable(onClick = onPlay)
-                    .focusOutline()
-                    .padding(horizontal = unit * 2.2f, vertical = unit * 1.1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (undoPending) {
                 Icon(
-                    Icons.Filled.PlayArrow, contentDescription = null,
-                    tint = Color.White, modifier = Modifier.size(unit * 1.8f)
+                    CcIcons.EyeOff, contentDescription = null,
+                    tint = coral2, modifier = Modifier.size(unit * 1.8f)
                 )
-                Spacer(Modifier.width(unit * 0.6f))
-                Text("Play", style = sans(u * 1.4f, 800, Color.White))
-            }
-            Spacer(Modifier.width(unit * 0.9f))
-            ShelfPill(
-                label = if (beaten) "Beaten" else "Mark as beaten",
-                pressed = beaten,
-                unit = unit,
-                modifier = Modifier.focusProperties {
-                    up = if (aboutActive) aboutAnchor else milestonesAnchor
-                },
-                onClick = onToggleBeaten
-            )
-            Spacer(Modifier.weight(1f))
-            val yName = controllerKeyName("Y", LocalControllerType.current)
-            Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(color = ShelfStarYellow)) { append(yName) }
-                    append(" for full details, playlist, emulator, pin & manage")
-                },
-                style = sans(u * 1.15f, 600, OverclockedColors.TextMuted),
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.width(unit * 2f))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                HintGlyph("D-padLR", OverclockedColors.TextMuted, size = unit * 2.6f, fontSp = u * 1.15f)
+                Spacer(Modifier.width(unit * 0.8f))
                 Text(
-                    " column",
-                    style = sans(u * 1.15f, 600, OverclockedColors.TextMuted),
-                    maxLines = 1
+                    "${game.title} hidden",
+                    style = sans(u * 1.35f, 700, OverclockedColors.TextPrimary),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(Modifier.width(unit * 0.9f))
+                ShelfPill(
+                    label = "Undo",
+                    pressed = false,
+                    unit = unit,
+                    modifier = Modifier
+                        .focusRequester(undoFocus)
+                        .onFocusChanged { if (it.isFocused) onFocusOwner(ShelfFocusOwner.UNDO) },
+                    onClick = onUndoHide
+                )
+            } else {
+                Row(
+                    Modifier
+                        .focusRequester(playFocus)
+                        .focusProperties {
+                            up = if (aboutActive) aboutAnchor else milestonesAnchor
+                        }
+                        .onFocusChanged { if (it.isFocused) onFocusOwner(ShelfFocusOwner.PLAY) }
+                        .glow(accent.copy(alpha = 0.40f), unit * 1.4f, RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent)
+                        .clickable(onClick = onPlay)
+                        .focusOutline()
+                        .padding(horizontal = unit * 2.2f, vertical = unit * 1.1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow, contentDescription = null,
+                        tint = Color.White, modifier = Modifier.size(unit * 1.8f)
+                    )
+                    Spacer(Modifier.width(unit * 0.6f))
+                    Text("Play", style = sans(u * 1.4f, 800, Color.White))
+                }
+                Spacer(Modifier.width(unit * 0.9f))
+                ShelfPill(
+                    label = if (beaten) "Beaten" else "Mark as beaten",
+                    pressed = beaten,
+                    unit = unit,
+                    modifier = Modifier
+                        .focusRequester(beatenFocus)
+                        .focusProperties {
+                            up = if (aboutActive) aboutAnchor else milestonesAnchor
+                        }
+                        .onFocusChanged { if (it.isFocused) onFocusOwner(ShelfFocusOwner.BEATEN) },
+                    onClick = onToggleBeaten
+                )
+                Spacer(Modifier.width(unit * 0.9f))
+                ShelfPill(
+                    label = if (hidden) "Unhide game" else "Hide game",
+                    pressed = false,
+                    unit = unit,
+                    modifier = Modifier
+                        .focusRequester(hideFocus)
+                        .focusProperties {
+                            up = if (aboutActive) aboutAnchor else milestonesAnchor
+                        }
+                        .onFocusChanged { if (it.isFocused) onFocusOwner(ShelfFocusOwner.HIDE) },
+                    onClick = onHideToggle
+                )
+            }
+            if (!undoPending) Spacer(Modifier.weight(1f))
+            if (!undoPending) {
+                val yName = controllerKeyName("Y", LocalControllerType.current)
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = ShelfStarYellow)) { append(yName) }
+                        append(" for full details, playlist, emulator, pin & manage")
+                    },
+                    style = sans(u * 1.15f, 600, OverclockedColors.TextMuted),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(unit * 2f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    HintGlyph("D-padLR", OverclockedColors.TextMuted, size = unit * 2.6f, fontSp = u * 1.15f)
+                    Text(
+                        " column",
+                        style = sans(u * 1.15f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
@@ -1264,6 +1542,51 @@ private fun shelfNextLabel(state: Milestones.State): String = when (state.def.ki
     else -> state.remainingText.uppercase().ifBlank { state.def.title.uppercase() }
 }
 
+/**
+ * The favorites star circle, seated immediately right of
+ * the game title (System Note 8): same toggle, filled
+ * state, and focus behaviour as the old top-right circle,
+ * without ever covering Genre / Released / Developer.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ShelfStarCircle(
+    favorite: Boolean,
+    unit: Dp,
+    focusRequester: FocusRequester,
+    downTarget: FocusRequester,
+    onToggle: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit
+) {
+    Box(
+        Modifier
+            .size(unit * 3.4f)
+            .focusRequester(focusRequester)
+            .focusProperties { down = downTarget }
+            .onFocusChanged { onFocusChanged(it.isFocused) }
+            .then(
+                if (favorite) Modifier.glow(ShelfStarYellow.copy(alpha = 0.35f), unit * 1.2f, CircleShape)
+                else Modifier
+            )
+            .clip(CircleShape)
+            .background(if (favorite) ShelfStarYellow else Color(0x8C0C0C10))
+            .border(
+                1.dp,
+                if (favorite) ShelfStarYellow.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.38f),
+                CircleShape
+            )
+            .clickable(onClick = onToggle)
+            .focusOutline(),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Filled.Star, contentDescription = null,
+            tint = if (favorite) ShelfPanelSolid else Color.White.copy(alpha = 0.75f),
+            modifier = Modifier.size(unit * 1.9f)
+        )
+    }
+}
+
 /** One action pill of the details state (pressed = accent-tinted). Internal: Console Shelf reuses it. */
 @Composable
 internal fun ShelfPill(
@@ -1316,9 +1639,11 @@ internal fun ShelfPill(
 }
 
 /**
- * The options state: Performance profile rows + Manage grid
- * (with the playlist picker under it). Art column, gameplay
- * strip and star persist around it.
+ * The Y manage layer (System Note 7): Performance profile
+ * rows + Manage grid (with the playlist picker under it).
+ * Hide game lives on the detail's primary row now (System
+ * Note 6), not in this grid. Art column, gameplay strip
+ * and the title star persist around it.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1328,12 +1653,14 @@ private fun ShelfOptions(
     driveMode: ClusterTune.DriveMode?,
     fanMode: GameFanMode?,
     pinned: Boolean,
+    favorite: Boolean,
     playlists: List<Playlist>,
     playlistOpen: Boolean,
     newPlaylistOpen: Boolean,
     newPlaylistName: String,
     scrollState: ScrollState,
     firstChipFocus: FocusRequester,
+    starFocus: FocusRequester,
     unit: Dp,
     onDriveModeSelected: (ClusterTune.DriveMode?) -> Unit,
     onFanModeSelected: (GameFanMode?) -> Unit,
@@ -1345,7 +1672,7 @@ private fun ShelfOptions(
     onCreatePlaylist: () -> Unit,
     onChangeEmulator: () -> Unit,
     onPinGame: () -> Unit,
-    onHideGame: () -> Unit,
+    onToggleFavorite: () -> Unit,
     onChangeArtwork: () -> Unit,
     onScrapeArtwork: () -> Unit,
     onBrowseArtwork: () -> Unit
@@ -1365,11 +1692,23 @@ private fun ShelfOptions(
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         Spacer(Modifier.height(unit * 0.5f))
-        Text(
-            game.title,
-            style = riftTitle(u * 2.5f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
-            maxLines = 2, overflow = TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                game.title,
+                style = riftTitle(u * 2.5f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Spacer(Modifier.width(unit * 0.9f))
+            ShelfStarCircle(
+                favorite = favorite,
+                unit = unit,
+                focusRequester = starFocus,
+                downTarget = firstChipFocus,
+                onToggle = onToggleFavorite,
+                onFocusChanged = {}
+            )
+        }
         Spacer(Modifier.height(unit * 1.6f))
         Text(
             "PERFORMANCE PROFILE",
@@ -1409,8 +1748,10 @@ private fun ShelfOptions(
             ShelfManageData(CcIcons.Pin, "Pin to home", if (pinned) "Pinned" else "Off", false, onPinGame),
             ShelfManageData(CcIcons.ImageIcon, "Change artwork", null, false, onChangeArtwork),
             ShelfManageData(Icons.Filled.Search, "Scrape artwork", null, false, onScrapeArtwork),
-            ShelfManageData(CcIcons.GridIcon, "Browse artwork", null, false, onBrowseArtwork),
-            ShelfManageData(CcIcons.EyeOff, "Hide game", null, true, onHideGame)
+            ShelfManageData(CcIcons.GridIcon, "Browse artwork", null, false, onBrowseArtwork)
+            // Hide game is promoted to the detail's primary
+            // row (System Note 6) — one obvious spot, not
+            // duplicated here.
         )
         rows.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(unit * 0.8f)) {

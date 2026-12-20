@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -103,11 +105,15 @@ import kotlinx.coroutines.delay
  * grid opens games in Shelf Shift V2.
  *
  * Input contract (Chris's standing rule): LB/RB strictly
- * cycle the bottom dock and are never consumed here. Tabs
- * flip by D-pad focus only — the hints say so in two places
- * (the hints bar and the rail head line). Y on a
- * user-playlist tab opens rename/delete; Y on a binder game
- * opens its options menu.
+ * cycle the bottom dock and are never consumed here. Note
+ * 11: D-pad left/right flips tabs, handled at each
+ * surface's root preview so it takes priority over generic
+ * focus traversal; up/down moves within the current tab's
+ * content, A opens, Y opens options, B backs out. The
+ * hints say so in two places (the hints bar and the rail
+ * head line) via the layout-aware ModalHints glyphs. Y on
+ * a user-playlist tab opens rename/delete; Y on a binder
+ * game opens its options menu.
  *
  * Droppable by design: everything playlist-shaped lives in
  * this file plus small wiring in PlaylistsSection /
@@ -125,8 +131,24 @@ private val PlaylistCoral = Color(0xFFE05A4E)
 private val PlaylistCoralSoft = Color(0xFFE8B4AE)
 private val PlaylistCoralBright = Color(0xFFFF9A8F)
 private val PlaylistYellow = Color(0xFFF2D06B)
-private val PlaylistPageTop = Color(0xFF20202B)
-private val PlaylistPageBottom = Color(0xFF16161F)
+
+/**
+ * Note 10 haze: the Console view's panel surface,
+ * ConsoleShelfPicker's rgba(14,14,19,.92), reused behind
+ * the rack and the binder so playlist text holds contrast
+ * over any wallpaper.
+ */
+private val PlaylistHaze = Color(0xEB0E0E13)
+
+/**
+ * Note 14 panel surface: ShelfShiftDetail's ShelfPanelBg
+ * (same rgba(14,14,19,.92)), so the binder page and the
+ * Shelf Shift detail read as one continuous panel.
+ */
+private val PlaylistPanelBg = Color(0xEB0E0E13)
+
+/** Solid twin of the haze for the binder backdrop base (ConsoleShelfDetail's ConsolePanelBg). */
+private val PlaylistBackdropBg = Color(0xFF0E0E13)
 
 /** User-playlist tab palette, cycled deterministically by index. */
 private val UserTabPalette: List<Pair<Color, Color>> = listOf(
@@ -210,6 +232,7 @@ private fun playlistFeatureGame(
 /** Tab (background, foreground) for a collection; [userIndex] cycles the palette. */
 private fun playlistTabColors(collection: PlaylistCollection, userIndex: Int): Pair<Color, Color> = when (collection.key) {
     "favorites" -> PlaylistCoral to Color.White
+    "surprise" -> Color(0xFF8B5CF6) to Color.White
     "most-played" -> Color(0xFFF2B04E) to Color(0xFF241A08)
     "continue" -> Color(0xFF3EC6B8) to Color(0xFF07211E)
     else -> UserTabPalette[((userIndex % UserTabPalette.size) + UserTabPalette.size) % UserTabPalette.size]
@@ -223,6 +246,7 @@ private fun playlistTabColors(collection: PlaylistCollection, userIndex: Int): P
  */
 private fun playlistDescription(collection: PlaylistCollection): String = when (collection.key) {
     "favorites" -> "Your starred games & apps"
+    "surprise" -> "One random game from your whole library"
     "continue" -> "Pick up where you left off"
     "most-played" -> "Your most-played games, ranked"
     else -> "${collection.games.size} games picked by you"
@@ -345,6 +369,14 @@ fun PlaylistRack(
     }
     LaunchedEffect(safeSelectedIndex) {
         runCatching { tabListState.animateScrollToItem(safeSelectedIndex) }
+        // Note 11: one source of truth — after a D-pad flip
+        // (or any selection change) focus lands on the newly
+        // selected tab, so selection, cover, and focus ring
+        // always agree.
+        if (selectedCollectionKey == null) {
+            delay(60)
+            runCatching { tabFocusRequesters[entries[safeSelectedIndex].key]?.requestFocus() }
+        }
     }
 
     BackHandler(enabled = selectedCollectionKey == null) { onBack() }
@@ -355,6 +387,26 @@ fun PlaylistRack(
             .onPreviewKeyEvent { e ->
                 val down = e.type == KeyEventType.KeyDown
                 when {
+                    // Note 11: D-pad left/right flips tabs
+                    // with priority over generic focus
+                    // traversal (root preview runs first).
+                    // Wraps around the full tab order:
+                    // Favorites, Surprise me, Continue
+                    // Playing, Most Played, user playlists,
+                    // New playlist. Selection, cover, and
+                    // tab focus update together (the
+                    // safeSelectedIndex effect moves focus).
+                    e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
+                        if (selectedCollectionKey != null) {
+                            false
+                        } else {
+                            if (down && entries.isNotEmpty()) {
+                                val delta = if (e.key == Key.DirectionRight) 1 else -1
+                                selectEntry((safeSelectedIndex + delta + entries.size) % entries.size)
+                            }
+                            true
+                        }
+                    }
                     down && e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
                         val user = (selected as? RackEntry.OfCollection)?.collection as? PlaylistCollection.User
                         if (user != null) {
@@ -378,13 +430,30 @@ fun PlaylistRack(
         val frameWidth = maxWidth
         val frameHeight = maxHeight
         // Cover height: 26.4u wide at 3/4.05, capped so the
-        // hints bar always clears the dock.
-        val coverHeight = minOf(unit * 35.64f, frameHeight - unit * 7f).coerceAtLeast(unit * 18f)
+        // hints bar always clears the dock and the haze
+        // panel's padding (Note 10) never crowds the cover.
+        val coverHeight = minOf(unit * 35.64f, frameHeight - unit * 10.8f).coerceAtLeast(unit * 18f)
         val coverWidth = coverHeight * (3f / 4.05f)
         val peekWidth = coverWidth * (23.5f / 26.4f)
         val peekHeight = peekWidth * (4.05f / 3f)
 
-        Column(Modifier.fillMaxSize()) {
+        // Note 10: the Console view's hazed panel behind
+        // the whole rack, so the info column, tab labels,
+        // and hints hold contrast over any wallpaper. The
+        // magazine/tabs composition sits on it unchanged.
+        val hazeShape = RoundedCornerShape(unit * 2.4f)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .clip(hazeShape)
+                .background(PlaylistHaze)
+                .border(1.dp, Color.White.copy(alpha = 0.10f), hazeShape)
+        )
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = unit * 2.2f, vertical = unit * 1.8f)
+        ) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1117,7 +1186,9 @@ private fun BarcodeSticker(count: Int, seed: Int, unit: Dp) {
 /**
  * One divider tab on the rack's right edge. The active tab
  * is wider (animated) and full-strength; inactive tabs dim.
- * Focusing a tab selects it — D-pad travel is the flip.
+ * D-pad left/right flips tabs at the rack root (Note 11);
+ * focusing a tab (up/down travel) selects it too, so focus
+ * and selection stay one source of truth.
  */
 @Composable
 private fun DividerTab(
@@ -1191,15 +1262,18 @@ private fun DividerTab(
 }
 
 /**
- * The tabbed binder: an opened issue. The left rail flips
- * between playlists without backing out (focusing a rail
- * tab swaps the contents page); the page grid opens games
- * in Shelf Shift V2 via [onOpenGame], the pinned footer
- * plays or marks beaten the focused game. Focus is trapped
- * (ModalSurface pattern) so D-pad travel can never reach
- * the library behind; while [suspended] (Shelf Shift or a
- * menu sits over the binder) key handling and back step
- * aside, following the Console Shelf precedent.
+ * The tabbed binder: an opened issue. The left rail lists
+ * every tab in rack order (Favorites, Surprise me, Continue
+ * Playing, Most Played, user playlists); D-pad left/right
+ * flips between them without backing out, up/down moves
+ * within the contents grid, A opens a game in Shelf Shift
+ * V2 via [onOpenGame], and the pinned footer plays (or, on
+ * Surprise me, launches a random pick) or marks beaten the
+ * focused game. Focus is trapped (ModalSurface pattern) so
+ * D-pad travel can never reach the library behind; while
+ * [suspended] (Shelf Shift or a menu sits over the binder)
+ * key handling and back step aside, following the Console
+ * Shelf precedent.
  */
 @Composable
 fun PlaylistBinder(
@@ -1231,12 +1305,19 @@ fun PlaylistBinder(
     val focusedGame = games.firstOrNull { it.id == focusedGameId } ?: games.firstOrNull()
     var menuGameId by remember(selectedKey) { mutableStateOf<String?>(null) }
     val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    // Focus anchor for an empty playlist, so D-pad flips and
+    // B/Y routing always have a focus owner inside the binder.
+    val emptyFocusRequester = remember { FocusRequester() }
     val railState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val modalFocus = rememberModalFocus()
     val motionReduced = rememberResumeMotionReduced()
     val flip = remember { Animatable(0f) }
+    // Note 14: contents crossfade on tab flips, so the
+    // panel reads as one screen opening out rather than a
+    // hard swap (true shared-element morph needs a
+    // LibraryScreen-level SharedTransitionLayout).
+    val contentFade = remember { Animatable(1f) }
     val context = LocalContext.current
     val backdropArt = rememberArtworkBitmap(
         context,
@@ -1252,6 +1333,12 @@ fun PlaylistBinder(
         menuGameId = null
         val idx = collections.indexOfFirst { it.key == selectedKey }
         if (idx >= 0) runCatching { railState.animateScrollToItem(idx) }
+        if (motionReduced) {
+            contentFade.snapTo(1f)
+        } else {
+            contentFade.snapTo(0.55f)
+            contentFade.animateTo(1f, tween(260))
+        }
     }
     // Entry focus, and focus restore after Shelf Shift /
     // a menu closes over the binder.
@@ -1260,8 +1347,8 @@ fun PlaylistBinder(
             delay(90)
             val target = focusedGame?.let { cardFocusRequesters[it.id] }
                 ?: games.firstOrNull()?.let { cardFocusRequesters[it.id] }
-                ?: railFocusRequesters[selectedKey]
-            runCatching { target?.requestFocus() }
+                ?: emptyFocusRequester
+            runCatching { target.requestFocus() }
         }
     }
 
@@ -1275,6 +1362,28 @@ fun PlaylistBinder(
                 if (suspended) return@onPreviewKeyEvent false
                 val down = e.type == KeyEventType.KeyDown
                 when {
+                    // Note 11: D-pad left/right flips tabs
+                    // with priority over grid traversal.
+                    // One source of truth: onSelectCollection
+                    // drives the rail's active tab, the
+                    // contents page, and (via the selectedKey
+                    // effects) game focus together. Up/down
+                    // still moves within the contents; while
+                    // the game menu is open the menu keeps
+                    // the keys.
+                    e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
+                        if (menuGameId != null) {
+                            false
+                        } else {
+                            if (down && collections.size > 1) {
+                                val idx = collections.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
+                                val delta = if (e.key == Key.DirectionRight) 1 else -1
+                                val next = collections[(idx + delta + collections.size) % collections.size]
+                                if (next.key != selectedKey) onSelectCollection(next)
+                            }
+                            true
+                        }
+                    }
                     down && e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
                         val game = focusedGame
                         if (game != null) {
@@ -1295,8 +1404,11 @@ fun PlaylistBinder(
         val u = unit.value
         val frameWidth = maxWidth
 
-        // Backdrop: opaque base, blurred focused art, veil.
-        Box(Modifier.fillMaxSize().background(OverclockedColors.Background))
+        // Note 10 backdrop: the Console view's hazed
+        // treatment — solid panel base, blurred focused
+        // art, dark veil — so rail and contents text hold
+        // contrast over any wallpaper or library behind.
+        Box(Modifier.fillMaxSize().background(PlaylistBackdropBg))
         if (backdropArt != null) {
             Image(
                 bitmap = backdropArt,
@@ -1305,10 +1417,10 @@ fun PlaylistBinder(
                 modifier = Modifier
                     .fillMaxSize()
                     .blur(28.dp)
-                    .graphicsLayer { alpha = 0.55f }
+                    .graphicsLayer { alpha = 0.4f }
             )
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        Box(Modifier.fillMaxSize().background(PlaylistBackdropBg.copy(alpha = 0.55f)))
 
         Row(
             Modifier
@@ -1362,8 +1474,6 @@ fun PlaylistBinder(
                             gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
                             unit = unit,
-                            focusRequester = railFocusRequesters.getOrPut(railCollection.key) { FocusRequester() },
-                            onFocused = { onSelectCollection(railCollection) },
                             onClick = {
                                 onSelectCollection(railCollection)
                                 val first = railCollection.games.firstOrNull()
@@ -1376,18 +1486,20 @@ fun PlaylistBinder(
                 }
             }
 
-            // Contents page.
-            val pageShape = RoundedCornerShape(
-                topStart = 0.dp, topEnd = unit * 1.3f,
-                bottomEnd = unit * 1.3f, bottomStart = unit * 1.3f
-            )
+            // Contents page. Note 14: Shelf Shift V2's
+            // panel style verbatim — 2.4u corner radius,
+            // ShelfPanelBg surface, 1dp white .10 border —
+            // so binder -> detail reads as the same panel
+            // opening out. The flip crossfade rides on top.
+            val pageShape = RoundedCornerShape(unit * 2.4f)
             Column(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
+                    .graphicsLayer { alpha = contentFade.value }
                     .clip(pageShape)
-                    .background(Brush.verticalGradient(listOf(PlaylistPageTop, PlaylistPageBottom)))
-                    .border(1.dp, Color.White.copy(alpha = 0.09f), pageShape)
+                    .background(PlaylistPanelBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), pageShape)
                     .padding(horizontal = unit * 2.1f, vertical = unit * 1.7f)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
@@ -1405,7 +1517,14 @@ fun PlaylistBinder(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+                    // Note 12: stats inset down and in from
+                    // the right edge so the status pill and
+                    // screen edge never clip them, at every
+                    // playlist.
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier.padding(top = unit * 1.8f, end = unit * 1.8f)
+                    ) {
                         Text(
                             "${games.size} GAMES",
                             style = mono(u * 1.15f, 800, OverclockedColors.TextPrimary, spacingEm = 0.1f),
@@ -1429,7 +1548,9 @@ fun PlaylistBinder(
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .focusRequester(emptyFocusRequester)
+                            .focusable(),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -1518,12 +1639,23 @@ fun PlaylistBinder(
                         onClick = { focusedGame?.let(onToggleBeaten) }
                     )
                     BinderPill(
-                        label = "Play",
+                        // Surprise me keeps its random-pick
+                        // action in the binder: the primary
+                        // pill launches a random game from
+                        // the whole library (A on a card
+                        // still opens that game's detail).
+                        label = if (collection?.key == "surprise") "Surprise me" else "Play",
                         beaten = false,
                         primary = true,
                         enabled = focusedGame != null,
                         unit = unit,
-                        onClick = { focusedGame?.let(onLaunchGame) }
+                        onClick = {
+                            if (collection?.key == "surprise") {
+                                games.randomOrNull()?.let(onLaunchGame)
+                            } else {
+                                focusedGame?.let(onLaunchGame)
+                            }
+                        }
                     )
                 }
                 ModalHints(
@@ -1543,7 +1675,14 @@ fun PlaylistBinder(
 private fun binderSystemLabel(game: GameEntry): String =
     if (game.id.startsWith("app:")) "Android app" else game.system.label
 
-/** One rail tab in the binder; the active tab merges into the page. */
+/**
+ * One rail tab in the binder; the active tab merges into
+ * the page. Note 11: rail tabs are not D-pad focus stops
+ * (the LibraryScreen tab-chip precedent) — D-pad left/right
+ * flips tabs and the active tab derives from the same
+ * selectedKey as the contents, so rail selection, contents,
+ * and game focus can never disagree. Tap still selects.
+ */
 @Composable
 private fun BinderRailTab(
     collection: PlaylistCollection,
@@ -1553,8 +1692,6 @@ private fun BinderRailTab(
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String>,
     unit: Dp,
-    focusRequester: FocusRequester,
-    onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
     val u = unit.value
@@ -1574,10 +1711,9 @@ private fun BinderRailTab(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(if (active) PlaylistPageTop else Color.White.copy(alpha = 0.03f))
-            .focusRequester(focusRequester)
+            .background(if (active) PlaylistPanelBg else Color.White.copy(alpha = 0.03f))
+            .focusProperties { canFocus = false }
             .combinedClickable(onClick = onClick)
-            .onFocusChanged { if (it.isFocused) onFocused() }
             .padding(end = if (active) 0.dp else unit * 0.8f, top = unit * 0.55f, bottom = unit * 0.55f),
         verticalAlignment = Alignment.CenterVertically
     ) {
