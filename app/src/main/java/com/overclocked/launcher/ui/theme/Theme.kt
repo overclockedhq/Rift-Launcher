@@ -89,7 +89,7 @@ val TileBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF
  * like [tileCardColor] does (solid under [LocalReduceEffects]
  * / [LocalSolidTiles]).
  */
-val HomeWidgetRadius = 16.dp
+val HomeWidgetRadius = 20.dp
 
 /** Glass gradient stops at their mockup alphas (before tile-transparency scaling). */
 val HomeGlassTop = Color(0xE01C1C25)

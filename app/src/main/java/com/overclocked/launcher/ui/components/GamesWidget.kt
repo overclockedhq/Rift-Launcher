@@ -118,7 +118,7 @@ fun GamesLibraryWidgetCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(onClick = { if (!editing) onTap() }, onLongClick = onLongPress)
             .onFocusChanged {
                 cardFocused = it.isFocused
@@ -127,13 +127,13 @@ fun GamesLibraryWidgetCard(
             .focusOutline(),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         border = HomeGlassBorder,
-        shape = RoundedCornerShape(16.dp)
+        shape = RoundedCornerShape(20.dp)
     ) {
         Box(Modifier.fillMaxSize().homeGlassBackground()) {
             when (style) {
                 GamesWidgetStyle.BOX_ART -> Column(Modifier.fillMaxSize().padding(10.dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { WidgetTitle("Games") }
+                        Box(Modifier.weight(1f)) { WidgetTitle("All games") }
                         Text("${games.size} in library", style = sans(10.5f, 800, OverclockedColors.TextMuted))
                     }
                     Spacer(Modifier.height(6.dp))
@@ -144,10 +144,10 @@ fun GamesLibraryWidgetCard(
                     // dead space). Small/Medium keep the row. The
                     // wall is the Large presentation of the box-art
                     // face only; HERO/COLLAGE are unchanged.
-                    if (size.gridRows() >= 2) {
+                    if (size.gridRows() >= 3) {
                         BoxArtWall(
                             entries = ordered, gameArtwork = gameArtwork, gameHeroArtwork = gameHeroArtwork,
-                            columns = (size.spanCols() * 2).coerceIn(4, 12),
+                            columns = 4,
                             focused = cardFocused,
                             modifier = Modifier.fillMaxWidth().weight(1f)
                         )
@@ -201,7 +201,7 @@ private fun Scrim() {
 @Composable
 private fun Header(count: Int, title: String?, modifier: Modifier) {
     Column(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        WidgetTitle("Games · $count in library")
+        WidgetTitle("All games · $count in library")
         if (title != null) {
             Text(
                 title, style = com.overclocked.launcher.controlcenter.riftTitle(16f, 800, OverclockedColors.TextPrimary),
@@ -393,12 +393,12 @@ private fun BoxArtCarousel(
     val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val still = LocalInspectionMode.current
-    val pxPerSec = with(LocalDensity.current) { 26.dp.toPx() }
     val paused = LocalHomeAnimationsPaused.current
     val reduceEffects = LocalReduceEffects.current
     // Paused while an overlay covers home, while the card is
     // focused, or under reduced effects; the row keeps its
     // place and resumes from it.
+    val density = LocalDensity.current
     LaunchedEffect(n, paused, focused, reduceEffects) {
         if (still || paused || focused || reduceEffects) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -407,6 +407,9 @@ private fun BoxArtCarousel(
                 val now = androidx.compose.runtime.withFrameNanos { it }
                 val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
                 last = now
+                val itemPx = state.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: with(density) { 100.dp.roundToPx() }
+                val contentPx = (itemPx + with(density) { 8.dp.roundToPx() }) * n
+                val pxPerSec = (contentPx / 34f).coerceIn(with(density) { 12.dp.toPx() }, with(density) { 40.dp.toPx() })
                 state.scrollBy(pxPerSec * dt)
             }
         }
@@ -465,10 +468,9 @@ private fun BoxArtWall(
     val still = LocalInspectionMode.current
     val paused = LocalHomeAnimationsPaused.current
     val reduceEffects = LocalReduceEffects.current
-    val basePxPerSec = with(LocalDensity.current) { 15.dp.toPx() }
-    // Per-column speed factors (Chris, Dec 19, 2026: the
-    // varied column speeds are part of the look).
-    val speedFactors = listOf(1.0f, 0.8f, 1.2f, 0.9f, 1.1f, 0.85f, 1.15f, 0.95f)
+    val periodsSec = listOf(30f, 36f, 27f, 33f)
+    val phases = listOf(0f, 0.37f, 0.71f, 0.18f)
+    val density = LocalDensity.current
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -476,16 +478,21 @@ private fun BoxArtWall(
         for (column in 0 until columns) {
             val start = (Int.MAX_VALUE / 2).let { it - it % n } + column * 3
             val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
-            val pxPerSec = basePxPerSec * speedFactors[column % speedFactors.size]
+            val periodSec = periodsSec[column % periodsSec.size]
+            val phase = phases[column % phases.size]
             LaunchedEffect(n, paused, focused, reduceEffects, column) {
                 if (still || paused || focused || reduceEffects) return@LaunchedEffect
                 lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                     var last = androidx.compose.runtime.withFrameNanos { it }
+                    var seeded = false
                     while (true) {
                         val now = androidx.compose.runtime.withFrameNanos { it }
                         val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
                         last = now
-                        state.scrollBy(pxPerSec * dt)
+                        val itemPx = state.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: with(density) { 120.dp.roundToPx() }
+                        val loopPx = (itemPx + with(density) { 6.dp.roundToPx() }) * n
+                        if (!seeded && state.layoutInfo.visibleItemsInfo.isNotEmpty()) { state.scrollBy(loopPx * phase); seeded = true }
+                        state.scrollBy((loopPx / periodSec) * dt)
                     }
                 }
             }

@@ -937,6 +937,39 @@ fun GameSystem.offeredOrNull(choice: String?): String? =
 
 /** v0.4.0 (31): per-game presentation of a pinned home game tile (home only). */
 enum class GameHomeLook(val label: String) {
-    COVER("Box cover"), HERO("Hero image"), LOGO("Logo");
-    companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: COVER }
+    AUTO("Auto"), COVER("Box cover"), HERO("Hero image"), LOGO("Logo");
+    companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: AUTO }
 }
+
+/** Widget-conformance fix round (Dec 19, 2026): the face Auto picks for a tile. */
+enum class HomeArtFace { ICON, BOX, HERO_LOGO }
+
+/**
+ * Resolve a stored look to the face a tile of this measured size should draw.
+ * Explicit picks stick across resizes; Auto follows the mockup ladder:
+ * near-square small -> icon, box proportions -> box art, wide/very big -> hero+logo.
+ * Thresholds are named here so Chris can tune them from one place.
+ */
+fun GameHomeLook.resolvedFace(widthDp: Float, heightDp: Float): HomeArtFace {
+    when (this) {
+        GameHomeLook.COVER -> return HomeArtFace.BOX
+        GameHomeLook.HERO, GameHomeLook.LOGO -> return HomeArtFace.HERO_LOGO
+        GameHomeLook.AUTO -> Unit
+    }
+    if (widthDp <= 0f || heightDp <= 0f) return HomeArtFace.BOX
+    val aspect = widthDp / heightDp
+    val nearSquare = aspect in 0.8f..1.25f
+    if (nearSquare && widthDp <= 170f && heightDp <= 170f) return HomeArtFace.ICON
+    if (aspect >= 1.5f) return HomeArtFace.HERO_LOGO
+    if (heightDp >= 280f && widthDp >= 360f) return HomeArtFace.HERO_LOGO
+    if (heightDp < 110f && aspect >= 1.2f) return HomeArtFace.HERO_LOGO
+    return HomeArtFace.BOX
+}
+
+/** The concrete look to feed the art loader once Auto has resolved. ICON loads via the icon slot. */
+fun GameHomeLook.resolvedLook(widthDp: Float, heightDp: Float): GameHomeLook =
+    when (resolvedFace(widthDp, heightDp)) {
+        HomeArtFace.BOX -> GameHomeLook.COVER
+        HomeArtFace.HERO_LOGO -> GameHomeLook.LOGO
+        HomeArtFace.ICON -> GameHomeLook.COVER
+    }

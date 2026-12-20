@@ -47,12 +47,27 @@ import com.overclocked.launcher.ui.theme.focusOutline
  * Which home item currently holds focus (v0.2.3, bug 48). GAME / HERO /
  * APP / Jump-back-in tiles report themselves; the floating add-widget
  * button and the dock report null so a stale item can't open its menu.
+ *
+ * Fix round (Dec 19, 2026, Notes 12/22): reporters now also report
+ * focus LOSS via [focusLostItem] — a sentinel item whose widgetId
+ * carries the [FOCUS_LOST_PREFIX]. The host clears its focused item
+ * only when the lost id still matches the item it holds, so a loss
+ * arriving after the next tile's gain can never clear the new
+ * focus, and a loss with no following gain (focus left Home
+ * content entirely) clears the stale item X used to act on.
  */
 data class FocusedHomeItem(
     val widgetId: String? = null,
     val gameId: String? = null,
     val appPackage: String? = null
 )
+
+/** Prefix marking a focus-loss report (see [FocusedHomeItem]). */
+const val FOCUS_LOST_PREFIX = "lost:"
+
+/** The focus-loss report for [widgetId] (see [FocusedHomeItem]). */
+fun focusLostItem(widgetId: String): FocusedHomeItem =
+    FocusedHomeItem(widgetId = FOCUS_LOST_PREFIX + widgetId)
 
 /** One row of the Y menu: icon + label, optional button badge (Y / R1).
  * B59: [enabled] false renders the row dimmed and ignores taps —

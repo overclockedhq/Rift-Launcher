@@ -122,18 +122,18 @@ fun rememberLookArt(
     maxDim: Int = 512,
 ): LookArt {
     val hero = rememberArtworkLoad(context, if (look != L.COVER) heroPath else null, maxDim)
-    val logo = rememberArtworkLoad(context, if (look == L.LOGO) logoPath else null, minOf(maxDim, 480))
+    val logo = rememberArtworkLoad(context, if (look == L.LOGO || look == L.AUTO) logoPath else null, minOf(maxDim, 480))
     // The cover loads only when it can actually be shown.
     val needCover = when (look) {
         L.COVER -> true
         L.HERO -> hero.settled && hero.bitmap == null
-        L.LOGO -> logo.settled && logo.bitmap == null
+        L.LOGO, L.AUTO -> logo.settled && logo.bitmap == null
     }
     val cover = rememberArtworkLoad(context, if (needCover) coverPath else null, maxDim)
     return when (look) {
         L.COVER -> LookArt(cover.bitmap, null, false)
         L.HERO -> if (!hero.settled) LookArt(null, null, true) else LookArt(hero.bitmap ?: cover.bitmap, null, !cover.settled)
-        L.LOGO -> when {
+        L.LOGO, L.AUTO -> when {
             !hero.settled || !logo.settled -> LookArt(null, null, true)
             logo.bitmap != null -> LookArt(hero.bitmap, logo.bitmap, false)
             else -> LookArt(cover.bitmap, null, !cover.settled)

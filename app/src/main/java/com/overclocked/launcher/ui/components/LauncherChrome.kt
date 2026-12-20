@@ -218,8 +218,9 @@ fun tabHints(tab: Int, ct: com.overclocked.launcher.data.ControllerType = com.ov
     val back = ControllerHint("B", "Back", Cc.Bad)
     val r2 = ControllerHint("R2", "Notifications")
     return when (tab) {
-        // Build 35: X Edit is always on the home bar (it edits whatever is focused), not only over a pinned game.
-        0 -> listOf(tabs, open, ControllerHint("X", "Edit", Color(0xFF5AA0E8)), menu, r2)
+        // Fix round (Note 12): X is the focused item's
+        // options; Y is Home Options, always.
+        0 -> listOf(tabs, open, ControllerHint("X", "Options", Color(0xFF5AA0E8)), ControllerHint("Y", "Home options", Cc.Warn), r2)
         1, 2 -> listOf(tabs, open, menu, r2)
         3 -> listOf(tabs, open, back, r2)
         else -> emptyList()

@@ -52,7 +52,8 @@ class AppArtworkTest {
             val repo = LauncherRepository(app)
             for (p in listOf(pkg, other)) {
                 for (slot in ArtworkSlot.entries) repo.setAppArtworkSlot(p, slot, null)
-                repo.setAppHomeLook(p, GameHomeLook.COVER)
+                // AUTO is the stored-as-null default (Note 9): clears any explicit pick.
+                repo.setAppHomeLook(p, GameHomeLook.AUTO)
             }
         }
     }
@@ -99,13 +100,13 @@ class AppArtworkTest {
             onLook = { looked = it }, onChangeArt = { changed = true }, onReset = { resets += it },
         )
         val labels = rows.map { it.label }
-        assertEquals(listOf("Box cover", "Hero image", "Logo (no art yet)"), labels.take(3))
-        assertEquals("On", rows[1].badge)
+        assertEquals(listOf("Auto", "Box cover", "Hero image", "Logo (no art yet)"), labels.take(4))
+        assertEquals("On", rows[2].badge)
         assertTrue("Change icon kept", "Change icon (SteamGridDB)" in labels)
         assertTrue(labels.any { it.startsWith("Reset icon") })
         assertTrue(labels.any { it == "Reset hero image" })
         assertFalse("no logo reset when no logo art", labels.any { it == "Reset logo" })
-        rows[2].onClick(); assertEquals(GameHomeLook.LOGO, looked)
+        rows[3].onClick(); assertEquals(GameHomeLook.LOGO, looked)
         rows.first { it.label.startsWith("Change icon") }.onClick(); assertTrue(changed)
         rows.first { it.label == "Reset hero image" }.onClick()
         rows.first { it.label.startsWith("Reset icon") }.onClick()
