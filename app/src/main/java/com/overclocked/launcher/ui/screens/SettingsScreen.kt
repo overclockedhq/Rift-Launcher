@@ -114,6 +114,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -834,27 +835,55 @@ fun SettingsScreen(
     // returns. SaveableStateHolder in MainActivity is what makes
     // settingsMountedOnce (and page/scroll above) survive the swap.
     val entryFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    val railTabFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
+    // R2 Bug 11: verification signals — which rail tab /
+    // entry subtree actually holds focus. The claim below
+    // retries until the target reports focus gain instead
+    // of trusting requestFocus() (which cannot report
+    // success and, on the #172 build's unattached
+    // requester, silently did nothing while focus fell
+    // into the search field).
+    var landedRailTab by remember { mutableStateOf<String?>(null) }
+    var landedEntryId by remember { mutableStateOf<String?>(null) }
     var settingsMountedOnce by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        // Bug 17 (Dec 20): first mount claims the selected
-        // entry too — entry focus lands on the rail row, not
-        // the dock. Returns keep the same restore semantics;
-        // the claim retries and logs instead of firing once
-        // silently.
+        // Entry-focus table (R2 Bug 11): first mount lands
+        // on the selected rail tab — never the search
+        // field, never the dock. Returns from sub-screens
+        // restore the entry Chris left from.
         // Let the AnimatedContent swap (300ms) settle first.
         kotlinx.coroutines.delay(380)
-        val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
-            ?.let { it.parentFoldId ?: it.id }
-        if (targetId != null) {
-            repeat(5) { attempt ->
-                val ok = runCatching {
-                    entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus(); true
-                }.getOrDefault(false)
-                com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                    "settings entry claim try $attempt req=$ok target=$targetId return=$settingsMountedOnce"
-                )
-                if (ok == true) return@LaunchedEffect
+        val firstMount = !settingsMountedOnce
+        var landed = false
+        if (firstMount) {
+            val tabName = page.name
+            landedRailTab = null
+            for (attempt in 0 until 20) {
+                runCatching {
+                    railTabFocusRequesters.getOrPut(tabName) { FocusRequester() }.requestFocus()
+                }
                 kotlinx.coroutines.delay(90)
+                if (landedRailTab == tabName) { landed = true; break }
+            }
+            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                "settings entry claim first-mount tab=$tabName landed=$landed"
+            )
+        }
+        if (!landed) {
+            val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
+                ?.let { it.parentFoldId ?: it.id }
+            if (targetId != null) {
+                landedEntryId = null
+                for (attempt in 0 until 20) {
+                    runCatching {
+                        entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus()
+                    }
+                    kotlinx.coroutines.delay(90)
+                    if (landedEntryId == targetId) { landed = true; break }
+                }
+                com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                    "settings entry claim entry=$targetId landed=$landed return=$settingsMountedOnce"
+                )
             }
         }
         settingsMountedOnce = true
@@ -887,6 +916,8 @@ fun SettingsScreen(
                 downloadsBadge = downloadsBadge,
                 versionName = versionName,
                 statusLineFor = ::statusLineFor,
+                tabFocusRequesters = railTabFocusRequesters,
+                onTabFocusLanded = { landedRailTab = it },
                 onSelect = { tab ->
                     searchQuery = ""
                     gamesAppsOpen = false
@@ -1101,6 +1132,7 @@ fun SettingsScreen(
                                 focusRestoreEntryId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
                                     ?.let { it.parentFoldId ?: it.id },
                                 entryFocusRequesters = entryFocusRequesters,
+                                onEntryFocusLanded = { landedEntryId = it },
                                 entryContent = { entry, inSearch ->
                                     SettingsEntryContent(
                                         entry = entry,
@@ -1368,9 +1400,42 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
     val density = LocalDensity.current
     val pillAnchor = LocalStatusPillAnchor.current
     var focused by remember { mutableStateOf(false) }
+    // R2 Bug 11 (Dec 20): two-state search field. The
+    // #172 build's always-editable OutlinedTextField took
+    // focus on Settings entry and trapped the D-pad (IME
+    // capture + caret-first traversal). Now the bar is a
+    // focusable container the D-pad can land on and leave
+    // freely; A/CENTER (or tap) switches it to editing
+    // and only then can the text field take focus; Back
+    // exits editing and returns focus to the container.
+    // The field can never grab focus on entry.
+    var editing by remember { mutableStateOf(false) }
+    val containerFocus = remember { FocusRequester() }
+    val fieldFocus = remember { FocusRequester() }
     var barLeftPx by remember { mutableStateOf<Float?>(null) }
     var barWidthPx by remember { mutableStateOf(0f) }
-    val expanded = focused || query.isNotEmpty()
+    val expanded = focused || editing || query.isNotEmpty()
+    var wasEditing by remember { mutableStateOf(false) }
+    LaunchedEffect(editing) {
+        // Claim after the canFocus flip recomposes (a
+        // same-frame request would hit the still-gated
+        // node): editing → field, exiting → container.
+        // The container claim only fires on the
+        // editing→false transition — never on entry,
+        // where the rail-tab claim owns focus.
+        if (editing) {
+            wasEditing = true
+            kotlinx.coroutines.delay(40)
+            runCatching { fieldFocus.requestFocus() }
+        } else if (wasEditing) {
+            wasEditing = false
+            kotlinx.coroutines.delay(40)
+            runCatching { containerFocus.requestFocus() }
+        }
+    }
+    BackHandler(enabled = editing) {
+        editing = false
+    }
     // Dec 15 (Chris): the expanded bar used a fixed 0.70 width and
     // slid under the top-right status pill once the Rift Radio
     // segment widened it. Cap the expansion at the pill's live left
@@ -1405,6 +1470,20 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
                     barWidthPx = it.size.width.toFloat()
                 }
         ) {
+            // R2 Bug 11: the container owns D-pad focus
+            // while not editing; the field beneath it is
+            // focus-gated off (canFocus = editing) so
+            // traversal passes over the bar without ever
+            // being captured by it.
+            Box(
+                Modifier
+                    .fillMaxWidth(widthFraction)
+                    .focusRequester(containerFocus)
+                    .focusProperties { canFocus = !editing }
+                    .onFocusChanged { focused = it.isFocused }
+                    .clickable { editing = true }
+                    .focusOutline()
+            ) {
             OutlinedTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -1434,8 +1513,13 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
                     cursorColor = accent
                 ),
                 shape = RoundedCornerShape(999.dp),
-                modifier = Modifier.fillMaxWidth(widthFraction).onFocusChanged { focused = it.isFocused }
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(fieldFocus)
+                    .focusProperties { canFocus = editing }
+                    .onFocusChanged { focused = it.isFocused }
             )
+            }
         }
     }
 }
@@ -1448,6 +1532,10 @@ private fun SettingsRail(
     downloadsBadge: Int,
     versionName: String,
     statusLineFor: (SettingsPage) -> String,
+    // R2 Bug 11: entry-claim requesters + focus-gain
+    // report, keyed by SettingsPage.name.
+    tabFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
+    onTabFocusLanded: (String) -> Unit = {},
     onSelect: (SettingsPage) -> Unit
 ) {
     val accent = LocalAccentColor.current
@@ -1476,6 +1564,8 @@ private fun SettingsRail(
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (selected) accent.copy(alpha = 0.16f) else Color.Transparent, RoundedCornerShape(12.dp))
                         .then(if (selected) Modifier.border(1.5.dp, accent, RoundedCornerShape(12.dp)) else Modifier)
+                        .focusRequester(tabFocusRequesters.getOrPut(tab.name) { FocusRequester() })
+                        .onFocusChanged { if (it.isFocused) onTabFocusLanded(tab.name) }
                         .clickable { onSelect(tab) }
                         .focusOutline()
                         .padding(horizontal = 11.dp, vertical = 8.dp),
@@ -1536,6 +1626,9 @@ private fun SettingsTabPane(
     onRowPositioned: (String, Float) -> Unit,
     focusRestoreEntryId: String? = null,
     entryFocusRequesters: MutableMap<String, FocusRequester> = mutableMapOf(),
+    // R2 Bug 11: reports which entry subtree holds focus —
+    // the entry claim's verification signal.
+    onEntryFocusLanded: (String) -> Unit = {},
     entryContent: @Composable (SettingEntry, Boolean) -> Unit
 ) {
     Text(page.title, style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
@@ -1553,19 +1646,28 @@ private fun SettingsTabPane(
         SettingsGroupCard {
             entries.forEachIndexed { index, entry ->
                 if (index > 0) SettingsHairline()
-                if (entry.id == focusRestoreEntryId) {
-                    // Column, not Box (Dec 16 fold-overlap fix):
-                    // entryContent emits the header row AND the
-                    // fold body as siblings. A Box stacks both at
-                    // the same origin, drawing the body's first
-                    // element over the header; a Column lays them
-                    // out in sequence. The focusRequester still
-                    // targets the entry subtree, so #131's focus
-                    // restore is unchanged.
-                    Column(Modifier.focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })) {
-                        entryContent(entry, false)
-                    }
-                } else {
+                // Column, not Box (Dec 16 fold-overlap fix):
+                // entryContent emits the header row AND the
+                // fold body as siblings. A Box stacks both at
+                // the same origin, drawing the body's first
+                // element over the header; a Column lays them
+                // out in sequence.
+                // R2 Bug 11 (Dec 20): EVERY entry carries the
+                // claim wrapper, and the wrapper is a focus
+                // GROUP. The #172 build attached the requester
+                // only to the restore entry's Column and the
+                // Column itself was not focusable, so the
+                // entry claim could never land — focus fell
+                // through to the search field and the D-pad
+                // died there. A focusGroup requester delegates
+                // to the group's enter target (first focusable
+                // row), so the claim lands on the entry's row.
+                Column(
+                    Modifier
+                        .focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })
+                        .focusGroup()
+                        .onFocusChanged { if (it.hasFocus) onEntryFocusLanded(entry.id) }
+                ) {
                     entryContent(entry, false)
                 }
             }

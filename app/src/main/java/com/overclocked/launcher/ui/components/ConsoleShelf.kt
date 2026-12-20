@@ -988,10 +988,29 @@ internal fun ConsoleShelfDetail(
     var state by remember(system.name, initialOptions) {
         mutableStateOf(if (initialOptions) ConsoleShelfState.OPTIONS else ConsoleShelfState.LANDING)
     }
+    // R2 Bug 9 (Dec 20): where OPTIONS was opened FROM.
+    // The picker Y opens OPTIONS directly (initialOptions)
+    // without the landing ever being visited, so B from
+    // OPTIONS must return to the picker — the #172 build
+    // stepped OPTIONS → LANDING, diving deeper into the
+    // console. B never goes deeper than the screen the
+    // user came from; only A does. Set false the moment
+    // the landing is actually visited (A-entry, or B/Y
+    // stepping OPTIONS → LANDING from a landing-opened
+    // options layer), after which B follows the normal
+    // OPTIONS → LANDING → picker chain.
+    var optionsFromPicker by remember(system.name, initialOptions) {
+        mutableStateOf(initialOptions)
+    }
     // Bug 19: OPTIONS is a modal layer — report it up, and
     // clear the report when this detail leaves composition.
     LaunchedEffect(state) {
         onOptionsOpenChanged(state == ConsoleShelfState.OPTIONS)
+        // R2 Bug 9: visiting the landing (A-entry, or a
+        // landing-opened options layer stepping back) ends
+        // the picker-origin fast path — from here B follows
+        // OPTIONS → LANDING → picker.
+        if (state == ConsoleShelfState.LANDING) optionsFromPicker = false
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose { onOptionsOpenChanged(false) }
@@ -1036,8 +1055,18 @@ internal fun ConsoleShelfDetail(
     fun stepBack() {
         when (state) {
             ConsoleShelfState.OPTIONS -> {
-                libFocusLog("back options -> landing (body restores game focus)")
-                state = ConsoleShelfState.LANDING
+                if (optionsFromPicker) {
+                    // R2 Bug 9: OPTIONS was opened from the
+                    // picker Y and the landing was never
+                    // visited — B returns to the picker
+                    // (which restores focus on this console),
+                    // never deeper into the console.
+                    libFocusLog("back options(from picker) -> picker (picker restores console focus)")
+                    onClose()
+                } else {
+                    libFocusLog("back options -> landing (body restores game focus)")
+                    state = ConsoleShelfState.LANDING
+                }
             }
             ConsoleShelfState.LANDING -> {
                 libFocusLog("back landing -> picker (picker restores console focus)")
@@ -1070,7 +1099,14 @@ internal fun ConsoleShelfDetail(
                             // root never reroutes a game's Y to
                             // console options.
                             ConsoleShelfState.LANDING -> false
-                            ConsoleShelfState.OPTIONS -> { state = ConsoleShelfState.LANDING; true }
+                            ConsoleShelfState.OPTIONS -> {
+                                // Y toggles back to wherever
+                                // OPTIONS was opened from
+                                // (R2 Bug 9 origin rule).
+                                if (optionsFromPicker) onClose()
+                                else state = ConsoleShelfState.LANDING
+                                true
+                            }
                         }
                     }
                     down && e.key == Key.ButtonB -> { stepBack(); true }

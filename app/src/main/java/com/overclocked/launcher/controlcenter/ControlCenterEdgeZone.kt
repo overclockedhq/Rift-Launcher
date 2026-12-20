@@ -41,6 +41,17 @@ fun BoxScope.ControlCenterEdgeZone(gestureBlocked: Boolean = false) {
     val repo = remember { CcRepository(context.applicationContext) }
     val cfg by repo.config.collectAsState(initial = CcConfig())
     LaunchedEffect(cfg.edgeHandle) { if (cfg.edgeHandle) EdgeHandleService.sync(context.applicationContext, true) }
+    // R2 Bug 13 (Dec 20): while home edit mode blocks the
+    // edge gestures, the system-wide overlay handle stands
+    // down too — it is a separate overlay window, so the
+    // in-window gesture block never reached it and edge
+    // drags during tile moves kept sliding the Control
+    // Center in. Restores the moment edit mode ends.
+    LaunchedEffect(gestureBlocked, cfg.edgeHandle) {
+        if (cfg.edgeHandle) {
+            EdgeHandleService.sync(context.applicationContext, !gestureBlocked)
+        }
+    }
     val right = cfg.panelSide == PanelSide.RIGHT
     Box(
         Modifier

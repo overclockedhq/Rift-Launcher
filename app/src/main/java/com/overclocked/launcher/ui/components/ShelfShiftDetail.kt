@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -252,6 +253,17 @@ fun ShelfShiftDetail(
      */
     onNextGame: (() -> Unit)? = null,
     onPrevGame: (() -> Unit)? = null,
+    /**
+     * R2 Bugs 2–3 (Dec 20): activity-level Y counter, the
+     * focus-independent fallback for the manage toggle —
+     * same single-path contract as Cover Flow. Focus inside
+     * the panel: the root preview handler toggles and
+     * consumes, so the counter never increments. Focus
+     * outside the panel (entry claim lost, dock rescue):
+     * the key reaches the activity and this counter toggles
+     * instead. Exactly one path fires per press.
+     */
+    yPressRequests: Int = 0,
     onCloseRequest: () -> Unit
 ) {
     // spineArtworkPath is dormant in V2 (spine slot rejected
@@ -343,20 +355,30 @@ fun ShelfShiftDetail(
     }
 
     // Focus requests can race the panel's entry animation
-    // and fail silently; retry briefly until one lands so
-    // the detail always owns focus (System Note 9 — a
+    // and fail silently; retry until one VERIFIABLY lands
+    // so the detail always owns focus (System Note 9 — a
     // detail that never took focus is why Y once did
     // nothing: the key never reached this subtree).
+    // R2 Bugs 2–3 (Dec 20): the #172 claim fired six blind
+    // retries inside ~640ms and gave up; if the panel
+    // composed late (art/metadata settling) every retry
+    // hit an unattached requester, the self-heal stood
+    // down (panel never focused), and Y stayed dead for
+    // the whole detail session. The claim now verifies
+    // against panelHasFocus and keeps retrying for up to
+    // ~3s; the self-heal below no longer stands down
+    // before first focus.
     suspend fun requestFocusRetrying(requester: FocusRequester, label: String) {
-        // requestFocus() reports no success in this Compose
-        // version, so repeat on a short schedule — the
-        // request is idempotent once focus has landed, and
-        // the owner log line below shows where focus ended.
-        repeat(6) { attempt ->
+        var landed = false
+        for (attempt in 0 until 24) {
             runCatching { requester.requestFocus() }
-            if (attempt < 5) kotlinx.coroutines.delay(80)
+            kotlinx.coroutines.delay(80)
+            if (panelHasFocusState.value) { landed = true; break }
+            if (closingState.value) break
         }
-        shelfFocusLog("requested $label game=${gameState.value.id} owner=${focusOwnerState.value}")
+        shelfFocusLog(
+            "claim $label game=${gameState.value.id} landed=$landed owner=${focusOwnerState.value}"
+        )
     }
 
     fun openManage() {
@@ -432,15 +454,20 @@ fun ShelfShiftDetail(
             }
         }
     }
-    // Bug 19 self-heal: if the panel loses focus while the
-    // detail is open (stolen past the exit trap, a canFocus
-    // flip race, a touch focus clear), re-claim the current
-    // owner after a short grace so the root Y/B handler —
+    // Bug 19 self-heal + R2 Bugs 2–3: if the panel loses
+    // focus while the detail is open (stolen past the exit
+    // trap, a canFocus flip race, a touch focus clear) —
+    // or never took it in the first place (entry claim
+    // raced a late composition) — re-claim the current
+    // owner after a short grace so the root Y/B handler,
     // which only sees keys while focus is inside this
-    // subtree — keeps working. Stands down before first
-    // focus (entry claim owns that) and while closing.
+    // subtree, keeps working. The #172 heal stood down
+    // until first focus, which left a failed entry claim
+    // unrecoverable; it now also covers that case. Stands
+    // down only while closing. The Y counter fallback
+    // below keeps Y alive even while focus is away.
     LaunchedEffect(panelHasFocus, game.id) {
-        if (!panelHasFocus && panelEverFocused && !closingState.value) {
+        if (!panelHasFocus && !closingState.value) {
             kotlinx.coroutines.delay(150)
             if (!panelHasFocusState.value && !closingState.value) {
                 val owner = when {
@@ -460,6 +487,44 @@ fun ShelfShiftDetail(
             optionsOpen -> closeManage()
             undoPending -> requestClose()
             else -> requestClose()
+        }
+    }
+
+    // R2 Bugs 2–3: Y counter fallback. Fires only when the
+    // root preview handler did not consume the press —
+    // i.e. focus was outside this subtree when Y was
+    // pressed — so it can never double-toggle with the
+    // preview path. Mirrors the preview handler's Y
+    // semantics exactly (manage toggles, playlist closes,
+    // Undo window closes the detail).
+    var lastYPress by remember(game.id) { mutableIntStateOf(yPressRequests) }
+    LaunchedEffect(yPressRequests) {
+        if (yPressRequests != lastYPress) {
+            lastYPress = yPressRequests
+            if (!closingState.value) {
+                shelfFocusLog(
+                    "Y press (counter fallback) game=${gameState.value.id} " +
+                        "manage=${optionsOpenState.value} undo=${undoPendingState.value}"
+                )
+                when {
+                    playlistOpenState.value -> playlistOpen = false
+                    undoPendingState.value -> requestClose()
+                    optionsOpenState.value -> closeManage()
+                    else -> openManage()
+                }
+                // Focus was away when Y landed: pull it back
+                // into the panel so D-pad travel works in the
+                // layer Y just opened.
+                if (!panelHasFocusState.value) {
+                    requestFocusRetrying(
+                        requesterFor(
+                            if (optionsOpenState.value) ShelfFocusOwner.MANAGE
+                            else ShelfFocusOwner.PLAY
+                        ),
+                        "Y-fallback re-claim"
+                    )
+                }
+            }
         }
     }
 
@@ -500,7 +565,12 @@ fun ShelfShiftDetail(
                         when {
                             playlistOpenState.value -> playlistOpen = false
                             undoPendingState.value -> requestClose()
-                            optionsOpenState.value -> requestClose()
+                            // R2 Bugs 2–3: Y toggles the manage
+                            // layer (open ⇄ close), matching
+                            // Cover Flow's detail Y. The #172
+                            // build closed the whole detail on
+                            // the second Y.
+                            optionsOpenState.value -> closeManage()
                             else -> openManage()
                         }
                         true
@@ -1057,7 +1127,19 @@ private fun ShelfDetails(
             val meta = listOfNotNull(
                 genre?.let { "Genre" to it },
                 released?.let { "Released" to it },
-                metadata?.developer?.takeIf { it.isNotBlank() }?.let { "Developer" to it }
+                metadata?.developer?.takeIf { it.isNotBlank() }?.let { "Developer" to it },
+                // R2 Bug 17 (Dec 20): folded Switch DLC /
+                // update packages surface here — the game
+                // lists once in the library, its detail
+                // shows what is installed beside it.
+                if (game.dlcCount > 0) {
+                    "DLC" to if (game.dlcTitles.isNotEmpty()) {
+                        game.dlcTitles.joinToString(", ")
+                    } else {
+                        "${game.dlcCount} pack${if (game.dlcCount == 1) "" else "s"}"
+                    }
+                } else null,
+                if (game.hasUpdate) "Update" to "Installed" else null
             )
             if (meta.isNotEmpty()) {
                 Spacer(Modifier.width(unit * 2.6f))

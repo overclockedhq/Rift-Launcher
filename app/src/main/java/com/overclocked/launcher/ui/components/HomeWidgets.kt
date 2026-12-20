@@ -18,6 +18,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -141,6 +142,7 @@ import com.overclocked.launcher.data.photoTarget
 import com.overclocked.launcher.data.pointsRiftSource
 import com.overclocked.launcher.data.RecentCaptures
 import com.overclocked.launcher.data.resolvedFace
+import com.overclocked.launcher.data.boxQuantized
 import com.overclocked.launcher.data.spanCols
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -565,6 +567,33 @@ fun HomeWidgetsSection(
             }
         }
     }
+    // R2 Bug 5 (Dec 20): focus follows the moved /
+    // resized tile's identity. A drop or resize persists
+    // through the repository, the grid recomposes around
+    // the new placement, and the frame's own claim could
+    // lose that race — focus fell to the group default
+    // (top tile). Whenever placements or sizes change
+    // while editing and nothing is picked up, re-claim
+    // the last-focused tile's frame until it verifiably
+    // holds focus.
+    LaunchedEffect(placed, ordered.map { it.id to it.size }, editing, pickedUpId) {
+        if (!editing || pickedUpId != null || externalPickup) return@LaunchedEffect
+        val origin = lastFocusedKey.value ?: return@LaunchedEffect
+        if (origin.startsWith(EMPTY_CELL_PREFIX)) return@LaunchedEffect
+        if (ordered.none { it.id == origin }) return@LaunchedEffect
+        if (focusedFrameId.value == origin) return@LaunchedEffect
+        kotlinx.coroutines.delay(60)
+        for (attempt in 0 until 12) {
+            if (focusedFrameId.value == origin) {
+                RiftEditFocus.log("move-follow -> $origin ok after $attempt tries")
+                return@LaunchedEffect
+            }
+            if (pickedUpId != null) return@LaunchedEffect
+            runCatching { frameRequesters[origin]?.requestFocus() }
+            kotlinx.coroutines.delay(90)
+        }
+        RiftEditFocus.log("move-follow -> $origin FAILED focused=${focusedFrameId.value}")
+    }
     // Tab-return origin: first composition with a
     // restore id claims that tile (tab switches dispose
     // the section, so this is the only memory that
@@ -646,6 +675,62 @@ fun HomeWidgetsSection(
     } else {
         lastOccupiedRow + 2
     }
+    // R2 Bugs 4–6 (Dec 20): arithmetic grid traversal.
+    // Beam search across the grid skipped empty cells and
+    // landed on card containers (the giant JBI ring), so
+    // D-pad travel is now computed from cell ownership:
+    // the neighbor in each direction is the tile owning
+    // the adjacent cell, or that empty cell itself. Every
+    // cell is a stop, travel is cell-by-cell, and edges
+    // clamp (Left/Right) or fall through (Up/Down to the
+    // strip/dock). The frames and empty cells consume
+    // these as focusProperties directional overrides.
+    val cellOwner = remember(ordered, placed) {
+        val owners = mutableMapOf<Pair<Int, Int>, String>()
+        ordered.forEach { widget ->
+            val cell = placed[widget.id] ?: (widget.gridCol to widget.gridRow)
+            for (c in cell.first until cell.first + widget.size.spanCols()) {
+                for (r in cell.second until cell.second + widget.size.gridRows()) {
+                    owners[c to r] = widget.id
+                }
+            }
+        }
+        owners
+    }
+    fun navRequesterForCell(col: Int, row: Int, selfId: String?): androidx.compose.ui.focus.FocusRequester? {
+        if (col !in 0 until gridColumns || row < 0) return null
+        val owner = cellOwner[col to row]
+        if (owner != null) {
+            return if (owner == selfId) null else tileContentRequesters[owner]
+        }
+        if (!showEmptyCells) return null
+        if (row >= emptyRowCount) return null
+        return emptyCellRequesters.getOrPut("$EMPTY_CELL_PREFIX$col:$row") {
+            androidx.compose.ui.focus.FocusRequester()
+        }
+    }
+    fun tileNav(widget: HomeWidget, dir: androidx.compose.ui.focus.FocusDirection): androidx.compose.ui.focus.FocusRequester? {
+        val cell = placed[widget.id] ?: (widget.gridCol to widget.gridRow)
+        return when (dir) {
+            androidx.compose.ui.focus.FocusDirection.Left ->
+                navRequesterForCell(cell.first - 1, cell.second, widget.id)
+            androidx.compose.ui.focus.FocusDirection.Right ->
+                navRequesterForCell(cell.first + widget.size.spanCols(), cell.second, widget.id)
+            androidx.compose.ui.focus.FocusDirection.Up ->
+                navRequesterForCell(cell.first, cell.second - 1, widget.id)
+            androidx.compose.ui.focus.FocusDirection.Down ->
+                navRequesterForCell(cell.first, cell.second + widget.size.gridRows(), widget.id)
+            else -> null
+        }
+    }
+    fun cellNav(col: Int, row: Int, dir: androidx.compose.ui.focus.FocusDirection): androidx.compose.ui.focus.FocusRequester? =
+        when (dir) {
+            androidx.compose.ui.focus.FocusDirection.Left -> navRequesterForCell(col - 1, row, null)
+            androidx.compose.ui.focus.FocusDirection.Right -> navRequesterForCell(col + 1, row, null)
+            androidx.compose.ui.focus.FocusDirection.Up -> navRequesterForCell(col, row - 1, null)
+            androidx.compose.ui.focus.FocusDirection.Down -> navRequesterForCell(col, row + 1, null)
+            else -> null
+        }
     fun reportEmptyCellFocus(col: Int, row: Int) {
         lastFocusGainWidgetId.value = null
         specificFocusItem.value = null
@@ -785,6 +870,16 @@ fun HomeWidgetsSection(
                                         }
                                     )
                                     .focusable()
+                                    // R2 Bugs 4–6: empty cells
+                                    // travel arithmetically too
+                                    // (cell-by-cell, edges clamp
+                                    // or fall through like tiles).
+                                    .focusProperties {
+                                        left = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Left) ?: androidx.compose.ui.focus.FocusRequester.Cancel
+                                        right = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Right) ?: androidx.compose.ui.focus.FocusRequester.Cancel
+                                        up = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Up) ?: androidx.compose.ui.focus.FocusRequester.Default
+                                        down = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Down) ?: androidx.compose.ui.focus.FocusRequester.Default
+                                    }
                                     .onFocusChanged { if (it.isFocused) reportEmptyCellFocus(col, row) }
                                     .focusOutline(12.dp)
                             )
@@ -811,6 +906,10 @@ fun HomeWidgetsSection(
                         externalFocusRequester = frameRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
                         externalContentFocusRequester = tileContentRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
                         onNavigate = { dir -> navigateFrom(widget, dir) },
+                        navLeft = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Left),
+                        navRight = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Right),
+                        navUp = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Up),
+                        navDown = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Down),
                         onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
                         onFrameFocusChanged = { focused ->
                             if (focused) {
@@ -1444,7 +1543,25 @@ fun HomeWidgetsSection(
                                 gameHeroArtwork = gameHeroArtwork,
                                 gameArtworkFit = gameArtworkFit,
                                 editing = editing,
-                                onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                                // R2 Bug 14 (Dec 20): A is the
+                                // primary open. The All Games
+                                // widget opens the full games
+                                // view directly (was: options
+                                // sheet with Full view behind
+                                // it); Storage opens its detail
+                                // sheet. The options sheets move
+                                // to X (MainActivity routes X on
+                                // these widgets to the detail
+                                // model).
+                                onTap = {
+                                    if (!editing) {
+                                        when (widget.target) {
+                                            "games" -> onTapStat("games")
+                                            "storage" -> onTapStat("storage")
+                                            else -> onOpenWidgetDetail(widget)
+                                        }
+                                    }
+                                },
                                 onLongPress = { onPickUp(widget) },
                                 onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                             )
@@ -1528,7 +1645,10 @@ fun HomeWidgetsSection(
                     HomeWidgetType.STORAGE -> frame { size ->
                         StorageWidgetCard(
                             size = size, games = games,
-                            onTap = { if (!editing) onOpenWidgetDetail(widget) },
+                            // R2 Bug 14: A opens the storage
+                            // detail directly; X carries the
+                            // options model.
+                            onTap = { if (!editing) onTapStat("storage") },
                             onLongPress = { onPickUp(widget) },
                             onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
                         )
@@ -1727,6 +1847,7 @@ val LocalGameLook = androidx.compose.runtime.staticCompositionLocalOf { GameLook
 val LocalHomeCellDp = androidx.compose.runtime.compositionLocalOf { 96f }
 
 @Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private fun EditableWidgetFrame(
     widget: HomeWidget,
     editing: Boolean,
@@ -1780,6 +1901,22 @@ private fun EditableWidgetFrame(
     // restore claims can target the tile's content.
     externalContentFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onNavigate: (androidx.compose.ui.focus.FocusDirection) -> Unit = {},
+    // R2 Bugs 4–6 (Dec 20): arithmetic grid traversal.
+    // The section computes the neighbor cell in each
+    // direction (the tile owning it, or the empty cell)
+    // and hands its requester here; the content group's
+    // directional overrides make D-pad travel cell-by-
+    // cell instead of beam-searching across the grid
+    // (which skipped empty cells and landed on card
+    // containers). Null = grid edge in that direction:
+    // Left/Right clamp (Cancel — Pages edge-flips rely
+    // on moveFocus returning false), Up/Down fall
+    // through to spatial search (stats strip above,
+    // dock below).
+    navLeft: androidx.compose.ui.focus.FocusRequester? = null,
+    navRight: androidx.compose.ui.focus.FocusRequester? = null,
+    navUp: androidx.compose.ui.focus.FocusRequester? = null,
+    navDown: androidx.compose.ui.focus.FocusRequester? = null,
     onFrameFocused: () -> Unit = {},
     onFrameFocusChanged: (Boolean) -> Unit = {},
     // Fix round (Notes 12/22): hasFocus over the whole frame
@@ -1796,6 +1933,55 @@ private fun EditableWidgetFrame(
     var dragOffsetY by remember { mutableStateOf(0f) }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
     val size = dragSize ?: widget.size
+    // R2 Bug 12: resize session state. [resizeStartSize]
+    // is the size when the current resize (touch drag or
+    // controller mode) began — the content freezes at it
+    // while the frame edge follows [dragSize], B cancels
+    // back to it. [resizeMode] is the controller path:
+    // handle focused → A grabs → D-pad steps cells → A
+    // drops (persist), B cancels. X on the frame grabs
+    // too. Focus follows the tile through the whole
+    // session (frame claim on drop/cancel).
+    var resizeMode by remember { mutableStateOf(false) }
+    var resizeStartSize by remember { mutableStateOf(widget.size) }
+    val resizeStartEffective = resizeStartSize.effectiveForCell(
+        with(density) { cellWidthPx.toDp().value }
+    )
+    val handleFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var handleFocused by remember { mutableStateOf(false) }
+    fun beginResize() {
+        resizeStartSize = widget.size
+        dragSize = widget.size
+        resizeMode = true
+        RiftEditFocus.log("resize grab ${widget.id} start=${widget.size.spanCols()}x${widget.size.gridRows()}")
+    }
+    fun stepResize(dCols: Int, dRows: Int) {
+        val cur = dragSize ?: widget.size
+        val maxCols = minOf(
+            maxSize.boxQuantized().spanCols(),
+            (gridColumns - widget.gridCol).coerceAtLeast(1)
+        )
+        val maxRows = minOf(
+            maxSize.boxQuantized().gridRows(),
+            (maxGridRow - widget.gridRow).coerceAtLeast(1)
+        )
+        val cols = (cur.spanCols() + dCols).coerceIn(minSize.spanCols().coerceAtLeast(1), maxCols)
+        val rows = (cur.gridRows() + dRows).coerceIn(minSize.gridRows().coerceAtLeast(1), maxRows)
+        dragSize = com.overclocked.launcher.data.tileSizeForCells(cols, rows)
+        RiftEditFocus.log("resize step ${widget.id} -> ${cols}x$rows")
+    }
+    fun dropResize() {
+        val final = dragSize
+        dragSize = null
+        resizeMode = false
+        if (final != null && final != widget.size) onResize(final)
+        RiftEditFocus.log("resize drop ${widget.id} final=${final?.spanCols()}x${final?.gridRows()}")
+    }
+    fun cancelResize() {
+        dragSize = null
+        resizeMode = false
+        RiftEditFocus.log("resize cancel ${widget.id} restored=${widget.size.spanCols()}x${widget.size.gridRows()}")
+    }
     // Square cells (Note 16): storage heightDp is a row encoding,
     // so the size handed to widget content carries the RENDERED
     // height (rows x cell) — content thresholds and .height()
@@ -1991,7 +2177,34 @@ private fun EditableWidgetFrame(
                     return@onPreviewKeyEvent false
                 }
                 val key = e.key
-                if (!pickedUp) {
+                if (resizeMode) {
+                    // R2 Bug 12 controller resize: D-pad steps
+                    // whole cells, A drops (persist), B
+                    // cancels back to the start size. Focus
+                    // stays on this tile throughout.
+                    when (key) {
+                        androidx.compose.ui.input.key.Key.DirectionLeft -> { stepResize(-1, 0); true }
+                        androidx.compose.ui.input.key.Key.DirectionRight -> { stepResize(1, 0); true }
+                        androidx.compose.ui.input.key.Key.DirectionUp -> { stepResize(0, -1); true }
+                        androidx.compose.ui.input.key.Key.DirectionDown -> { stepResize(0, 1); true }
+                        androidx.compose.ui.input.key.Key.ButtonA,
+                        androidx.compose.ui.input.key.Key.Enter,
+                        androidx.compose.ui.input.key.Key.DirectionCenter,
+                        androidx.compose.ui.input.key.Key.ButtonX -> {
+                            dropResize()
+                            runCatching { frameFocus.requestFocus() }
+                            true
+                        }
+                        androidx.compose.ui.input.key.Key.ButtonB,
+                        androidx.compose.ui.input.key.Key.Back,
+                        androidx.compose.ui.input.key.Key.Escape -> {
+                            cancelResize()
+                            runCatching { frameFocus.requestFocus() }
+                            true
+                        }
+                        else -> false
+                    }
+                } else if (!pickedUp) {
                     when (key) {
                         // Y removes the focused tile (edit hints:
                         // A Pick up/drop · Y Remove · B Done) —
@@ -2001,6 +2214,16 @@ private fun EditableWidgetFrame(
                         androidx.compose.ui.input.key.Key.ButtonA,
                         androidx.compose.ui.input.key.Key.Enter,
                         androidx.compose.ui.input.key.Key.DirectionCenter -> { onPickUp(); true }
+                        // R2 Bug 12: X grabs the resize handle
+                        // (controller resize without hunting
+                        // for the corner). Down also reaches
+                        // the handle — it sits at the frame's
+                        // bottom-right corner.
+                        androidx.compose.ui.input.key.Key.ButtonX -> {
+                            beginResize()
+                            runCatching { handleFocus.requestFocus() }
+                            true
+                        }
                         // Directions step frame-to-frame: refocus
                         // this frame first so focus search starts
                         // from the whole tile, not from a badge or
@@ -2015,13 +2238,24 @@ private fun EditableWidgetFrame(
                             onNavigate(androidx.compose.ui.focus.FocusDirection.Up); true
                         }
                         androidx.compose.ui.input.key.Key.DirectionDown -> {
-                            onNavigate(androidx.compose.ui.focus.FocusDirection.Down); true
+                            // R2 Bug 12: Down from the frame
+                            // lands on its resize handle
+                            // (bottom-right corner); Down again
+                            // from the handle steps to the
+                            // next frame (handle handler).
+                            runCatching { handleFocus.requestFocus() }
+                            true
                         }
                         else -> false
                     }
                 } else {
                     when (key) {
                         androidx.compose.ui.input.key.Key.ButtonY -> { onRemove(); true }
+                        // R2 Bug 12: X while picked up grabs
+                        // resize (steps size in place; A
+                        // persists the size and stays picked
+                        // up, B cancels the size only).
+                        androidx.compose.ui.input.key.Key.ButtonX -> { beginResize(); true }
                         androidx.compose.ui.input.key.Key.DirectionLeft -> {
                             provCol = (provCol - 1).coerceAtLeast(0); applyProvisional(); true
                         }
@@ -2170,8 +2404,30 @@ private fun EditableWidgetFrame(
                         )
                     } else Modifier
                 )
-                .heightIn(max = (effectiveSize.heightDp - 8f).coerceAtLeast(8f).dp)
+                // R2 Bug 12: while a resize drag/mode is
+                // live the content keeps its START size —
+                // the frame edge moves, the content does
+                // not relayout (the double-ghost hero was
+                // the card re-laying-out mid-drag). The new
+                // size adopts once, on drop.
+                .then(
+                    if (dragSize != null) {
+                        Modifier
+                            .width(with(density) { (resizeStartSize.spanCols() * cellWidthPx).toDp() })
+                            .height((resizeStartEffective.heightDp - 8f).coerceAtLeast(8f).dp)
+                    } else {
+                        Modifier.heightIn(max = (effectiveSize.heightDp - 8f).coerceAtLeast(8f).dp)
+                    }
+                )
                 .focusRequester(contentFocus)
+                // R2 Bugs 4–6: the content is a focus GROUP
+                // so claims on contentFocus delegate into
+                // the card (enter → the card's primary
+                // stop, e.g. Jump Back In's Play) instead
+                // of parking focus on this invisible Box,
+                // and the directional overrides make tile
+                // exits arithmetic (see navLeft..navDown).
+                .focusGroup()
                 // In edit mode the frame is the sole focus target:
                 // the card and everything inside it (inner buttons,
                 // game rows) cannot take focus, so D-pad nav can
@@ -2179,7 +2435,13 @@ private fun EditableWidgetFrame(
                 // reporting does not own. Outside edit mode the
                 // card focuses exactly as before (including the
                 // hand-back when edit mode ends).
-                .focusProperties { canFocus = !editing }
+                .focusProperties {
+                    canFocus = !editing
+                    left = navLeft ?: androidx.compose.ui.focus.FocusRequester.Cancel
+                    right = navRight ?: androidx.compose.ui.focus.FocusRequester.Cancel
+                    up = navUp ?: androidx.compose.ui.focus.FocusRequester.Default
+                    down = navDown ?: androidx.compose.ui.focus.FocusRequester.Default
+                }
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalHomeCellDp provides cellDp,
@@ -2194,7 +2456,9 @@ private fun EditableWidgetFrame(
                 // paint a second outline on the card.
                 com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides !editing
             ) {
-                content(effectiveSize)
+                // R2 Bug 12: frozen content size during a
+                // live resize (see resizeStartSize).
+                content(if (dragSize != null) resizeStartEffective else effectiveSize)
             }
         }
         if (editing && pickedUp) {
@@ -2279,13 +2543,56 @@ private fun EditableWidgetFrame(
                 // page width (6 cells), even on the continuous
                 // canvas, so a drag maps to the same boxes.
                 availableWidth = with(density) { (cellWidthPx * HOME_GRID_COLUMNS).toDp() },
-                onResizeLive = { dragSize = it },
+                grabbed = resizeMode,
+                onResizeLive = {
+                    // Touch drag: freeze content at the size
+                    // the drag started from (R2 Bug 12).
+                    if (dragSize == null) resizeStartSize = widget.size
+                    dragSize = it
+                },
                 onResizeEnd = {
                     dragSize = null
                     onResize(it)
+                    // R2 Bug 5: focus follows the resized
+                    // tile — the frame re-claims after the
+                    // size persists.
+                    runCatching { frameFocus.requestFocus() }
                 },
+                // R2 Bug 12: the handle is a real focus stop
+                // in edit mode. A grabs (resize mode; the
+                // frame's preview handler then owns
+                // stepping/drop/cancel), Up/Left return to
+                // the frame, Right/Down step frame-to-frame.
                 modifier = Modifier.align(Alignment.BottomEnd)
-                    .focusProperties { canFocus = false }
+                    .focusRequester(handleFocus)
+                    .onFocusChanged { handleFocused = it.isFocused }
+                    .focusable()
+                    .focusOutline()
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                            return@onPreviewKeyEvent false
+                        }
+                        if (resizeMode) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            androidx.compose.ui.input.key.Key.ButtonA,
+                            androidx.compose.ui.input.key.Key.Enter,
+                            androidx.compose.ui.input.key.Key.DirectionCenter -> {
+                                beginResize(); true
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionUp,
+                            androidx.compose.ui.input.key.Key.DirectionLeft,
+                            androidx.compose.ui.input.key.Key.ButtonB -> {
+                                runCatching { frameFocus.requestFocus() }; true
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionRight -> {
+                                onNavigate(androidx.compose.ui.focus.FocusDirection.Right); true
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionDown -> {
+                                onNavigate(androidx.compose.ui.focus.FocusDirection.Down); true
+                            }
+                            else -> false
+                        }
+                    }
             )
         }
     }
@@ -2322,6 +2629,14 @@ private fun HomeWidgetCard(
     editing: Boolean,
     artVariant: Boolean = false,
     clickable: Boolean = true,
+    // R2 Bug 4 (Dec 20): a card whose content carries its
+    // own controls (Jump Back In's Play pill + rail) must
+    // not itself be a D-pad resting stop — spatial search
+    // landed on the whole card and drew the giant ring
+    // around hero + rail. Touch tap still works; D-pad
+    // focus goes to the inner controls. Cards without
+    // inner controls keep the container stop.
+    containerFocusable: Boolean = true,
     preClickable: Modifier = Modifier,
     onClick: () -> Unit = {},
     onLongClick: () -> Unit = {},
@@ -2348,7 +2663,11 @@ private fun HomeWidgetCard(
     val density = LocalDensity.current
     val liftPx = with(density) { 2.dp.toPx() }
     val shadowPx = with(density) { 10.dp.toPx() }
-    val lifted = focused && !editing && clickable
+    // R2 Bug 4: with a non-focusable container the lift
+    // follows focus anywhere inside the card (Play pill,
+    // rail cells), so the tile still lifts as one piece.
+    var innerHasFocus by remember { mutableStateOf(false) }
+    val lifted = (focused || innerHasFocus) && !editing && clickable
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -2366,9 +2685,15 @@ private fun HomeWidgetCard(
                 .then(preClickable)
                 .then(
                     if (clickable) Modifier
+                        // R2 Bug 4: container focus gate (see
+                        // containerFocusable). Touch is
+                        // unaffected — canFocus only removes
+                        // the node from D-pad search.
+                        .focusProperties { canFocus = containerFocusable }
                         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                         .onFocusChanged {
                             focused = it.isFocused
+                            innerHasFocus = it.hasFocus
                             onFocusState(it.isFocused)
                             // W1 instrumentation: card focus
                             // transitions during edit are
@@ -2535,7 +2860,7 @@ private fun AutoScrollRow(
  * (art + main), never the rail; pulse/seal timing is the
  * Resume system's own.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun JumpBackInHeroCard(
     size: TileSize,
@@ -2581,10 +2906,18 @@ private fun JumpBackInHeroCard(
             else -> "${it.system.label} · ${it.system.defaultEmulator}"
         }
     }
+    // R2 Bug 4 (Dec 20): entry focus for this tile is the
+    // Play pill, never the whole card (the giant ring
+    // around hero + Also Recent). The card container is
+    // not a D-pad stop while a game is loaded; the inner
+    // focus group's enter redirect lands on Play, and
+    // D-pad travel reaches the rail cells from there.
+    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
         artVariant = true,
+        containerFocusable = game == null,
         onClick = { if (!editing && game != null) onLaunchGame(game) },
         onLongClick = onPickUp,
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
@@ -2597,7 +2930,13 @@ private fun JumpBackInHeroCard(
                 Text("No games yet. Link a ROM folder.", style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = OverclockedColors.TextMuted)
             }
         } else {
-            BoxWithConstraints(Modifier.fillMaxSize().onFocusChanged { cardFocused = it.hasFocus }) {
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .focusGroup()
+                    .focusProperties { enter = { playFocus } }
+                    .onFocusChanged { cardFocused = it.hasFocus }
+            ) {
                 val tileW = maxWidth.value
                 val tileH = maxHeight.value
                 val aspect = if (tileH > 0f) tileW / tileH else 1f
@@ -2654,7 +2993,7 @@ private fun JumpBackInHeroCard(
                                 }
                                 Spacer(Modifier.height(if (compactHero) 6.dp else 10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(accent).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp).onFocusChanged { resumeFocused = it.isFocused; if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) }.focusOutline(16.dp).padding(horizontal = 14.dp, vertical = 7.dp)) {
+                                    Box(modifier = Modifier.focusRequester(playFocus).clip(RoundedCornerShape(999.dp)).background(accent).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp).onFocusChanged { resumeFocused = it.isFocused; if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) }.focusOutline(16.dp).padding(horizontal = 14.dp, vertical = 7.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(com.overclocked.launcher.controlcenter.CcIcons.Play, null, tint = accent.readableOn(), modifier = Modifier.size(13.dp))
                                             Spacer(Modifier.width(5.dp))

@@ -103,14 +103,134 @@ object RomScanner {
             .filter { it.ext == "cue" }
             .map { it.stem }
             .toSet()
-        return candidates
+        val playable = candidates
             .filterNot { c ->
                 c.ext == "bin" &&
                     c.entry.system in setOf(GameSystem.PS1, GameSystem.SATURN, GameSystem.PS2, GameSystem.SEGACD) &&
                     c.stem in cueStems
             }
-            .map { it.entry }
-            .sortedBy { it.title.lowercase() }
+        // R2 Bug 17 (Dec 20, 2026): Switch DLC/update
+        // packages scan in as separate games (Astral Chain
+        // listed twice — base + DLC). Fold them into the
+        // base game's entry: the library lists the game
+        // once, and the detail shows DLC/update presence.
+        val folded = if (system == GameSystem.SWITCH) foldSwitchPackages(playable) else playable.map { it.entry }
+        return folded.sortedBy { it.title.lowercase() }
+    }
+
+    internal enum class PackageKind { BASE, UPDATE, DLC }
+
+    /**
+     * Classifies one Switch package filename. Title ids in
+     * the name decide first (the Switch convention: a base
+     * application id's low 13 bits are zero; an update
+     * sets bit 11 (…800, often with bit 12: …F800-style);
+     * add-on content sets bit 12 plus an index). The base
+     * key clears the low 13 bits, so base/update/DLC of
+     * one game group together. Without a title id, explicit
+     * DLC/update words in the filename classify instead,
+     * matched to a base by cleaned title.
+     */
+    internal fun classifySwitchPackage(fileName: String): Pair<PackageKind, String?> {
+        val idMatch = Regex("""(?i)\b0[0-9a-f]{15}\b""").find(fileName)
+        if (idMatch != null) {
+            val id = idMatch.value.toULongOrNull(16)
+            if (id != null) {
+                val low13 = id and 0x1FFFuL
+                val baseKey = (id and 0x1FFFuL.inv()).toString(16)
+                return when {
+                    low13 == 0uL -> PackageKind.BASE to baseKey
+                    low13 == 0x800uL || low13 == 0x1800uL -> PackageKind.UPDATE to baseKey
+                    else -> PackageKind.DLC to baseKey
+                }
+            }
+        }
+        return when {
+            Regex("""(?i)(\bDLC\b|add-?on)""").containsMatchIn(fileName) -> PackageKind.DLC to null
+            Regex("""(?i)\b(upd|update|patch)\b""").containsMatchIn(fileName) -> PackageKind.UPDATE to null
+            else -> PackageKind.BASE to null
+        }
+    }
+
+    /** Title key for tag-matched folding: cleaned title minus DLC/update/version words. */
+    internal fun packageTitleKey(title: String): String =
+        title.lowercase()
+            .replace(Regex("""(?i)\b(dlc|upd|update|patch|add-?on)\b"""), " ")
+            .replace(Regex("""(?i)\bv\d+(\.\d+)*\b"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+
+    /** A folded DLC's display name: its title minus the base game's name and the DLC word. */
+    internal fun dlcDisplayTitle(dlcTitle: String, baseTitle: String, index: Int): String {
+        var t = dlcTitle
+        if (t.lowercase().startsWith(baseTitle.lowercase())) {
+            t = t.substring(baseTitle.length)
+        }
+        t = t.replace(Regex("""(?i)\b(dlc|add-?on)\b"""), " ")
+            .replace(Regex("""^[\s\-–—:·]+"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return t.ifEmpty { "DLC ${index + 1}" }
+    }
+
+    /**
+     * Folds Switch DLC/update packages into their base
+     * game's entry (R2 Bug 17). A package folds only when
+     * its base game is in the same scan — an orphan DLC
+     * (base folder not linked) stays listed rather than
+     * vanishing. Base-only games pass through untouched,
+     * and hidden-games behavior is unchanged (folding
+     * happens before any hidden filtering).
+     */
+    private fun foldSwitchPackages(candidates: List<Candidate>): List<GameEntry> {
+        data class Classified(val candidate: Candidate, val kind: PackageKind, val baseKey: String?)
+        val classified = candidates.map { c ->
+            // The stem is the raw filename minus extension
+            // (lowercased) — title ids and DLC/update tags
+            // both survive in it.
+            val (kind, baseKey) = classifySwitchPackage(c.stem)
+            Classified(c, kind, baseKey)
+        }
+        val bases = classified.filter { it.kind == PackageKind.BASE }
+        // Index bases by title-id base key and by title key.
+        val baseByKey = mutableMapOf<String, Candidate>()
+        val baseByTitle = mutableMapOf<String, Candidate>()
+        for (b in bases) {
+            b.baseKey?.let { baseByKey[it] = b.candidate }
+            baseByTitle.putIfAbsent(packageTitleKey(b.candidate.entry.title), b.candidate)
+        }
+        val dlcByBase = mutableMapOf<String, MutableList<Candidate>>()
+        val updateBases = mutableSetOf<String>()
+        val orphans = mutableListOf<GameEntry>()
+        for (c in classified) {
+            if (c.kind == PackageKind.BASE) continue
+            val base = c.baseKey?.let { baseByKey[it] }
+                ?: baseByTitle[packageTitleKey(c.candidate.entry.title)]
+            if (base == null) {
+                orphans += c.candidate.entry
+                continue
+            }
+            when (c.kind) {
+                PackageKind.DLC -> dlcByBase.getOrPut(base.entry.id) { mutableListOf() } += c.candidate
+                PackageKind.UPDATE -> updateBases += base.entry.id
+                PackageKind.BASE -> Unit
+            }
+        }
+        val foldedBases = bases.map { b ->
+            val dlcs = dlcByBase[b.candidate.entry.id].orEmpty()
+            if (dlcs.isEmpty() && b.candidate.entry.id !in updateBases) {
+                b.candidate.entry
+            } else {
+                b.candidate.entry.copy(
+                    dlcCount = dlcs.size,
+                    hasUpdate = b.candidate.entry.id in updateBases,
+                    dlcTitles = dlcs.mapIndexed { i, d ->
+                        dlcDisplayTitle(d.entry.title, b.candidate.entry.title, i)
+                    }
+                )
+            }
+        }
+        return foldedBases + orphans
     }
 
     /**

@@ -2040,6 +2040,16 @@ fun LauncherApp(
                     xMenuWidgetId = widgetId
                     xMenuTarget = XMenuTarget.App(pkg)
                 }
+                // R2 Bug 14 (Dec 20): X on the All Games /
+                // Storage widgets opens their options model
+                // (the sheet A used to open, with its stats
+                // rows and Open full view); A now opens the
+                // full view directly.
+                (widget?.type == HomeWidgetType.STAT &&
+                    (widget.target == "games" || widget.target == "storage")) ||
+                    widget?.type == HomeWidgetType.STORAGE -> {
+                    detailWidgetId = widget.id
+                }
                 widget != null -> {
                     xWidgetPanelItem = item
                     xWidgetPanelOpen = true
@@ -2098,6 +2108,42 @@ fun LauncherApp(
                 runCatching { homeFocusRequester.requestFocus() }
             }
         }
+    }
+    // R2 Bug 4 (Dec 20): lost-focus watchdog. If home
+    // content and the dock both report no focus while no
+    // sheet/modal owns it (a canFocus flip cleared the
+    // focused node, a tile was removed under focus, a
+    // page settle dropped it), focus is nowhere and the
+    // D-pad feels dead. After a short grace (legitimate
+    // focus transfers settle inside it), re-claim the
+    // home content group — its enter redirect restores
+    // the last focused tile/cell. Stands down in edit
+    // mode (frames/chrome own focus there) and whenever
+    // any overlay is up.
+    LaunchedEffect(
+        homeContentHasFocus, dockHasFocus, screen, homeEditing,
+        statDetail, detailWidgetId, xWidgetPanelOpen, xMenuTarget,
+        xStatKey, homeLayoutMenuOpen, addWidgetPickerOpen,
+        quickSettingsOpen, setupOpen, playlistPickerGame,
+        emulatorPickerGame, artworkBrowserTarget, fitEditorTarget
+    ) {
+        if (screen != Screen.HOME || homeEditing) return@LaunchedEffect
+        if (homeContentHasFocus || dockHasFocus) return@LaunchedEffect
+        if (statDetail != null || detailWidgetId != null || xWidgetPanelOpen ||
+            xMenuTarget != null || xStatKey != null || homeLayoutMenuOpen ||
+            addWidgetPickerOpen || quickSettingsOpen || setupOpen ||
+            playlistPickerGame != null || emulatorPickerGame != null ||
+            artworkBrowserTarget != null || fitEditorTarget != null
+        ) return@LaunchedEffect
+        kotlinx.coroutines.delay(600)
+        if (homeContentHasFocus || dockHasFocus) return@LaunchedEffect
+        RiftEditFocus.log("watchdog: home focus lost — re-claiming content")
+        for (attempt in 0 until 10) {
+            if (homeContentHasFocus) break
+            runCatching { homeContentFocusRequester.requestFocus() }
+            kotlinx.coroutines.delay(90)
+        }
+        RiftEditFocus.log("watchdog: re-claim done contentFocus=$homeContentHasFocus")
     }
     // Bug 17: leaving edit mode returns focus to the home
     // content (the edited tile's neighborhood via group entry),
@@ -6669,11 +6715,14 @@ fun LauncherApp(
                             }
                             if (userName.isBlank()) part else "$part, $userName"
                         } else null,
-                        greetingSubline = if (screen == Screen.HOME) run {
-                            val date = java.time.LocalDate.now().format(
+                        // R2 Bug 8 (Dec 20): the date rides
+                        // inline after the greeting name; the
+                        // "Home · Page x of y" subline is gone
+                        // (page dots carry position).
+                        greetingSubline = if (screen == Screen.HOME) {
+                            java.time.LocalDate.now().format(
                                 java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d")
                             )
-                            "$date · Home · Page ${currentHomePage + 1} of ${homePages.size.coerceAtLeast(1)}"
                         } else null,
                         use24Hour = clock24Hour,
                         batteryDisplay = batteryDisplay,
@@ -6694,17 +6743,14 @@ fun LauncherApp(
                         // Playlist) — unused space; people know they
                         // are in their library. Milestones and
                         // Achievements keep their titles.
-                        title = if (screen == Screen.LIBRARY) when (librarySubTab) {
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> null
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Milestones"
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS -> "Achievements"
-                        } else null,
-                        subtitle = if (screen == Screen.LIBRARY) when (librarySubTab) {
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.GAMES -> null
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.MILESTONES -> "Rift-native · earned from how you play"
-                            com.overclocked.launcher.ui.screens.LibrarySubTab.ACHIEVEMENTS ->
-                                if (raUsername == null) "RetroAchievements" else "RetroAchievements · $raUsername"
-                        } else null,
+                        // R2 Bug 10 (Dec 20): the Games /
+                        // Milestones / Achievements pills now
+                        // sit in this bar's left slot (level
+                        // with the status pill), so the bar
+                        // title is gone on every library tab —
+                        // it only repeated the selected pill.
+                        title = null,
+                        subtitle = null,
                         showStatusPill = !dualHideTopStatus,
                         // Dec 19: the detail is its own screen —
                         // the "Game Library" title fades out while
@@ -6757,7 +6803,12 @@ fun LauncherApp(
                 // v0.4.0: the grip folds away while the control center is open.
                 val ccOpen by com.overclocked.launcher.controlcenter.CcPanelState.open.collectAsState()
                 ccCfg?.let { cfg ->
-                    if (tabIndex >= 0 && !ccOpen && !(cfg.edgeHandle && android.provider.Settings.canDrawOverlays(context))) {
+                    // R2 Bug 13 (Dec 20): the grip folds away
+                    // during home edit mode too — edit drags
+                    // near the edge kept sliding the Control
+                    // Center in over the grid. Normal outside
+                    // edit mode.
+                    if (tabIndex >= 0 && !ccOpen && !homeEditing && !(cfg.edgeHandle && android.provider.Settings.canDrawOverlays(context))) {
                         val right = cfg.panelSide == com.overclocked.launcher.controlcenter.PanelSide.RIGHT
                         com.overclocked.launcher.ui.components.ControlCenterGrip(
                             onOpen = { context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java)) },
@@ -6777,6 +6828,15 @@ fun LauncherApp(
                 // above it covering tile rows. Up returns
                 // focus to the last tile frame.
                 if (homeEditing && screen == Screen.HOME) {
+                    // R2 Bug 16 (Dec 20): shrink-wrapped bar.
+                    // ModalHints' fillMaxWidth stretched the
+                    // row across the whole bottom with dead
+                    // space over the last tile row; the hints
+                    // now render inline at content width, the
+                    // pills run small, and the bar is only as
+                    // wide as Done / Layout & pages / + Add
+                    // widget / hints. Dock-overlay position
+                    // and B-dismiss unchanged (both passed).
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -6788,7 +6848,7 @@ fun LauncherApp(
                                 androidx.compose.ui.graphics.Color.White.copy(alpha = 0.11f),
                                 androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
                             )
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             // Bug 17: the chrome is a focus group
                             // so its requester reliably delegates
                             // to the first pill; the claim result
@@ -6805,23 +6865,31 @@ fun LauncherApp(
                                 } else false
                             },
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent)
-                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { homeLayoutMenuOpen = true })
+                        com.overclocked.launcher.ui.components.PillButton("Done", onClick = { exitHomeEdit() }, labelColor = accent, small = true)
+                        com.overclocked.launcher.ui.components.PillButton("Layout & pages", onClick = { homeLayoutMenuOpen = true }, small = true)
                         com.overclocked.launcher.ui.components.PillButton("+ Add widget", onClick = {
                             // On the ghost page there is no page to add to yet.
                             if (currentHomePage >= homePages.size) addPageDialogOpen = true
                             else addWidgetPickerOpen = true
-                        }, primary = true)
-                        com.overclocked.launcher.ui.components.ModalHints(
-                            hints = listOf(
+                        }, primary = true, small = true)
+                        // R2 Bug 16: content-width hints (same
+                        // glyphs as ModalHints, no fillMaxWidth
+                        // stretch). X reads Resize in edit mode
+                        // (R2 Bug 12's controller grab).
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 4.dp)
+                        ) {
+                            listOf(
                                 com.overclocked.launcher.ui.components.ControllerHint(
                                     "A", "Pick up/drop",
                                     com.overclocked.launcher.ui.components.MenuSheetColors.Green
                                 ),
                                 com.overclocked.launcher.ui.components.ControllerHint(
-                                    "X", "Options",
+                                    "X", "Resize",
                                     androidx.compose.ui.graphics.Color(0xFF5AA0E8)
                                 ),
                                 com.overclocked.launcher.ui.components.ControllerHint(
@@ -6832,8 +6900,14 @@ fun LauncherApp(
                                     "B", "Done",
                                     com.overclocked.launcher.ui.theme.OverclockedColors.Bad
                                 )
-                            )
-                        )
+                            ).forEach { h ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    com.overclocked.launcher.ui.components.HintGlyph(h.key, h.color)
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(h.label.uppercase(), style = com.overclocked.launcher.controlcenter.mono(9.5f, 600, com.overclocked.launcher.controlcenter.Cc.Muted, 0.1f))
+                                }
+                            }
+                        }
                     }
                 }
 

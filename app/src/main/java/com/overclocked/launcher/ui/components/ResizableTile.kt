@@ -2,12 +2,16 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -83,7 +87,11 @@ fun ResizeHandle(
     availableWidth: Dp,
     onResizeLive: (TileSize) -> Unit,
     onResizeEnd: (TileSize) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // R2 Bug 12 (Dec 20): true while the controller
+    // resize mode holds the handle grabbed — the grip
+    // wears the same grabbed treatment as a touch grab.
+    grabbed: Boolean = false
 ) {
     val density = LocalDensity.current
     val accent = LocalAccentColor.current
@@ -91,6 +99,12 @@ fun ResizeHandle(
     val latestLive by rememberUpdatedState(onResizeLive)
     val latestEnd by rememberUpdatedState(onResizeEnd)
     val latestAvailableWidth by rememberUpdatedState(availableWidth)
+    // R2 Bug 12: instant grab feedback — the grip lights
+    // accent the moment a finger lands (or the controller
+    // grabs), with no touch-slop dead zone before the
+    // tile starts answering.
+    var touchGrabbed by remember { mutableStateOf(false) }
+    val isGrabbed = grabbed || touchGrabbed
     // The grid floor is the only minimum (v0.1.8, items 10 & 13):
     // a caller's min can never be larger than it.
     val effectiveMin = TileSize(
@@ -98,11 +112,13 @@ fun ResizeHandle(
         heightDp = minOf(minSize.heightDp, MIN_GRID_TILE_SIZE.heightDp)
     )
 
+    // R2 Bug 12: 56dp hit target (was 36dp — finicky on
+    // the Odin's touchscreen); the visible grip stays
+    // 36dp anchored to the corner, the extra ring is
+    // invisible grab area.
     Box(
         modifier = modifier
-            .size(36.dp)
-            .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
-            .background(OverclockedColors.CardElevated.copy(alpha = 0.85f))
+            .size(56.dp)
             .pointerInput(Unit) {
                 // Square grid (Note 16): boxes are 1/HOME_GRID_COLUMNS
                 // of the available width in BOTH axes — the row
@@ -130,54 +146,100 @@ fun ResizeHandle(
                     current = latestSize.boxQuantized()
                 }
                 resetRaw()
-                detectDragGestures(
-                    onDragStart = { resetRaw() },
-                    onDragEnd = {
+                // R2 Bug 12: no touch slop. detectDragGestures
+                // waited out the slop before the first drag
+                // event — the dead zone Chris felt as
+                // finicky. This loop answers from the down
+                // event itself: grab feedback fires
+                // immediately and every move accumulates
+                // from the down point.
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitPointerEvent(
+                            androidx.compose.ui.input.pointer.PointerEventPass.Main
+                        ).changes.firstOrNull { it.changedToDown() } ?: continue
+                        resetRaw()
+                        touchGrabbed = true
+                        down.consume()
+                        var lastPos = down.position
+                        var released = false
+                        while (!released) {
+                            val ev = awaitPointerEvent(
+                                androidx.compose.ui.input.pointer.PointerEventPass.Main
+                            )
+                            val change = ev.changes.firstOrNull { it.id == down.id }
+                                ?: ev.changes.firstOrNull()
+                            if (change == null) {
+                                released = true
+                                break
+                            }
+                            if (change.changedToUp() || !change.pressed) {
+                                change.consume()
+                                released = true
+                                break
+                            }
+                            val dragAmount = change.position - lastPos
+                            lastPos = change.position
+                            if (dragAmount.x != 0f || dragAmount.y != 0f) {
+                                change.consume()
+                                val availPx = with(density) { latestAvailableWidth.toPx() }
+                                    .coerceAtLeast(1f)
+                                val cellPx = availPx / HOME_GRID_COLUMNS
+                                val cellDp = homeCellDp(latestAvailableWidth.value)
+                                // Accumulate the free (unsnapped)
+                                // size in rendered units, then
+                                // snap to whole square boxes.
+                                rawWidthPx = (rawWidthPx + dragAmount.x)
+                                    .coerceIn(minCols * cellPx, maxCols * cellPx)
+                                rawHeightDp = (rawHeightDp + with(density) { dragAmount.y.toDp().value })
+                                    .coerceIn(minRows * cellDp, maxRows * cellDp)
+                                current = tileSizeForCells(
+                                    spanCols = (rawWidthPx / cellPx).roundToInt()
+                                        .coerceIn(minCols, maxCols),
+                                    spanRows = (rawHeightDp / cellDp).roundToInt()
+                                        .coerceIn(minRows, maxRows)
+                                )
+                                latestLive(current)
+                            }
+                        }
+                        touchGrabbed = false
                         // Already box-snapped live — just persist it.
                         latestLive(current)
                         latestEnd(current)
-                    },
-                    onDragCancel = { latestEnd(current) },
-                    onDrag = { change, dragAmount ->
-                        change.consume()
-                        val availPx = with(density) { latestAvailableWidth.toPx() }
-                            .coerceAtLeast(1f)
-                        val cellPx = availPx / HOME_GRID_COLUMNS
-                        val cellDp = homeCellDp(latestAvailableWidth.value)
-                        // Accumulate the free (unsnapped) size in
-                        // rendered units, then snap to whole
-                        // square boxes for display.
-                        rawWidthPx = (rawWidthPx + dragAmount.x)
-                            .coerceIn(minCols * cellPx, maxCols * cellPx)
-                        rawHeightDp = (rawHeightDp + with(density) { dragAmount.y.toDp().value })
-                            .coerceIn(minRows * cellDp, maxRows * cellDp)
-                        current = tileSizeForCells(
-                            spanCols = (rawWidthPx / cellPx).roundToInt()
-                                .coerceIn(minCols, maxCols),
-                            spanRows = (rawHeightDp / cellDp).roundToInt()
-                                .coerceIn(minRows, maxRows)
-                        )
-                        latestLive(current)
                     }
-                )
-            }
+                }
+            },
+        contentAlignment = androidx.compose.ui.Alignment.BottomEnd
     ) {
-        // Classic resize grip: three short diagonal lines, bottom-right.
-        // (DrawScope.size — the outer `size` param is a TileSize and
-        // shadows it, so the receiver is named explicitly.)
-        Canvas(modifier = Modifier.size(36.dp)) {
-            val line = accent
-            val step = this.size.minDimension / 4f
-            val end = Offset(this.size.width - 6.dp.toPx(), this.size.height - 6.dp.toPx())
-            for (i in 0..2) {
-                val offset = step * i
-                drawLine(
-                    color = line,
-                    start = Offset(end.x - offset, end.y),
-                    end = Offset(end.x, end.y - offset),
-                    strokeWidth = 2.5.dp.toPx(),
-                    cap = StrokeCap.Round
+        // The visible grip: 36dp corner pill, accent-lit
+        // while grabbed (R2 Bug 12 instant feedback).
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(topStart = 12.dp, bottomEnd = 12.dp))
+                .background(
+                    if (isGrabbed) accent
+                    else OverclockedColors.CardElevated.copy(alpha = 0.85f)
                 )
+        ) {
+            // Classic resize grip: three short diagonal
+            // lines, bottom-right. (DrawScope.size — the
+            // outer `size` param is a TileSize and shadows
+            // it, so the receiver is named explicitly.)
+            Canvas(modifier = Modifier.size(36.dp)) {
+                val line = if (isGrabbed) Color.White else accent
+                val step = this.size.minDimension / 4f
+                val end = Offset(this.size.width - 6.dp.toPx(), this.size.height - 6.dp.toPx())
+                for (i in 0..2) {
+                    val offset = step * i
+                    drawLine(
+                        color = line,
+                        start = Offset(end.x - offset, end.y),
+                        end = Offset(end.x, end.y - offset),
+                        strokeWidth = 2.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
             }
         }
     }

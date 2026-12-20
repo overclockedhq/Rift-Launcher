@@ -52,6 +52,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -308,6 +310,7 @@ private fun rackEntryIsAuto(entry: RackEntry): Boolean = when (entry) {
  * view via [onBack].
  */
 @Composable
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun PlaylistRack(
     favorites: PlaylistCollection.Auto,
     collections: List<PlaylistCollection>,
@@ -358,6 +361,36 @@ fun PlaylistRack(
         if (index in entries.indices) selectedIndex = index
     }
 
+    // R2 Bug 4 (Dec 20): verified entry claim. The #172
+    // build fired one requestFocus 60ms after selection
+    // change and swallowed the result — on first entry
+    // the LazyColumn tabs had not attached yet, the claim
+    // silently failed, and spatial search parked focus on
+    // the magazine side (tabs unreachable until the
+    // playlist was opened). The claim now retries until
+    // the selected tab verifiably reports focus gain, and
+    // the rack root is a focus group whose enter
+    // redirects to the selected tab, so entering the rack
+    // from the dock or header can never land on the
+    // cover.
+    var focusedTabKey by remember { mutableStateOf<String?>(null) }
+    suspend fun claimSelectedTab(why: String) {
+        val key = entries[safeSelectedIndex].key
+        for (attempt in 0 until 24) {
+            if (focusedTabKey == key) {
+                com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                    "playlist rack claim $why -> $key ok after $attempt tries"
+                )
+                return
+            }
+            if (selectedCollectionKey != null) return
+            runCatching { tabFocusRequesters[key]?.requestFocus() }
+            delay(80)
+        }
+        com.overclocked.launcher.ui.components.RiftEditFocus.log(
+            "playlist rack claim $why -> $key FAILED focused=$focusedTabKey"
+        )
+    }
     // Follow binder tab changes; when the binder closes
     // (key back to null) pull focus back onto the selected tab.
     LaunchedEffect(selectedCollectionKey, entries) {
@@ -365,7 +398,7 @@ fun PlaylistRack(
         if (idx >= 0) selectedIndex = idx
         if (selectedCollectionKey == null) {
             delay(80)
-            runCatching { tabFocusRequesters[entries[safeSelectedIndex].key]?.requestFocus() }
+            claimSelectedTab("binder-close")
         }
     }
     LaunchedEffect(safeSelectedIndex) {
@@ -375,7 +408,7 @@ fun PlaylistRack(
         // selection, cover, and focus ring always agree.
         if (selectedCollectionKey == null) {
             delay(60)
-            runCatching { tabFocusRequesters[entries[safeSelectedIndex].key]?.requestFocus() }
+            claimSelectedTab("selection")
         }
     }
 
@@ -384,6 +417,16 @@ fun PlaylistRack(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
+            // R2 Bug 4: entering the rack from the dock or
+            // header lands on the selected tab, never the
+            // magazine cover (which is not a control).
+            .focusGroup()
+            .focusProperties {
+                enter = {
+                    tabFocusRequesters[entries[safeSelectedIndex].key]
+                        ?: androidx.compose.ui.focus.FocusRequester.Default
+                }
+            }
             .onPreviewKeyEvent { e ->
                 val down = e.type == KeyEventType.KeyDown
                 when {
@@ -562,7 +605,10 @@ fun PlaylistRack(
                                         unit = unit,
                                         height = maxOf(coverHeight / entries.size, unit * 4.6f),
                                         focusRequester = tabFocusRequesters.getOrPut(entry.key) { FocusRequester() },
-                                        onFocused = { selectEntry(index) },
+                                        onFocused = {
+                                            focusedTabKey = entry.key
+                                            selectEntry(index)
+                                        },
                                         onClick = {
                                             if (index == safeSelectedIndex) openEntry(entry) else selectEntry(index)
                                         },
@@ -1348,10 +1394,21 @@ fun PlaylistBinder(
                 return@LaunchedEffect
             }
             delay(90)
-            val target = focusedGame?.let { cardFocusRequesters[it.id] }
-                ?: games.firstOrNull()?.let { cardFocusRequesters[it.id] }
+            // R2 Bug 4: verified claim — retry until the
+            // target card reports focus gain (the old
+            // single-shot request could lose to the flip
+            // animation's recomposition and strand focus).
+            val targetGame = focusedGame ?: games.firstOrNull()
+            val target = targetGame?.let { cardFocusRequesters[it.id] }
                 ?: emptyFocusRequester
-            runCatching { target.requestFocus() }
+            for (attempt in 0 until 20) {
+                if (targetGame != null && focusedGameId == targetGame.id) break
+                runCatching { target.requestFocus() }
+                delay(80)
+            }
+            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                "playlist binder claim -> ${targetGame?.id} focused=$focusedGameId"
+            )
         }
     }
 
