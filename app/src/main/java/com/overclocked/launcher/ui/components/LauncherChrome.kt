@@ -426,18 +426,59 @@ fun LauncherTopBar(
 
 /** One pill of a v0.3.0 segmented control; selected = solid accent with glow. */
 @Composable
-fun SegPill(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, small: Boolean = true) {
+fun SegPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    small: Boolean = true,
+    // R3 hotfix (Dec 20): compact fits the library tab
+    // pills inside the 22.5% art column (5dp padding,
+    // 10f type, ellipsis); focusRequester +
+    // focusProperties let the library wire explicit
+    // D-pad routes (pills ↔ console list ↔ dock) where
+    // geometric search dropped focus to the dock.
+    compact: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    focusProperties: (androidx.compose.ui.focus.FocusProperties.() -> Unit)? = null
+) {
     val accent = LocalAccentColor.current
     Box(
         modifier
             .then(if (selected) Modifier.glow(accent.copy(alpha = 0.42f), 12.dp, RoundedCornerShape(999.dp)) else Modifier)
             .background(if (selected) accent else Color.Transparent, RoundedCornerShape(999.dp))
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .then(
+                if (focusProperties != null) {
+                    Modifier.focusProperties(focusProperties)
+                } else Modifier
+            )
             .clickable(onClick = onClick)
             .focusOutline()
-            .padding(horizontal = if (small) 14.dp else 18.dp, vertical = if (small) 6.dp else 9.dp),
+            .padding(
+                horizontal = when {
+                    compact -> 5.dp
+                    small -> 14.dp
+                    else -> 18.dp
+                },
+                vertical = if (small) 6.dp else 9.dp
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, style = sans(if (small) 11.5f else 13f, 800, if (selected) Color.White else OverclockedColors.TextMuted), maxLines = 1)
+        Text(
+            label,
+            style = sans(
+                when {
+                    compact -> 10f
+                    small -> 11.5f
+                    else -> 13f
+                },
+                800,
+                if (selected) Color.White else OverclockedColors.TextMuted
+            ),
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
     }
 }
 

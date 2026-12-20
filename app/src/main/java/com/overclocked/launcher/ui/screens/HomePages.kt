@@ -83,6 +83,15 @@ fun HomePagesHost(
     currentPage: Int,
     onPageChange: (Int) -> Unit,
     editing: Boolean,
+    // R3 hotfix (Dec 20, 2026): arithmetic grid travel
+    // for the settled page — returns true when the press
+    // was claimed onto a tile primary / empty cell. The
+    // pager asks this before spatial search so D-pad
+    // travel is cell-by-cell; only an unclaimed press
+    // (grid edge, inner control, stats strip) falls to
+    // moveFocus and the edge-flip.
+    pageDirectionHandler: (Int, androidx.compose.ui.focus.FocusDirection) -> Boolean =
+        { _, _ -> false },
     onAddPage: (HomePageKind) -> Unit,
     onDeletePage: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -238,11 +247,14 @@ fun HomePagesHost(
                             }
                             return@onPreviewKeyEvent true
                         }
-                        if (!horizontal) return@onPreviewKeyEvent false
-                        val direction = if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-                            androidx.compose.ui.focus.FocusDirection.Right
-                        } else {
-                            androidx.compose.ui.focus.FocusDirection.Left
+                        val direction = when (keyCode) {
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT ->
+                                androidx.compose.ui.focus.FocusDirection.Right
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT ->
+                                androidx.compose.ui.focus.FocusDirection.Left
+                            android.view.KeyEvent.KEYCODE_DPAD_UP ->
+                                androidx.compose.ui.focus.FocusDirection.Up
+                            else -> androidx.compose.ui.focus.FocusDirection.Down
                         }
                         // Note 3 pacing: first presses always
                         // pass; held-stick repeats move at most
@@ -255,6 +267,21 @@ fun HomePagesHost(
                             return@onPreviewKeyEvent true
                         }
                         lastPagerMoveMs = nowMs
+                        // R3 hotfix: arithmetic grid travel
+                        // first — claim the neighbor tile
+                        // primary / empty cell on the
+                        // settled page. Unclaimed presses
+                        // (grid edge, inner control, stats
+                        // strip) fall through: vertical to
+                        // the tile handlers below, horizontal
+                        // to spatial search + edge-flip.
+                        if (pageDirectionHandler(pagerState.settledPage, direction)) {
+                            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                                "pages $direction grid-claimed (settled ${pagerState.settledPage})"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        if (!horizontal) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(direction)) {
                             // Focus may have crossed into the
                             // composed neighbor page. Sync the

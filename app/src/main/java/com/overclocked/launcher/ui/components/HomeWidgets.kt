@@ -351,6 +351,16 @@ fun HomeWidgetsSection(
     // composition with a non-null id the section claims
     // that tile's content focus (retry + log).
     restoreTileId: String? = null,
+    // R3 hotfix (Dec 20, 2026): entry/direction claims land
+    // on tile PRIMARY focusables (card / JBI Play), never on
+    // focus-group containers — requesting focus on a group
+    // whose enter is Default parks focus on the invisible
+    // group node itself (the #173 Home regression). The
+    // section registers its claim + directional handler
+    // here; MainActivity's seed/watchdog/pages-landing and
+    // the pager drive them.
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    onRegisterDirectionHandler: (((androidx.compose.ui.focus.FocusDirection) -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // v0.3.4, item 4: widget text about 12% bigger (and one weight step
@@ -408,6 +418,20 @@ fun HomeWidgetsSection(
     // the group-enter and the restore claims can target
     // them; frames attach them to their content.
     val tileContentRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    // R3 hotfix: one PRIMARY requester per tile — attached
+    // to the tile's real focusable stop (the card, or Jump
+    // Back In's Play pill). All traversal/entry claims
+    // target these, never the content group requester
+    // above (a direct request on a group parks focus on
+    // the group node itself; see HomeGridNav).
+    val tilePrimaryRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    // R3 hotfix: which tile's primary currently holds
+    // focus (null while focus sits on an inner control,
+    // an empty cell, or outside the section). The
+    // directional handler only claims presses from a
+    // primary (or an empty cell, via focusedKeyNow) so
+    // inner-control travel stays spatial.
+    val focusedPrimaryId = remember { mutableStateOf<String?>(null) }
     val emptyCellRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
     val lastFocusedKey = remember { mutableStateOf<String?>(null) }
     val focusedKeyNow = remember { mutableStateOf<String?>(null) }
@@ -527,10 +551,13 @@ fun HomeWidgetsSection(
     // discipline as the frame claims, replacing the old
     // single-shot silent hand-back.
     suspend fun claimFocusKey(key: String, why: String) {
+        // R3 hotfix: claims target the tile's PRIMARY
+        // focusable, never its content group (a group
+        // request parks focus on the group node itself).
         val requester = if (key.startsWith(EMPTY_CELL_PREFIX)) {
             emptyCellRequesters[key]
         } else {
-            tileContentRequesters[key]
+            tilePrimaryRequesters[key]
         }
         if (requester == null) {
             RiftEditFocus.log("restore $why -> $key FAILED (no requester; tile gone?)")
@@ -675,62 +702,102 @@ fun HomeWidgetsSection(
     } else {
         lastOccupiedRow + 2
     }
-    // R2 Bugs 4–6 (Dec 20): arithmetic grid traversal.
-    // Beam search across the grid skipped empty cells and
-    // landed on card containers (the giant JBI ring), so
-    // D-pad travel is now computed from cell ownership:
-    // the neighbor in each direction is the tile owning
-    // the adjacent cell, or that empty cell itself. Every
-    // cell is a stop, travel is cell-by-cell, and edges
-    // clamp (Left/Right) or fall through (Up/Down to the
-    // strip/dock). The frames and empty cells consume
-    // these as focusProperties directional overrides.
-    val cellOwner = remember(ordered, placed) {
-        val owners = mutableMapOf<Pair<Int, Int>, String>()
-        ordered.forEach { widget ->
-            val cell = placed[widget.id] ?: (widget.gridCol to widget.gridRow)
-            for (c in cell.first until cell.first + widget.size.spanCols()) {
-                for (r in cell.second until cell.second + widget.size.gridRows()) {
-                    owners[c to r] = widget.id
-                }
+    // R2 Bugs 4–6 + R3 hotfix (Dec 20): arithmetic grid
+    // traversal, delivered as explicit claims on tile
+    // PRIMARY focusables. #173 delivered the same
+    // arithmetic as focusProperties overrides aimed at
+    // content-group requesters; Compose grants a direct
+    // group request to the group node itself, so focus
+    // walked invisible groups and Home read as dead.
+    // The neighbor computation now lives in the pure
+    // HomeGridNav model (unit-tested); this section turns
+    // its targets into requestFocus claims on primaries
+    // and empty cells. Edges return false so spatial
+    // search still reaches the stats strip (Up), the
+    // dock (Down), and the pager edge-flip (Left/Right).
+    val gridNav = remember(ordered, placed, gridColumns, emptyRowCount, showEmptyCells) {
+        HomeGridNav.Grid(
+            tiles = ordered.map { widget ->
+                val cell = placed[widget.id] ?: (widget.gridCol to widget.gridRow)
+                HomeGridNav.Tile(
+                    id = widget.id,
+                    col = cell.first,
+                    row = cell.second,
+                    spanCols = widget.size.spanCols(),
+                    spanRows = widget.size.gridRows()
+                )
+            },
+            columns = gridColumns,
+            emptyRowCount = if (showEmptyCells) emptyRowCount else 0
+        )
+    }
+    fun requestGridTarget(target: HomeGridNav.Target): Boolean = when (target) {
+        is HomeGridNav.Target.Primary -> {
+            val requester = tilePrimaryRequesters[target.tileId]
+            if (requester == null) {
+                RiftEditFocus.log("grid nav -> ${target.tileId} FAILED (no primary requester)")
+                false
+            } else {
+                // An unattached requester throws; report
+                // that honestly so callers fall back
+                // instead of treating a dead claim as
+                // landed (the #173 seed/watchdog mistake).
+                runCatching { requester.requestFocus() }.isSuccess
             }
         }
-        owners
+        is HomeGridNav.Target.EmptyCell -> {
+            val requester = emptyCellRequesters.getOrPut(
+                "$EMPTY_CELL_PREFIX${target.col}:${target.row}"
+            ) { androidx.compose.ui.focus.FocusRequester() }
+            runCatching { requester.requestFocus() }.isSuccess
+        }
+        HomeGridNav.Target.Edge -> false
     }
-    fun navRequesterForCell(col: Int, row: Int, selfId: String?): androidx.compose.ui.focus.FocusRequester? {
-        if (col !in 0 until gridColumns || row < 0) return null
-        val owner = cellOwner[col to row]
-        if (owner != null) {
-            return if (owner == selfId) null else tileContentRequesters[owner]
-        }
-        if (!showEmptyCells) return null
-        if (row >= emptyRowCount) return null
-        return emptyCellRequesters.getOrPut("$EMPTY_CELL_PREFIX$col:$row") {
-            androidx.compose.ui.focus.FocusRequester()
+    fun currentGridSelection(): HomeGridNav.Selection? {
+        focusedPrimaryId.value?.let { return HomeGridNav.Selection.TileSel(it) }
+        val key = focusedKeyNow.value ?: return null
+        if (!key.startsWith(EMPTY_CELL_PREFIX)) return null
+        val parts = key.removePrefix(EMPTY_CELL_PREFIX).split(":")
+        val col = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val row = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return HomeGridNav.Selection.CellSel(col, row)
+    }
+    // One directional press from a tile primary or an
+    // empty cell. Returns false at grid edges and when
+    // focus is not on a primary/empty cell (inner
+    // controls, stats strip), leaving those presses to
+    // spatial search and the pager/dock rescues.
+    fun handleGridDirection(dir: androidx.compose.ui.focus.FocusDirection): Boolean {
+        if (editing || pickedUpId != null || externalPickup) return false
+        val selection = currentGridSelection() ?: return false
+        val target = gridNav.step(selection, dir)
+        if (target is HomeGridNav.Target.Edge) return false
+        RiftEditFocus.log("grid nav $selection $dir -> $target")
+        return requestGridTarget(target)
+    }
+    // Entry claim: land on the restored tile's primary
+    // (or the first tile / first empty cell), verified
+    // against the section's own focus reports.
+    fun claimGridEntry(): Boolean {
+        if (editing) return false
+        val restored = lastFocusedKey.value?.takeIf { !it.startsWith(EMPTY_CELL_PREFIX) }
+        val target = gridNav.entryTarget(restored)
+        if (target is HomeGridNav.Target.Edge) return false
+        RiftEditFocus.log("grid entry claim -> $target (restored=$restored)")
+        return requestGridTarget(target)
+    }
+    // Re-registered every recomposition so the claims
+    // always close over the current grid/placements.
+    androidx.compose.runtime.SideEffect {
+        onRegisterEntryClaim { claimGridEntry() }
+        onRegisterDirectionHandler { dir -> handleGridDirection(dir) }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            onRegisterEntryClaim(null)
+            onRegisterDirectionHandler(null)
         }
     }
-    fun tileNav(widget: HomeWidget, dir: androidx.compose.ui.focus.FocusDirection): androidx.compose.ui.focus.FocusRequester? {
-        val cell = placed[widget.id] ?: (widget.gridCol to widget.gridRow)
-        return when (dir) {
-            androidx.compose.ui.focus.FocusDirection.Left ->
-                navRequesterForCell(cell.first - 1, cell.second, widget.id)
-            androidx.compose.ui.focus.FocusDirection.Right ->
-                navRequesterForCell(cell.first + widget.size.spanCols(), cell.second, widget.id)
-            androidx.compose.ui.focus.FocusDirection.Up ->
-                navRequesterForCell(cell.first, cell.second - 1, widget.id)
-            androidx.compose.ui.focus.FocusDirection.Down ->
-                navRequesterForCell(cell.first, cell.second + widget.size.gridRows(), widget.id)
-            else -> null
-        }
-    }
-    fun cellNav(col: Int, row: Int, dir: androidx.compose.ui.focus.FocusDirection): androidx.compose.ui.focus.FocusRequester? =
-        when (dir) {
-            androidx.compose.ui.focus.FocusDirection.Left -> navRequesterForCell(col - 1, row, null)
-            androidx.compose.ui.focus.FocusDirection.Right -> navRequesterForCell(col + 1, row, null)
-            androidx.compose.ui.focus.FocusDirection.Up -> navRequesterForCell(col, row - 1, null)
-            androidx.compose.ui.focus.FocusDirection.Down -> navRequesterForCell(col, row + 1, null)
-            else -> null
-        }
     fun reportEmptyCellFocus(col: Int, row: Int) {
         lastFocusGainWidgetId.value = null
         specificFocusItem.value = null
@@ -768,7 +835,10 @@ fun HomeWidgetsSection(
                                 null
                             }
                         }
-                        ordered.any { it.id == key } -> tileContentRequesters[key]
+                        // R3 hotfix: restore lands on the
+                        // tile's primary focusable, not its
+                        // content group.
+                        ordered.any { it.id == key } -> tilePrimaryRequesters[key]
                         else -> null
                     }
                     if (requester != null) {
@@ -870,15 +940,29 @@ fun HomeWidgetsSection(
                                         }
                                     )
                                     .focusable()
-                                    // R2 Bugs 4–6: empty cells
-                                    // travel arithmetically too
-                                    // (cell-by-cell, edges clamp
-                                    // or fall through like tiles).
-                                    .focusProperties {
-                                        left = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Left) ?: androidx.compose.ui.focus.FocusRequester.Cancel
-                                        right = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Right) ?: androidx.compose.ui.focus.FocusRequester.Cancel
-                                        up = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Up) ?: androidx.compose.ui.focus.FocusRequester.Default
-                                        down = cellNav(col, row, androidx.compose.ui.focus.FocusDirection.Down) ?: androidx.compose.ui.focus.FocusRequester.Default
+                                    // R3 hotfix: empty cells
+                                    // travel arithmetically via
+                                    // the same explicit-claim
+                                    // handler as tile primaries
+                                    // (cell-by-cell; edges fall
+                                    // through to strip/dock/
+                                    // pager flip).
+                                    .onPreviewKeyEvent { e ->
+                                        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                                            return@onPreviewKeyEvent false
+                                        }
+                                        val dir = when (e.key) {
+                                            androidx.compose.ui.input.key.Key.DirectionLeft ->
+                                                androidx.compose.ui.focus.FocusDirection.Left
+                                            androidx.compose.ui.input.key.Key.DirectionRight ->
+                                                androidx.compose.ui.focus.FocusDirection.Right
+                                            androidx.compose.ui.input.key.Key.DirectionUp ->
+                                                androidx.compose.ui.focus.FocusDirection.Up
+                                            androidx.compose.ui.input.key.Key.DirectionDown ->
+                                                androidx.compose.ui.focus.FocusDirection.Down
+                                            else -> return@onPreviewKeyEvent false
+                                        }
+                                        handleGridDirection(dir)
                                     }
                                     .onFocusChanged { if (it.isFocused) reportEmptyCellFocus(col, row) }
                                     .focusOutline(12.dp)
@@ -906,10 +990,20 @@ fun HomeWidgetsSection(
                         externalFocusRequester = frameRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
                         externalContentFocusRequester = tileContentRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
                         onNavigate = { dir -> navigateFrom(widget, dir) },
-                        navLeft = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Left),
-                        navRight = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Right),
-                        navUp = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Up),
-                        navDown = tileNav(widget, androidx.compose.ui.focus.FocusDirection.Down),
+                        // R3 hotfix: the frame hands the
+                        // tile's primary requester to its
+                        // card and routes directional
+                        // presses from the primary through
+                        // the section's arithmetic handler.
+                        primaryFocusRequester = tilePrimaryRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
+                        onPrimaryFocusChanged = { focused ->
+                            if (focused) {
+                                focusedPrimaryId.value = widget.id
+                            } else if (focusedPrimaryId.value == widget.id) {
+                                focusedPrimaryId.value = null
+                            }
+                        },
+                        onGridDirection = { dir -> handleGridDirection(dir) },
                         onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
                         onFrameFocusChanged = { focused ->
                             if (focused) {
@@ -1846,6 +1940,17 @@ val LocalGameLook = androidx.compose.runtime.staticCompositionLocalOf { GameLook
  */
 val LocalHomeCellDp = androidx.compose.runtime.compositionLocalOf { 96f }
 
+// R3 hotfix (Dec 20, 2026): the enclosing tile's primary
+// focus requester (section-owned, one per tile) and its
+// focus reporter. HomeWidgetCard attaches the requester
+// to its focusable container; JumpBackInHeroCard attaches
+// it to the Play pill instead (its container is not a
+// D-pad stop while a game is loaded).
+val LocalTilePrimaryFocusRequester =
+    androidx.compose.runtime.compositionLocalOf<androidx.compose.ui.focus.FocusRequester?> { null }
+val LocalTilePrimaryFocusReporter =
+    androidx.compose.runtime.compositionLocalOf<(Boolean) -> Unit> { {} }
+
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 private fun EditableWidgetFrame(
@@ -1901,22 +2006,17 @@ private fun EditableWidgetFrame(
     // restore claims can target the tile's content.
     externalContentFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onNavigate: (androidx.compose.ui.focus.FocusDirection) -> Unit = {},
-    // R2 Bugs 4–6 (Dec 20): arithmetic grid traversal.
-    // The section computes the neighbor cell in each
-    // direction (the tile owning it, or the empty cell)
-    // and hands its requester here; the content group's
-    // directional overrides make D-pad travel cell-by-
-    // cell instead of beam-searching across the grid
-    // (which skipped empty cells and landed on card
-    // containers). Null = grid edge in that direction:
-    // Left/Right clamp (Cancel — Pages edge-flips rely
-    // on moveFocus returning false), Up/Down fall
-    // through to spatial search (stats strip above,
-    // dock below).
-    navLeft: androidx.compose.ui.focus.FocusRequester? = null,
-    navRight: androidx.compose.ui.focus.FocusRequester? = null,
-    navUp: androidx.compose.ui.focus.FocusRequester? = null,
-    navDown: androidx.compose.ui.focus.FocusRequester? = null,
+    // R3 hotfix (Dec 20): arithmetic grid traversal as
+    // explicit claims. The section owns one primary
+    // requester per tile (attached to the card's real
+    // focusable stop — or Jump Back In's Play pill) and
+    // a directional handler that claims the neighbor's
+    // primary. #173's focusProperties overrides aimed
+    // at content-group requesters parked focus on the
+    // group nodes themselves; this replaces them.
+    primaryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onPrimaryFocusChanged: (Boolean) -> Unit = {},
+    onGridDirection: (androidx.compose.ui.focus.FocusDirection) -> Boolean = { false },
     onFrameFocused: () -> Unit = {},
     onFrameFocusChanged: (Boolean) -> Unit = {},
     // Fix round (Notes 12/22): hasFocus over the whole frame
@@ -2004,6 +2104,12 @@ private fun EditableWidgetFrame(
     // see the LaunchedEffect below.
     val ownContentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val contentFocus = externalContentFocusRequester ?: ownContentFocus
+    // R3 hotfix: whether this tile's PRIMARY focusable
+    // (card / JBI Play) currently holds focus. The
+    // content group's directional handler only claims
+    // presses from the primary; inner controls keep
+    // spatial travel.
+    var primaryFocused by remember { mutableStateOf(false) }
     var wasPickedUp by remember { mutableStateOf(false) }
     var frameFocused by remember { mutableStateOf(false) }
     var frameHasFocus by remember { mutableStateOf(false) }
@@ -2420,13 +2526,16 @@ private fun EditableWidgetFrame(
                     }
                 )
                 .focusRequester(contentFocus)
-                // R2 Bugs 4–6: the content is a focus GROUP
-                // so claims on contentFocus delegate into
-                // the card (enter → the card's primary
-                // stop, e.g. Jump Back In's Play) instead
-                // of parking focus on this invisible Box,
-                // and the directional overrides make tile
-                // exits arithmetic (see navLeft..navDown).
+                // R3 hotfix: the content group carries no
+                // directional overrides any more — #173's
+                // overrides aimed at group requesters
+                // parked focus on the group nodes
+                // themselves (Compose grants a direct
+                // group request to the group; canFocus=
+                // false only excludes it from spatial
+                // search). Traversal is explicit claims
+                // on tile primaries via the preview
+                // handler below.
                 .focusGroup()
                 // In edit mode the frame is the sole focus target:
                 // the card and everything inside it (inner buttons,
@@ -2437,14 +2546,46 @@ private fun EditableWidgetFrame(
                 // hand-back when edit mode ends).
                 .focusProperties {
                     canFocus = !editing
-                    left = navLeft ?: androidx.compose.ui.focus.FocusRequester.Cancel
-                    right = navRight ?: androidx.compose.ui.focus.FocusRequester.Cancel
-                    up = navUp ?: androidx.compose.ui.focus.FocusRequester.Default
-                    down = navDown ?: androidx.compose.ui.focus.FocusRequester.Default
+                }
+                // R3 hotfix: directional presses from
+                // this tile's primary claim the neighbor
+                // primary arithmetically (HomeGridNav).
+                // Presses from inner controls fall
+                // through to spatial search so inner
+                // travel (JBI rail, Favorites cells)
+                // keeps working; grid edges fall through
+                // to the stats strip / dock / pager flip.
+                .onPreviewKeyEvent { e ->
+                    if (editing || !primaryFocused) {
+                        return@onPreviewKeyEvent false
+                    }
+                    if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+                        return@onPreviewKeyEvent false
+                    }
+                    val dir = when (e.key) {
+                        androidx.compose.ui.input.key.Key.DirectionLeft ->
+                            androidx.compose.ui.focus.FocusDirection.Left
+                        androidx.compose.ui.input.key.Key.DirectionRight ->
+                            androidx.compose.ui.focus.FocusDirection.Right
+                        androidx.compose.ui.input.key.Key.DirectionUp ->
+                            androidx.compose.ui.focus.FocusDirection.Up
+                        androidx.compose.ui.input.key.Key.DirectionDown ->
+                            androidx.compose.ui.focus.FocusDirection.Down
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    onGridDirection(dir)
                 }
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalHomeCellDp provides cellDp,
+                // R3 hotfix: the tile's primary focus
+                // requester + reporter for its card (see
+                // HomeWidgetCard / JumpBackInHeroCard).
+                LocalTilePrimaryFocusRequester provides primaryFocusRequester,
+                LocalTilePrimaryFocusReporter provides { focused: Boolean ->
+                    primaryFocused = focused
+                    onPrimaryFocusChanged(focused)
+                },
                 // W1 (Dec 20, 2026): while editing, no
                 // outline may draw inside a tile — the
                 // frame ring is the only focus mark in the
@@ -2661,6 +2802,13 @@ private fun HomeWidgetCard(
         }
     }
     val density = LocalDensity.current
+    // R3 hotfix: the tile's primary focus requester +
+    // reporter (frame-provided). The container is the
+    // primary stop unless containerFocusable is false
+    // (Jump Back In with a game loaded — its Play pill
+    // takes the requester instead).
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val liftPx = with(density) { 2.dp.toPx() }
     val shadowPx = with(density) { 10.dp.toPx() }
     // R2 Bug 4: with a non-focusable container the lift
@@ -2690,11 +2838,20 @@ private fun HomeWidgetCard(
                         // unaffected — canFocus only removes
                         // the node from D-pad search.
                         .focusProperties { canFocus = containerFocusable }
+                        // R3 hotfix: primary stop requester
+                        // (only while this container is the
+                        // tile's D-pad stop).
+                        .then(
+                            if (containerFocusable && primaryFocusRequester != null) {
+                                Modifier.focusRequester(primaryFocusRequester)
+                            } else Modifier
+                        )
                         .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                         .onFocusChanged {
                             focused = it.isFocused
                             innerHasFocus = it.hasFocus
                             onFocusState(it.isFocused)
+                            if (containerFocusable) primaryFocusReporter(it.isFocused)
                             // W1 instrumentation: card focus
                             // transitions during edit are
                             // logged beside the frame's, so
@@ -2912,7 +3069,14 @@ private fun JumpBackInHeroCard(
     // not a D-pad stop while a game is loaded; the inner
     // focus group's enter redirect lands on Play, and
     // D-pad travel reaches the rail cells from there.
-    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // R3 hotfix: the Play pill is this tile's primary
+    // stop — it carries the section's primary requester
+    // so entry/traversal claims land here, never on the
+    // card container or a focus group.
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val playFocus = primaryFocusRequester
+        ?: remember { androidx.compose.ui.focus.FocusRequester() }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
@@ -2993,7 +3157,7 @@ private fun JumpBackInHeroCard(
                                 }
                                 Spacer(Modifier.height(if (compactHero) 6.dp else 10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(modifier = Modifier.focusRequester(playFocus).clip(RoundedCornerShape(999.dp)).background(accent).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp).onFocusChanged { resumeFocused = it.isFocused; if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) }.focusOutline(16.dp).padding(horizontal = 14.dp, vertical = 7.dp)) {
+                                    Box(modifier = Modifier.focusRequester(playFocus).clip(RoundedCornerShape(999.dp)).background(accent).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp).onFocusChanged { resumeFocused = it.isFocused; primaryFocusReporter(it.isFocused); if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) }.focusOutline(16.dp).padding(horizontal = 14.dp, vertical = 7.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(com.overclocked.launcher.controlcenter.CcIcons.Play, null, tint = accent.readableOn(), modifier = Modifier.size(13.dp))
                                             Spacer(Modifier.width(5.dp))

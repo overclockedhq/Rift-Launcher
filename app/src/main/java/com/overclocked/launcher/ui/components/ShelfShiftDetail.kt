@@ -368,12 +368,29 @@ fun ShelfShiftDetail(
     // against panelHasFocus and keeps retrying for up to
     // ~3s; the self-heal below no longer stands down
     // before first focus.
-    suspend fun requestFocusRetrying(requester: FocusRequester, label: String) {
+    suspend fun requestFocusRetrying(
+        requester: FocusRequester,
+        label: String,
+        owner: ShelfFocusOwner? = null
+    ) {
+        // R3 hotfix (Dec 20): verify against the TARGET
+        // control's own focus gain (focusOwner), not
+        // panelHasFocus — "some descendant has focus"
+        // let a claim report success while focus sat
+        // somewhere that never toggles Y, and the retry
+        // loop stopped early. MANAGE chips do not report
+        // an owner, so that claim keeps the panel check.
+        fun verified(): Boolean =
+            if (owner != null && owner != ShelfFocusOwner.MANAGE) {
+                focusOwnerState.value == owner
+            } else {
+                panelHasFocusState.value
+            }
         var landed = false
         for (attempt in 0 until 24) {
             runCatching { requester.requestFocus() }
             kotlinx.coroutines.delay(80)
-            if (panelHasFocusState.value) { landed = true; break }
+            if (verified()) { landed = true; break }
             if (closingState.value) break
         }
         shelfFocusLog(
@@ -433,20 +450,20 @@ fun ShelfShiftDetail(
         // so Y opens THIS game's layer (System Note 9).
         shelfFocusLog("detail focus transfer game=${game.id} entry=PLAY")
         kotlinx.coroutines.delay(160)
-        requestFocusRetrying(playFocus, "PLAY")
+        requestFocusRetrying(playFocus, "PLAY", ShelfFocusOwner.PLAY)
     }
     LaunchedEffect(optionsOpen) {
         kotlinx.coroutines.delay(90)
         if (optionsOpen) {
-            requestFocusRetrying(firstChipFocus, "MANAGE(first row)")
+            requestFocusRetrying(firstChipFocus, "MANAGE(first row)", ShelfFocusOwner.MANAGE)
         } else {
-            requestFocusRetrying(requesterFor(manageEntryOwner), "restore $manageEntryOwner")
+            requestFocusRetrying(requesterFor(manageEntryOwner), "restore $manageEntryOwner", manageEntryOwner)
         }
     }
     LaunchedEffect(undoPending) {
         if (undoPending) {
             kotlinx.coroutines.delay(60)
-            requestFocusRetrying(undoFocus, "UNDO")
+            requestFocusRetrying(undoFocus, "UNDO", ShelfFocusOwner.UNDO)
             kotlinx.coroutines.delay(4_500)
             if (undoPendingState.value) {
                 shelfFocusLog("undo window elapsed game=${game.id} closing detail")
@@ -477,7 +494,7 @@ fun ShelfShiftDetail(
                     else -> focusOwnerState.value
                 }
                 shelfFocusLog("self-heal: panel focus lost game=${gameState.value.id} re-claiming $owner")
-                requestFocusRetrying(requesterFor(owner), "self-heal $owner")
+                requestFocusRetrying(requesterFor(owner), "self-heal $owner", owner)
             }
         }
     }
@@ -516,12 +533,13 @@ fun ShelfShiftDetail(
                 // into the panel so D-pad travel works in the
                 // layer Y just opened.
                 if (!panelHasFocusState.value) {
+                    val reclaimOwner =
+                        if (optionsOpenState.value) ShelfFocusOwner.MANAGE
+                        else ShelfFocusOwner.PLAY
                     requestFocusRetrying(
-                        requesterFor(
-                            if (optionsOpenState.value) ShelfFocusOwner.MANAGE
-                            else ShelfFocusOwner.PLAY
-                        ),
-                        "Y-fallback re-claim"
+                        requesterFor(reclaimOwner),
+                        "Y-fallback re-claim",
+                        reclaimOwner
                     )
                 }
             }

@@ -62,6 +62,13 @@ fun GameRowCard(
     artworkFit: com.overclocked.launcher.data.ArtworkFit =
         com.overclocked.launcher.data.ArtworkFit.DEFAULT,
     onYPress: (() -> Unit)? = null,
+    // R3 hotfix (Dec 20): while a detail/menu layer sits
+    // above this row, Y must NOT be consumed here — a
+    // consumed Y re-opens the same detail (a no-op) and
+    // starves the detail's Y counter fallback, which is
+    // how console detail Y stayed dead. Returning false
+    // lets the press reach the activity counter.
+    ySuspended: Boolean = false,
     // Variant A list parity: mockup meta under the title
     // (replaces the hours line) and a NEW tag beside it.
     metaText: String? = null,
@@ -84,7 +91,7 @@ fun GameRowCard(
             .clip(RoundedCornerShape(12.dp))
             .registerResumeTile(resumeKey)
             .onPreviewKeyEvent { e ->
-                if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
+                if (e.key != androidx.compose.ui.input.key.Key.ButtonY || ySuspended) return@onPreviewKeyEvent false
                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
                     onYPress?.invoke()
                 }
