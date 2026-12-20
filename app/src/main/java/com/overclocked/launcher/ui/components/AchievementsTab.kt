@@ -279,6 +279,31 @@ fun AchievementsTab(
         restoreFocusId = null
     }
 
+    // Bug 17 (Dec 20): first entry claims the first card once
+    // sets resolve — tab switches used to leave focus behind
+    // on the previous tab.
+    var entryClaimed by remember { mutableStateOf(false) }
+    LaunchedEffect(states) {
+        if (entryClaimed || detailId != null || restoreFocusId != null) return@LaunchedEffect
+        val firstId = raGames.firstOrNull {
+            states[it.id] is RetroAchievements.ResolveResult.Ok
+        }?.id ?: return@LaunchedEffect
+        delay(220)
+        repeat(5) { attempt ->
+            val ok = runCatching {
+                cardFocus.getOrPut(firstId) { FocusRequester() }.requestFocus(); true
+            }.getOrDefault(false)
+            com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                "achievements entry try $attempt req=$ok target=$firstId"
+            )
+            if (ok == true) {
+                entryClaimed = true
+                return@LaunchedEffect
+            }
+            delay(90)
+        }
+    }
+
     BackHandler(enabled = detailId != null) {
         restoreFocusId = detailId
         detailId = null

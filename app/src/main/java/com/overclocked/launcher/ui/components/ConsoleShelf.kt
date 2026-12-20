@@ -111,13 +111,44 @@ private val ConsolePanelBg = Color(0xFF0E0E13)
 
 /**
  * 0.5.9 system PR (Notes 1/2/4/9): focus-owner diagnostics for
- * the library focus audit. Flip to true to log entry targets,
- * Y routing and back-restore landings; never renders UI.
+ * the library focus audit — entry targets, Y routing,
+ * back-restore landings, claim results; never renders UI.
+ * Bug 17 retest (Dec 20): ON so Chris's release-build Odin
+ * run produces RiftLibFocus lines. Re-gate (false) once
+ * the focus verdicts pass.
  */
-private const val LIBRARY_FOCUS_DEBUG = false
+private const val LIBRARY_FOCUS_DEBUG = true
 
 private fun libFocusLog(message: String) {
     if (LIBRARY_FOCUS_DEBUG) android.util.Log.d("RiftLibFocus", message)
+}
+
+/**
+ * Bug 17 claim discipline (Dec 20): the Shelf Shift
+ * retrying pattern for picker landings. Requests focus on
+ * a short schedule until [verify] observes the landing
+ * (the target row's own focus-gain report), then logs the
+ * result — a single-shot request after a guessed delay
+ * used to fail silently and leave focus nowhere.
+ */
+private suspend fun requestFocusRetrying(
+    requester: FocusRequester?,
+    label: String,
+    verify: () -> Boolean
+) {
+    if (requester == null) {
+        libFocusLog("claim $label FAILED (no requester attached)")
+        return
+    }
+    repeat(6) { attempt ->
+        runCatching { requester.requestFocus() }
+        kotlinx.coroutines.delay(80)
+        if (verify()) {
+            libFocusLog("claim $label ok attempt=${attempt + 1}")
+            return
+        }
+    }
+    libFocusLog("claim $label FAILED after 6 attempts")
 }
 
 /** Compact short name for kickers and the ghost text. */
@@ -493,6 +524,9 @@ internal fun ConsoleShelfPicker(
     onTileBounds: (GameSystem, Rect) -> Unit,
     onOpen: (GameSystem) -> Unit,
     onOpenOptions: (GameSystem) -> Unit,
+    // Bug 17: reports each row focus gain so the library's
+    // picker-restore claim can verify its landing.
+    onRowFocused: (GameSystem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -500,6 +534,11 @@ internal fun ConsoleShelfPicker(
     var focusedSystem by remember(initialFocusSystem) {
         mutableStateOf(initialFocusSystem ?: systems.firstOrNull())
     }
+    // Bug 17: the last row that actually gained focus — the
+    // entry claim's verification signal (focusedSystem alone
+    // starts pre-set to the target, so it cannot prove a
+    // landing).
+    var lastRowFocusGain by remember { mutableStateOf<GameSystem?>(null) }
     var showHidden by remember { mutableStateOf(false) }
     var hiddenToggled by remember { mutableStateOf(false) }
     var unhideFocusPending by remember { mutableStateOf(false) }
@@ -547,15 +586,19 @@ internal fun ConsoleShelfPicker(
     // on the restored console (or the first) immediately —
     // scrolled into view first, so a below-the-fold console
     // restores too. Keyed on the system set so a late games
-    // load re-lands it as well.
+    // load re-lands it as well. Bug 17: the claim retries
+    // until the target row reports focus gain, and logs
+    // the result (was single-shot, silent).
     val systemsKey = systems.joinToString(",") { it.name }
     LaunchedEffect(systemsKey, initialFocusSystem?.name, pickerSession) {
         val target = initialFocusSystem?.takeIf { it in systems } ?: systems.firstOrNull()
         val idx = systems.indexOf(target)
         if (idx >= 0) runCatching { listState.scrollToItem(idx) }
         kotlinx.coroutines.delay(80)
-        libFocusLog("picker entry -> focus ${target?.name}")
-        runCatching { focusRequesters[target?.name]?.requestFocus() }
+        lastRowFocusGain = null
+        requestFocusRetrying(focusRequesters[target?.name], "picker entry -> ${target?.name}") {
+            lastRowFocusGain == target
+        }
     }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val unit = maxWidth / 100f
@@ -635,7 +678,11 @@ internal fun ConsoleShelfPicker(
                             unitPx = unitPx,
                             uSp = uSp,
                             focusRequester = requester,
-                            onFocused = { focusedSystem = system },
+                            onFocused = {
+                                focusedSystem = system
+                                lastRowFocusGain = system
+                                onRowFocused(system)
+                            },
                             onTileBounds = { rect -> onTileBounds(system, rect) },
                             onOpen = { onOpen(system) },
                             onOpenOptions = {
@@ -925,6 +972,10 @@ internal fun ConsoleShelfDetail(
     // library, which owns the driver state).
     hiddenGames: List<GameEntry> = emptyList(),
     onUnhideGame: (GameEntry) -> Unit = {},
+    // Bug 19: reports the OPTIONS layer's open state so the
+    // library can derive modal focus ownership (MainActivity
+    // stands its dock interceptors down while it is true).
+    onOptionsOpenChanged: (Boolean) -> Unit = {},
     driversContent: @Composable () -> Unit = {},
     initiallyOpen: Boolean = false,
     libraryBody: @Composable () -> Unit,
@@ -936,6 +987,14 @@ internal fun ConsoleShelfDetail(
     val yName = controllerKeyName("Y", LocalControllerType.current)
     var state by remember(system.name, initialOptions) {
         mutableStateOf(if (initialOptions) ConsoleShelfState.OPTIONS else ConsoleShelfState.LANDING)
+    }
+    // Bug 19: OPTIONS is a modal layer — report it up, and
+    // clear the report when this detail leaves composition.
+    LaunchedEffect(state) {
+        onOptionsOpenChanged(state == ConsoleShelfState.OPTIONS)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onOptionsOpenChanged(false) }
     }
     var foldersExpanded by remember(system.name) { mutableStateOf(false) }
     // Note 3: hidden games start hidden on every console
@@ -1097,8 +1156,9 @@ internal fun ConsoleShelfDetail(
                         Spacer(Modifier.height(unit * 1.2f))
                         Row(Modifier.weight(1f)) {
                             // Games first: the shared body carries
-                            // the toolbar (view / sort / art /
-                            // tile size) and the all-games grid.
+                            // the toolbar (view / sort / art;
+                            // Bug 16: tile ratio derives from
+                            // Art) and the all-games grid.
                             Box(Modifier.weight(1f).fillMaxHeight()) { libraryBody() }
                             Spacer(Modifier.width(unit * 2.2f))
                             // Slim right rail: setup, drivers,

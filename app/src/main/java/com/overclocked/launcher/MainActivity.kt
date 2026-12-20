@@ -88,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -1017,13 +1018,37 @@ fun LauncherApp(
     var homeViewportWidthDp by remember { mutableStateOf(0f) }
     var homeViewportHeightDp by remember { mutableStateOf(0f) }
     LaunchedEffect(homeLayoutMode, homePages.size) {
-        if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) currentHomePage = 0
+        if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
+            currentHomePage = 0
+            return@LaunchedEffect
+        }
+        // Bug 8 (Dec 20 retest): Add widget from page 2
+        // intermittently jumped back to page 1. A transient
+        // empty pages emission during a repository write
+        // (widget add rewrites the same preferences the pages
+        // flow maps) clamped the page to 0 here, and the real
+        // emission that followed never restored it. An empty
+        // emission is never a real page count — the home
+        // always has at least one page — so it must not move
+        // the current page. Real shrinks (page deletion) set
+        // the page explicitly in deleteHomePage and still
+        // clamp correctly below.
+        if (homePages.isEmpty()) {
+            RiftEditFocus.log("pages clamp skipped: transient empty pages emission")
+            return@LaunchedEffect
+        }
         // PAGES also allows homePages.size: the add-a-page ghost.
-        else currentHomePage = currentHomePage.coerceIn(
+        val clamped = currentHomePage.coerceIn(
             0,
             if (homeLayoutMode == HomeLayoutMode.PAGES) homePages.size
             else (homePages.size - 1).coerceAtLeast(0)
         )
+        if (clamped != currentHomePage) {
+            RiftEditFocus.log(
+                "pages clamp $currentHomePage -> $clamped (size=${homePages.size} mode=$homeLayoutMode)"
+            )
+            currentHomePage = clamped
+        }
     }
     val emulatorChoices by repository.emulatorChoices.collectAsState(initial = emptyMap())
     val uiScale by repository.uiScale.collectAsState(initial = LauncherRepository.DEFAULT_UI_SCALE)
@@ -1498,6 +1523,11 @@ fun LauncherApp(
     // strip stats and the Cluster Tune section card open their
     // tile panels ([xStatKey] / [xDriveModeOpen]).
     var focusedHomeItem by remember { mutableStateOf<com.overclocked.launcher.ui.components.FocusedHomeItem?>(null) }
+    // Bug 17: the last home tile that held focus, kept across
+    // tab swaps (the widgets section disposes with the tab, so
+    // section-local memory cannot restore the origin tile on
+    // return). The section claims this tile on re-entry.
+    var lastHomeTileId by remember { mutableStateOf<String?>(null) }
     var xMenuTarget by remember { mutableStateOf<XMenuTarget?>(null) }
     var xWidgetPanelOpen by remember { mutableStateOf(false) }
     var xStatKey by remember { mutableStateOf<String?>(null) }
@@ -1668,6 +1698,7 @@ fun LauncherApp(
 
     /** One place that means "home": home screen, sheets gone. */
     fun goHome() {
+        RiftEditFocus.log("pages write goHome->0")
         currentHomePage = 0
         screen = Screen.HOME
         emulatorPickerGame = null
@@ -1912,6 +1943,24 @@ fun LauncherApp(
     // tile (sparse free-placement grid), so focus can never trap
     // in the dock waiting for a touch.
     val homeContentFocusRequester = remember { FocusRequester() }
+    // Bug 17 / Bug 3 (Dec 20 retest): per-screen content focus
+    // groups, mirroring the home rescue. Entry seeding and the
+    // dock Up-rescue request these directly instead of relying
+    // on spatial search, which failed from the dock into the
+    // library (focus stuck in the dock, Chris's Bug 3) and
+    // seeded tab switches onto the dock instead of the screen's
+    // content. Each requester attaches to a focusGroup wrapping
+    // that screen's call site below.
+    val libraryContentFocusRequester = remember { FocusRequester() }
+    val appsContentFocusRequester = remember { FocusRequester() }
+    val settingsContentFocusRequester = remember { FocusRequester() }
+    var libraryContentHasFocus by remember { mutableStateOf(false) }
+    // Bug 19: true while a library modal (detail/binder/options)
+    // owns focus — dock interceptors stand down so they cannot
+    // steal focus out of a trapped layer.
+    var libraryModalOpen by remember { mutableStateOf(false) }
+    var appsContentHasFocus by remember { mutableStateOf(false) }
+    var settingsContentHasFocus by remember { mutableStateOf(false) }
     var restoreDockFocusHome by remember { mutableStateOf(false) }
     var stripFocused by remember { mutableStateOf(false) }
     // v0.1.8, item 1: where focus currently lives — on the dock, or
@@ -2012,12 +2061,56 @@ fun LauncherApp(
     // dropped whatever focus existed. Seed focus on the Home dock item
     // whenever a tab/overlay change leaves nothing focused. The focus
     // outline code is untouched (it only observes focus).
-    LaunchedEffect(screen, quickSettingsOpen, addWidgetPickerOpen, setupOpen, dockVisible) {
+    // artworkBrowserTarget is a key so closing the artwork
+    // browser re-seeds focus (its in-window overlay displaced
+    // the focus node underneath — Bug 17 exit restore).
+    LaunchedEffect(screen, quickSettingsOpen, addWidgetPickerOpen, setupOpen, dockVisible, artworkBrowserTarget) {
         if (quickSettingsOpen || addWidgetPickerOpen || setupOpen || !dockVisible) return@LaunchedEffect
+        if (artworkBrowserTarget != null) return@LaunchedEffect
         // Let the tab's AnimatedContent swap settle first.
         delay(350)
-        if (!dockHasFocus && !homeContentHasFocus) {
-            runCatching { homeFocusRequester.requestFocus() }
+        val contentHasFocus = when (screen) {
+            Screen.HOME -> homeContentHasFocus
+            Screen.LIBRARY -> libraryContentHasFocus
+            Screen.APPS -> appsContentHasFocus
+            Screen.SETTINGS -> settingsContentHasFocus
+            else -> true
+        }
+        if (!dockHasFocus && !contentHasFocus) {
+            // Bug 17: entry focus lands on the screen's CONTENT
+            // (its focus group's first item), not the dock. The
+            // dock Home item is only the fallback when the
+            // content request cannot land (e.g. an empty grid
+            // mid-load), so a tab switch never leaves focus
+            // nowhere or parked on the dock by default.
+            val contentRequester = when (screen) {
+                Screen.HOME -> homeContentFocusRequester
+                Screen.LIBRARY -> libraryContentFocusRequester
+                Screen.APPS -> appsContentFocusRequester
+                Screen.SETTINGS -> settingsContentFocusRequester
+                else -> null
+            }
+            val landed = contentRequester?.let {
+                runCatching { it.requestFocus(); true }.getOrDefault(false)
+            }
+            RiftEditFocus.log("entry seed screen=$screen contentReq=$landed")
+            if (landed != true) {
+                runCatching { homeFocusRequester.requestFocus() }
+            }
+        }
+    }
+    // Bug 17: leaving edit mode returns focus to the home
+    // content (the edited tile's neighborhood via group entry),
+    // never to nowhere. B/Done exit through exitHomeEdit; this
+    // effect re-seeds once the frames unmount.
+    LaunchedEffect(homeEditing) {
+        if (!homeEditing && screen == Screen.HOME) {
+            delay(150)
+            if (!dockHasFocus && !homeContentHasFocus) {
+                val landed = runCatching { homeContentFocusRequester.requestFocus(); true }.getOrDefault(false)
+                RiftEditFocus.log("edit exit focus restore req=$landed")
+                if (landed != true) runCatching { homeFocusRequester.requestFocus() }
+            }
         }
     }
 
@@ -2032,25 +2125,40 @@ fun LauncherApp(
     // the edit frames claim focus themselves. The add-a-page
     // ghost (currentHomePage == homePages.size) is exempt too:
     // its template cards take focus by search.
-    LaunchedEffect(currentHomePage, homeLayoutMode, screen, homeEditing) {
+    // B1 hardening (Dec 20): the landing claim must never fire
+    // while the pager is still animating — requesting focus
+    // into a half-scrolled page made bring-into-view fight the
+    // pager scroll during rapid bounces. The claim now waits
+    // out the transition (~300ms animation + margin), stands
+    // down while any sheet/dialog owns focus, and restarts
+    // cleanly when the page changes again mid-wait (the effect
+    // is keyed on the page, so a new bounce cancels the stale
+    // claim instead of stacking a second one).
+    LaunchedEffect(
+        currentHomePage, homeLayoutMode, screen, homeEditing,
+        addWidgetPickerOpen, homeLayoutMenuOpen, quickSettingsOpen, setupOpen
+    ) {
         if (screen != Screen.HOME || homeLayoutMode != HomeLayoutMode.PAGES || homeEditing) {
+            return@LaunchedEffect
+        }
+        if (addWidgetPickerOpen || homeLayoutMenuOpen || quickSettingsOpen || setupOpen) {
             return@LaunchedEffect
         }
         if (currentHomePage !in homePages.indices) return@LaunchedEffect
         RiftEditFocus.log("pages landing: page=$currentHomePage contentFocus=$homeContentHasFocus")
-        // Let the pager finish settling and the incoming page
-        // attach the content requester before asking.
-        delay(150)
-        repeat(8) { attempt ->
+        // Let the pager finish its transition and the incoming
+        // page attach the content requester before asking.
+        delay(400)
+        repeat(6) { attempt ->
             if (homeContentHasFocus) {
                 RiftEditFocus.log("pages landing ok: page=$currentHomePage after $attempt tries")
                 return@LaunchedEffect
             }
-            val ok = runCatching { homeContentFocusRequester.requestFocus() }.getOrNull()
+            val ok = runCatching { homeContentFocusRequester.requestFocus(); true }.getOrDefault(false)
             RiftEditFocus.log(
                 "pages landing try $attempt: page=$currentHomePage req=$ok contentFocus=$homeContentHasFocus"
             )
-            delay(90)
+            delay(100)
         }
         RiftEditFocus.log("pages landing FAILED: page=$currentHomePage contentFocus=$homeContentHasFocus")
     }
@@ -5000,6 +5108,7 @@ fun LauncherApp(
             if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN) {
                 repository.setHomeLayoutMode(HomeLayoutMode.PAGES)
             }
+            RiftEditFocus.log("pages write addPage->$page")
             currentHomePage = page
         }
     }
@@ -5013,6 +5122,7 @@ fun LauncherApp(
         if (index <= 0 || homePages.size <= 1) return
         scope.launch {
             repository.deleteHomePage(index)
+            RiftEditFocus.log("pages write deletePage->${(index - 1).coerceAtLeast(0)}")
             currentHomePage = (index - 1).coerceAtLeast(0)
         }
     }
@@ -5146,11 +5256,13 @@ fun LauncherApp(
     // long-press spacer in the home column is extra. Hidden dock stays a
     // few dp, as before.
     val dockClearance by animateDpAsState(
-        targetValue = (if (dockVisible) dockSize.barHeight + 10.dp + 24.dp else 8.dp) +
-            // Fix round (Note 2): the bottom edit bar reserves
-            // its strip while editing so the last row can scroll
-            // clear of it.
-            if (homeEditing) 56.dp else 0.dp,
+        // Bug 6 (Dec 20 retest): the edit bar now overlays the
+        // dock zone instead of stacking above it, so editing
+        // adds no extra clearance — the bar lives inside the
+        // dock's own footprint and the grid geometry (cell
+        // size, row capacity) is identical in and out of edit
+        // mode. The dock itself hides while editing (below).
+        targetValue = if (dockVisible) dockSize.barHeight + 10.dp + 24.dp else 8.dp,
         animationSpec = tween(300, easing = FastOutSlowInEasing),
         label = "dock-clearance"
     )
@@ -5357,25 +5469,56 @@ fun LauncherApp(
                             RiftEditFocus.log("root Up interceptor stands down (editing)")
                             return@onPreviewKeyEvent false
                         }
-                        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS) return@onPreviewKeyEvent false
+                        // Bug 17: Settings gets the dock rescue too.
+                        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS && screen != Screen.SETTINGS) return@onPreviewKeyEvent false
+                        // Bug 19: a library modal owns focus —
+                        // the rescue must not pull focus out of
+                        // its trap.
+                        if (libraryModalOpen) return@onPreviewKeyEvent false
                         if (!dockVisible) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
                         if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
-                        if (dockHasFocus || !homeContentHasFocus) {
-                            runCatching { homeFocusRequester.requestFocus() }
-                            if (!focusManager.moveFocus(FocusDirection.Up) && screen == Screen.HOME) {
-                                // Spatial search found nothing above
-                                // the dock — on home the free-placement
-                                // grid can leave the dock's column
-                                // empty all the way up, and re-running
-                                // the same search on every stick-up
-                                // trapped focus in the dock until a
-                                // touch (Chris, Dec 11). Request the
-                                // home content group directly instead:
-                                // deterministic, no search involved.
-                                runCatching { homeContentFocusRequester.requestFocus() }
+                        // Bug 3 (Dec 20): the rescue below used to
+                        // request the content group only on HOME,
+                        // so in the console/library view focus
+                        // stuck in the dock — spatial search up
+                        // from the dock found no console and every
+                        // retry re-ran the same failing search
+                        // (from the leftmost Home item, the worst
+                        // beam origin). The rescue now covers
+                        // every dock screen and goes straight to
+                        // the deterministic target: when search
+                        // fails and focus is on the dock (or
+                        // lost), request the current screen's
+                        // content group directly — no re-anchor,
+                        // no second search. When focus is
+                        // genuinely at the top of the content, Up
+                        // correctly does nothing.
+                        val contentHasFocus = when (screen) {
+                            Screen.HOME -> homeContentHasFocus
+                            Screen.LIBRARY -> libraryContentHasFocus
+                            Screen.APPS -> appsContentHasFocus
+                            Screen.SETTINGS -> settingsContentHasFocus
+                            else -> homeContentHasFocus
+                        }
+                        if (dockHasFocus || !contentHasFocus) {
+                            val contentRequester = when (screen) {
+                                Screen.HOME -> homeContentFocusRequester
+                                Screen.LIBRARY -> libraryContentFocusRequester
+                                Screen.APPS -> appsContentFocusRequester
+                                Screen.SETTINGS -> settingsContentFocusRequester
+                                else -> null
+                            }
+                            val landed = contentRequester?.let {
+                                runCatching { it.requestFocus(); true }.getOrDefault(false)
+                            }
+                            RiftEditFocus.log(
+                                "dock up-rescue screen=$screen dockFocus=$dockHasFocus contentReq=$landed"
+                            )
+                            if (landed != true) {
+                                runCatching { homeFocusRequester.requestFocus() }
                             }
                             return@onPreviewKeyEvent true
                         }
@@ -5394,11 +5537,30 @@ fun LauncherApp(
                         if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         if (event.nativeKeyEvent.keyCode != KeyEvent.KEYCODE_DPAD_DOWN) return@onPreviewKeyEvent false
                         if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS) return@onPreviewKeyEvent false
+                        // Bug 19 (Dec 20): this rescue ran before
+                        // the Cover Flow detail's own handler
+                        // (preview pass is top-down), so Down at
+                        // the metadata bottom stole focus to the
+                        // dock instead of scrolling — and Y went
+                        // dead. Stand down while a library modal
+                        // owns focus; its handler scrolls.
+                        if (libraryModalOpen) return@onPreviewKeyEvent false
                         if (!dockVisible || homeEditing) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
                         if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
-                        if (!homeContentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
+                        // Bug 17: the down-rescue keys off the
+                        // CURRENT screen's content focus, not
+                        // home's — on Library/Apps the home flag
+                        // is always false, so this rescue never
+                        // fired there.
+                        val contentHasFocus = when (screen) {
+                            Screen.HOME -> homeContentHasFocus
+                            Screen.LIBRARY -> libraryContentHasFocus
+                            Screen.APPS -> appsContentHasFocus
+                            else -> homeContentHasFocus
+                        }
+                        if (!contentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
                         runCatching { homeFocusRequester.requestFocus() }
                         true
@@ -5528,7 +5690,10 @@ fun LauncherApp(
                                 driveModeAtTop = driveModeAtTop,
                                 driveModeSize = driveModeSize,
                                 bottomClearanceDp = dockClearance.value,
-                                dockHidden = !dockVisible
+                                dockHidden = !dockVisible,
+                                // Bug 12: the canvas is fixed-height
+                                // too — same 6-row cell as Pages.
+                                fixedHeight = true
                             )
                             val canvasWidthDp = (continuousMetrics.horizontalPaddingDp +
                                 canvasCols * continuousMetrics.cellWidthDp).dp
@@ -5696,6 +5861,9 @@ fun LauncherApp(
                                         }
                                     } else {
                                         focusedHomeItem = item
+                                        // Bug 17: remember the origin
+                                        // tile across tab swaps.
+                                        item?.widgetId?.let { lastHomeTileId = it }
                                     }
                                 },
                                 onOpenWidgetDetail = { detailWidgetId = it.id },
@@ -5708,9 +5876,17 @@ fun LauncherApp(
                                 // groups meant a request could hit a
                                 // disposing node (crash) or land on
                                 // the wrong page (focus desync).
-                                contentFocusRequester = if (homePage == currentHomePage) {
+                                // Bug 17: scroll-right's canvas is
+                                // one content group (homePage 0)
+                                // while currentHomePage tracks the
+                                // visible slice — attach the
+                                // requester for the canvas too, or
+                                // the dock rescue requests an
+                                // unattached requester past slice 1.
+                                contentFocusRequester = if (continuousCanvas || homePage == currentHomePage) {
                                     homeContentFocusRequester
                                 } else null,
+                                restoreTileId = lastHomeTileId,
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
@@ -5728,7 +5904,12 @@ fun LauncherApp(
                                     mode = homeLayoutMode,
                                     pages = homePages,
                                     currentPage = currentHomePage,
-                                    onPageChange = { currentHomePage = it },
+                                    onPageChange = {
+                                        // Bug 8: every page write
+                                        // carries its writer tag.
+                                        RiftEditFocus.log("pages write settled->$it")
+                                        currentHomePage = it
+                                    },
                                     editing = homeEditing,
                                     onAddPage = ::addHomePage,
                                     onDeletePage = { index -> deletePageConfirm = index },
@@ -5739,7 +5920,18 @@ fun LauncherApp(
                             }
                         }
                         Screen.LIBRARY -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
+                            // Bug 3/17: library content focus group
+                            // (entry seeding + dock Up-rescue target).
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .focusRequester(libraryContentFocusRequester)
+                                    .focusGroup()
+                                    .onFocusChanged { libraryContentHasFocus = it.hasFocus }
+                            ) {
                             LibraryScreen(
+                            yPressRequests = yPressRequests.collectAsState().value,
+                            onModalFocusChanged = { libraryModalOpen = it },
                             games = visibleGames,
                             milestoneStates = milestoneStates,
                             milestoneCapturesCount = capturesCount,
@@ -5930,6 +6122,7 @@ fun LauncherApp(
                             userName = userName,
                             bottomClearance = dockClearance
                             )
+                            }
                         }
                         // Apps tab (v0.1.11): the drawer is a real tab
                         // now, not a bottom-sheet overlay — same
@@ -5939,7 +6132,15 @@ fun LauncherApp(
                         // is no sheet to dismiss any more.
                         // Layout A tile backs follow the tile
                         // transparency setting, like Home/Library.
-                        Screen.APPS -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) { AppDrawerTab(
+                        Screen.APPS -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
+                            // Bug 17: apps content focus group.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .focusRequester(appsContentFocusRequester)
+                                    .focusGroup()
+                                    .onFocusChanged { appsContentHasFocus = it.hasFocus }
+                            ) { AppDrawerTab(
                             apps = installedApps,
                             layout = drawerLayout,
                             onLayoutSelected = { layout ->
@@ -5988,8 +6189,14 @@ fun LauncherApp(
                                 }
                             },
                             bottomClearance = dockClearance
-                        ) }
-                        Screen.SETTINGS -> SettingsScreen(
+                        ) } }
+                        Screen.SETTINGS -> Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusRequester(settingsContentFocusRequester)
+                                .focusGroup()
+                                .onFocusChanged { settingsContentHasFocus = it.hasFocus }
+                        ) { SettingsScreen(
                             // v0.1.12: no home-style picker — the
                             // styles are widgets now.
                             userName = userName,
@@ -6212,7 +6419,7 @@ fun LauncherApp(
                             onUpdateAvailable = { tag, versionCode ->
                                 updatePrompt = tag to versionCode
                             }
-                        )
+                        ) }
                         Screen.ARTWORK -> ArtworkScreen(
                             games = visibleGames,
                             gameArtwork = gameArtwork,
@@ -6329,7 +6536,10 @@ fun LauncherApp(
                 // constant 8dp, so hiding the dock reveals no extra
                 // space and the layout never shifts.
                 AnimatedVisibility(
-                    visible = dockVisible,
+                    // Bug 6: the dock steps aside while editing —
+                    // the edit bar overlays its zone, and B/Done
+                    // (exitHomeEdit) brings the dock back.
+                    visible = dockVisible && !homeEditing,
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                     modifier = Modifier.align(
@@ -6357,7 +6567,9 @@ fun LauncherApp(
                     )
                 }
                 AnimatedVisibility(
-                    visible = !dockVisible && dockAutoHide != DockAutoHide.OFF,
+                    // Bug 6: no dock strip during editing either —
+                    // the edit bar owns the bottom zone.
+                    visible = !dockVisible && dockAutoHide != DockAutoHide.OFF && !homeEditing,
                     enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
                     exit = fadeOut(),
                     modifier = Modifier.align(Alignment.BottomCenter)
@@ -6558,16 +6770,17 @@ fun LauncherApp(
                 // Edit-mode chrome. Fix round (Dec 19, 2026,
                 // Note 2): ONE compact bottom row — Done /
                 // Layout & pages / + Add widget with slim
-                // hints — sitting just above the dock's
-                // clearance strip (dockClearance grows by the
-                // bar's height while editing, so content
-                // scrolls clear). Up returns focus to the
-                // last tile frame.
+                // hints. Bug 6 (Dec 20 retest): the bar sits
+                // at the very bottom OVERLAYING the dock zone
+                // (the dock hides while editing; B/Done exits
+                // and the dock returns) instead of floating
+                // above it covering tile rows. Up returns
+                // focus to the last tile frame.
                 if (homeEditing && screen == Screen.HOME) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .padding(bottom = (dockClearance - 50.dp).coerceAtLeast(8.dp))
+                            .padding(bottom = 10.dp)
                             .clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                             .background(androidx.compose.ui.graphics.Color(0xF5141318))
                             .border(
@@ -6576,12 +6789,18 @@ fun LauncherApp(
                                 androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
                             )
                             .padding(horizontal = 12.dp, vertical = 8.dp)
+                            // Bug 17: the chrome is a focus group
+                            // so its requester reliably delegates
+                            // to the first pill; the claim result
+                            // is logged (it was silent before).
                             .focusRequester(editChromeFocus)
+                            .focusGroup()
                             .onPreviewKeyEvent { e ->
                                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
                                     e.key == androidx.compose.ui.input.key.Key.DirectionUp
                                 ) {
-                                    runCatching { lastEditFrameFocus?.requestFocus() }
+                                    val landed = runCatching { lastEditFrameFocus?.requestFocus(); true }.getOrDefault(false)
+                                    RiftEditFocus.log("edit chrome up -> frame req=$landed")
                                     true
                                 } else false
                             },
@@ -7059,6 +7278,7 @@ fun LauncherApp(
                 if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN && index > 0) {
                     scope.launch { repository.setHomeLayoutMode(HomeLayoutMode.PAGES) }
                 }
+                RiftEditFocus.log("pages write sheetSelect->$index")
                 currentHomePage = index
             }
             val homeSheetLayout: (HomeLayoutMode) -> Unit = { mode ->
@@ -7339,6 +7559,7 @@ fun LauncherApp(
                         if (homeLayoutMode == HomeLayoutMode.SCROLL_DOWN && index > 0) {
                             scope.launch { repository.setHomeLayoutMode(HomeLayoutMode.PAGES) }
                         }
+                        RiftEditFocus.log("pages write overview->$index")
                         currentHomePage = index
                     },
                     onDeletePage = { index -> deletePageConfirm = index },
@@ -7369,6 +7590,16 @@ fun LauncherApp(
                 )
             }
             if (addWidgetPickerOpen) {
+                // Bug 8 (Dec 20): the picker targets the page
+                // Chris opened it FROM, captured at open time.
+                // Even if currentHomePage drifts while the
+                // picker is up, placement lands on the captured
+                // page — the round-trip can never retarget to
+                // page 1.
+                val pickerPage = remember(addWidgetPickerOpen) {
+                    currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+                }
+                RiftEditFocus.log("picker open: captured page=$pickerPage current=$currentHomePage")
                 val pickerConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
                 val pickerMetrics = homeGridMetrics(
                     viewportWidthDp = if (homeViewportWidthDp > 0f) homeViewportWidthDp
@@ -7376,16 +7607,18 @@ fun LauncherApp(
                     viewportHeightDp = if (homeViewportHeightDp > 0f) homeViewportHeightDp
                         else pickerConfiguration.screenHeightDp.toFloat() / uiScale.coerceAtLeast(0.1f),
                     statsStripVisible = statsStripVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
                     statSizes = statSizes,
                     hiddenStats = hiddenStats,
                     statOrder = statOrder,
                     driveModeVisible = driveModeVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
                     driveModeAtTop = driveModeAtTop,
                     driveModeSize = driveModeSize,
                     bottomClearanceDp = dockClearance.value,
-                    dockHidden = !dockVisible
+                    dockHidden = !dockVisible,
+                    // Bug 12: preview cell = placed cell.
+                    fixedHeight = homeLayoutMode != HomeLayoutMode.SCROLL_DOWN
                 )
                 AddWidgetPickerSheet(
                     games = visibleGames,
@@ -7401,27 +7634,25 @@ fun LauncherApp(
                     widgets = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) {
                         homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
                     } else homeWidgets.filter {
-                        it.page == currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+                        it.page == pickerPage
                     },
                     pinnedItems = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) {
                         pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
                     } else pinnedItems.filter {
-                        it.page == currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+                        it.page == pickerPage
                     },
                     layoutMode = homeLayoutMode,
-                    pageIndex = currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0)),
+                    pageIndex = pickerPage,
                     pageCount = homePages.size.coerceAtLeast(1),
-                    pageName = homePages.getOrNull(
-                        currentHomePage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
-                    )?.name ?: "Home",
+                    pageName = homePages.getOrNull(pickerPage)?.name ?: "Home",
                     statsStripVisible = statsStripVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
                     pageRowCapacity = pickerMetrics.rowCapacity,
                     homeGridMetrics = pickerMetrics,
                     hiddenStats = hiddenStats,
                     statOrder = statOrder,
                     driveModeVisible = driveModeVisible &&
-                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || currentHomePage == 0),
+                        (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT || pickerPage == 0),
                     controllerType = controllerType,
                     playtime = playtime,
                     jumpBackInGame = jumpBackInGame,

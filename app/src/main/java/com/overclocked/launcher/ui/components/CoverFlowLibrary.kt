@@ -280,7 +280,6 @@ fun CoverFlowLibrary(
     onToggleFavorite: (GameEntry) -> Unit,
     onFetchMetadata: (GameEntry) -> Unit,
     modifier: Modifier = Modifier,
-    onYPressGame: (GameEntry) -> Unit = {},
     /** Dec 19 Y menu: the detail's own manage layer data + actions (existing app actions, wired through). */
     beatenGameIds: Set<String> = emptySet(),
     playlists: List<Playlist> = emptyList(),
@@ -307,6 +306,15 @@ fun CoverFlowLibrary(
      * reclaimed bottom strip shows more About/Milestones text.
      */
     detailBottomClearance: Dp = 26.dp,
+    /**
+     * Bug 19 (Dec 20): activity-level Y press counter. The
+     * detail's Y routes through this counter, not key-event
+     * delivery, so Y works even if Compose focus escaped the
+     * detail (the dock rescue's requestFocus bypassed the
+     * exit trap after metadata scroll, and preview handlers
+     * only fire for the focused node's ancestors).
+     */
+    yPressRequests: Int = 0,
     /** Render-test hooks. */
     initialIndex: Int = 0,
     initiallySelected: Boolean = false,
@@ -343,6 +351,21 @@ fun CoverFlowLibrary(
         )
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
+    // Bug 19: focus-independent Y. Baseline guards the stale
+    // count on first composition; the toggle only acts while
+    // a detail is open (browsing Y stays a no-op, Bug 18).
+    var lastYPress by remember { mutableIntStateOf(yPressRequests) }
+    LaunchedEffect(yPressRequests) {
+        if (yPressRequests != lastYPress) {
+            lastYPress = yPressRequests
+            if (selected != null) {
+                detailMenuOpen = !detailMenuOpen
+                RiftEditFocus.log(
+                    "coverflow Y (counter) -> menuOpen=$detailMenuOpen game=${games.getOrNull(selected!!)?.id}"
+                )
+            }
+        }
+    }
     // Dec 19 bottom-gap fix: clear the root backdrop once the
     // detail has fully closed (selected clears after the close
     // animation, so the art shrinks back into the carousel
@@ -440,24 +463,13 @@ fun CoverFlowLibrary(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            // 0.5.9 Y-after-scroll fix: Y is handled here, at
-            // the screen root, whenever a detail is open — not
-            // only inside the panel. Scrolling the metadata
-            // could move focus out of the panel (D-pad focus
-            // travel escaping to the carousel behind it), and
-            // key events then never reached the panel's
-            // handler, so Y went dead until the detail was
-            // reopened. The root sees every key first, whatever
-            // holds focus; the panel keeps its own handler and
-            // a focus trap as the second line of defence.
-            .onPreviewKeyEvent { e ->
-                if (selected != null && e.type == KeyEventType.KeyDown &&
-                    e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0
-                ) {
-                    detailMenuOpen = !detailMenuOpen
-                    true
-                } else false
-            }
+            // Bug 19 (Dec 20): Y no longer routes through key
+            // delivery at all — preview handlers only fire for
+            // the focused node's ancestors, so when focus
+            // escaped the detail (dock rescue after metadata
+            // scroll) Y went dead. The activity Y counter
+            // (yPressRequests) owns the toggle now; the panel
+            // keeps its trap + self-heal as the focus line.
     ) {
         val wPx = with(density) { maxWidth.toPx() }
         val hPx = with(density) { maxHeight.toPx() }
@@ -546,13 +558,20 @@ fun CoverFlowLibrary(
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.ButtonA -> {
                                 if (down && e.nativeKeyEvent.repeatCount == 0) select(target); true
                             }
-                            Key.ButtonY -> {
-                                if (down && e.nativeKeyEvent.repeatCount == 0) games.getOrNull(target)?.let(onYPressGame); true
-                            }
+                            // Bug 18 (Dec 20): Y while browsing
+                            // does nothing. It used to open the
+                            // old game-details screen — removed;
+                            // A opens the new detail, and Y
+                            // inside the detail opens the
+                            // manage layer. Consumed so no other
+                            // handler acts on it either.
+                            Key.ButtonY -> true
                             else -> false
                         }
                     }
-                    .focusable()
+                    // Bug 17: the carousel cannot hold focus
+                    // behind its own detail.
+                    .focusable(enabled = selected == null)
                     .pointerInput(last) {
                         val tracker = VelocityTracker()
                         detectHorizontalDragGestures(
@@ -1232,6 +1251,23 @@ internal fun CoverFlowDetailPanel(
         kotlinx.coroutines.delay(90)
         runCatching { if (menuOpen) firstChipFocus.requestFocus() else launchFocus.requestFocus() }
     }
+    // Bug 19: focus self-heal. If focus leaves the panel while
+    // the detail is open (dock rescue bypassing the exit trap,
+    // a tap on non-focusable art), pull it back to the layer
+    // owner and log the escape. Y itself no longer depends on
+    // focus (activity counter), but D-pad travel does.
+    var panelHasFocus by remember { mutableStateOf(false) }
+    LaunchedEffect(panelHasFocus, menuOpen) {
+        if (!panelHasFocus) {
+            kotlinx.coroutines.delay(140)
+            if (!panelHasFocus) {
+                val ok = runCatching {
+                    if (menuOpen) firstChipFocus.requestFocus() else launchFocus.requestFocus()
+                }.getOrNull()
+                RiftEditFocus.log("coverflow detail heal req=$ok menuOpen=$menuOpen")
+            }
+        }
+    }
     Column(
         modifier
             // 0.5.9 Y-after-scroll fix: trap focus inside the
@@ -1240,6 +1276,7 @@ internal fun CoverFlowDetailPanel(
             // it — escaped focus was how scrolling killed Y.
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()
+            .onFocusChanged { panelHasFocus = it.hasFocus }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
             // Fix round (Chris's Odin test, Dec 19, 2026): the
             // right stick's wheel scrolls are dispatched at the
@@ -1270,9 +1307,11 @@ internal fun CoverFlowDetailPanel(
                 val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
                 val key = e.key
                 when {
-                    down && key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
-                        onMenuOpenChange(!menuOpen); true
-                    }
+                    // Bug 19: Y is owned by the activity counter
+                    // (see yPressRequests) — handling it here too
+                    // would double-toggle. Consume so nothing
+                    // else acts on it.
+                    down && key == Key.ButtonY -> true
                     down && key == Key.ButtonB -> {
                         when {
                             playlistOpen -> playlistOpen = false

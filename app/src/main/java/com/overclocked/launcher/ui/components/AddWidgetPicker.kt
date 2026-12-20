@@ -83,6 +83,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,7 +109,6 @@ import com.overclocked.launcher.data.BuiltInBackground
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
-import com.overclocked.launcher.data.homeCellDp
 import com.overclocked.launcher.data.squarePresetSize
 import com.overclocked.launcher.data.statPresetSize
 import com.overclocked.launcher.data.tileSizeForCells
@@ -373,11 +373,22 @@ fun AddWidgetPickerSheet(
     val context = LocalContext.current
     // The real square-cell size: presets and previews derive
     // from it so picker footprints match migrated tiles.
+    // Bug 12 (Dec 20, 2026): the fallback cell must be
+    // the placed grid's cell — in fixed-height modes that
+    // is the both-constraints cell, not the width-only
+    // one, or preset footprints and previews drift from
+    // the placed result (Note 26).
     val pickerCellDp = homeGridMetrics?.cellWidthDp
-        ?: homeCellDp(
-            (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 40f)
-                .coerceAtLeast(0f)
-        )
+        ?: com.overclocked.launcher.data.homeGridMetrics(
+            viewportWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat(),
+            viewportHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat(),
+            statsStripVisible = statsStripVisible,
+            hiddenStats = hiddenStats,
+            statOrder = statOrder,
+            driveModeVisible = driveModeVisible,
+            bottomClearanceDp = 94f,
+            fixedHeight = layoutMode != HomeLayoutMode.SCROLL_DOWN
+        ).cellWidthDp
     var step by remember { mutableStateOf(PickerStep.MAIN) }
     var wallpaperOpen by remember { mutableStateOf(false) }
     var focusZone by remember { mutableStateOf(FocusZone.LIST) }
@@ -392,7 +403,19 @@ fun AddWidgetPickerSheet(
         listOf(
             PickerEntry(
                 "clock", "Clock", "Time and date, big enough to read across the room.",
-                { idx -> wideSize(idx, pickerCellDp) },
+                // Bug 7 audit (Dec 20, 2026): Clock is a
+                // shrink-wrap widget — S is time only,
+                // M adds day/date, L adds seconds +
+                // chips. The migrated wide presets started
+                // it at 4x3 / 8x3 / 8x5 cells of mostly
+                // air; these footprints hug the content.
+                { idx ->
+                    when (idx) {
+                        0 -> com.overclocked.launcher.data.tileSizeForCells(4, 1)
+                        2 -> com.overclocked.launcher.data.tileSizeForCells(8, 3)
+                        else -> com.overclocked.launcher.data.tileSizeForCells(6, 2)
+                    }
+                },
                 enabled = dedupWidgets.none { it.type == HomeWidgetType.CLOCK },
                 disabledText = "Already on home"
             ),
@@ -416,7 +439,20 @@ fun AddWidgetPickerSheet(
             ),
             PickerEntry(
                 "cluster-tune", "Cluster Tune", "Performance profiles for the cluster — switch modes without opening settings.",
-                { idx -> wideSize(idx, pickerCellDp) },
+                // Bug 7 (Dec 20, 2026): shrink-wrap
+                // footprints from Chris's target shots —
+                // Medium auto-selects ~5 cols x 2 rows
+                // (header + pills + "Applied in
+                // ClusterTune."), Small ~5 x 1 slim pills
+                // with no footer. The migrated wide
+                // presets opened at ~8x3 with dead space.
+                { idx ->
+                    if (idx == 0) {
+                        com.overclocked.launcher.data.tileSizeForCells(5, 1)
+                    } else {
+                        com.overclocked.launcher.data.tileSizeForCells(5, 2)
+                    }
+                },
                 enabled = !driveModeVisible && dedupWidgets.none { it.type == HomeWidgetType.DRIVE_MODES },
                 disabledText = "Already on home",
                 sizeCount = 2
@@ -474,7 +510,18 @@ fun AddWidgetPickerSheet(
             // widget (placed battery stats migrate to it).
             PickerEntry(
                 "storage", "Storage", "Internal and SD card space, with a warning before a card fills up.",
-                { idx -> wideSize(idx, pickerCellDp) },
+                // Bug 7 audit (Dec 20, 2026): Storage
+                // shrink-wraps too — header + two volume
+                // bars fit two rows; Medium earns width
+                // for the bars, not height. (Wide presets
+                // started it 4x3 / 8x3.)
+                { idx ->
+                    if (idx == 0) {
+                        com.overclocked.launcher.data.tileSizeForCells(4, 2)
+                    } else {
+                        com.overclocked.launcher.data.tileSizeForCells(7, 2)
+                    }
+                },
                 enabled = widgets.none { it.type == HomeWidgetType.STORAGE },
                 disabledText = "Already on this page",
                 // Phase 4: Storage lost its Large size.
@@ -659,7 +706,12 @@ fun AddWidgetPickerSheet(
         hiddenStats = hiddenStats,
         statOrder = statOrder,
         driveModeVisible = driveModeVisible,
-        bottomClearanceDp = 94f
+        bottomClearanceDp = 94f,
+        // Bug 12 (Dec 20, 2026): the fallback must derive
+        // the same fixed-height cell the placed grid uses,
+        // or preview and placed footprints drift apart
+        // (Note 26).
+        fixedHeight = fixedHeight
     )).let {
         if (homeGridMetrics == null && pageRowCapacity > 0) it.copy(rowCapacity = pageRowCapacity) else it
     }
@@ -1897,7 +1949,10 @@ private fun HomePreview(
             hiddenStats = hiddenStats,
             statOrder = statOrder,
             driveModeVisible = driveModeVisible,
-            bottomClearanceDp = 94f
+            bottomClearanceDp = 94f,
+            // Bug 12 (Dec 20, 2026): same fixed-height cell
+            // as the placed grid (Note 26 preview = placed).
+            fixedHeight = fixedHeight
         ).let { if (pageRowCapacity > 0) it.copy(rowCapacity = pageRowCapacity) else it }
         val realPageWidthDp = metrics.viewportWidthDp.coerceAtLeast(1f)
         val realPageHeightDp = metrics.viewportHeightDp.coerceAtLeast(1f)
@@ -2749,19 +2804,15 @@ private fun GamePinPreview(
             contentAlignment = Alignment.Center
         ) {
             if (bitmap != null) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.88f)
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape((fs * 0.9f).dp))
-                ) {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = game.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                // Bug 2 (Dec 20, 2026): preview = placed —
+                // the hero face fills the whole tile,
+                // crop-to-fill, no inset 16:9 box.
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = game.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             } else {
                 Text(
                     game.title,
@@ -3416,14 +3467,16 @@ private fun ClockPreview(
     rows: Int = 2,
     twelveHour: Boolean = false
 ) {
-    // Square-grid re-derivation (Note 26): placed size
-    // classes — Small is narrow or short (time only); Large
-    // adds seconds, the 12H/24H chip and the day-of-year
-    // calendar line. New placements default to 24-hour
-    // (addClockWidget writes target ""); existing tiles pass
-    // their stored format through.
-    val small = rows <= 2 || span <= 4
-    val large = !small && (rows >= 5 || rows * LocalHomeCellDp.current >= 260f)
+    // Bug 7 (Dec 20, 2026): placed size classes under
+    // the shrink-wrap presets (S 4x1 time only, M 6x2
+    // day/time/date, L 8x3 seconds + chips) — the same
+    // real-height rule ClockWidgetCard uses. New
+    // placements default to 24-hour (addClockWidget
+    // writes target ""); existing tiles pass their
+    // stored format through.
+    val previewHeightDp = rows * LocalHomeCellDp.current
+    val small = rows <= 1 || previewHeightDp < 120f
+    val large = !small && previewHeightDp >= 210f && span >= 5
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(large) {
         while (true) {
@@ -4123,33 +4176,40 @@ private fun ClusterTunePreview(
             "Ready" + (status.executionMethod?.let { " · $it" } ?: "") +
                 (currentMode?.let { " · ${it.label} active" } ?: "")
     }
-    // Fix round (Notes 17/26): Cluster Tune, never
-    // "Performance" stats — and the form follows the
-    // placed card's compact toggle: compact is pills plus
-    // an attention line only when something needs it;
-    // expanded adds the status line and the note.
+    // Bug 7 (Dec 20, 2026): preview = placed, in the
+    // shrink-wrapped forms from Chris's target shots.
+    // The placed card reads PERFORMANCE + "<mode>
+    // active" over four mode pills; Medium (2 rows)
+    // adds the "Applied in ClusterTune." line, Small
+    // (1 row) is slim pills with no footer. Attention
+    // text (not-ready states) replaces the footer line
+    // at Medium and rides the header at Small.
     val ready = ui?.status is ClusterTune.Status.Ready
+    val attention = ui?.note ?: if (!ready) statusText else null
+    val slim = rows <= 1
     MockWidgetCard("Cluster Tune", null, fs, fillHeight) {
-        if (data.driveModeCompact) {
-            val attention = ui?.note ?: if (!ready) statusText else null
-            if (attention != null) {
-                Text(
-                    attention,
-                    style = sans(fs * 1.4f, 500, MockMuted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height((fs * 0.8f).dp))
-            }
-        } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                statusText,
-                style = sans(fs * 1.4f, 500, MockMuted),
-                maxLines = 2,
+                "PERFORMANCE",
+                style = mono(fs * 1.05f, 700, MockMuted, 0.2f),
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                when {
+                    currentMode != null -> "${currentMode.label} active"
+                    slim && attention != null -> attention
+                    else -> "Not active"
+                },
+                style = sans(fs * 1.25f, 600, MockMuted),
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height((fs * 0.8f).dp))
         }
+        Spacer(Modifier.height((fs * if (slim) 0.5f else 0.8f).dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
@@ -4158,16 +4218,14 @@ private fun ClusterTunePreview(
                 PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f))
             }
         }
-        if (!data.driveModeCompact) {
-            ui?.note?.let { note ->
-                Spacer(Modifier.height((fs * 0.7f).dp))
-                Text(
-                    note,
-                    style = sans(fs * 1.35f, 500, MockMuted),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        if (!slim) {
+            Spacer(Modifier.height((fs * 0.6f).dp))
+            Text(
+                attention ?: "Applied in ClusterTune.",
+                style = sans(fs * 1.3f, 500, MockMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -4995,12 +5053,16 @@ private fun UpdatesPreview(
     val state = data.updateState
     val emuStates by com.overclocked.launcher.data.DownloadsHub.emulatorStates(context)
         .collectAsState(initial = emptyMap())
-    val emuUpdates by produceState(
-        initialValue = emptyList<EmulatorUpdate>(), emuStates
+    // Bug 9/10 (Dec 20, 2026): preview = placed — the
+    // same status rows the card shows (ready first, then
+    // current installs, with their real logos), not just
+    // the ready subset.
+    val emuRows by produceState(
+        initialValue = emptyList<EmulatorStatusRow>(), emuStates
     ) {
-        value = withContext(Dispatchers.IO) { emulatorUpdates(context, emuStates) }
+        value = withContext(Dispatchers.IO) { emulatorStatusRows(context, emuStates) }
     }
-    val count = (if (state.available) 1 else 0) + emuUpdates.size
+    val count = (if (state.available) 1 else 0) + emuRows.count { it.ready }
     MockWidgetCard("Updates", "$count", fs, fillHeight) {
         PreviewUpdateRow(
             "Rift",
@@ -5016,26 +5078,29 @@ private fun UpdatesPreview(
                 else -> "Not checked yet — tap to check"
             },
             if (state.available) MockGreen else MockMuted,
-            fs
+            fs,
+            logoBitmap = rememberRiftAppIcon()
         )
-        // Placed density: the same rowsFit math the card
-        // uses on its real height (the Rift row takes one).
-        val emuTake = ((((rows * LocalHomeCellDp.current - 78f) / 47f).toInt()
-            .coerceIn(1, 10)) - 1).coerceAtLeast(0)
-        if (emuUpdates.isNotEmpty() && emuTake > 0) {
-            emuUpdates.take(emuTake).forEach { update ->
+        // Placed density (Bug 9, Dec 20, 2026): the same
+        // real-height rule the card uses — compact rows,
+        // count from available height (the Rift row
+        // takes one slot).
+        val emuTake = (updatesRowCount(rows * LocalHomeCellDp.current) - 1).coerceAtLeast(0)
+        if (emuRows.isNotEmpty() && emuTake > 0) {
+            emuRows.take(emuTake).forEach { row ->
                 Spacer(Modifier.height((fs * 0.5f).dp))
                 PreviewUpdateRow(
-                    update.name,
-                    "${com.overclocked.launcher.data.AppUpdate.displayTag(update.tag)} available",
-                    MockGreen,
-                    fs
+                    row.name,
+                    row.status,
+                    if (row.ready) MockGreen else MockMuted,
+                    fs,
+                    logoRes = row.logoRes
                 )
             }
-            if (emuUpdates.size > emuTake) {
+            if (emuRows.size > emuTake) {
                 Spacer(Modifier.height((fs * 0.5f).dp))
                 Text(
-                    "+${emuUpdates.size - emuTake} more in Downloads",
+                    "+${emuRows.size - emuTake} more in Downloads",
                     style = sans(fs * 1.35f, 500, MockMuted),
                     maxLines = 1
                 )
@@ -5053,16 +5118,55 @@ private fun UpdatesPreview(
 }
 
 @Composable
-private fun PreviewUpdateRow(name: String, status: String, statusColor: Color, fs: Float) {
+private fun PreviewUpdateRow(
+    name: String,
+    status: String,
+    statusColor: Color,
+    fs: Float,
+    logoRes: Int? = null,
+    logoBitmap: androidx.compose.ui.graphics.ImageBitmap? = null
+) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, style = sans(fs * 1.5f, 800, MockText), maxLines = 1)
-        Spacer(Modifier.width((fs * 0.7f).dp))
-        Text(
-            status,
-            style = sans(fs * 1.4f, 600, statusColor),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        // Bug 10: the preview chip fills edge-to-edge
+        // like the placed row's squircle.
+        val chipSize = (fs * 2.6f).dp
+        Box(
+            modifier = Modifier
+                .size(chipSize)
+                .clip(RoundedCornerShape((fs * 0.8f).dp))
+                .background(Color.White.copy(alpha = 0.07f)),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                logoBitmap != null -> Image(
+                    bitmap = logoBitmap,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                logoRes != null -> Image(
+                    painter = painterResource(logoRes),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                else -> Text(
+                    name.take(1).uppercase(),
+                    style = sans(fs * 1.3f, 800, MockText),
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(Modifier.width((fs * 0.8f).dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(name, style = sans(fs * 1.5f, 800, MockText), maxLines = 1)
+            Text(
+                status,
+                style = sans(fs * 1.3f, 600, statusColor),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -5187,13 +5291,19 @@ private fun BatteryForecastPreview(
                 }
                 Spacer(Modifier.width((fs * 1f).dp))
                 Text(
-                    when {
-                        charging && chargeRate != null && level < 100 ->
-                            "≈${formatPlaytime(((100 - level) / chargeRate * 60).roundToInt())} to full"
-                        charging -> "Charging…"
-                        minutesLeft != null -> "≈${formatPlaytime(minutesLeft)} at this draw"
-                        else -> "Learning your drain…"
-                    },
+                    // Bug 11: the placed card's condensed
+                    // small-form line, so preview and placed
+                    // say the same thing at small sizes.
+                    batteryCondensedStatus(
+                        charging = charging,
+                        minutesLeft = minutesLeft,
+                        minutesToFull = if (charging && chargeRate != null && level < 100) {
+                            ((100 - level) / chargeRate * 60).roundToInt()
+                        } else {
+                            null
+                        },
+                        watts = null
+                    ),
                     style = sans(fs * 1.5f, 700, MockText.copy(alpha = 0.9f)),
                     maxLines = 2
                 )

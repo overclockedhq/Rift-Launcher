@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -149,6 +150,55 @@ class DownloadManagerTest {
         gate.complete(Unit)
         awaitStatus(id, DownloadManager.Status.DONE)
         assertEquals(1f, DownloadManager.task(id)?.progress)
+        DownloadManager.dismiss(id)
+    }
+
+    // ---- Bug 14: completion notices fire exactly once ----
+
+    @Test
+    fun `completion gate fires once per finished run`() {
+        val gate = DownloadCompletionGate()
+        assertTrue(gate.consume("drv:a", 1_000L))
+        // Console re-entry observes the same DONE again: silent.
+        assertFalse(gate.consume("drv:a", 1_000L))
+        assertFalse(gate.consume("drv:a", 1_000L))
+    }
+
+    @Test
+    fun `completion gate seeds a pre-existing finish without firing`() {
+        val gate = DownloadCompletionGate()
+        // First observed long after completion (console entry):
+        // seeded, so no later observation can replay it.
+        gate.seed("drv:b", 2_000L)
+        assertFalse(gate.consume("drv:b", 2_000L))
+    }
+
+    @Test
+    fun `completion gate fires again for a re-downloaded run`() {
+        val gate = DownloadCompletionGate()
+        assertTrue(gate.consume("drv:c", 3_000L))
+        // Same id, new run, new finish timestamp.
+        assertTrue(gate.consume("drv:c", 4_000L))
+        assertFalse(gate.consume("drv:c", 4_000L))
+    }
+
+    @Test
+    fun `completion gate reset forgets the id and zero never fires`() {
+        val gate = DownloadCompletionGate()
+        assertFalse(gate.consume("drv:d", 0L))
+        assertTrue(gate.consume("drv:d", 5_000L))
+        gate.reset("drv:d")
+        assertTrue(gate.consume("drv:d", 5_000L))
+    }
+
+    @Test
+    fun `manager completion notice is consumed once across re-observations`() = runBlocking {
+        val id = DownloadManager.enqueue("test-notice", DownloadManager.Kind.DRIVER, "N") { "loc" }
+        awaitStatus(id, DownloadManager.Status.DONE)
+        val finishedAt = DownloadManager.task(id)?.finishedAtMs ?: 0L
+        assertTrue(finishedAt > 0L)
+        assertTrue(DownloadManager.consumeCompletionNotice(id, finishedAt))
+        assertFalse(DownloadManager.consumeCompletionNotice(id, finishedAt))
         DownloadManager.dismiss(id)
     }
 

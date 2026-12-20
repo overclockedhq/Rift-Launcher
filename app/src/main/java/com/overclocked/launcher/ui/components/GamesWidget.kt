@@ -115,6 +115,13 @@ fun GamesLibraryWidgetCard(
         }
         games.sortedWith(compareBy({ score(it) }, { it.title.lowercase() })).take(30)
     }
+    // Bug 17 / W1 (Dec 20, 2026): sole edit ring — the
+    // card clears its focused state on edit entry and
+    // draws no outline while editing; the frame ring is
+    // the only one.
+    LaunchedEffect(editing) {
+        if (editing && cardFocused) cardFocused = false
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -125,7 +132,7 @@ fun GamesLibraryWidgetCard(
                 cardFocused = it.isFocused
                 if (it.isFocused) onFocused()
             }
-            .focusOutline(),
+            .then(if (editing) Modifier else Modifier.focusOutline()),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         border = HomeGlassBorder,
         shape = RoundedCornerShape(20.dp)
@@ -408,6 +415,14 @@ private fun BoxArtCarousel(
     // focused, or under reduced effects; the row keeps its
     // place and resumes from it.
     val density = LocalDensity.current
+    // Bug 1 (Dec 20, 2026): speed in dp/sec, the pre-fixround
+    // pace. The Dec 19 re-derivation tied speed to the whole
+    // loop's pixel length (content/34s, clamped to 40dp/s),
+    // so a 30-game library ran at the clamp — visibly faster
+    // than the calm 26dp/s row Chris approved. A fixed
+    // dp/sec rate reads the same at any library size or cell
+    // size.
+    val pxPerSec = with(density) { 26.dp.toPx() }
     LaunchedEffect(n, paused, focused, reduceEffects) {
         if (still || paused || focused || reduceEffects) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -416,9 +431,6 @@ private fun BoxArtCarousel(
                 val now = androidx.compose.runtime.withFrameNanos { it }
                 val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
                 last = now
-                val itemPx = state.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: with(density) { 100.dp.roundToPx() }
-                val contentPx = (itemPx + with(density) { 8.dp.roundToPx() }) * n
-                val pxPerSec = (contentPx / 34f).coerceIn(with(density) { 12.dp.toPx() }, with(density) { 40.dp.toPx() })
                 state.scrollBy(pxPerSec * dt)
             }
         }
@@ -477,7 +489,19 @@ private fun BoxArtWall(
     val still = LocalInspectionMode.current
     val paused = LocalHomeAnimationsPaused.current
     val reduceEffects = LocalReduceEffects.current
-    val periodsSec = listOf(30f, 36f, 27f, 33f)
+    // Bug 1 (Dec 20, 2026): the wall ran ~2x too fast. The
+    // Dec 19 re-derivation replaced the wall's fixed dp/sec
+    // pace with a whole-loop period (loopPx / 30s): with 30
+    // covers per column the loop is thousands of dp, so the
+    // effective speed landed at 60-115dp/s against the
+    // pre-fixround 15dp/s base Chris approved. Speed is
+    // dp/sec again — a fixed rate reads the same whatever
+    // the library size or the square cell does to capsule
+    // height. Per-column factors keep the varied,
+    // never-in-lockstep drift; phases still seed each
+    // column at a different point in its loop.
+    val basePxPerSec = with(LocalDensity.current) { 15.dp.toPx() }
+    val speedFactors = listOf(1.0f, 0.8f, 1.2f, 0.9f, 1.1f, 0.85f, 1.15f, 0.95f)
     val phases = listOf(0f, 0.37f, 0.71f, 0.18f)
     val density = LocalDensity.current
     Row(
@@ -487,7 +511,7 @@ private fun BoxArtWall(
         for (column in 0 until columns) {
             val start = (Int.MAX_VALUE / 2).let { it - it % n } + column * 3
             val state = rememberLazyListState(initialFirstVisibleItemIndex = start)
-            val periodSec = periodsSec[column % periodsSec.size]
+            val pxPerSec = basePxPerSec * speedFactors[column % speedFactors.size]
             val phase = phases[column % phases.size]
             LaunchedEffect(n, paused, focused, reduceEffects, column) {
                 if (still || paused || focused || reduceEffects) return@LaunchedEffect
@@ -498,10 +522,13 @@ private fun BoxArtWall(
                         val now = androidx.compose.runtime.withFrameNanos { it }
                         val dt = ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
                         last = now
-                        val itemPx = state.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: with(density) { 120.dp.roundToPx() }
-                        val loopPx = (itemPx + with(density) { 6.dp.roundToPx() }) * n
-                        if (!seeded && state.layoutInfo.visibleItemsInfo.isNotEmpty()) { state.scrollBy(loopPx * phase); seeded = true }
-                        state.scrollBy((loopPx / periodSec) * dt)
+                        if (!seeded && state.layoutInfo.visibleItemsInfo.isNotEmpty()) {
+                            val itemPx = state.layoutInfo.visibleItemsInfo.first().size
+                            val loopPx = (itemPx + with(density) { 6.dp.roundToPx() }) * n
+                            state.scrollBy(loopPx * phase)
+                            seeded = true
+                        }
+                        state.scrollBy(pxPerSec * dt)
                     }
                 }
             }

@@ -836,13 +836,25 @@ fun SettingsScreen(
     val entryFocusRequesters = remember { mutableStateMapOf<String, FocusRequester>() }
     var settingsMountedOnce by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (settingsMountedOnce) {
-            // Let the AnimatedContent swap (300ms) settle first.
-            kotlinx.coroutines.delay(380)
-            val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
-                ?.let { it.parentFoldId ?: it.id }
-            if (targetId != null) {
-                runCatching { entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus() }
+        // Bug 17 (Dec 20): first mount claims the selected
+        // entry too — entry focus lands on the rail row, not
+        // the dock. Returns keep the same restore semantics;
+        // the claim retries and logs instead of firing once
+        // silently.
+        // Let the AnimatedContent swap (300ms) settle first.
+        kotlinx.coroutines.delay(380)
+        val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
+            ?.let { it.parentFoldId ?: it.id }
+        if (targetId != null) {
+            repeat(5) { attempt ->
+                val ok = runCatching {
+                    entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus(); true
+                }.getOrDefault(false)
+                com.overclocked.launcher.ui.components.RiftEditFocus.log(
+                    "settings entry claim try $attempt req=$ok target=$targetId return=$settingsMountedOnce"
+                )
+                if (ok == true) return@LaunchedEffect
+                kotlinx.coroutines.delay(90)
             }
         }
         settingsMountedOnce = true
@@ -3776,7 +3788,6 @@ private fun DownloadsEntryContent(
     // once, extras wait); rows render their own task state and a
     // tap on an active row cancels just that download.
     val downloadTasks by DownloadManager.tasks.collectAsState()
-    val handledDownloads = remember { mutableStateMapOf<String, Long>() }
     var driverDetail by remember { mutableStateOf<DriverEntry?>(null) }
     // B67: which catalogued emulators are already
     // installed (by package name) — drives the
@@ -3836,8 +3847,11 @@ private fun DownloadsEntryContent(
             .forEach { task ->
                 val finished = task.status == DownloadManager.Status.DONE ||
                     task.status == DownloadManager.Status.FAILED
-                if (finished && handledDownloads[task.id] != task.finishedAtMs) {
-                    handledDownloads[task.id] = task.finishedAtMs
+                // Bug 14 (Dec 20): the process-wide completion
+                // gate replaces the composition-local handled
+                // map, which reset on every re-entry and
+                // replayed toasts.
+                if (finished && DownloadManager.consumeCompletionNotice(task.id, task.finishedAtMs)) {
                     if (task.status == DownloadManager.Status.FAILED) {
                         Toast.makeText(context, "Couldn't download ${task.label} — check the connection and try again", Toast.LENGTH_LONG).show()
                     }
@@ -5433,7 +5447,6 @@ private fun DriverVersionsDialog(
     // DownloadManager task (3 at once, extras queue); closing the
     // popup no longer cancels a download in flight.
     val downloadTasks by DownloadManager.tasks.collectAsState()
-    val handledDownloads = remember(driver.id) { mutableStateMapOf<String, Long>() }
     var downloadedNames by remember(driver.id) { mutableStateOf<Set<String>>(emptySet()) }
     var downloadedLoaded by remember(driver.id) { mutableStateOf(false) }
     var gpu by remember(driver.id) { mutableStateOf(detectedGpu) }
@@ -5472,8 +5485,11 @@ private fun DriverVersionsDialog(
             .forEach { task ->
                 val finished = task.status == DownloadManager.Status.DONE ||
                     task.status == DownloadManager.Status.FAILED
-                if (finished && handledDownloads[task.id] != task.finishedAtMs) {
-                    handledDownloads[task.id] = task.finishedAtMs
+                // Bug 14 (Dec 20): process-wide completion gate
+                // — fires once per run, never replays on
+                // re-entry (the old handled map was
+                // composition-local and reset on close).
+                if (finished && DownloadManager.consumeCompletionNotice(task.id, task.finishedAtMs)) {
                     if (task.status == DownloadManager.Status.DONE) {
                         downloadedNames = downloadedNames + task.label
                     }

@@ -52,7 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -99,20 +98,22 @@ import kotlinx.coroutines.delay
  * The browse surface ([PlaylistRack]) shows the selected
  * playlist as a "RIFT. MONTHLY" issue cover with the previous
  * issue peeking behind it and colored divider tabs on the
- * right edge; focusing a tab flips the issue. Opening an
+ * right edge; focusing a tab swaps the issue. Opening an
  * issue lands in the tabbed binder ([PlaylistBinder]): a
  * rail of playlist tabs merged into a contents page whose
  * grid opens games in Shelf Shift V2.
  *
  * Input contract (Chris's standing rule): LB/RB strictly
- * cycle the bottom dock and are never consumed here. Note
- * 11: D-pad left/right flips tabs, handled at each
- * surface's root preview so it takes priority over generic
- * focus traversal; up/down moves within the current tab's
- * content, A opens, Y opens options, B backs out. The
- * hints say so in two places (the hints bar and the rail
- * head line) via the layout-aware ModalHints glyphs. Y on
- * a user-playlist tab opens rename/delete; Y on a binder
+ * cycle the bottom dock and are never consumed here. Bug 4
+ * (Dec 20, amending System Note 11): no D-pad/stick
+ * tab-flip hijack anywhere — regular focus movement on
+ * both surfaces, so left/right inside the binder moves
+ * between games. Tabs change by focusing the tab/rail
+ * items (focus selects the tab, one source of truth);
+ * A opens, Y opens options, B backs out. The hints say so
+ * in two places (the hints bar and the rail head line)
+ * via the layout-aware ModalHints glyphs. Y on a
+ * user-playlist tab opens rename/delete; Y on a binder
  * game opens its options menu.
  *
  * Droppable by design: everything playlist-shaped lives in
@@ -316,7 +317,7 @@ fun PlaylistRack(
     gameHeroArtwork: Map<String, String>,
     gameMetadata: Map<String, GameMetadata>,
     userName: String,
-    /** Key of the collection open in the binder, so the rack can follow binder tab flips. */
+    /** Key of the collection open in the binder, so the rack can follow binder tab changes. */
     selectedCollectionKey: String?,
     onOpenCollection: (PlaylistCollection) -> Unit,
     onSurprise: () -> Unit,
@@ -357,8 +358,8 @@ fun PlaylistRack(
         if (index in entries.indices) selectedIndex = index
     }
 
-    // Follow binder tab flips; when the binder closes (key
-    // back to null) pull focus back onto the selected tab.
+    // Follow binder tab changes; when the binder closes
+    // (key back to null) pull focus back onto the selected tab.
     LaunchedEffect(selectedCollectionKey, entries) {
         val idx = entries.indexOfFirst { it.key == selectedCollectionKey }
         if (idx >= 0) selectedIndex = idx
@@ -369,10 +370,9 @@ fun PlaylistRack(
     }
     LaunchedEffect(safeSelectedIndex) {
         runCatching { tabListState.animateScrollToItem(safeSelectedIndex) }
-        // Note 11: one source of truth — after a D-pad flip
-        // (or any selection change) focus lands on the newly
-        // selected tab, so selection, cover, and focus ring
-        // always agree.
+        // One source of truth — after any selection change
+        // focus lands on the newly selected tab, so
+        // selection, cover, and focus ring always agree.
         if (selectedCollectionKey == null) {
             delay(60)
             runCatching { tabFocusRequesters[entries[safeSelectedIndex].key]?.requestFocus() }
@@ -387,26 +387,12 @@ fun PlaylistRack(
             .onPreviewKeyEvent { e ->
                 val down = e.type == KeyEventType.KeyDown
                 when {
-                    // Note 11: D-pad left/right flips tabs
-                    // with priority over generic focus
-                    // traversal (root preview runs first).
-                    // Wraps around the full tab order:
-                    // Favorites, Surprise me, Continue
-                    // Playing, Most Played, user playlists,
-                    // New playlist. Selection, cover, and
-                    // tab focus update together (the
-                    // safeSelectedIndex effect moves focus).
-                    e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
-                        if (selectedCollectionKey != null) {
-                            false
-                        } else {
-                            if (down && entries.isNotEmpty()) {
-                                val delta = if (e.key == Key.DirectionRight) 1 else -1
-                                selectEntry((safeSelectedIndex + delta + entries.size) % entries.size)
-                            }
-                            true
-                        }
-                    }
+                    // Bug 4: no DirectionLeft/Right branch —
+                    // D-pad/stick left/right is regular focus
+                    // movement (cover <-> tabs), and tabs
+                    // change by focusing them (DividerTab's
+                    // onFocused selects). Only Y/B are
+                    // intercepted here.
                     down && e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
                         val user = (selected as? RackEntry.OfCollection)?.collection as? PlaylistCollection.User
                         if (user != null) {
@@ -546,17 +532,17 @@ fun PlaylistRack(
                         }
                         Column {
                             // Rail head hint (second D-pad
-                            // hint spot): glyph + words, so
-                            // tab flipping never reads as a
-                            // bumper action.
+                            // hint spot): glyph + words — tabs
+                            // are picked by focusing them
+                            // (Bug 4), never a bumper action.
                             Row(
                                 Modifier.padding(start = unit * 0.8f, bottom = unit * 0.7f),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(unit * 0.6f)
                             ) {
-                                HintGlyph("D-padLR", PlaylistCoralBright, size = unit * 2.4f, fontSp = unit.value * 1f)
+                                HintGlyph("D-padUD", PlaylistCoralBright, size = unit * 2.4f, fontSp = unit.value * 1f)
                                 Text(
-                                    "Flip tabs",
+                                    "Pick a tab",
                                     style = sans(unit.value * 1.15f, 700, OverclockedColors.TextMuted),
                                     maxLines = 1
                                 )
@@ -593,7 +579,7 @@ fun PlaylistRack(
             }
             ModalHints(
                 listOf(
-                    ControllerHint("D-padLR", "Flip tabs", null),
+                    ControllerHint("D-pad", "Navigate", null),
                     ControllerHint("A", "Open issue", Color(0xFF57C785)),
                     ControllerHint("Y", "Options", Color(0xFFF2D38A)),
                     ControllerHint("B", "Back", OverclockedColors.Bad)
@@ -1186,9 +1172,9 @@ private fun BarcodeSticker(count: Int, seed: Int, unit: Dp) {
 /**
  * One divider tab on the rack's right edge. The active tab
  * is wider (animated) and full-strength; inactive tabs dim.
- * D-pad left/right flips tabs at the rack root (Note 11);
- * focusing a tab (up/down travel) selects it too, so focus
- * and selection stay one source of truth.
+ * Bug 4: focusing a tab (up/down travel) selects it — tabs
+ * change by focus, never by a left/right flip hijack — so
+ * focus and selection stay one source of truth.
  */
 @Composable
 private fun DividerTab(
@@ -1239,8 +1225,10 @@ private fun DividerTab(
                     modifier = Modifier.weight(1f)
                 )
                 if (active) {
+                    // Bug 4: tabs travel vertically by focus
+                    // now — the old ◀ ▶ flip glyph is gone.
                     Text(
-                        "◀ ▶",
+                        "▲ ▼",
                         style = sans(u * 1f, 800, colors.second.copy(alpha = 0.75f)),
                         maxLines = 1
                     )
@@ -1264,16 +1252,17 @@ private fun DividerTab(
 /**
  * The tabbed binder: an opened issue. The left rail lists
  * every tab in rack order (Favorites, Surprise me, Continue
- * Playing, Most Played, user playlists); D-pad left/right
- * flips between them without backing out, up/down moves
- * within the contents grid, A opens a game in Shelf Shift
- * V2 via [onOpenGame], and the pinned footer plays (or, on
- * Surprise me, launches a random pick) or marks beaten the
- * focused game. Focus is trapped (ModalSurface pattern) so
- * D-pad travel can never reach the library behind; while
- * [suspended] (Shelf Shift or a menu sits over the binder)
- * key handling and back step aside, following the Console
- * Shelf precedent.
+ * Playing, Most Played, user playlists). Bug 4: regular
+ * focus movement everywhere — left/right moves between
+ * games in the contents grid and over to the rail, where
+ * focusing a tab selects it without backing out; A opens a
+ * game in Shelf Shift V2 via [onOpenGame], and the pinned
+ * footer plays (or, on Surprise me, launches a random
+ * pick) or marks beaten the focused game. Focus is trapped
+ * (ModalSurface pattern) so D-pad travel can never reach
+ * the library behind; while [suspended] (Shelf Shift or a
+ * menu sits over the binder) key handling and back step
+ * aside, following the Console Shelf precedent.
  */
 @Composable
 fun PlaylistBinder(
@@ -1305,15 +1294,22 @@ fun PlaylistBinder(
     val focusedGame = games.firstOrNull { it.id == focusedGameId } ?: games.firstOrNull()
     var menuGameId by remember(selectedKey) { mutableStateOf<String?>(null) }
     val cardFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    // Focus anchor for an empty playlist, so D-pad flips and
-    // B/Y routing always have a focus owner inside the binder.
+    // Bug 4: rail tabs are focus stops; focusing one selects
+    // its collection. [railSelectedKey] records a selection
+    // the rail's focus just drove, so the entry-focus effect
+    // below does not yank focus off the rail tab onto the
+    // first game of the newly selected contents.
+    val railFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    var railSelectedKey by remember { mutableStateOf<String?>(null) }
+    // Focus anchor for an empty playlist, so B/Y routing
+    // always has a focus owner inside the binder.
     val emptyFocusRequester = remember { FocusRequester() }
     val railState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val modalFocus = rememberModalFocus()
     val motionReduced = rememberResumeMotionReduced()
     val flip = remember { Animatable(0f) }
-    // Note 14: contents crossfade on tab flips, so the
+    // Note 14: contents crossfade on tab changes, so the
     // panel reads as one screen opening out rather than a
     // hard swap (true shared-element morph needs a
     // LibraryScreen-level SharedTransitionLayout).
@@ -1341,9 +1337,16 @@ fun PlaylistBinder(
         }
     }
     // Entry focus, and focus restore after Shelf Shift /
-    // a menu closes over the binder.
+    // a menu closes over the binder. Bug 4: a selection
+    // change driven by rail-tab focus keeps focus on the
+    // rail tab (the user is mid tab-pick; right returns to
+    // the grid) instead of landing on the first game.
     LaunchedEffect(suspended, selectedKey) {
         if (!suspended) {
+            if (railSelectedKey == selectedKey) {
+                railSelectedKey = null
+                return@LaunchedEffect
+            }
             delay(90)
             val target = focusedGame?.let { cardFocusRequesters[it.id] }
                 ?: games.firstOrNull()?.let { cardFocusRequesters[it.id] }
@@ -1362,28 +1365,15 @@ fun PlaylistBinder(
                 if (suspended) return@onPreviewKeyEvent false
                 val down = e.type == KeyEventType.KeyDown
                 when {
-                    // Note 11: D-pad left/right flips tabs
-                    // with priority over grid traversal.
-                    // One source of truth: onSelectCollection
-                    // drives the rail's active tab, the
-                    // contents page, and (via the selectedKey
-                    // effects) game focus together. Up/down
-                    // still moves within the contents; while
-                    // the game menu is open the menu keeps
-                    // the keys.
-                    e.key == Key.DirectionLeft || e.key == Key.DirectionRight -> {
-                        if (menuGameId != null) {
-                            false
-                        } else {
-                            if (down && collections.size > 1) {
-                                val idx = collections.indexOfFirst { it.key == selectedKey }.coerceAtLeast(0)
-                                val delta = if (e.key == Key.DirectionRight) 1 else -1
-                                val next = collections[(idx + delta + collections.size) % collections.size]
-                                if (next.key != selectedKey) onSelectCollection(next)
-                            }
-                            true
-                        }
-                    }
+                    // Bug 4: no DirectionLeft/Right branch —
+                    // left/right is regular focus movement
+                    // (game <-> game in the grid, grid <->
+                    // rail). Tabs change by focusing rail
+                    // tabs, which select via onSelectCollection
+                    // (one source of truth for rail, contents,
+                    // and game focus). While the game menu is
+                    // open the menu keeps its keys by focus,
+                    // not by interception here.
                     down && e.key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
                         val game = focusedGame
                         if (game != null) {
@@ -1450,9 +1440,9 @@ fun PlaylistBinder(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(unit * 0.6f)
                 ) {
-                    HintGlyph("D-padLR", PlaylistCoralBright, size = unit * 2.3f, fontSp = u * 0.95f)
+                    HintGlyph("D-pad", PlaylistCoralBright, size = unit * 2.3f, fontSp = u * 0.95f)
                     Text(
-                        "flips tabs — no backing out",
+                        "focus a tab to switch — no backing out",
                         style = sans(u * 1.1f, 600, OverclockedColors.TextMuted),
                         maxLines = 2
                     )
@@ -1474,6 +1464,18 @@ fun PlaylistBinder(
                             gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
                             unit = unit,
+                            focusRequester = railFocusRequesters.getOrPut(railCollection.key) { FocusRequester() },
+                            // Bug 4: focusing a rail tab selects
+                            // it (selected tab = focused tab);
+                            // focus stays on the tab so up/down
+                            // keeps picking and right returns
+                            // to the grid.
+                            onFocused = {
+                                if (railCollection.key != selectedKey) {
+                                    railSelectedKey = railCollection.key
+                                    onSelectCollection(railCollection)
+                                }
+                            },
                             onClick = {
                                 onSelectCollection(railCollection)
                                 val first = railCollection.games.firstOrNull()
@@ -1660,7 +1662,7 @@ fun PlaylistBinder(
                 }
                 ModalHints(
                     listOf(
-                        ControllerHint("D-padLR", "Flip tabs", null),
+                        ControllerHint("D-pad", "Navigate", null),
                         ControllerHint("A", "Details", Color(0xFF57C785)),
                         ControllerHint("Y", "Options", Color(0xFFF2D38A)),
                         ControllerHint("B", "Back to rack", OverclockedColors.Bad)
@@ -1677,11 +1679,13 @@ private fun binderSystemLabel(game: GameEntry): String =
 
 /**
  * One rail tab in the binder; the active tab merges into
- * the page. Note 11: rail tabs are not D-pad focus stops
- * (the LibraryScreen tab-chip precedent) — D-pad left/right
- * flips tabs and the active tab derives from the same
- * selectedKey as the contents, so rail selection, contents,
- * and game focus can never disagree. Tap still selects.
+ * the page. Bug 4 (amending Note 11): rail tabs ARE D-pad
+ * focus stops — focusing a tab selects it, and the active
+ * tab derives from the same selectedKey as the contents,
+ * so rail selection, contents, and game focus can never
+ * disagree. A coral border marks the tab holding focus
+ * (the active merge alone does not say where focus sits).
+ * Tap still selects and moves focus into the contents.
  */
 @Composable
 private fun BinderRailTab(
@@ -1692,6 +1696,8 @@ private fun BinderRailTab(
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String>,
     unit: Dp,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
     onClick: () -> Unit
 ) {
     val u = unit.value
@@ -1707,13 +1713,23 @@ private fun BinderRailTab(
         topStart = unit * 0.9f, bottomStart = unit * 0.9f,
         topEnd = 0.dp, bottomEnd = 0.dp
     )
+    var focused by remember(collection.key) { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(if (active) PlaylistPanelBg else Color.White.copy(alpha = 0.03f))
-            .focusProperties { canFocus = false }
+            .border(
+                width = if (focused) unit * 0.14f else 0.dp,
+                color = if (focused) PlaylistCoral else Color.Transparent,
+                shape = shape
+            )
+            .focusRequester(focusRequester)
             .combinedClickable(onClick = onClick)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
             .padding(end = if (active) 0.dp else unit * 0.8f, top = unit * 0.55f, bottom = unit * 0.55f),
         verticalAlignment = Alignment.CenterVertically
     ) {

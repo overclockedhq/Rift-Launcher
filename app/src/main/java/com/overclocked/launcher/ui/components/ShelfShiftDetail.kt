@@ -86,7 +86,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.overclocked.launcher.BuildConfig
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.controlcenter.glow
@@ -130,9 +129,14 @@ private enum class ShelfColumn { ABOUT, MILESTONES }
  */
 private enum class ShelfFocusOwner { PLAY, BEATEN, HIDE, STAR, ABOUT, MILESTONES, MANAGE, UNDO, NONE }
 
-/** Debug-gated focus-owner instrumentation (System Note 9); never visible UI. */
+/**
+ * Focus-owner instrumentation (System Note 9); never
+ * visible UI. Bug 17 retest (Dec 20): always on so Chris's
+ * release-build Odin run produces RiftShelfFocus lines.
+ * Re-gate to BuildConfig.DEBUG once the focus verdicts pass.
+ */
 private fun shelfFocusLog(message: String) {
-    if (BuildConfig.DEBUG) Log.d("RiftShelfFocus", message)
+    Log.d("RiftShelfFocus", message)
 }
 
 /**
@@ -299,6 +303,14 @@ fun ShelfShiftDetail(
     // switch can never inherit the previous game's owner.
     var focusOwner by remember(game.id) { mutableStateOf(ShelfFocusOwner.NONE) }
     var manageEntryOwner by remember(game.id) { mutableStateOf(ShelfFocusOwner.PLAY) }
+    // Bug 19 self-heal: whether the panel currently holds
+    // focus (any descendant), whether it ever has for this
+    // game, and whether a close is already under way. The
+    // heal below re-claims the current owner when focus is
+    // lost mid-detail (e.g. stolen past the exit trap).
+    var panelHasFocus by remember(game.id) { mutableStateOf(false) }
+    var panelEverFocused by remember(game.id) { mutableStateOf(false) }
+    var closing by remember(game.id) { mutableStateOf(false) }
     // Hide's Undo window (System Note 6): the game is
     // already hidden; the action row offers Undo, then the
     // detail closes itself.
@@ -310,6 +322,14 @@ fun ShelfShiftDetail(
     val focusOwnerState = rememberUpdatedState(focusOwner)
     val undoPendingState = rememberUpdatedState(undoPending)
     val gameState = rememberUpdatedState(game)
+    val panelHasFocusState = rememberUpdatedState(panelHasFocus)
+    val closingState = rememberUpdatedState(closing)
+
+    /** Internal closes mark [closing] so the self-heal stands down. */
+    fun requestClose() {
+        closing = true
+        onCloseRequest()
+    }
 
     fun requesterFor(owner: ShelfFocusOwner): FocusRequester = when (owner) {
         ShelfFocusOwner.BEATEN -> beatenFocus
@@ -408,7 +428,29 @@ fun ShelfShiftDetail(
             kotlinx.coroutines.delay(4_500)
             if (undoPendingState.value) {
                 shelfFocusLog("undo window elapsed game=${game.id} closing detail")
-                onCloseRequest()
+                requestClose()
+            }
+        }
+    }
+    // Bug 19 self-heal: if the panel loses focus while the
+    // detail is open (stolen past the exit trap, a canFocus
+    // flip race, a touch focus clear), re-claim the current
+    // owner after a short grace so the root Y/B handler —
+    // which only sees keys while focus is inside this
+    // subtree — keeps working. Stands down before first
+    // focus (entry claim owns that) and while closing.
+    LaunchedEffect(panelHasFocus, game.id) {
+        if (!panelHasFocus && panelEverFocused && !closingState.value) {
+            kotlinx.coroutines.delay(150)
+            if (!panelHasFocusState.value && !closingState.value) {
+                val owner = when {
+                    undoPendingState.value -> ShelfFocusOwner.UNDO
+                    optionsOpenState.value -> ShelfFocusOwner.MANAGE
+                    focusOwnerState.value == ShelfFocusOwner.NONE -> ShelfFocusOwner.PLAY
+                    else -> focusOwnerState.value
+                }
+                shelfFocusLog("self-heal: panel focus lost game=${gameState.value.id} re-claiming $owner")
+                requestFocusRetrying(requesterFor(owner), "self-heal $owner")
             }
         }
     }
@@ -416,8 +458,8 @@ fun ShelfShiftDetail(
         when {
             playlistOpen -> playlistOpen = false
             optionsOpen -> closeManage()
-            undoPending -> onCloseRequest()
-            else -> onCloseRequest()
+            undoPending -> requestClose()
+            else -> requestClose()
         }
     }
 
@@ -457,8 +499,8 @@ fun ShelfShiftDetail(
                         )
                         when {
                             playlistOpenState.value -> playlistOpen = false
-                            undoPendingState.value -> onCloseRequest()
-                            optionsOpenState.value -> onCloseRequest()
+                            undoPendingState.value -> requestClose()
+                            optionsOpenState.value -> requestClose()
                             else -> openManage()
                         }
                         true
@@ -467,8 +509,8 @@ fun ShelfShiftDetail(
                         when {
                             playlistOpenState.value -> playlistOpen = false
                             optionsOpenState.value -> closeManage()
-                            undoPendingState.value -> onCloseRequest()
-                            else -> onCloseRequest()
+                            undoPendingState.value -> requestClose()
+                            else -> requestClose()
                         }
                         true
                     }
@@ -552,7 +594,21 @@ fun ShelfShiftDetail(
                                     active.animateScrollBy(if (forward) scrollStep else -scrollStep)
                                 }
                                 true
-                            } else false
+                            } else {
+                                // Bug 19: at the scroll/focus edge
+                                // the key is consumed here.
+                                // Letting it bubble reached
+                                // MainActivity's Down-into-dock
+                                // rescue, whose requestFocus
+                                // bypasses this panel's exit trap
+                                // and steals focus to the dock —
+                                // after which this root Y handler
+                                // never sees another key.
+                                if (down) shelfFocusLog(
+                                    "edge ${if (forward) "Down" else "Up"} consumed game=${gameState.value.id} owner=${focusOwnerState.value}"
+                                )
+                                true
+                            }
                         }
                     }
                     else -> false
@@ -578,7 +634,7 @@ fun ShelfShiftDetail(
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
-                ) { onCloseRequest() }
+                ) { requestClose() }
         ) {
             if (boxArt != null) {
                 Image(
@@ -699,6 +755,12 @@ fun ShelfShiftDetail(
                     enter = { playFocus }
                 }
                 .focusGroup()
+                // Bug 19: panel focus tracking for the
+                // self-heal — hasFocus covers every descendant.
+                .onFocusChanged {
+                    panelHasFocus = it.hasFocus
+                    if (it.hasFocus) panelEverFocused = true
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null

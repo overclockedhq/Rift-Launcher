@@ -17,6 +17,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -207,6 +208,10 @@ import kotlin.random.Random
  * strip, the one allowed reserved zone).
  */
 @OptIn(ExperimentalFoundationApi::class)
+/** Last-focused key prefix for empty grid cells ("empty:col:row"), Bug 17 origin restore. */
+internal const val EMPTY_CELL_PREFIX = "empty:"
+
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun HomeWidgetsSection(
     widgets: List<HomeWidget>,
@@ -328,6 +333,22 @@ fun HomeWidgetsSection(
     // columns. 6 (one page) everywhere else.
     gridColumns: Int = HOME_GRID_COLUMNS,
     maxGridRow: Int = Int.MAX_VALUE,
+    // Bug 12 (Dec 20, 2026): in fixed-height modes six
+    // square rows cannot fit with a width-only cell, so
+    // the caller derives the cell from BOTH constraints
+    // (Models.homeGridMetrics fixedHeight mode) and hands
+    // it down here. Non-null: the grid uses this cell and
+    // centers horizontally in the section. Null: the cell
+    // derives from the section width, as before
+    // (scroll-down unchanged).
+    fixedCellDp: Float? = null,
+    // Bug 17 (Dec 20, 2026): tab switches dispose this
+    // section, so section-local focus memory cannot
+    // restore the origin tile across a tab round-trip.
+    // The caller passes the tile to restore; on first
+    // composition with a non-null id the section claims
+    // that tile's content focus (retry + log).
+    restoreTileId: String? = null,
     modifier: Modifier = Modifier
 ) {
     // v0.3.4, item 4: widget text about 12% bigger (and one weight step
@@ -375,10 +396,28 @@ fun HomeWidgetsSection(
     // act on a stale tile after focus leaves the grid.
     val lastFocusGainWidgetId = remember { mutableStateOf<String?>(null) }
     val specificFocusItem = remember { mutableStateOf<FocusedHomeItem?>(null) }
+    // Bug 17 origin restore (Dec 20, 2026): the section
+    // remembers where focus last lived — a tile id, or
+    // an empty-cell key ("empty:col:row") — so closing a
+    // sheet, re-entering from the dock, landing on a
+    // page, or leaving edit mode returns to the tile
+    // Chris came from instead of the group's first tile.
+    // Content requesters live here (one per tile id) so
+    // the group-enter and the restore claims can target
+    // them; frames attach them to their content.
+    val tileContentRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    val emptyCellRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    val lastFocusedKey = remember { mutableStateOf<String?>(null) }
+    val focusedKeyNow = remember { mutableStateOf<String?>(null) }
+    fun noteFocusGain(key: String) {
+        lastFocusedKey.value = key
+        focusedKeyNow.value = key
+    }
     val reportFocusedItem: (FocusedHomeItem?) -> Unit = { item ->
         if (item != null && item.widgetId?.startsWith(FOCUS_LOST_PREFIX) != true) {
             lastFocusGainWidgetId.value = item.widgetId
             specificFocusItem.value = item
+            item.widgetId?.let { noteFocusGain(it) }
         }
         onFocusedItem(item)
     }
@@ -386,6 +425,7 @@ fun HomeWidgetsSection(
         if (hasFocus) {
             val prevSpecific = specificFocusItem.value
             lastFocusGainWidgetId.value = widgetId
+            noteFocusGain(widgetId)
             if (prevSpecific?.widgetId != widgetId) {
                 val item = FocusedHomeItem(widgetId = widgetId)
                 specificFocusItem.value = item
@@ -394,6 +434,7 @@ fun HomeWidgetsSection(
         } else if (lastFocusGainWidgetId.value == widgetId) {
             lastFocusGainWidgetId.value = null
             specificFocusItem.value = null
+            if (focusedKeyNow.value == widgetId) focusedKeyNow.value = null
             onFocusedItem(focusLostItem(widgetId))
         }
     }
@@ -451,35 +492,263 @@ fun HomeWidgetsSection(
                     RiftEditFocus.log("nav ok -> ${target.id}")
                 }
             }
-        } else if (dir == androidx.compose.ui.focus.FocusDirection.Up) {
-            RiftEditFocus.log("nav ${from.id} Up -> chrome (no widget above)")
-            runCatching { chromeFocusRequester?.requestFocus() }
+        } else if (dir == androidx.compose.ui.focus.FocusDirection.Down) {
+            // Bug 17 / Bug 6 (Dec 20, 2026): the edit bar
+            // now overlays the dock at the very bottom, so
+            // the chrome is reached by moving Down from
+            // the bottom row (it used to be Up from the
+            // top row, when the bar sat at the top). Up
+            // from the chrome returns to the last frame
+            // (chrome side).
+            val ok = runCatching { chromeFocusRequester?.requestFocus() }.getOrNull()
+            RiftEditFocus.log("nav ${from.id} Down -> chrome (no widget below) req=$ok")
         } else {
             RiftEditFocus.log("nav ${from.id} $dirName -> none (edge; staying)")
         }
         // No neighbor in other directions: stay put. The dock and
         // chrome are never focus-search targets in edit mode.
     }
-    if (ordered.isEmpty() && !editing) return@CompositionLocalProvider
-    BoxWithConstraints(modifier = modifier) {
+    // Bug 17 / W1 (Dec 20, 2026): a nav retry loop must
+    // never outlive the state it was started in. It used
+    // to keep requesting its target while a press-and-
+    // hold pickup claimed its own frame — two loops, one
+    // outline, visible bounce. Any pickup or edit toggle
+    // cancels it.
+    LaunchedEffect(pickedUpId, editing) {
+        if (navRetryJob.value?.isActive == true) {
+            RiftEditFocus.log("nav retry cancelled (pickedUp=$pickedUpId editing=$editing)")
+            navRetryJob.value?.cancel()
+        }
+    }
+    // Bug 17 origin restore claims: retry until the
+    // target actually holds focus, logged — the same
+    // discipline as the frame claims, replacing the old
+    // single-shot silent hand-back.
+    suspend fun claimFocusKey(key: String, why: String) {
+        val requester = if (key.startsWith(EMPTY_CELL_PREFIX)) {
+            emptyCellRequesters[key]
+        } else {
+            tileContentRequesters[key]
+        }
+        if (requester == null) {
+            RiftEditFocus.log("restore $why -> $key FAILED (no requester; tile gone?)")
+            return
+        }
+        repeat(10) { attempt ->
+            if (focusedKeyNow.value == key) {
+                RiftEditFocus.log("restore $why -> $key ok after $attempt tries")
+                return
+            }
+            val ok = runCatching { requester.requestFocus() }.getOrNull()
+            RiftEditFocus.log("restore $why -> $key try $attempt req=$ok focused=${focusedKeyNow.value}")
+            kotlinx.coroutines.delay(90)
+        }
+        RiftEditFocus.log("restore $why -> $key FAILED focused=${focusedKeyNow.value}")
+    }
+    val restoreScope = rememberCoroutineScope()
+    // Edit-exit origin restore: leaving edit mode
+    // returns focus to the tile last focused before or
+    // during edit (frame gains update it), retrying and
+    // logged, and running even when focus sat on the
+    // edit chrome at exit (the old hand-back required a
+    // focused frame and silently did nothing there).
+    val wasEditing = remember { mutableStateOf(false) }
+    LaunchedEffect(editing) {
+        if (editing) {
+            wasEditing.value = true
+        } else if (wasEditing.value) {
+            wasEditing.value = false
+            val origin = lastFocusedKey.value
+            RiftEditFocus.log("edit exit: restoring origin $origin")
+            if (origin != null) {
+                restoreScope.launch { claimFocusKey(origin, "edit-exit") }
+            }
+        }
+    }
+    // Tab-return origin: first composition with a
+    // restore id claims that tile (tab switches dispose
+    // the section, so this is the only memory that
+    // survives the round-trip).
+    LaunchedEffect(restoreTileId) {
+        val target = restoreTileId ?: return@LaunchedEffect
+        if (editing) return@LaunchedEffect
+        if (ordered.none { it.id == target }) {
+            RiftEditFocus.log("restore tab-return -> $target skipped (tile not on this page)")
+            return@LaunchedEffect
+        }
+        restoreScope.launch { claimFocusKey(target, "tab-return") }
+    }
+    // Picker placement: a widget id that appears while
+    // editing is a fresh placement — land focus on its
+    // frame so Chris is standing on the tile he just
+    // placed.
+    val knownWidgetIds = remember { mutableStateOf<Set<String>?>(null) }
+    LaunchedEffect(ordered.map { it.id }, editing) {
+        val ids = ordered.map { it.id }.toSet()
+        val known = knownWidgetIds.value
+        if (known != null && editing) {
+            val placed = ids - known
+            placed.firstOrNull()?.let { newId ->
+                RiftEditFocus.log("placed $newId while editing: claiming its frame")
+                restoreScope.launch {
+                    repeat(10) { attempt ->
+                        if (focusedFrameId.value == newId) {
+                            RiftEditFocus.log("placed claim $newId ok after $attempt tries")
+                            return@launch
+                        }
+                        val ok = runCatching { frameRequesters[newId]?.requestFocus() }.getOrNull()
+                        RiftEditFocus.log("placed claim $newId try $attempt req=$ok focused=${focusedFrameId.value}")
+                        kotlinx.coroutines.delay(90)
+                    }
+                    RiftEditFocus.log("placed claim $newId FAILED focused=${focusedFrameId.value}")
+                }
+            }
+        }
+        knownWidgetIds.value = ids
+    }
+    // Bug 17 / B1 root cause (Chris, Dec 20, 2026): Pages
+    // navigation skipped a sparse page 2 (1 -> 3) because
+    // spatial focus search found no focusable on the
+    // near-empty page and leapt onward. Every grid cell is
+    // now a focus target, empty ones included: landing on
+    // a page focuses a cell even when it is blank, and
+    // traversal moves cell by cell. Empty cells exist
+    // only outside edit mode (edit keeps its frame
+    // navigation untouched) and never while a tile is
+    // picked up. They carry no pointer input — focusable
+    // only — so touch, scrolling, and the long-press-empty
+    // spacer below the section behave exactly as before;
+    // A/Enter on an empty cell is a no-op (no clickable),
+    // and gaining focus reports "no item" so X can never
+    // act on a stale tile while Y still opens Home
+    // Options through MainActivity's global handling.
+    val showEmptyCells = !editing && pickedUpId == null && !externalPickup
+    val occupiedCells = remember(ordered, placed) {
+        val cells = mutableSetOf<Pair<Int, Int>>()
+        ordered.forEach { widget ->
+            val cell = placed[widget.id] ?: (widget.gridCol to widget.gridRow)
+            for (c in cell.first until cell.first + widget.size.spanCols()) {
+                for (r in cell.second until cell.second + widget.size.gridRows()) {
+                    cells += c to r
+                }
+            }
+        }
+        cells
+    }
+    val lastOccupiedRow = occupiedCells.maxOfOrNull { it.second } ?: -1
+    // Fixed-height modes (Pages / Scroll right) cover the
+    // full row capacity the section was given; scroll-down
+    // rows are unbounded, so empty targets stop one
+    // landing row below the last occupied row instead of
+    // creating infinite focusables.
+    val emptyRowCount = if (maxGridRow != Int.MAX_VALUE) {
+        maxGridRow.coerceAtLeast(0)
+    } else {
+        lastOccupiedRow + 2
+    }
+    fun reportEmptyCellFocus(col: Int, row: Int) {
+        lastFocusGainWidgetId.value = null
+        specificFocusItem.value = null
+        // Bug 17: cells join the origin tracking, so
+        // group-enter / edit-exit restore can land back
+        // on the cell Chris left on a sparse page.
+        noteFocusGain("$EMPTY_CELL_PREFIX$col:$row")
+        onFocusedItem(null)
+    }
+    // Bug 17 origin restore (Dec 20, 2026): the section
+    // is a focus group whose entry restores the last
+    // focused tile (or empty cell) instead of landing
+    // on the group's first/spatially-nearest tile — a
+    // sheet closing, the dock rescue, or a page landing
+    // all return Chris to the tile he came from. A
+    // removed tile (or a cell now occupied / edit mode)
+    // falls back to the default entry.
+    BoxWithConstraints(
+        modifier = modifier
+            .focusGroup()
+            .focusProperties {
+                enter = {
+                    val key = lastFocusedKey.value
+                    val requester = when {
+                        key == null -> null
+                        key.startsWith(EMPTY_CELL_PREFIX) -> {
+                            val parts = key.removePrefix(EMPTY_CELL_PREFIX).split(":")
+                            val col = parts.getOrNull(0)?.toIntOrNull()
+                            val row = parts.getOrNull(1)?.toIntOrNull()
+                            if (showEmptyCells && col != null && row != null &&
+                                (col to row) !in occupiedCells
+                            ) {
+                                emptyCellRequesters[key]
+                            } else {
+                                null
+                            }
+                        }
+                        ordered.any { it.id == key } -> tileContentRequesters[key]
+                        else -> null
+                    }
+                    if (requester != null) {
+                        RiftEditFocus.log("group-enter restore -> $key")
+                        requester
+                    } else {
+                        androidx.compose.ui.focus.FocusRequester.Default
+                    }
+                }
+            }
+    ) {
         val availableWidth = maxWidth
         val density = LocalDensity.current
-        val cellWidthPx = with(density) {
-            (availableWidth / gridColumns).toPx()
-        }.coerceAtLeast(1f)
+        // The effective cell: the caller's fixed-height
+        // cell when given (Bug 12), else the width-derived
+        // cell this section always used. Every placement,
+        // drag, and drop computation below reads this one
+        // value (frames receive it as cellWidthPx /
+        // rowHeightPx, and the frame's LocalHomeCellDp
+        // provider derives widget size classes from it),
+        // so tiles, ghosts, and empty cells can never
+        // disagree about the grid.
+        val cellWidthPx = if (fixedCellDp != null) {
+            with(density) { fixedCellDp.dp.toPx() }.coerceAtLeast(1f)
+        } else {
+            with(density) {
+                (availableWidth / gridColumns).toPx()
+            }.coerceAtLeast(1f)
+        }
+        // Fixed-height centering: a height-derived cell
+        // leaves side slack; the grid centers in the
+        // section's own width (the section already sits
+        // inside the home column's padding). The offset
+        // wraps the whole grid so frame drop math stays
+        // in grid-local coordinates.
+        val gridWidthDp = with(density) { (cellWidthPx * gridColumns).toDp() }
+        val gridLeftDp = ((availableWidth - gridWidthDp) / 2f).coerceAtLeast(0.dp)
         // Square cells (Note 16): a row is exactly one cell tall,
         // so the row height IS the cell width — tiles render as
         // true rectangles of square cells at any span.
         val rowHeightPx = cellWidthPx
-        val sectionHeightDp = if (ordered.isEmpty()) {
+        val sectionHeightDp = if (ordered.isEmpty() && editing) {
             // Editing with no widgets yet: keep a drop area visible.
             120.dp
         } else {
-            val bottomPx = ordered.maxOf { widget ->
-                val cell = placed[widget.id] ?: (0 to 0)
-                (cell.second + widget.size.gridRows()) * rowHeightPx
+            val contentBottomPx = if (ordered.isEmpty()) {
+                0f
+            } else {
+                ordered.maxOf { widget ->
+                    val cell = placed[widget.id] ?: (0 to 0)
+                    (cell.second + widget.size.gridRows()) * rowHeightPx
+                }
             }
-            with(density) { bottomPx.toDp() }
+            // The empty-cell targets need real layout room:
+            // in fixed-height modes the section spans the
+            // page's full row capacity (an empty page still
+            // lays out its cells, so focus can land), and
+            // in scroll-down it grows by the one landing
+            // row below the content.
+            val emptyBottomPx = if (showEmptyCells) {
+                emptyRowCount * rowHeightPx
+            } else {
+                0f
+            }
+            with(density) { maxOf(contentBottomPx, emptyBottomPx).toDp() }
         }
         // Absolute grid layout (v0.1.10, item 4): every widget sits
         // at its own grid cell — side by side, with gaps, anywhere —
@@ -487,6 +756,42 @@ fun HomeWidgetsSection(
         // "My home" header any more — the homepage is directly
         // editable, long-press a tile to move / resize / remove it.)
         Box(modifier = Modifier.fillMaxWidth().height(sectionHeightDp)) {
+            // Empty-cell focus targets (Bug 17 / B1): one
+            // invisible 1x1 focusable per unoccupied cell,
+            // drawn under the tiles. Unfocused they render
+            // nothing — the home look is unchanged — and
+            // the focused cell wears the standard focus
+            // outline, so the landing cell on a blank page
+            // is visibly focused. Cells under multi-cell
+            // tiles are occupied and get no target. The
+            // scroll-right canvas (gridColumns > 12) gets
+            // the same targets across its full width.
+            if (showEmptyCells) {
+                // The effective cell (Bug 12): empty targets
+                // sit on the same grid the tiles use,
+                // centering offset included.
+                val cellDp = with(density) { cellWidthPx.toDp() }
+                for (row in 0 until emptyRowCount) {
+                    for (col in 0 until gridColumns) {
+                        if ((col to row) in occupiedCells) continue
+                        key("empty-cell-$col-$row") {
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = gridLeftDp + cellDp * col, y = cellDp * row)
+                                    .size(cellDp)
+                                    .focusRequester(
+                                        emptyCellRequesters.getOrPut("$EMPTY_CELL_PREFIX$col:$row") {
+                                            androidx.compose.ui.focus.FocusRequester()
+                                        }
+                                    )
+                                    .focusable()
+                                    .onFocusChanged { if (it.isFocused) reportEmptyCellFocus(col, row) }
+                                    .focusOutline(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
             ordered.forEach { widget ->
                 val cell = placed[widget.id] ?: (0 to 0)
                 // v0.1.8, item 10: the only minimum is the grid
@@ -504,6 +809,7 @@ fun HomeWidgetsSection(
                         widget = widget,
                         editing = editing,
                         externalFocusRequester = frameRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
+                        externalContentFocusRequester = tileContentRequesters.getOrPut(widget.id) { androidx.compose.ui.focus.FocusRequester() },
                         onNavigate = { dir -> navigateFrom(widget, dir) },
                         onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
                         onFrameFocusChanged = { focused ->
@@ -538,6 +844,7 @@ fun HomeWidgetsSection(
                         onResize = { size -> onResizeWidget(widget, size) },
                         originXPx = cell.first * cellWidthPx,
                         originYPx = cell.second * rowHeightPx,
+                        gridLeftPx = with(density) { gridLeftDp.toPx() },
                         gridColumns = gridColumns,
                         maxGridRow = maxGridRow,
                         cellWidthPx = cellWidthPx,
@@ -635,15 +942,19 @@ fun HomeWidgetsSection(
                                         // v0.2.3, bug 45: art-only tile — the
                                         // "<system> · Tap to play" kicker, the
                                         // title and the 0.45 scrim are gone.
-                                        // Phase 6 (Dec 19, 2026): Hero /
-                                        // Logo looks render at the hero
-                                        // aspect footprint — a true 16:9
-                                        // box (width = height × 1.78),
-                                        // centered in the tile — so the
-                                        // hero art is fitted to its own
-                                        // aspect instead of being cropped
-                                        // down to the tile's shape. Box
-                                        // cover keeps the full-tile fit.
+                                        // Bug 2 (Dec 20, 2026): under
+                                        // the 12-column square grid
+                                        // the hero face fills the
+                                        // whole tile footprint,
+                                        // crop-to-fill at every span.
+                                        // The Phase 6 16:9 box
+                                        // centered in the tile
+                                        // letterboxed hero art inside
+                                        // square cells (Midnight Club
+                                        // LA / Crackdown / Astral
+                                        // Chain pins) — the box is
+                                        // gone; the logo still layers
+                                        // over the full-bleed art.
                                         BoxWithConstraints(Modifier.fillMaxSize()) {
                                             val face = look.resolvedFace(maxWidth.value, maxHeight.value)
                                             val faceArt = when (face) {
@@ -652,15 +963,10 @@ fun HomeWidgetsSection(
                                                 com.overclocked.launcher.data.HomeArtFace.HERO_LOGO -> heroArtBmp ?: coverArt ?: iconArt
                                             }
                                             if (face == com.overclocked.launcher.data.HomeArtFace.HERO_LOGO && faceArt != null) {
-                                                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1B1922), Color(0xFF100F14)))))
-                                                val heroH = minOf(maxWidth * 9f / 16f, maxHeight)
-                                                val heroW = heroH * 16f / 9f
-                                                Box(Modifier.size(heroW, heroH).align(Alignment.Center)) {
-                                                    ArtworkImage(bitmap = faceArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
-                                                    if (logoArt != null) {
-                                                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-                                                        androidx.compose.foundation.Image(bitmap = logoArt, contentDescription = game.title, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(14.dp))
-                                                    }
+                                                ArtworkImage(bitmap = faceArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
+                                                if (logoArt != null) {
+                                                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+                                                    androidx.compose.foundation.Image(bitmap = logoArt, contentDescription = game.title, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize().padding(14.dp))
                                                 }
                                             } else if (faceArt != null) {
                                                 ArtworkImage(bitmap = faceArt, fit = if (face == com.overclocked.launcher.data.HomeArtFace.BOX) (gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT) else ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
@@ -1435,6 +1741,12 @@ private fun EditableWidgetFrame(
     onResize: (TileSize) -> Unit,
     originXPx: Float = 0f,
     originYPx: Float = 0f,
+    // Bug 12 (Dec 20, 2026): fixed-height centering. The
+    // grid's left edge inside the section; visual only —
+    // every drag/drop computation stays in grid-local
+    // coordinates off [originXPx], so centering can never
+    // shift a drop by a fraction of a column.
+    gridLeftPx: Float = 0f,
     gridColumns: Int = HOME_GRID_COLUMNS,
     maxGridRow: Int = Int.MAX_VALUE,
     cellWidthPx: Float = 1f,
@@ -1463,6 +1775,10 @@ private fun EditableWidgetFrame(
     // frame's claim (the press-and-hold outline bounce).
     anyPickedUp: Boolean = false,
     externalFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    // Bug 17 (Dec 20, 2026): the section owns one
+    // content requester per tile so group-enter and the
+    // restore claims can target the tile's content.
+    externalContentFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onNavigate: (androidx.compose.ui.focus.FocusDirection) -> Unit = {},
     onFrameFocused: () -> Unit = {},
     onFrameFocusChanged: (Boolean) -> Unit = {},
@@ -1500,7 +1816,8 @@ private fun EditableWidgetFrame(
     // lives on the widget card (outline + X options there). In
     // edit mode the frame is the focus target and draws the ring;
     // see the LaunchedEffect below.
-    val contentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val ownContentFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val contentFocus = externalContentFocusRequester ?: ownContentFocus
     var wasPickedUp by remember { mutableStateOf(false) }
     var frameFocused by remember { mutableStateOf(false) }
     var frameHasFocus by remember { mutableStateOf(false) }
@@ -1517,7 +1834,23 @@ private fun EditableWidgetFrame(
     // close/restore-focus pass (focus ends up invisible on the
     // home group), which is exactly the no-focus-bar bug Chris
     // hit on-device after the first frame-focus rework.
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     suspend fun claimFrameFocus() {
+        // Bug 17 / W1 (Dec 20, 2026): press-and-hold edit
+        // showed double focus — the previously selected
+        // tile kept its focus (and outline) while the edit
+        // frame claimed its own, and the two fought. Root
+        // cause: flipping the content gate to
+        // canFocus = false does not revoke focus the card
+        // already holds, and restore/touch paths can land
+        // focus back inside. The claim now clears any
+        // stale focus first, so the frame's request is
+        // the only focus in the grid: exactly one outline
+        // can exist while editing.
+        if (!frameFocused) {
+            RiftEditFocus.log("claim ${widget.id} clearing stale focus (hasFocus=$frameHasFocus) before exclusive claim")
+            runCatching { focusManager.clearFocus(force = true) }
+        }
         repeat(10) { attempt ->
             if (frameFocused) {
                 if (attempt > 0) RiftEditFocus.log("claim ${widget.id} ok after $attempt tries")
@@ -1534,6 +1867,11 @@ private fun EditableWidgetFrame(
             wasPickedUp = true
             provCol = widget.gridCol
             provRow = widget.gridRow
+            // W1 instrumentation: the pickup claim is the
+            // moment double focus used to appear — log it
+            // so the retest shows claim order frame by
+            // frame.
+            RiftEditFocus.log("pickup ${widget.id} exclusive frame claim (focused=$frameFocused hasFocus=$frameHasFocus)")
             claimFrameFocus()
         } else if (editing && wasPickedUp && !anyPickedUp) {
             // Placed / cancelled: the frame keeps focus. When
@@ -1550,10 +1888,14 @@ private fun EditableWidgetFrame(
             kotlinx.coroutines.delay(60)
             claimFrameFocus()
         } else if (!editing && frameFocused) {
-            // Edit mode ended with the frame focused: hand focus
-            // back to the card so normal navigation resumes.
-            kotlinx.coroutines.delay(60)
-            runCatching { contentFocus.requestFocus() }
+            // Bug 17 (Dec 20, 2026): edit-exit restore is
+            // section-owned now — a retrying, logged claim
+            // of the origin tile that also runs when focus
+            // sat on the edit chrome at exit. The old
+            // single-shot silent hand-back here required
+            // this frame to be focused and landed on
+            // whatever contentFocus resolved to.
+            RiftEditFocus.log("edit exit ${widget.id}: section restores origin (frame was focused)")
         }
     }
     // Self-heal: in edit mode, any focus landing inside this frame
@@ -1569,6 +1911,12 @@ private fun EditableWidgetFrame(
         // frame may pull focus; bystander heals re-ran focus
         // search mid-lift and bounced the outline.
         if (editing && frameHasFocus && !frameFocused && (!anyPickedUp || pickedUp)) {
+            // W1: focus sitting inside the content is
+            // stale by definition in edit mode — clear it
+            // before claiming, so the heal never leaves a
+            // second outline behind on the card.
+            RiftEditFocus.log("heal ${widget.id} clearing stale content focus before claim")
+            runCatching { focusManager.clearFocus(force = true) }
             repeat(10) { attempt ->
                 if (frameFocused) return@LaunchedEffect
                 val ok = runCatching { frameFocus.requestFocus() }.getOrNull()
@@ -1595,7 +1943,7 @@ private fun EditableWidgetFrame(
         modifier = Modifier
             // Absolute grid position (v0.1.10, item 4): the tile
             // sits at its grid cell, never packed into a list.
-            .offset { IntOffset(originXPx.roundToInt(), originYPx.roundToInt()) }
+            .offset { IntOffset((originXPx + gridLeftPx).roundToInt(), originYPx.roundToInt()) }
             .width(width)
             .graphicsLayer {
                 translationX = dragOffsetX
@@ -1834,7 +2182,17 @@ private fun EditableWidgetFrame(
                 .focusProperties { canFocus = !editing }
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
-                LocalHomeCellDp provides cellDp
+                LocalHomeCellDp provides cellDp,
+                // W1 (Dec 20, 2026): while editing, no
+                // outline may draw inside a tile — the
+                // frame ring is the only focus mark in the
+                // grid. LocalFocusOutlineReady gates both
+                // the explicit focusOutline modifier and
+                // the app-wide focus indication, so even a
+                // focus landing that slips past the
+                // canFocus gate (touch, restore) can never
+                // paint a second outline on the card.
+                com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides !editing
             ) {
                 content(effectiveSize)
             }
@@ -1972,6 +2330,21 @@ private fun HomeWidgetCard(
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    // Bug 17 / W1 (Dec 20, 2026): the frame ring is the
+    // only edit ring by construction. Entering edit
+    // clears the card's focused state outright (the
+    // canFocus flip alone does not revoke focus the card
+    // already holds, and a lost unfocus callback left
+    // the card ring lit beside the frame ring), and the
+    // frame suppresses outline drawing inside content
+    // while editing.
+    LaunchedEffect(editing) {
+        if (editing && focused) {
+            RiftEditFocus.log("card-ring cleared on edit entry (was focused)")
+            focused = false
+            onFocusState(false)
+        }
+    }
     val density = LocalDensity.current
     val liftPx = with(density) { 2.dp.toPx() }
     val shadowPx = with(density) { 10.dp.toPx() }
@@ -1997,9 +2370,19 @@ private fun HomeWidgetCard(
                         .onFocusChanged {
                             focused = it.isFocused
                             onFocusState(it.isFocused)
+                            // W1 instrumentation: card focus
+                            // transitions during edit are
+                            // logged beside the frame's, so
+                            // co-lit rings are visible in
+                            // logcat if they ever recur.
+                            if (editing) {
+                                RiftEditFocus.log("card focus focused=${it.isFocused} hasFocus=${it.hasFocus} (edit mode)")
+                            }
                             if (it.isFocused) onFocused()
                         }
-                        .focusOutline(HomeWidgetRadius)
+                        // Sole edit ring: the card draws no
+                        // outline while editing.
+                        .then(if (editing) Modifier else Modifier.focusOutline(HomeWidgetRadius))
                     else Modifier
                 ),
             shape = HomeWidgetShape,
@@ -2577,13 +2960,17 @@ private fun ClockWidgetCard(
     onLongPress: () -> Unit = {},
     onFocused: () -> Unit = {},
 ) {
-    // Size classes by grid footprint (Wide presets are the
-    // migration-equivalent S 4x3, M 8x3, L 8x5 cells): narrow
-    // tiles are Small; Large (seconds + chips) needs the
-    // Large height, by cells or rendered dp for customs.
+    // Size classes by grid footprint. Bug 7 (Dec 20,
+    // 2026): the shrink-wrap presets are S 4x1 (time
+    // only), M 6x2 (day/time/date), L 8x3 (seconds +
+    // chips), so the classes read the real height:
+    // one row (or under 120dp) is Small; Large needs
+    // the height its seconds + chips occupy. Migrated
+    // 4x3 clocks land in Medium and gain their day/date
+    // lines instead of reading as Small.
     val cellRows = size.cellRows(LocalHomeCellDp.current)
-    val small = cellRows <= 2 || size.spanCols() <= 4
-    val large = !small && (cellRows >= 5 || size.heightDp >= 260f)
+    val small = cellRows <= 1 || size.heightDp < 120f
+    val large = !small && size.heightDp >= 210f && size.spanCols() >= 5
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(large) {
         while (true) {
@@ -2801,16 +3188,16 @@ private fun PlaytimeWidgetCard(
     val ranked = playtime.entries.filter { it.value.totalMinutes > 0 }.sortedByDescending { it.value.totalMinutes }.take(10)
     val topMax = ranked.maxOfOrNull { it.value.totalMinutes }?.coerceAtLeast(1) ?: 1
     val totalAll = playtime.values.sumOf { it.totalMinutes }
-    // Capacity by size class (mockup: S 2 / M 3 / L 4 visible,
-    // overflow scrolls), with the row pitch shrunk to fit the
-    // tile's real height under the header/footer chrome.
+    // Bug 9 audit (Dec 20, 2026): capacity was a fixed
+    // count by size class (S 2 / M 3 / L 4), so a tall
+    // square-grid tile showed four rows over dead space.
+    // Capacity now derives from the tile's real height
+    // (42dp pitch under the header/footer chrome, the
+    // Next Unlocks rule), and the row pitch still
+    // shrinks to fit what the height allows.
     val cellRows = size.cellRows(LocalHomeCellDp.current)
     val large = cellRows >= 5 || size.heightDp >= 260f
-    var capacity = when {
-        large -> 4
-        size.spanCols() >= 8 -> 3
-        else -> 2
-    }
+    var capacity = (((size.heightDp - 76f) + 8f) / 42f).toInt().coerceIn(2, 8)
     var rowH = ((size.heightDp - 76f - (capacity - 1) * 8f) / capacity).coerceIn(24f, 46f)
     if (rowH <= 24.5f && capacity > 2) {
         capacity -= 1
@@ -3431,17 +3818,18 @@ private fun AchievementGameWidgetCard(
                     }
                 }
                 else -> {
-                    // Large: hero + logo in a true 16:9 hero
-                    // footprint over the progress content —
-                    // the hero box's width derives from the
-                    // 16:9 ratio (never stretched), and the
-                    // rows under it earn the extra space.
+                    // Large: hero + logo over the progress
+                    // content. Bug 2 (Dec 20, 2026): the hero
+                    // band keeps its height share of the tile,
+                    // but the art fills the band edge to edge,
+                    // crop-to-fill — the old centered 16:9
+                    // box left gradient bars down both sides
+                    // of square-grid tiles.
                     Column(Modifier.fillMaxSize()) {
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             val tileW = maxWidth
                             val tileH = maxHeight
                             val heroH = minOf(tileW * 9f / 16f, tileH * 0.42f)
-                            val heroW = heroH * 16f / 9f
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -3451,49 +3839,47 @@ private fun AchievementGameWidgetCard(
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Box(Modifier.size(heroW, heroH)) {
-                                    val bgBitmap = heroBitmap ?: coverBitmap
-                                    if (bgBitmap != null) {
-                                        Image(
-                                            bitmap = bgBitmap,
-                                            contentDescription = game.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                    Box(
-                                        Modifier.fillMaxSize().background(
-                                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                                listOf(
-                                                    Color.Black.copy(alpha = 0.18f),
-                                                    Color.Black.copy(alpha = 0.42f)
-                                                )
+                                val bgBitmap = heroBitmap ?: coverBitmap
+                                if (bgBitmap != null) {
+                                    Image(
+                                        bitmap = bgBitmap,
+                                        contentDescription = game.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.18f),
+                                                Color.Black.copy(alpha = 0.42f)
                                             )
                                         )
                                     )
-                                    if (logoBitmap != null) {
-                                        Image(
-                                            bitmap = logoBitmap,
-                                            contentDescription = game.title,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 18.dp, vertical = 12.dp)
-                                        )
-                                    } else {
-                                        Text(
-                                            game.title,
-                                            style = com.overclocked.launcher.controlcenter.riftTitle(
-                                                19f, 800, Color.White
-                                            ),
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .padding(horizontal = 16.dp)
-                                        )
-                                    }
+                                )
+                                if (logoBitmap != null) {
+                                    Image(
+                                        bitmap = logoBitmap,
+                                        contentDescription = game.title,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        game.title,
+                                        style = com.overclocked.launcher.controlcenter.riftTitle(
+                                            19f, 800, Color.White
+                                        ),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(horizontal = 16.dp)
+                                    )
                                 }
                                 AchievementSourceChip(
                                     sourceLabel, sourceColor,
@@ -4404,6 +4790,7 @@ private fun UpdatesWidgetCard(
     val riftAvailable = updateState.available
     val readyCount = emuRows.count { it.ready }
     val count = (if (riftAvailable) 1 else 0) + readyCount
+    val riftAppIcon = rememberRiftAppIcon()
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
@@ -4417,23 +4804,38 @@ private fun UpdatesWidgetCard(
         onFocused = onFocused,
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            // Row budget from the real height: 38dp tiles
-            // on a 47dp pitch under the header, over the
-            // last-checked footer.
-            val rowsFit = ((maxHeight.value - 78f) / 47f).toInt().coerceIn(1, 10)
+            // Bug 9 (Dec 20, 2026): the old budget
+            // ((height - 78) / 47) left a 3x2 tile showing
+            // one update over dead space and a 4x4 showing
+            // three. Rows are compact now (32dp tiles on a
+            // 37dp pitch, tighter chrome) and the count
+            // comes from [updatesRowCount] — floor of the
+            // real available height over the pitch, the
+            // same real-height rule as Next Unlocks. The
+            // Rift row takes one slot; hidden rows are
+            // counted in the header (small tiles) or the
+            // footer line (taller tiles), never by
+            // stealing a row slot.
+            val rowsFit = updatesRowCount(maxHeight.value)
             val emuShownCount = (rowsFit - 1).coerceAtLeast(0)
             val hiddenCount = (emuRows.size - emuShownCount).coerceAtLeast(0)
-            val showOverflow = hiddenCount > 0 && maxHeight.value >= 140f
-            val shownEmu = emuRows.take(
-                if (showOverflow) (emuShownCount - 1).coerceAtLeast(0) else emuShownCount
-            )
+            val shownEmu = emuRows.take(emuShownCount)
+            val showFooter = maxHeight.value >= UPDATES_FOOTER_MIN_HEIGHT_DP
             Column(
-                Modifier.fillMaxSize().padding(14.dp)
+                Modifier.fillMaxSize().padding(12.dp)
             ) {
                 NewWidgetHeader(
                     com.overclocked.launcher.controlcenter.CcIcons.Refresh, "Updates",
                     compact = size.heightDp < 105f, color = accent
                 ) {
+                    if (hiddenCount > 0 && !showFooter) {
+                        Text(
+                            "+$hiddenCount more",
+                            style = sans(10.5f, 700, OverclockedColors.TextMuted),
+                            maxLines = 1
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     if (count > 0) {
                         Box(
                             Modifier
@@ -4449,7 +4851,7 @@ private fun UpdatesWidgetCard(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 UpdateRow(
                     name = if (riftAvailable) {
                         val tag = updateState.latestTag?.let { AppUpdate.displayTag(it) }
@@ -4475,6 +4877,10 @@ private fun UpdatesWidgetCard(
                         else -> WidgetGreen
                     },
                     logoRes = null,
+                    // Bug 10 (Dec 20, 2026): Rift's own row
+                    // wears the real coral app icon, not an
+                    // "R" letter tile.
+                    logoBitmap = riftAppIcon,
                     letter = "R",
                     letterColors = listOf(
                         accent,
@@ -4483,7 +4889,7 @@ private fun UpdatesWidgetCard(
                 )
                 if (emuRows.isEmpty()) {
                     if (rowsFit >= 2) {
-                        Spacer(modifier = Modifier.height(9.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
                         UpdateRow(
                             name = "Emulators",
                             status = if (emuStates.isEmpty()) {
@@ -4504,7 +4910,7 @@ private fun UpdatesWidgetCard(
                     }
                 } else {
                     shownEmu.forEach { row ->
-                        Spacer(modifier = Modifier.height(9.dp))
+                        Spacer(modifier = Modifier.height(5.dp))
                         UpdateRow(
                             name = row.name,
                             status = row.status,
@@ -4515,25 +4921,27 @@ private fun UpdatesWidgetCard(
                             letterColors = letterTileColors(row.name)
                         )
                     }
-                    if (showOverflow) {
-                        Spacer(modifier = Modifier.height(7.dp))
-                        Text(
-                            "+${emuRows.size - shownEmu.size} more in Downloads",
-                            style = sans(11.5f, 600, OverclockedColors.TextMuted),
-                            maxLines = 1
-                        )
-                    }
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    if (updateState.lastCheckedAt > 0) {
-                        "Last checked ${checkedAgoLabel(updateState.lastCheckedAt)}"
-                    } else {
-                        "Not checked yet"
-                    },
-                    style = sans(11f, 600, OverclockedColors.TextMuted),
-                    maxLines = 1
-                )
+                if (showFooter) {
+                    Text(
+                        buildString {
+                            append(
+                                if (updateState.lastCheckedAt > 0) {
+                                    "Last checked ${checkedAgoLabel(updateState.lastCheckedAt)}"
+                                } else {
+                                    "Not checked yet"
+                                }
+                            )
+                            if (hiddenCount > 0) {
+                                append(" · +$hiddenCount more in Downloads")
+                            }
+                        },
+                        style = sans(11f, 600, OverclockedColors.TextMuted),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -4551,10 +4959,74 @@ private fun letterTileColors(name: String): List<Color> {
     return gradients[(name.hashCode() and 0x7fffffff) % gradients.size]
 }
 
+/** Footer line appears at/above this tile height; below it the header carries the overflow count. */
+internal const val UPDATES_FOOTER_MIN_HEIGHT_DP = 175f
+
 /**
- * One compact update row (mockup): 38dp logo/letter tile
- * at radius 11, name over status, and the ↓ / ✓ state
- * glyph on the right.
+ * Bug 9 (Dec 20, 2026): Updates row density from the
+ * tile's real height — the Next Unlocks rule
+ * ([nextUnlockRowCount]) applied to update rows.
+ * Compact rows: 32dp logo tiles on a 37dp pitch (5dp
+ * gaps). Chrome: 12dp top padding + ~16dp header + 5dp
+ * gap + 12dp bottom padding, plus an 18dp footer slot
+ * at/above [UPDATES_FOOTER_MIN_HEIGHT_DP]. Count =
+ * floor(available / pitch), never below one: a 2-row
+ * tile (~154dp) fits three rows, a 4-row tile (~307dp)
+ * fits six — no dead band at any span.
+ */
+internal fun updatesRowCount(heightDp: Float): Int {
+    val footer = if (heightDp >= UPDATES_FOOTER_MIN_HEIGHT_DP) 18f else 0f
+    val avail = heightDp - 45f - footer
+    if (avail <= 0f) return 1
+    return ((avail + 5f) / 37f).toInt().coerceIn(1, 12)
+}
+
+/**
+ * Bug 10 (Dec 20, 2026): Rift's own app icon (the coral
+ * launcher icon) for the Rift update row, drawn the
+ * same way All Apps draws app icons — adaptive layers
+ * expanded past the mask inset so the artwork fills
+ * the frame edge to edge, then the row's squircle clip
+ * shapes it. Null (letter tile) if the icon cannot be
+ * read.
+ */
+@Composable
+internal fun rememberRiftAppIcon(): ImageBitmap? {
+    val context = LocalContext.current
+    return remember(context) {
+        runCatching {
+            val drawable = context.packageManager.getApplicationIcon(context.packageName)
+            val size = 192
+            val bitmap = android.graphics.Bitmap.createBitmap(
+                size, size, android.graphics.Bitmap.Config.ARGB_8888
+            )
+            val canvas = android.graphics.Canvas(bitmap)
+            if (drawable is android.graphics.drawable.AdaptiveIconDrawable) {
+                val inset = size / 4
+                drawable.background?.let {
+                    it.setBounds(-inset, -inset, size + inset, size + inset)
+                    it.draw(canvas)
+                }
+                drawable.foreground?.let {
+                    it.setBounds(-inset, -inset, size + inset, size + inset)
+                    it.draw(canvas)
+                }
+            } else {
+                drawable.setBounds(0, 0, size, size)
+                drawable.draw(canvas)
+            }
+            bitmap.asImageBitmap()
+        }.getOrNull()
+    }
+}
+
+/**
+ * One compact update row (mockup): 32dp logo/letter tile
+ * at radius 10, name over status, and the ↓ / ✓ state
+ * glyph on the right. Bug 10 (Dec 20, 2026): logos fill
+ * the squircle completely — crop-to-fill, clipped
+ * edge-to-edge, no inner padding floating the art
+ * inside the chip.
  */
 @Composable
 private fun UpdateRow(
@@ -4563,16 +5035,18 @@ private fun UpdateRow(
     glyph: String,
     glyphColor: Color,
     logoRes: Int?,
+    logoBitmap: ImageBitmap? = null,
     letter: String,
     letterColors: List<Color>
 ) {
+    val hasLogo = logoRes != null || logoBitmap != null
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(11.dp))
+                .size(32.dp)
+                .clip(RoundedCornerShape(10.dp))
                 .background(
-                    if (logoRes != null) {
+                    if (hasLogo) {
                         androidx.compose.ui.graphics.Brush.linearGradient(
                             listOf(
                                 Color.White.copy(alpha = 0.08f),
@@ -4583,35 +5057,40 @@ private fun UpdateRow(
                         androidx.compose.ui.graphics.Brush.linearGradient(letterColors)
                     }
                 )
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(11.dp)),
+                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center
         ) {
-            if (logoRes != null) {
-                Image(
+            when {
+                logoBitmap != null -> Image(
+                    bitmap = logoBitmap,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                logoRes != null -> Image(
                     painter = painterResource(logoRes),
                     contentDescription = name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().padding(5.dp)
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Text(
+                else -> Text(
                     letter,
-                    style = sans(15f, 800, Color.White),
+                    style = sans(13f, 800, Color.White),
                     maxLines = 1
                 )
             }
         }
-        Spacer(modifier = Modifier.width(11.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 name,
-                style = sans(13.5f, 800, OverclockedColors.TextPrimary),
+                style = sans(12.5f, 800, OverclockedColors.TextPrimary),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 status,
-                style = sans(11.5f, 600, OverclockedColors.TextMuted),
+                style = sans(10.5f, 600, OverclockedColors.TextMuted),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -4619,7 +5098,7 @@ private fun UpdateRow(
         Spacer(modifier = Modifier.width(8.dp))
         Text(
             glyph,
-            style = sans(14f, 800, glyphColor),
+            style = sans(13f, 800, glyphColor),
             maxLines = 1
         )
     }
@@ -4746,6 +5225,30 @@ private fun newBubble(bornMs: Long, random: Random): BubbleParticle = BubblePart
  * reduce-effects stills them. No wave, ever.
  */
 @OptIn(ExperimentalFoundationApi::class)
+/**
+ * Bug 11 (Dec 20, 2026): the Battery small-form status
+ * line — percent's companion at tiny/small footprints.
+ * One short line that still carries the forecast:
+ * time left at the current draw, time to full while
+ * charging, watts when known, or the honest
+ * still-learning state. Never a cropped fragment of
+ * the big layout's sentence.
+ */
+internal fun batteryCondensedStatus(
+    charging: Boolean,
+    minutesLeft: Int?,
+    minutesToFull: Int?,
+    watts: Float?
+): String = when {
+    charging && minutesToFull != null ->
+        "Full in ~${formatPlaytime(minutesToFull)}" +
+            (watts?.let { " · %.1fW".format(it) } ?: "")
+    charging ->
+        "Charging" + (watts?.let { " · %.1fW in".format(it) } ?: "")
+    minutesLeft != null -> "~${formatPlaytime(minutesLeft)} left"
+    else -> "Learning drain"
+}
+
 @Composable
 private fun BatteryForecastWidgetCard(
     size: TileSize,
@@ -4953,7 +5456,59 @@ private fun BatteryForecastWidgetCard(
                     }
                 }
             }
-            Column(
+            // Bug 11 (Dec 20, 2026): small footprints get a
+            // layout designed for them, not a cropped big
+            // one. The old centered column (header +
+            // percent + two-line status) overflowed a
+            // 1-2 row tile and clipped to just "39%". Now:
+            // tiny (<115dp) is a percent + condensed-state
+            // row, small (115-170dp) keeps the column with
+            // a one-line condensed status, and the full
+            // layout starts where it actually fits.
+            val batteryHeight = size.heightDp
+            if (batteryHeight < 115f) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "$level%",
+                        style = com.overclocked.launcher.controlcenter.riftTitle(
+                            (batteryHeight * 0.34f).coerceIn(24f, 34f), 800,
+                            OverclockedColors.TextPrimary
+                        ),
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (charging) "BATTERY ⚡" else "BATTERY",
+                            style = mono(9f, 700, if (charging) WidgetGreen else Color(0xFFB9B4C2), 0.18f),
+                            maxLines = 1
+                        )
+                        Text(
+                            batteryCondensedStatus(charging, minutesLeft, minutesToFull, watts),
+                            style = sans(11.5f, 700, OverclockedColors.TextPrimary.copy(alpha = 0.92f)),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val rateLine = when {
+                            charging && chargeRate != null -> "+%.1f%%/h".format(chargeRate)
+                            !charging && drainRate != null -> "−%.1f%%/h drain".format(drainRate)
+                            batteryTemp != null -> "Battery $batteryTemp°C"
+                            else -> null
+                        }
+                        if (rateLine != null && batteryHeight >= 72f) {
+                            Text(
+                                rateLine,
+                                style = mono(10f, 600, OverclockedColors.TextPrimary.copy(alpha = 0.75f)),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            } else Column(
                 Modifier.fillMaxSize().padding(14.dp),
                 verticalArrangement = Arrangement.Center
             ) {
@@ -4975,6 +5530,8 @@ private fun BatteryForecastWidgetCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     when {
+                        batteryHeight < 170f ->
+                            batteryCondensedStatus(charging, minutesLeft, minutesToFull, watts)
                         charging && minutesToFull != null ->
                             "Full in ≈${formatPlaytime(minutesToFull)}" +
                                 if (small) {
@@ -4988,7 +5545,8 @@ private fun BatteryForecastWidgetCard(
                         else -> "Learning your drain…"
                     },
                     style = sans(12.5f, 700, OverclockedColors.TextPrimary.copy(alpha = 0.9f)),
-                    maxLines = 2
+                    maxLines = if (batteryHeight < 170f) 1 else 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 if (!small) {
                     // Watts divider row (mockup): watts on
@@ -7412,7 +7970,12 @@ private fun UpNextWidgetCard(
     val large = size.heightDp >= 260f
     val rowH = if (large) 46f else 38f
     val pitch = rowH + 8f
-    val capacity = (((size.heightDp - 92f) + 8f) / pitch).toInt().coerceIn(2, 5)
+    // Bug 9 audit (Dec 20, 2026): capacity already read
+    // the real height, but a 92dp chrome estimate and a
+    // 5-row cap understated tall tiles (the scroll gate
+    // stayed off while rows clipped). Chrome is the real
+    // 80dp (padding + header + footer) and the cap is 8.
+    val capacity = (((size.heightDp - 80f) + 8f) / pitch).toInt().coerceIn(2, 8)
     val overflow = queue.size > capacity
     var cardFocused by remember { mutableStateOf(false) }
     var rowsFocused by remember { mutableStateOf(false) }
@@ -7437,7 +8000,7 @@ private fun UpNextWidgetCard(
                         queue.forEachIndexed { index, game ->
                             Row(modifier = Modifier.fillMaxWidth().height(rowH.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onLongPress).onFocusChanged { if (it.isFocused) onFocusedGame(game) }.focusOutline(12.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${index + 1}", style = sans(13f, 800, if (index == 0) accent else OverclockedColors.TextMuted), maxLines = 1, modifier = Modifier.width(20.dp))
-                                WidgetGameThumb(game = game, artPath = gameArtwork[game.id], modifier = Modifier.width(if (large) 36.dp else 28.dp).height(if (large) 50.dp else 38.dp))
+                                WidgetGameThumb(game = game, artPath = gameArtwork[game.id], modifier = Modifier.width(if (large) 36.dp else 28.dp).height(rowH.dp))
                                 Spacer(modifier = Modifier.width(11.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(game.title, style = sans(13.5f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -7465,6 +8028,47 @@ private fun UpNextWidgetCard(
  * beat-time data Rift does not have, so it is not faked — the
  * unplayed-only toggle is the filter instead.
  */
+/**
+ * Bug 5 (Dec 20, 2026): pick a title size that never
+ * breaks mid-word. Compose breaks a word that is wider
+ * than its line ("Drago / n Age II" on the small Pick
+ * tile), so the size steps down until the longest word
+ * fits the available width on one line and the whole
+ * title fits in [maxLines] — the same auto-fit the
+ * no-art placeholder uses. Ellipsis stays as the
+ * backstop for titles that cannot fit even at [minSp].
+ */
+private fun fittedTitleSp(
+    title: String,
+    availWidthPx: Int,
+    measurer: androidx.compose.ui.text.TextMeasurer,
+    maxSp: Float,
+    minSp: Float,
+    maxLines: Int = 2,
+    styleFor: (Float) -> androidx.compose.ui.text.TextStyle = { sans(it, 800, Color.White) }
+): Float {
+    if (availWidthPx <= 0 || title.isBlank()) return maxSp
+    val words = title.split(Regex("\\s+")).filter { it.isNotEmpty() }
+    var size = maxSp
+    while (size >= minSp) {
+        val style = styleFor(size).copy(
+            lineHeight = (size * 1.12f).sp,
+            hyphens = androidx.compose.ui.text.style.Hyphens.None,
+            lineBreak = androidx.compose.ui.text.style.LineBreak.Heading
+        )
+        val longestFits = words.all { word ->
+            measurer.measure(word, style, maxLines = 1, softWrap = false).size.width <= availWidthPx
+        }
+        val laid = measurer.measure(
+            title, style, maxLines = maxLines,
+            constraints = androidx.compose.ui.unit.Constraints(maxWidth = availWidthPx)
+        )
+        if (longestFits && !laid.hasVisualOverflow) return size
+        size -= 0.5f
+    }
+    return minSp
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PickForMeWidgetCard(
@@ -7686,10 +8290,26 @@ private fun PickForMeWidgetCard(
                             Text("🎲 Pick for me" + if (unplayedOnly) " · Unplayed only" else "", style = sans(11f, 800, Color.White), maxLines = 1)
                         }
                         // Title + reroll control over the
-                        // bottom scrim.
-                        Row(
+                        // bottom scrim. Bug 5: the title
+                        // size fits the column it actually
+                        // gets (tile width minus the reroll
+                        // control), stepping down instead of
+                        // breaking mid-word.
+                        BoxWithConstraints(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                        ) {
+                        val pickMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+                        val pickDensity = LocalDensity.current
+                        val titleAvailPx = with(pickDensity) {
+                            (maxWidth - 20.dp - 8.dp - 96.dp).roundToPx()
+                        }.coerceAtLeast(1)
+                        val titleSp = remember(pick.title, titleAvailPx) {
+                            fittedTitleSp(pick.title, titleAvailPx, pickMeasurer, maxSp = 13f, minSp = 9.5f)
+                        }
+                        Row(
+                            modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.Bottom
@@ -7697,7 +8317,11 @@ private fun PickForMeWidgetCard(
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     pick.title,
-                                    style = sans(13f, 800, Color.White),
+                                    style = sans(titleSp, 800, Color.White).copy(
+                                        lineHeight = (titleSp * 1.12f).sp,
+                                        hyphens = androidx.compose.ui.text.style.Hyphens.None,
+                                        lineBreak = androidx.compose.ui.text.style.LineBreak.Heading
+                                    ),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -7727,6 +8351,7 @@ private fun PickForMeWidgetCard(
                             ) {
                                 Text("↻ Reroll", style = sans(11f, 800, Color.White), maxLines = 1)
                             }
+                        }
                         }
                     }
                 }
@@ -7768,10 +8393,29 @@ private fun PickForMeWidgetCard(
                                 .fillMaxWidth()
                                 .padding(12.dp)
                         ) {
+                            // Bug 5: same no-mid-word-break
+                            // fit as Small, at Medium's
+                            // larger type range.
+                            val mediumMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+                            val mediumDensity = LocalDensity.current
+                            val mediumCellDp = LocalHomeCellDp.current
+                            val mediumAvailPx = with(mediumDensity) {
+                                ((size.spanCols() * mediumCellDp) - 24f).dp.roundToPx()
+                            }.coerceAtLeast(1)
+                            val mediumTitleSp = remember(pick.title, mediumAvailPx) {
+                                fittedTitleSp(
+                                    pick.title, mediumAvailPx, mediumMeasurer, maxSp = 17f, minSp = 12f,
+                                    styleFor = { com.overclocked.launcher.controlcenter.riftTitle(it, 800, Color.White) }
+                                )
+                            }
                             Text(
                                 pick.title,
                                 style = com.overclocked.launcher.controlcenter.riftTitle(
-                                    17f, 800, Color.White
+                                    mediumTitleSp, 800, Color.White
+                                ).copy(
+                                    lineHeight = (mediumTitleSp * 1.12f).sp,
+                                    hyphens = androidx.compose.ui.text.style.Hyphens.None,
+                                    lineBreak = androidx.compose.ui.text.style.LineBreak.Heading
                                 ),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -7801,15 +8445,15 @@ private fun PickForMeWidgetCard(
                     // Large: hero art with the logo on top (the
                     // Round 2 face). Cover stands in when there
                     // is no hero; the title stands in when there
-                    // is no logo.
+                    // is no logo. Bug 2 (Dec 20, 2026): the
+                    // hero fills the whole tile footprint,
+                    // crop-to-fill — the old 16:9 box pinned
+                    // to the top letterboxed square-grid
+                    // tiles over the dark backdrop.
                     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF100F14))) {
                         val bgBitmap = heroBitmap ?: coverBitmap
                         if (bgBitmap != null) {
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
-                                val heroH = minOf(maxWidth * 9f / 16f, maxHeight)
-                                val heroW = heroH * 16f / 9f
-                                Image(bitmap = bgBitmap, contentDescription = pick.title, contentScale = ContentScale.Crop, modifier = Modifier.size(heroW, heroH).align(Alignment.TopCenter))
-                            }
+                            Image(bitmap = bgBitmap, contentDescription = pick.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         } else {
                             Box(
                                 Modifier.fillMaxSize().background(
@@ -8006,7 +8650,6 @@ private fun FreeThisWeekWidgetCard(
     }
     val current = state
     val picks = current?.picks.orEmpty()
-    val compact = size.heightDp < 140f
     // Big PR: at 4x2 and down the FREE badge, cover art and
     // price line drop so full game names show (the widget's
     // whole point is they're free); the ends date stays. The
@@ -8118,7 +8761,13 @@ private fun FreeThisWeekWidgetCard(
                     maxLines = 2
                 )
                 else -> {
-                    picks.take(if (compact) 2 else 3).forEach { pick ->
+                    // Bug 9 audit (Dec 20, 2026): the pick
+                    // count was fixed at 2/3 by size class;
+                    // it now derives from the real height
+                    // (~48dp rows under the header), so a
+                    // tall tile shows every pick it fits.
+                    val maxPicks = (((size.heightDp - 58f) + 4f) / 48f).toInt().coerceIn(1, 5)
+                    picks.take(maxPicks).forEach { pick ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -156,4 +156,145 @@ class DriverLiveHeadsTest {
         assertEquals(purple, merged[0])
         assertTrue(liveTags.isEmpty())
     }
+
+    // ---- Bug 15: recommended labels derive from the live release ----
+
+    private fun rec(system: GameSystem, driverId: String) =
+        DownloadsHub.recommendedDrivers(system).first { it.driverId == driverId }
+
+    @Test
+    fun purpleLabelShowsLiveT31v2NotHardcodedT30() {
+        val purple = driver(
+            "purple",
+            latest = listOf("vturnip_mrpurple_T30-toasted.adpkg"),
+            releases = listOf("vturnip_mrpurple_T30-toasted.adpkg", "vturnip_mrpurple_T29-toasted.adpkg")
+        )
+        val live = mapOf("purple" to listOf(head("turnip", "vturnip_mrpurple_T31v2-toasted.adpkg")))
+        val (merged, _) = DownloadsHub.mergeLiveHeads(listOf(purple), live)
+        assertEquals(
+            "Mister Purple T31v2",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.SWITCH, "purple"), merged[0], null)
+        )
+    }
+
+    @Test
+    fun purpleLabelDerivesFromCatalogWhenNoLiveHead() {
+        // T29 catalog proves the version comes from the data,
+        // not a hardcoded string.
+        val purple = driver("purple", latest = listOf("vturnip_mrpurple_T29-toasted.adpkg"))
+        assertEquals(
+            "Mister Purple T29",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.N3DS, "purple"), purple, null)
+        )
+    }
+
+    @Test
+    fun labelFallsBackToBaseNameWithoutDriver() {
+        assertEquals(
+            "Mister Purple",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.SWITCH, "purple"), null, null)
+        )
+        assertEquals(
+            "Apex",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.SWITCH, "balemuni"), null, null)
+        )
+    }
+
+    @Test
+    fun apexLabelCarriesItsTagVersion() {
+        val apex = driver("balemuni", latest = listOf("V2"))
+        assertEquals(
+            "Apex V2",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.SWITCH, "balemuni"), apex, null)
+        )
+    }
+
+    @Test
+    fun whitebelyashResolvesNewestMainlineAndLabelsIt() {
+        val wb = driver(
+            "whitebelyash",
+            latest = listOf("tu_v32"),
+            releases = listOf("tu_v31", "tu_v33", "tu_v32")
+        )
+        val resolved = DownloadsHub.resolveRecommendedAsset(wb, "8xx")
+        assertEquals("tu_v33", resolved?.first?.tag)
+        assertEquals(
+            "Mainline Turnip v33",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.XBOX360, "whitebelyash"), wb, "8xx")
+        )
+    }
+
+    @Test
+    fun stevenMxzLabelUsesTurnipReleaseVersion() {
+        val steven = DriverEntry(
+            id = "stevenmxz",
+            latest = listOf(
+                DriverRelease(
+                    tag = "v41", name = "Turnip v27.0.0-R4", date = "2026-12-13",
+                    zips = listOf(DriverAsset("turnip-gen8.zip", "https://example.invalid/g8.zip", 1L))
+                )
+            ),
+            releases = listOf(
+                DriverRelease(
+                    tag = "v41", name = "Turnip v27.0.0-R4", date = "2026-12-13",
+                    zips = listOf(DriverAsset("turnip-gen8.zip", "https://example.invalid/g8.zip", 1L))
+                )
+            )
+        )
+        assertEquals(
+            "Turnip Gen8 v27.0.0-R4",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.GAMECUBE, "stevenmxz"), steven, "8xx")
+        )
+    }
+
+    @Test
+    fun k11mch1LabelUsesTagVersion() {
+        val k11 = DriverEntry(
+            id = "k11mch1",
+            latest = listOf(
+                DriverRelease(
+                    tag = "v26.0.0-rc08", name = "v26.0.0 - Revision 8 + super beta 8xx support",
+                    date = "2026-12-08",
+                    zips = listOf(DriverAsset("turnip-a8xx.zip", "https://example.invalid/k.zip", 1L))
+                )
+            ),
+            releases = listOf(
+                DriverRelease(
+                    tag = "v26.0.0-rc08", name = "v26.0.0 - Revision 8 + super beta 8xx support",
+                    date = "2026-12-08",
+                    zips = listOf(DriverAsset("turnip-a8xx.zip", "https://example.invalid/k.zip", 1L))
+                )
+            )
+        )
+        assertEquals(
+            "AdrenoToolsDrivers v26.0.0-rc08",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.PSP, "k11mch1"), k11, "8xx")
+        )
+    }
+
+    @Test
+    fun ddTurnipLabelVersionAndUnparseableFallback() {
+        val dd = driver("dd-turnip", latest = listOf("v1.2"))
+        assertEquals(
+            "DD-Turnip v1.2",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.PC, "dd-turnip"), dd, null)
+        )
+        val nightly = driver("dd-turnip", latest = listOf("nightly-2026"))
+        assertEquals(
+            "DD-Turnip",
+            DownloadsHub.recommendedDisplayName(rec(GameSystem.PC, "dd-turnip"), nightly, null)
+        )
+    }
+
+    @Test
+    fun noRecommendationCarriesAHardcodedVersion() {
+        GameSystem.entries.forEach { system ->
+            DownloadsHub.recommendedDrivers(system).forEach { r ->
+                assertTrue(
+                    "${r.driverId} shortName '${r.shortName}' must be version-less",
+                    !Regex("""(T\d+|v\d+|\(latest\))""").containsMatchIn(r.shortName)
+                )
+            }
+        }
+    }
 }

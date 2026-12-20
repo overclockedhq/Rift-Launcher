@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -127,6 +128,18 @@ fun GameDetailSheet(
     // "app:" entries) favorite flag, from the DataStore sets.
         // Scroll fix: the right column scrolls again, so D-pad up/down and the right stick reach the full description.
     val scrollState = rememberScrollState()
+    // Bug 17: entry focus claim for Play (retrying, logged —
+    // Shelf Shift's claim discipline).
+    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(game.id) {
+        kotlinx.coroutines.delay(80)
+        repeat(6) { attempt ->
+            val ok = runCatching { playFocus.requestFocus(); true }.getOrDefault(false)
+            RiftEditFocus.log("detailSheet entry try $attempt req=$ok game=${game.id}")
+            if (ok == true) return@LaunchedEffect
+            kotlinx.coroutines.delay(80)
+        }
+    }
     val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
@@ -474,7 +487,15 @@ fun GameDetailSheet(
 
             // Actions, pinned at the bottom.
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PillButton("Play", onClick = { onDismiss(); onPlay() }, primary = true)
+                        // Bug 17: entry focus lands on Play,
+                        // claimed with retry + log (the sheet
+                        // previously had no entry claim at all).
+                        PillButton(
+                            "Play",
+                            onClick = { onDismiss(); onPlay() },
+                            primary = true,
+                            modifier = Modifier.focusRequester(playFocus)
+                        )
                         PillButton("Full details", onClick = onOpenFullDetails)
                         PillButton("Change emulator", onClick = onChangeEmulator)
                         PillButton("Pin to home", onClick = onPinGame)
