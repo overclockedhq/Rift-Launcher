@@ -42,10 +42,12 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +90,7 @@ import com.overclocked.launcher.data.Playlist
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.combinedClickable
+import com.overclocked.launcher.ui.theme.focusOutline
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -327,6 +330,7 @@ fun PlaylistRack(
     onNewPlaylist: () -> Unit,
     onPlaylistOptions: (Playlist) -> Unit,
     onBack: () -> Unit,
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val entries = remember(favorites, collections) {
@@ -410,6 +414,23 @@ fun PlaylistRack(
             delay(60)
             claimSelectedTab("selection")
         }
+    }
+
+    val claimEntry: () -> Boolean = {
+        if (selectedCollectionKey != null) {
+            false
+        } else {
+            val key = entries[safeSelectedIndex].key
+            runCatching {
+                tabFocusRequesters[key]?.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
+    }
+    val latestClaimEntry by rememberUpdatedState(claimEntry)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim { latestClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
     }
 
     BackHandler(enabled = selectedCollectionKey == null) { onBack() }
@@ -1254,8 +1275,9 @@ private fun DividerTab(
             .clip(shape)
             .background(colors.first)
             .focusRequester(focusRequester)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusOutline(unit * 1f)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = unit * 1.1f, end = unit * 0.9f, top = unit * 0.55f, bottom = unit * 0.55f)
     ) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {

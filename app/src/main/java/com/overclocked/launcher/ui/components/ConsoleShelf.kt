@@ -36,10 +36,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -89,6 +92,7 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.combinedClickable
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
+import kotlinx.coroutines.launch
 
 /**
  * Console Shelf (0.5.9, Chris's Dec 19 lock, concept A): the
@@ -540,6 +544,7 @@ internal fun ConsoleShelfPicker(
     // console-view walk is list → Up → pills → Down →
     // list, with no geometric-search detour to the dock.
     upTarget: FocusRequester? = null,
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -593,6 +598,27 @@ internal fun ConsoleShelfPicker(
             if (showHidden) firstHiddenFocus.requestFocus() else showHiddenFocus.requestFocus()
         }
         libFocusLog("picker hidden ${if (showHidden) "shown -> first hidden game" else "hidden -> Show control"}")
+    }
+    val pickerScope = rememberCoroutineScope()
+    val currentSystems by rememberUpdatedState(systems)
+    val claimEntry: () -> Boolean = {
+        val list = currentSystems
+        val target = list.firstOrNull()
+        if (target == null) false
+        else if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            pickerScope.launch { listState.scrollToItem(0) }
+            false
+        } else {
+            runCatching {
+                focusRequesters.getOrPut(target.name) { FocusRequester() }.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
+    }
+    val currentClaimEntry by rememberUpdatedState(claimEntry)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim { currentClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
     }
     // Notes 1/2: entering the picker (and returning from an
     // opened console, via pickerSession) lands visible focus
@@ -833,12 +859,12 @@ private fun ConsoleShelfRow(
                 if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onOpenOptions()
                 true
             }
-            .combinedClickable(onClick = onOpen, onLongClick = onOpenOptions)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
             .focusOutline()
+            .combinedClickable(onClick = onOpen, onLongClick = onOpenOptions)
             .onGloballyPositioned { onTileBounds(it.boundsInRoot()) }
             .padding(horizontal = unit * 1.3f, vertical = unit * 0.8f),
         verticalAlignment = Alignment.CenterVertically

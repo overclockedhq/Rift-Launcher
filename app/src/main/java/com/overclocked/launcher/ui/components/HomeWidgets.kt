@@ -432,6 +432,7 @@ fun HomeWidgetsSection(
     // primary (or an empty cell, via focusedKeyNow) so
     // inner-control travel stays spatial.
     val focusedPrimaryId = remember { mutableStateOf<String?>(null) }
+    val innerControlsTiles = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
     val emptyCellRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
     val lastFocusedKey = remember { mutableStateOf<String?>(null) }
     val focusedKeyNow = remember { mutableStateOf<String?>(null) }
@@ -624,9 +625,12 @@ fun HomeWidgetsSection(
     // Tab-return origin: first composition with a
     // restore id claims that tile (tab switches dispose
     // the section, so this is the only memory that
-    // survives the round-trip).
-    LaunchedEffect(restoreTileId) {
-        val target = restoreTileId ?: return@LaunchedEffect
+    // survives the round-trip). Read once on mount so
+    // live focus updates to lastHomeTileId never re-fire
+    // and yank focus backward mid-navigation.
+    val initialRestoreId = remember { restoreTileId }
+    LaunchedEffect(initialRestoreId) {
+        val target = initialRestoreId ?: return@LaunchedEffect
         if (editing) return@LaunchedEffect
         if (ordered.none { it.id == target }) {
             RiftEditFocus.log("restore tab-return -> $target skipped (tile not on this page)")
@@ -700,7 +704,7 @@ fun HomeWidgetsSection(
     val emptyRowCount = if (maxGridRow != Int.MAX_VALUE) {
         maxGridRow.coerceAtLeast(0)
     } else {
-        lastOccupiedRow + 2
+        (lastOccupiedRow + 2).coerceAtLeast(4)
     }
     // R2 Bugs 4–6 + R3 hotfix (Dec 20): arithmetic grid
     // traversal, delivered as explicit claims on tile
@@ -770,17 +774,43 @@ fun HomeWidgetsSection(
     fun handleGridDirection(dir: androidx.compose.ui.focus.FocusDirection): Boolean {
         if (editing || pickedUpId != null || externalPickup) return false
         val selection = currentGridSelection() ?: return false
+        if (selection is HomeGridNav.Selection.TileSel &&
+            innerControlsTiles[selection.tileId] == true
+        ) {
+            return false
+        }
         val target = gridNav.step(selection, dir)
         if (target is HomeGridNav.Target.Edge) return false
         RiftEditFocus.log("grid nav $selection $dir -> $target")
         return requestGridTarget(target)
+    }
+    val cancelHorizontalEdgeExit = maxGridRow != Int.MAX_VALUE && gridColumns == HOME_GRID_COLUMNS
+    fun resolveGridExit(tileId: String, dir: androidx.compose.ui.focus.FocusDirection): androidx.compose.ui.focus.FocusRequester {
+        val target = gridNav.step(HomeGridNav.Selection.TileSel(tileId), dir)
+        RiftEditFocus.log("grid exit TileSel($tileId) $dir -> $target")
+        return when (target) {
+            is HomeGridNav.Target.Primary ->
+                tilePrimaryRequesters[target.tileId] ?: androidx.compose.ui.focus.FocusRequester.Default
+            is HomeGridNav.Target.EmptyCell ->
+                emptyCellRequesters["$EMPTY_CELL_PREFIX${target.col}:${target.row}"]
+                    ?: androidx.compose.ui.focus.FocusRequester.Default
+            HomeGridNav.Target.Edge ->
+                if (cancelHorizontalEdgeExit &&
+                    (dir == androidx.compose.ui.focus.FocusDirection.Left ||
+                        dir == androidx.compose.ui.focus.FocusDirection.Right)
+                ) {
+                    androidx.compose.ui.focus.FocusRequester.Cancel
+                } else {
+                    androidx.compose.ui.focus.FocusRequester.Default
+                }
+        }
     }
     // Entry claim: land on the restored tile's primary
     // (or the first tile / first empty cell), verified
     // against the section's own focus reports.
     fun claimGridEntry(): Boolean {
         if (editing) return false
-        val restored = lastFocusedKey.value?.takeIf { !it.startsWith(EMPTY_CELL_PREFIX) }
+        val restored = lastFocusedKey.value ?: restoreTileId
         val target = gridNav.entryTarget(restored)
         if (target is HomeGridNav.Target.Edge) return false
         RiftEditFocus.log("grid entry claim -> $target (restored=$restored)")
@@ -815,37 +845,43 @@ fun HomeWidgetsSection(
     // all return Chris to the tile he came from. A
     // removed tile (or a cell now occupied / edit mode)
     // falls back to the default entry.
+    var sectionHasFocus by remember { mutableStateOf(false) }
     BoxWithConstraints(
         modifier = modifier
+            .onFocusChanged { sectionHasFocus = it.hasFocus }
             .focusGroup()
             .focusProperties {
                 enter = {
-                    val key = lastFocusedKey.value
-                    val requester = when {
-                        key == null -> null
-                        key.startsWith(EMPTY_CELL_PREFIX) -> {
-                            val parts = key.removePrefix(EMPTY_CELL_PREFIX).split(":")
-                            val col = parts.getOrNull(0)?.toIntOrNull()
-                            val row = parts.getOrNull(1)?.toIntOrNull()
-                            if (showEmptyCells && col != null && row != null &&
-                                (col to row) !in occupiedCells
-                            ) {
-                                emptyCellRequesters[key]
-                            } else {
-                                null
-                            }
-                        }
-                        // R3 hotfix: restore lands on the
-                        // tile's primary focusable, not its
-                        // content group.
-                        ordered.any { it.id == key } -> tilePrimaryRequesters[key]
-                        else -> null
-                    }
-                    if (requester != null) {
-                        RiftEditFocus.log("group-enter restore -> $key")
-                        requester
-                    } else {
+                    if (editing || sectionHasFocus) {
                         androidx.compose.ui.focus.FocusRequester.Default
+                    } else {
+                        val key = lastFocusedKey.value
+                        val requester = when {
+                            key == null -> null
+                            key.startsWith(EMPTY_CELL_PREFIX) -> {
+                                val parts = key.removePrefix(EMPTY_CELL_PREFIX).split(":")
+                                val col = parts.getOrNull(0)?.toIntOrNull()
+                                val row = parts.getOrNull(1)?.toIntOrNull()
+                                if (showEmptyCells && col != null && row != null &&
+                                    (col to row) !in occupiedCells
+                                ) {
+                                    emptyCellRequesters[key]
+                                } else {
+                                    null
+                                }
+                            }
+                            // R3 hotfix: restore lands on the
+                            // tile's primary focusable, not its
+                            // content group.
+                            ordered.any { it.id == key } -> tilePrimaryRequesters[key]
+                            else -> null
+                        }
+                        if (requester != null) {
+                            RiftEditFocus.log("group-enter restore -> $key")
+                            requester
+                        } else {
+                            androidx.compose.ui.focus.FocusRequester.Default
+                        }
                     }
                 }
             }
@@ -930,16 +966,30 @@ fun HomeWidgetsSection(
                     for (col in 0 until gridColumns) {
                         if ((col to row) in occupiedCells) continue
                         key("empty-cell-$col-$row") {
+                            var cellFocused by remember { mutableStateOf(false) }
                             Box(
                                 modifier = Modifier
                                     .offset(x = gridLeftDp + cellDp * col, y = cellDp * row)
                                     .size(cellDp)
+                                    .padding(4.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (cellFocused) Color.White.copy(alpha = 0.05f)
+                                        else Color.Transparent
+                                    )
+                                    // Observer, outline, and requester MUST sit before
+                                    // .focusable() so Compose binds them to the focus
+                                    // target node.
+                                    .onFocusChanged {
+                                        cellFocused = it.isFocused
+                                        if (it.isFocused) reportEmptyCellFocus(col, row)
+                                    }
+                                    .focusOutline(12.dp)
                                     .focusRequester(
                                         emptyCellRequesters.getOrPut("$EMPTY_CELL_PREFIX$col:$row") {
                                             androidx.compose.ui.focus.FocusRequester()
                                         }
                                     )
-                                    .focusable()
                                     // R3 hotfix: empty cells
                                     // travel arithmetically via
                                     // the same explicit-claim
@@ -964,8 +1014,7 @@ fun HomeWidgetsSection(
                                         }
                                         handleGridDirection(dir)
                                     }
-                                    .onFocusChanged { if (it.isFocused) reportEmptyCellFocus(col, row) }
-                                    .focusOutline(12.dp)
+                                    .focusable()
                             )
                         }
                     }
@@ -983,6 +1032,9 @@ fun HomeWidgetsSection(
                 // inherited the dragged tile's offset and jumped.
                 val minSize = MIN_GRID_TILE_SIZE
                 key(widget.id) {
+                androidx.compose.runtime.DisposableEffect(widget.id) {
+                    onDispose { innerControlsTiles.remove(widget.id) }
+                }
                 val frame = @Composable { content: @Composable (TileSize) -> Unit ->
                     EditableWidgetFrame(
                         widget = widget,
@@ -1003,7 +1055,11 @@ fun HomeWidgetsSection(
                                 focusedPrimaryId.value = null
                             }
                         },
+                        onInnerControlsChanged = { inner ->
+                            innerControlsTiles[widget.id] = inner
+                        },
                         onGridDirection = { dir -> handleGridDirection(dir) },
+                        onResolveGridExit = { dir -> resolveGridExit(widget.id, dir) },
                         onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
                         onFrameFocusChanged = { focused ->
                             if (focused) {
@@ -1375,13 +1431,15 @@ fun HomeWidgetsSection(
                                     ui, driveModeCompact,
                                     TileSize(1f, size.heightDp),
                                     onLongPress = { onPickUp(widget) },
-                                    onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
+                                    onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id)) },
+                                    editing = editing
                                 )
                             } else {
                                 DriveModePlaceholderCard(
                                     TileSize(1f, size.heightDp),
                                     onLongPress = { onPickUp(widget) },
-                                    onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id)) }
+                                    onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id)) },
+                                    editing = editing
                                 )
                             }
                         }
@@ -1407,6 +1465,13 @@ fun HomeWidgetsSection(
                             // shelf that fits never moves.
                             var chipsFocused by remember { mutableStateOf(false) }
                             val favReduceEffects = LocalReduceEffects.current
+                            val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+                            val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+                            val innerControlsReporter = LocalTileInnerControlsReporter.current
+                            val favTotal = favGames.size + favApps.size
+                            androidx.compose.runtime.SideEffect {
+                                innerControlsReporter(favTotal > 1)
+                            }
                             HomeWidgetCard(
                                 heightDp = size.heightDp,
                                 editing = editing,
@@ -1432,9 +1497,19 @@ fun HomeWidgetsSection(
                                         // reaches this widget's options
                                         // even with no chips to focus.
                                         Box(
-                                            Modifier.fillMaxSize().focusable().onFocusChanged {
-                                                if (it.isFocused) reportFocusedItem(FocusedHomeItem(widgetId = widget.id))
-                                            }.focusOutline(12.dp),
+                                            Modifier
+                                                .fillMaxSize()
+                                                .then(
+                                                    if (primaryFocusRequester != null) {
+                                                        Modifier.focusRequester(primaryFocusRequester)
+                                                    } else Modifier
+                                                )
+                                                .onFocusChanged {
+                                                    primaryFocusReporter(it.isFocused)
+                                                    if (it.isFocused) reportFocusedItem(FocusedHomeItem(widgetId = widget.id))
+                                                }
+                                                .focusOutline(12.dp)
+                                                .focusable(),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
@@ -1457,7 +1532,8 @@ fun HomeWidgetsSection(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             modifier = Modifier.weight(1f).fillMaxWidth()
                                         ) {
-                                            favGames.forEach { g ->
+                                            favGames.forEachIndexed { gameIdx, g ->
+                                                val isPrimaryChip = gameIdx == 0
                                                 key("fav-game-${g.id}") {
                                                 // Rift Resume: cracked edge on the running favorite.
                                                 val resumeUi = LocalResumeUi.current
@@ -1491,16 +1567,21 @@ fun HomeWidgetsSection(
                                                         .clip(RoundedCornerShape(11.dp))
                                                         .background(Color.White.copy(alpha = 0.05f))
                                                         .registerResumeTile(resumeKey)
-                                                        .combinedClickable(
-                                                            onClick = { if (!editing) onLaunchGame(g) },
-                                                            onLongClick = { onPickUp(widget) }
+                                                        .then(
+                                                            if (isPrimaryChip && primaryFocusRequester != null) {
+                                                                Modifier.focusRequester(primaryFocusRequester)
+                                                            } else Modifier
                                                         )
                                                         .onFocusChanged {
+                                                            if (isPrimaryChip) primaryFocusReporter(it.isFocused)
                                                             if (it.isFocused) reportFocusedItem(
                                                                 FocusedHomeItem(widgetId = widget.id, gameId = g.id)
                                                             )
                                                         }
-                                                        .focusOutline(12.dp)
+                                                        .combinedClickable(
+                                                            onClick = { if (!editing) onLaunchGame(g) },
+                                                            onLongClick = { onPickUp(widget) }
+                                                        )
                                                 ) {
                                                     if (chipArt != null) {
                                                         Image(
@@ -1534,7 +1615,8 @@ fun HomeWidgetsSection(
                                                 }
                                                 } // key (game chip)
                                             }
-                                            favApps.forEach { a ->
+                                            favApps.forEachIndexed { appIdx, a ->
+                                                val isPrimaryChip = favGames.isEmpty() && appIdx == 0
                                                 key("fav-app-${a.packageName}") {
                                                 val resumeUi = LocalResumeUi.current
                                                 val resumeIndicator = resumeUi?.indicatorVisible(null, a.packageName) == true
@@ -1548,16 +1630,21 @@ fun HomeWidgetsSection(
                                                         .background(Color.White.copy(alpha = 0.05f))
                                                         .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
                                                         .registerResumeTile("app:${a.packageName}")
-                                                        .combinedClickable(
-                                                            onClick = { if (!editing) onLaunchApp(a.packageName) },
-                                                            onLongClick = { onPickUp(widget) }
+                                                        .then(
+                                                            if (isPrimaryChip && primaryFocusRequester != null) {
+                                                                Modifier.focusRequester(primaryFocusRequester)
+                                                            } else Modifier
                                                         )
                                                         .onFocusChanged {
+                                                            if (isPrimaryChip) primaryFocusReporter(it.isFocused)
                                                             if (it.isFocused) reportFocusedItem(
                                                                 FocusedHomeItem(widgetId = widget.id, appPackage = a.packageName)
                                                             )
                                                         }
-                                                        .focusOutline(12.dp)
+                                                        .combinedClickable(
+                                                            onClick = { if (!editing) onLaunchApp(a.packageName) },
+                                                            onLongClick = { onPickUp(widget) }
+                                                        )
                                                 ) {
                                                     Column(
                                                         modifier = Modifier.fillMaxSize().padding(8.dp),
@@ -1950,6 +2037,8 @@ val LocalTilePrimaryFocusRequester =
     androidx.compose.runtime.compositionLocalOf<androidx.compose.ui.focus.FocusRequester?> { null }
 val LocalTilePrimaryFocusReporter =
     androidx.compose.runtime.compositionLocalOf<(Boolean) -> Unit> { {} }
+val LocalTileInnerControlsReporter =
+    androidx.compose.runtime.compositionLocalOf<(Boolean) -> Unit> { {} }
 
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -2016,7 +2105,10 @@ private fun EditableWidgetFrame(
     // group nodes themselves; this replaces them.
     primaryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onPrimaryFocusChanged: (Boolean) -> Unit = {},
+    onInnerControlsChanged: (Boolean) -> Unit = {},
     onGridDirection: (androidx.compose.ui.focus.FocusDirection) -> Boolean = { false },
+    onResolveGridExit: (androidx.compose.ui.focus.FocusDirection) -> androidx.compose.ui.focus.FocusRequester =
+        { androidx.compose.ui.focus.FocusRequester.Default },
     onFrameFocused: () -> Unit = {},
     onFrameFocusChanged: (Boolean) -> Unit = {},
     // Fix round (Notes 12/22): hasFocus over the whole frame
@@ -2110,6 +2202,7 @@ private fun EditableWidgetFrame(
     // presses from the primary; inner controls keep
     // spatial travel.
     var primaryFocused by remember { mutableStateOf(false) }
+    var hasInnerControls by remember { mutableStateOf(false) }
     var wasPickedUp by remember { mutableStateOf(false) }
     var frameFocused by remember { mutableStateOf(false) }
     var frameHasFocus by remember { mutableStateOf(false) }
@@ -2526,37 +2619,14 @@ private fun EditableWidgetFrame(
                     }
                 )
                 .focusRequester(contentFocus)
-                // R3 hotfix: the content group carries no
-                // directional overrides any more — #173's
-                // overrides aimed at group requesters
-                // parked focus on the group nodes
-                // themselves (Compose grants a direct
-                // group request to the group; canFocus=
-                // false only excludes it from spatial
-                // search). Traversal is explicit claims
-                // on tile primaries via the preview
-                // handler below.
                 .focusGroup()
-                // In edit mode the frame is the sole focus target:
-                // the card and everything inside it (inner buttons,
-                // game rows) cannot take focus, so D-pad nav can
-                // never strand focus on a card the frame's
-                // reporting does not own. Outside edit mode the
-                // card focuses exactly as before (including the
-                // hand-back when edit mode ends).
                 .focusProperties {
-                    canFocus = !editing
+                    if (!editing) {
+                        exit = { dir -> onResolveGridExit(dir) }
+                    }
                 }
-                // R3 hotfix: directional presses from
-                // this tile's primary claim the neighbor
-                // primary arithmetically (HomeGridNav).
-                // Presses from inner controls fall
-                // through to spatial search so inner
-                // travel (JBI rail, Favorites cells)
-                // keeps working; grid edges fall through
-                // to the stats strip / dock / pager flip.
                 .onPreviewKeyEvent { e ->
-                    if (editing || !primaryFocused) {
+                    if (editing || !primaryFocused || hasInnerControls) {
                         return@onPreviewKeyEvent false
                     }
                     if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
@@ -2578,23 +2648,15 @@ private fun EditableWidgetFrame(
         ) {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalHomeCellDp provides cellDp,
-                // R3 hotfix: the tile's primary focus
-                // requester + reporter for its card (see
-                // HomeWidgetCard / JumpBackInHeroCard).
                 LocalTilePrimaryFocusRequester provides primaryFocusRequester,
                 LocalTilePrimaryFocusReporter provides { focused: Boolean ->
                     primaryFocused = focused
                     onPrimaryFocusChanged(focused)
                 },
-                // W1 (Dec 20, 2026): while editing, no
-                // outline may draw inside a tile — the
-                // frame ring is the only focus mark in the
-                // grid. LocalFocusOutlineReady gates both
-                // the explicit focusOutline modifier and
-                // the app-wide focus indication, so even a
-                // focus landing that slips past the
-                // canFocus gate (touch, restore) can never
-                // paint a second outline on the card.
+                LocalTileInnerControlsReporter provides { inner: Boolean ->
+                    hasInnerControls = inner
+                    onInnerControlsChanged(inner)
+                },
                 com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides !editing
             ) {
                 // R2 Bug 12: frozen content size during a
@@ -2833,38 +2895,25 @@ private fun HomeWidgetCard(
                 .then(preClickable)
                 .then(
                     if (clickable) Modifier
-                        // R2 Bug 4: container focus gate (see
-                        // containerFocusable). Touch is
-                        // unaffected — canFocus only removes
-                        // the node from D-pad search.
-                        .focusProperties { canFocus = containerFocusable }
-                        // R3 hotfix: primary stop requester
-                        // (only while this container is the
-                        // tile's D-pad stop).
+                        .focusProperties { canFocus = containerFocusable && !editing }
                         .then(
                             if (containerFocusable && primaryFocusRequester != null) {
                                 Modifier.focusRequester(primaryFocusRequester)
                             } else Modifier
                         )
-                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                        // Observer BEFORE combinedClickable so focus
+                        // changes on this Card itself always fire.
                         .onFocusChanged {
                             focused = it.isFocused
                             innerHasFocus = it.hasFocus
                             onFocusState(it.isFocused)
                             if (containerFocusable) primaryFocusReporter(it.isFocused)
-                            // W1 instrumentation: card focus
-                            // transitions during edit are
-                            // logged beside the frame's, so
-                            // co-lit rings are visible in
-                            // logcat if they ever recur.
                             if (editing) {
                                 RiftEditFocus.log("card focus focused=${it.isFocused} hasFocus=${it.hasFocus} (edit mode)")
                             }
                             if (it.isFocused) onFocused()
                         }
-                        // Sole edit ring: the card draws no
-                        // outline while editing.
-                        .then(if (editing) Modifier else Modifier.focusOutline(HomeWidgetRadius))
+                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                     else Modifier
                 ),
             shape = HomeWidgetShape,
@@ -3075,6 +3124,7 @@ private fun JumpBackInHeroCard(
     // card container or a focus group.
     val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
     val playFocus = primaryFocusRequester
         ?: remember { androidx.compose.ui.focus.FocusRequester() }
     HomeWidgetCard(
@@ -3088,6 +3138,7 @@ private fun JumpBackInHeroCard(
         onFocusState = { resumeFocused = it },
     ) {
         if (game == null) {
+            androidx.compose.runtime.SideEffect { innerControlsReporter(false) }
             Column(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.Center) {
                 WidgetTitle("Jump back in")
                 Spacer(Modifier.height(4.dp))
@@ -3109,6 +3160,10 @@ private fun JumpBackInHeroCard(
                 val railFitsWide = tileW * 0.30f >= 108f && tileH >= 96f
                 val showRail = !tiny && alsoRecent.isNotEmpty() && (stacked || railFitsWide)
                 val railGames = if (!showRail) emptyList() else List(minOf(4, alsoRecent.size)) { i -> alsoRecent[(railOffset + i) % alsoRecent.size] }
+                val compactMode = tiny || !(stacked && showRail) && !showRail && tileH < 150f
+                androidx.compose.runtime.SideEffect {
+                    innerControlsReporter(!compactMode || showRail)
+                }
                 @Composable
                 fun HeroArea(modifier: Modifier, compactHero: Boolean) {
                     Box(modifier.then(if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier)) {
@@ -3157,7 +3212,19 @@ private fun JumpBackInHeroCard(
                                 }
                                 Spacer(Modifier.height(if (compactHero) 6.dp else 10.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Box(modifier = Modifier.focusRequester(playFocus).clip(RoundedCornerShape(999.dp)).background(accent).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp).onFocusChanged { resumeFocused = it.isFocused; primaryFocusReporter(it.isFocused); if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) }.focusOutline(16.dp).padding(horizontal = 14.dp, vertical = 7.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .focusRequester(playFocus)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(accent)
+                                            .onFocusChanged {
+                                                resumeFocused = it.isFocused
+                                                primaryFocusReporter(it.isFocused)
+                                                if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
+                                            }
+                                            .combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp)
+                                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(com.overclocked.launcher.controlcenter.CcIcons.Play, null, tint = accent.readableOn(), modifier = Modifier.size(13.dp))
                                             Spacer(Modifier.width(5.dp))
@@ -3234,12 +3301,11 @@ private fun JumpBackInRailCell(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(Color.White.copy(alpha = 0.05f))
+            .onFocusChanged { if (it.isFocused) onFocused() }
             .combinedClickable(
                 onClick = { if (!editing) onLaunchGame(game) },
                 onLongClick = onPickUp
             )
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(12.dp)
     ) {
         if (art != null) {
             Image(
@@ -3354,6 +3420,8 @@ private fun StatWidgetCard(
         )
         return
     }
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val subtext = if (statKey == "games" && gamesCount == 0) "link a ROM folder" else null
     StatCard(
         kicker = when (statKey) {
@@ -3369,12 +3437,20 @@ private fun StatWidgetCard(
             .fillMaxWidth()
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
+            .focusProperties { canFocus = !editing }
+            .then(
+                if (primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
+            .onFocusChanged {
+                primaryFocusReporter(it.isFocused)
+                if (it.isFocused) onFocused()
+            }
             .combinedClickable(
                 onClick = { if (!editing) onTap() },
                 onLongClick = onLongPress
             )
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline()
     )
 }
 
@@ -3627,10 +3703,13 @@ private fun PhotoWidgetCard(
     val context = androidx.compose.ui.platform.LocalContext.current
     val (photoUri, fitWhole) = parsePhotoTarget(widget.target)
     val bitmap = rememberPhotoBitmap(context, photoUri)
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
         artVariant = true,
+        containerFocusable = bitmap != null,
         preClickable = Modifier.widgetXOption(editing, onToggleFit),
         onLongClick = onLongPress,
         onFocused = onFocused,
@@ -3659,6 +3738,13 @@ private fun PhotoWidgetCard(
                 Spacer(Modifier.height(10.dp))
                 HomeAccentChip(
                     "Change photo",
+                    modifier = Modifier
+                        .then(
+                            if (primaryFocusRequester != null) {
+                                Modifier.focusRequester(primaryFocusRequester)
+                            } else Modifier
+                        )
+                        .onFocusChanged { primaryFocusReporter(it.isFocused) },
                     onClick = { if (!editing) onChangePhoto() },
                     onLongClick = onLongPress,
                     onFocused = onFocused
@@ -4971,9 +5057,9 @@ private fun HomeAccentChip(
         .background(accent.copy(alpha = 0.15f), shape)
         .border(1.dp, accent.copy(alpha = 0.55f), shape)
     if (onClick != null) {
-        m = m.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
-            .focusOutline(13.dp)
+        m = m.onFocusChanged { if (it.isFocused) onFocused?.invoke() }
+            .focusOutline(999.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     }
     Box(m.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
         Text(
@@ -5000,9 +5086,9 @@ private fun HomePlainChip(
         .background(Color.White.copy(alpha = 0.06f), shape)
         .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
     if (onClick != null) {
-        m = m.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
-            .focusOutline(13.dp)
+        m = m.onFocusChanged { if (it.isFocused) onFocused?.invoke() }
+            .focusOutline(999.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     }
     Box(m.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
         Text(text, style = sans(10.5f, 800, Color(0xFFE8E5EC)), maxLines = 1)
@@ -7028,16 +7114,56 @@ private fun QuickTogglesWidgetCard(
         else -> null
     }
     val compact = size.heightDp < 140f
+    val small = size.spanCols() <= 4 || size.cellRows(LocalHomeCellDp.current) <= 2
+    val cap = when {
+        large -> 12
+        small -> 4
+        else -> 6
+    }
+    val chipIds = buildList {
+        listOf(
+            "wifi", "bluetooth", "brightness", "dnd", "fan",
+            "battery", "airplane", "location", "nfc",
+            "autorotate", "flashlight"
+        ).forEach { if (it in shown) add(it) }
+        if ("profiles" in shown) {
+            ClusterTune.DriveMode.entries.forEach { add("profile:${it.name}") }
+        }
+    }
+    val pooledIds = if (chipIds.size > cap) {
+        val noProfiles = chipIds.filter { !it.startsWith("profile:") }
+        if (noProfiles.isNotEmpty()) noProfiles else chipIds
+    } else {
+        chipIds
+    }
+    val visibleIds = pooledIds.take(cap)
+    val hiddenCount = chipIds.size - visibleIds.size
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    androidx.compose.runtime.SideEffect {
+        innerControlsReporter(pickerOpen || visibleIds.isNotEmpty())
+    }
+    var wasPickerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(pickerOpen) {
+        if (wasPickerOpen && !pickerOpen) {
+            kotlinx.coroutines.delay(32)
+            primaryFocusRequester?.let { runCatching { it.requestFocus() } }
+        }
+        wasPickerOpen = pickerOpen
+    }
     // Chip builders shared by the compact (S/M) and
     // expanded (Large) layouts — one definition per chip,
     // so the two layouts can never drift apart.
     @Composable
-    fun profileChip(mode: ClusterTune.DriveMode, modifier: Modifier) {
+    fun profileChip(mode: ClusterTune.DriveMode, modifier: Modifier, isPrimary: Boolean = false) {
         ToggleChip(
             label = mode.label,
             icon = null,
             on = clusterReady && driveModeUi?.currentMode == mode,
             modifier = modifier,
+            focusRequester = if (isPrimary) primaryFocusRequester else null,
+            onPrimaryFocusChanged = if (isPrimary) primaryFocusReporter else null,
             onClick = {
                 if (!editing) {
                     val ui = driveModeUi
@@ -7053,12 +7179,14 @@ private fun QuickTogglesWidgetCard(
         )
     }
     @Composable
-    fun fanChip(modifier: Modifier) {
+    fun fanChip(modifier: Modifier, isPrimary: Boolean = false) {
         ToggleChip(
             label = if (fan == null) "Fan · n/a" else "Fan · ${fanLabel(fan)}",
             icon = null,
             on = fan != null && fan != 0,
             modifier = modifier,
+            focusRequester = if (isPrimary) primaryFocusRequester else null,
+            onPrimaryFocusChanged = if (isPrimary) primaryFocusReporter else null,
             onClick = {
                 if (!editing) {
                     if (fan == null) onOpenPanel() else cycleFan()
@@ -7069,13 +7197,17 @@ private fun QuickTogglesWidgetCard(
         )
     }
     @Composable
-    fun radioChip(id: String, modifier: Modifier) {
+    fun radioChip(id: String, modifier: Modifier, isPrimary: Boolean = false) {
+        val chipReq = if (isPrimary) primaryFocusRequester else null
+        val chipRep = if (isPrimary) primaryFocusReporter else null
         when (id) {
             "wifi" -> ToggleChip(
                 label = "Wi-Fi",
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Wifi,
                 on = wifi,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
@@ -7089,6 +7221,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Bluetooth,
                 on = bluetooth,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
@@ -7102,6 +7236,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Plane,
                 on = airplane,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
@@ -7115,6 +7251,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Sun,
                 on = false,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = { if (!editing) cycleBrightness() },
                 onLongPress = onLongPress,
                 onFocused = onFocused
@@ -7124,6 +7262,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Moon,
                 on = dnd,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
@@ -7137,6 +7277,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Bolt,
                 on = batterySaver,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
@@ -7150,6 +7292,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Led,
                 on = locationOn,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
@@ -7163,6 +7307,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Hz,
                 on = nfcOn,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = {
                     if (!editing) {
                         openSettings(Intent(Settings.ACTION_NFC_SETTINGS))
@@ -7176,6 +7322,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Refresh,
                 on = autoRotate,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = { if (!editing) toggleAutoRotate() },
                 onLongPress = onLongPress,
                 onFocused = onFocused
@@ -7185,6 +7333,8 @@ private fun QuickTogglesWidgetCard(
                 icon = com.overclocked.launcher.controlcenter.CcIcons.Flashlight,
                 on = torchOn,
                 modifier = modifier,
+                focusRequester = chipReq,
+                onPrimaryFocusChanged = chipRep,
                 onClick = { if (!editing) toggleFlashlight() },
                 onLongPress = onLongPress,
                 onFocused = onFocused
@@ -7194,6 +7344,7 @@ private fun QuickTogglesWidgetCard(
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
+        containerFocusable = false,
         preClickable = Modifier
             .widgetXOption(editing) { pickerOpen = !pickerOpen }
             .onPreviewKeyEvent { e ->
@@ -7226,15 +7377,23 @@ private fun QuickTogglesWidgetCard(
                         maxLines = 2
                     )
                 }
-                QUICK_TOGGLE_GROUPS.forEach { (id, label) ->
+                QUICK_TOGGLE_GROUPS.forEachIndexed { index, (id, label) ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
                             .border(1.dp, if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
-                            .combinedClickable(onClick = { toggleGroup(id) }, onLongClick = onLongPress)
-                            .onFocusChanged { if (it.isFocused) onFocused() }
+                            .then(
+                                if (index == 0 && primaryFocusRequester != null) {
+                                    Modifier.focusRequester(primaryFocusRequester)
+                                } else Modifier
+                            )
+                            .onFocusChanged {
+                                if (index == 0) primaryFocusReporter(it.isFocused)
+                                if (it.isFocused) onFocused()
+                            }
                             .focusOutline(10.dp)
+                            .combinedClickable(onClick = { toggleGroup(id) }, onLongClick = onLongPress)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -7258,53 +7417,39 @@ private fun QuickTogglesWidgetCard(
         // profile chips yield first (Cluster Tune owns
         // profiles; they stay one X-pick away) and the
         // overflow is named under the grid.
-        val small = size.spanCols() <= 4 || size.cellRows(LocalHomeCellDp.current) <= 2
-        val cap = when {
-            large -> 12
-            small -> 4
-            else -> 6
-        }
-        val chipIds = buildList {
-            listOf(
-                "wifi", "bluetooth", "brightness", "dnd", "fan",
-                "battery", "airplane", "location", "nfc",
-                "autorotate", "flashlight"
-            ).forEach { if (it in shown) add(it) }
-            if ("profiles" in shown) {
-                ClusterTune.DriveMode.entries.forEach { add("profile:${it.name}") }
-            }
-        }
-        val pooledIds = if (chipIds.size > cap) {
-            val noProfiles = chipIds.filter { !it.startsWith("profile:") }
-            if (noProfiles.isNotEmpty()) noProfiles else chipIds
-        } else {
-            chipIds
-        }
-        val visibleIds = pooledIds.take(cap)
-        val hiddenCount = chipIds.size - visibleIds.size
         @Composable
-        fun chipFor(id: String, modifier: Modifier) {
+        fun chipFor(id: String, modifier: Modifier, isPrimary: Boolean) {
             when {
-                id == "fan" -> fanChip(modifier)
+                id == "fan" -> fanChip(modifier, isPrimary)
                 id.startsWith("profile:") -> {
                     val mode = ClusterTune.DriveMode.entries.firstOrNull {
                         it.name == id.removePrefix("profile:")
                     }
-                    if (mode != null) profileChip(mode, modifier)
+                    if (mode != null) profileChip(mode, modifier, isPrimary)
                 }
-                else -> radioChip(id, modifier)
+                else -> radioChip(id, modifier, isPrimary)
             }
         }
         Column(
             Modifier.fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.Center
         ) {
+            val primaryId = visibleIds.firstOrNull()
             NewWidgetHeader(
                 com.overclocked.launcher.controlcenter.CcIcons.Sliders, "Quick toggles",
                 compact = size.heightDp < 105f
             ) {
                 HomePlainChip(
                     "X · Choose",
+                    modifier = if (primaryId == null) {
+                        Modifier
+                            .then(
+                                if (primaryFocusRequester != null) {
+                                    Modifier.focusRequester(primaryFocusRequester)
+                                } else Modifier
+                            )
+                            .onFocusChanged { primaryFocusReporter(it.isFocused) }
+                    } else Modifier,
                     onClick = { if (!editing) pickerOpen = true },
                     onLongClick = onLongPress,
                     onFocused = onFocused
@@ -7327,7 +7472,7 @@ private fun QuickTogglesWidgetCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             rowIds.forEach { id ->
-                                chipFor(id, Modifier.weight(1f))
+                                chipFor(id, Modifier.weight(1f), isPrimary = (id == primaryId))
                             }
                             repeat(cols - rowIds.size) {
                                 Spacer(Modifier.weight(1f))
@@ -7371,6 +7516,8 @@ private fun ToggleChip(
     icon: ImageVector?,
     on: Boolean,
     modifier: Modifier = Modifier,
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    onPrimaryFocusChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     onFocused: () -> Unit = {}
@@ -7391,9 +7538,13 @@ private fun ToggleChip(
                 if (on) accent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.10f),
                 shape
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged {
+                onPrimaryFocusChanged?.invoke(it.isFocused)
+                if (it.isFocused) onFocused()
+            }
             .focusOutline(12.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .padding(horizontal = 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start
@@ -7484,9 +7635,17 @@ private fun RecentCapturesWidgetCard(
     }
 
     val compact = size.heightDp < 140f
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    val hasThumbs = granted && loaded && captures.isNotEmpty()
+    if (!hasThumbs) {
+        androidx.compose.runtime.SideEffect {
+            innerControlsReporter(false)
+        }
+    }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
+        containerFocusable = !hasThumbs,
         onClick = {
             if (!editing) {
                 if (onTap != null) onTap()
@@ -7566,6 +7725,10 @@ private fun RecentCapturesWidgetCard(
                         val rowsFit = ((size.heightDp - 62f - footerH) / (thumbH + 8f))
                             .toInt().coerceIn(1, 3)
                         val shown = captures.take(cols * rowsFit)
+                        androidx.compose.runtime.SideEffect {
+                            innerControlsReporter(shown.size > 1)
+                        }
+                        val firstUri = shown.firstOrNull()?.uri?.toString()
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             shown.chunked(cols).forEach { rowCaptures ->
                                 Row(
@@ -7576,6 +7739,7 @@ private fun RecentCapturesWidgetCard(
                                         CaptureThumb(
                                             capture = capture,
                                             thumb = thumbs[capture.uri.toString()],
+                                            isPrimary = capture.uri.toString() == firstUri,
                                             modifier = Modifier.weight(1f),
                                             onClick = {
                                                 if (!editing) {
@@ -7631,19 +7795,30 @@ private fun RecentCapturesWidgetCard(
 private fun CaptureThumb(
     capture: RecentCaptures.Capture,
     thumb: ImageBitmap?,
+    isPrimary: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     onFocused: () -> Unit
 ) {
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     Box(
         modifier = modifier
             .aspectRatio(16f / 10f)
             .clip(RoundedCornerShape(11.dp))
             .background(Color.White.copy(alpha = 0.05f))
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
-            .focusOutline(11.dp),
+            .then(
+                if (isPrimary && primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
+            .onFocusChanged {
+                if (isPrimary) primaryFocusReporter(it.isFocused)
+                if (it.isFocused) onFocused()
+            }
+            .focusOutline(11.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
         contentAlignment = Alignment.Center
     ) {
         if (thumb != null) {
@@ -8053,9 +8228,21 @@ private fun RaNextUnlockWidgetCard(
         com.overclocked.launcher.data.Milestones.nextMilestones(milestoneStates, unlockCount)
     }
     val identity = if (milestonesSource) accent else RaGold
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    val rowCount = if (milestonesSource) {
+        if (milestoneStates.isNotEmpty()) nextMilestones.size else 0
+    } else if (username != null && !matched.isNullOrEmpty()) {
+        ranked.size
+    } else {
+        0
+    }
+    androidx.compose.runtime.SideEffect {
+        innerControlsReporter(rowCount > 1)
+    }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
+        containerFocusable = rowCount == 0,
         onClick = { if (!editing) onOpenAchievements(ranked.firstOrNull()?.game?.id) },
         onLongClick = onLongPress,
         onFocused = onFocused,
@@ -8243,6 +8430,8 @@ private fun RaUnlockRow(
     } else {
         0f
     }
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
@@ -8257,9 +8446,17 @@ private fun RaUnlockRow(
                 if (first) RaGold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
                 shape
             )
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
+            .then(
+                if (first && primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
+            .onFocusChanged {
+                if (first) primaryFocusReporter(it.isFocused)
+                if (it.isFocused) onFocused()
+            }
             .focusOutline(14.dp)
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -8356,6 +8553,8 @@ private fun MilestoneUnlockRow(
     onFocused: () -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
@@ -8370,9 +8569,17 @@ private fun MilestoneUnlockRow(
                 if (first) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
                 shape
             )
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .onFocusChanged { if (it.isFocused) onFocused() }
+            .then(
+                if (first && primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
+            .onFocusChanged {
+                if (first) primaryFocusReporter(it.isFocused)
+                if (it.isFocused) onFocused()
+            }
             .focusOutline(14.dp)
+            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -8484,7 +8691,21 @@ private fun UpNextWidgetCard(
     var rowsFocused by remember { mutableStateOf(false) }
     val reduceEffects = LocalReduceEffects.current
     val moving = overflow && !cardFocused && !rowsFocused && !editing && !reduceEffects && upNextAutoScroll(widget.target)
-    HomeWidgetCard(heightDp = size.heightDp, editing = editing, onClick = onTap, onLongClick = onLongPress, onFocused = onFocused, onFocusState = { cardFocused = it }) {
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    androidx.compose.runtime.SideEffect {
+        innerControlsReporter(queue.size > 1)
+    }
+    HomeWidgetCard(
+        heightDp = size.heightDp,
+        editing = editing,
+        containerFocusable = queue.isEmpty(),
+        onClick = onTap,
+        onLongClick = onLongPress,
+        onFocused = onFocused,
+        onFocusState = { cardFocused = it }
+    ) {
         Column(Modifier.fillMaxSize().padding(14.dp).onFocusChanged { rowsFocused = it.hasFocus }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { WidgetTitle("Up next") }
@@ -8501,7 +8722,28 @@ private fun UpNextWidgetCard(
                     Spacer(Modifier.width(10.dp))
                     AutoScrollColumn(autoScroll = moving, stepDp = pitch.dp, modifier = Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         queue.forEachIndexed { index, game ->
-                            Row(modifier = Modifier.fillMaxWidth().height(rowH.dp).clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onLongPress).onFocusChanged { if (it.isFocused) onFocusedGame(game) }.focusOutline(12.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(rowH.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .then(
+                                        if (index == 0 && primaryFocusRequester != null) {
+                                            Modifier.focusRequester(primaryFocusRequester)
+                                        } else Modifier
+                                    )
+                                    .onFocusChanged {
+                                        if (index == 0) primaryFocusReporter(it.isFocused)
+                                        if (it.isFocused) {
+                                            onFocused()
+                                            onFocusedGame(game)
+                                        }
+                                    }
+                                    .focusOutline(12.dp)
+                                    .combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onLongPress)
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text("${index + 1}", style = sans(13f, 800, if (index == 0) accent else OverclockedColors.TextMuted), maxLines = 1, modifier = Modifier.width(20.dp))
                                 WidgetGameThumb(game = game, artPath = gameArtwork[game.id], modifier = Modifier.width(if (large) 36.dp else 28.dp).height(rowH.dp))
                                 Spacer(modifier = Modifier.width(11.dp))
@@ -8661,9 +8903,16 @@ private fun PickForMeWidgetCard(
     val facePick = pickFace(widget.target)
     val small = facePick == "icon" || (facePick == null && (size.heightDp < 150f || (cellRows <= 1)))
     val medium = facePick == "box" || (facePick == null && !small && !(size.heightDp >= 260f && size.spanCols() >= 6))
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    androidx.compose.runtime.SideEffect {
+        innerControlsReporter(pick != null)
+    }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
+        containerFocusable = pick == null,
         // Phase 4: Small is a full-bleed art face too, so
         // every face with a pick carries the art border.
         artVariant = pick != null,
@@ -8780,6 +9029,27 @@ private fun PickForMeWidgetCard(
                                 )
                             )
                         )
+                        // Primary launch target as a sibling before
+                        // the Reroll pill so D-pad visits both and
+                        // touching Reroll does not trigger launch.
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (primaryFocusRequester != null) {
+                                        Modifier.focusRequester(primaryFocusRequester)
+                                    } else Modifier
+                                )
+                                .onFocusChanged {
+                                    primaryFocusReporter(it.isFocused)
+                                    if (it.isFocused) onFocused()
+                                }
+                                .focusOutline(16.dp)
+                                .combinedClickable(
+                                    onClick = { if (!editing) onLaunchGame(pick) },
+                                    onLongClick = onLongPress
+                                )
+                        )
                         // "Pick for me" label chip, top-start.
                         Box(
                             modifier = Modifier
@@ -8846,9 +9116,9 @@ private fun PickForMeWidgetCard(
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(Color.Black.copy(alpha = 0.55f))
                                     .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
-                                    .combinedClickable(onClick = { if (!editing) reroll() }, onLongClick = onLongPress)
                                     .onFocusChanged { if (it.isFocused) onFocused() }
                                     .focusOutline(999.dp)
+                                    .combinedClickable(onClick = { if (!editing) reroll() }, onLongClick = onLongPress)
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -8933,6 +9203,8 @@ private fun PickForMeWidgetCard(
                             PickForMePills(
                                 accent = accent,
                                 editing = editing,
+                                primaryFocusRequester = primaryFocusRequester,
+                                primaryFocusReporter = primaryFocusReporter,
                                 onPlay = { onLaunchGame(pick) },
                                 onReroll = { reroll() },
                                 onLongPress = onLongPress,
@@ -9010,6 +9282,8 @@ private fun PickForMeWidgetCard(
                         PickForMePills(
                             accent = accent,
                             editing = editing,
+                            primaryFocusRequester = primaryFocusRequester,
+                            primaryFocusReporter = primaryFocusReporter,
                             onPlay = { onLaunchGame(pick) },
                             onReroll = { reroll() },
                             onLongPress = onLongPress,
@@ -9065,6 +9339,8 @@ private fun PickForMeUnplayedPill(modifier: Modifier = Modifier) {
 private fun PickForMePills(
     accent: Color,
     editing: Boolean,
+    primaryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
+    primaryFocusReporter: (Boolean) -> Unit = {},
     onPlay: () -> Unit,
     onReroll: () -> Unit,
     onLongPress: () -> Unit,
@@ -9079,12 +9355,20 @@ private fun PickForMePills(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(accent)
+                .then(
+                    if (primaryFocusRequester != null) {
+                        Modifier.focusRequester(primaryFocusRequester)
+                    } else Modifier
+                )
+                .onFocusChanged {
+                    primaryFocusReporter(it.isFocused)
+                    if (it.isFocused) onFocused()
+                }
+                .focusOutline(14.dp)
                 .combinedClickable(
                     onClick = { if (!editing) onPlay() },
                     onLongClick = onLongPress
                 )
-                .onFocusChanged { if (it.isFocused) onFocused() }
-                .focusOutline(14.dp)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Text(
@@ -9098,12 +9382,12 @@ private fun PickForMePills(
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color.Black.copy(alpha = 0.55f))
                 .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                .onFocusChanged { if (it.isFocused) onFocused() }
+                .focusOutline(14.dp)
                 .combinedClickable(
                     onClick = { if (!editing) onReroll() },
                     onLongClick = onLongPress
                 )
-                .onFocusChanged { if (it.isFocused) onFocused() }
-                .focusOutline(14.dp)
                 .padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
             Text(
@@ -9159,9 +9443,17 @@ private fun FreeThisWeekWidgetCard(
     // storefront chip stays at every size — which store a
     // pick is free on is the first thing worth seeing.
     val namesOnly = size.heightDp < 170f || size.spanCols() <= 6
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    val hasPicks = picks.isNotEmpty()
+    androidx.compose.runtime.SideEffect {
+        innerControlsReporter(hasPicks)
+    }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
+        containerFocusable = !hasPicks,
         onClick = {
             if (!editing) {
                 if (onTap != null) onTap()
@@ -9180,12 +9472,17 @@ private fun FreeThisWeekWidgetCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .combinedClickable(
-                        onClick = { if (current != null) openUrl(current.issueUrl) },
-                        onLongClick = onLongPress
+                    .then(
+                        if (hasPicks) {
+                            Modifier
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                .focusOutline(12.dp)
+                                .combinedClickable(
+                                    onClick = { if (current != null) openUrl(current.issueUrl) },
+                                    onLongClick = onLongPress
+                                )
+                        } else Modifier
                     )
-                    .onFocusChanged { if (it.isFocused) onFocused() }
-                    .focusOutline(12.dp)
             ) {
                 // Round 2: the kicker and the ends date shared
                 // one row and meshed at narrow widths. Wide
@@ -9270,17 +9567,25 @@ private fun FreeThisWeekWidgetCard(
                     // (~48dp rows under the header), so a
                     // tall tile shows every pick it fits.
                     val maxPicks = (((size.heightDp - 58f) + 4f) / 48f).toInt().coerceIn(1, 5)
-                    picks.take(maxPicks).forEach { pick ->
+                    picks.take(maxPicks).forEachIndexed { index, pick ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
+                                .then(
+                                    if (index == 0 && primaryFocusRequester != null) {
+                                        Modifier.focusRequester(primaryFocusRequester)
+                                    } else Modifier
+                                )
+                                .onFocusChanged {
+                                    if (index == 0) primaryFocusReporter(it.isFocused)
+                                    if (it.isFocused) onFocused()
+                                }
+                                .focusOutline(12.dp)
                                 .combinedClickable(
                                     onClick = { openUrl(pick.claimUrl) },
                                     onLongClick = onLongPress
                                 )
-                                .onFocusChanged { if (it.isFocused) onFocused() }
-                                .focusOutline(12.dp)
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -9370,12 +9675,17 @@ private fun FreeThisWeekWidgetCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .combinedClickable(
-                        onClick = { if (current != null) openUrl(current.issueUrl) },
-                        onLongClick = onLongPress
+                    .then(
+                        if (hasPicks) {
+                            Modifier
+                                .onFocusChanged { if (it.isFocused) onFocused() }
+                                .focusOutline(12.dp)
+                                .combinedClickable(
+                                    onClick = { if (current != null) openUrl(current.issueUrl) },
+                                    onLongClick = onLongPress
+                                )
+                        } else Modifier
                     )
-                    .onFocusChanged { if (it.isFocused) onFocused() }
-                    .focusOutline(12.dp)
             ) {
                 Text(
                     buildString {

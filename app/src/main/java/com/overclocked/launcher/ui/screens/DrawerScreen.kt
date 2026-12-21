@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import com.overclocked.launcher.ui.theme.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -35,12 +36,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import com.overclocked.launcher.ui.components.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,6 +157,7 @@ fun AppDrawerTab(
     // state, so the drawer needs to know what's pinned.
     pinnedAppPackages: Set<String> = emptySet(),
     onEditAppMetadata: (InstalledApp) -> Unit = {},
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     bottomClearance: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
@@ -162,20 +167,28 @@ fun AppDrawerTab(
     var category by remember { mutableStateOf(AppCategory.ALL) }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
     var focusedApp by remember { mutableStateOf<InstalledApp?>(null) }
-    // Bug 17 (Dec 20): entry focus lands on the last-focused
-    // app (or the first), claimed with retry + log. The drawer
-    // previously had no entry claim at all — focus arrived by
-    // spatial search from the dock, or nowhere.
-    var lastFocusedPkg by androidx.compose.runtime.saveable.rememberSaveable {
-        mutableStateOf<String?>(null)
-    }
+    var lastMenuPkg by remember { mutableStateOf<String?>(null) }
     val appFocusRequesters = remember {
-        mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>()
+        mutableMapOf<String, FocusRequester>()
     }
+    val emptyFocus = remember { FocusRequester() }
 
     androidx.compose.runtime.LaunchedEffect(yPressRequests) {
         if (yPressRequests > 0 && focusedApp != null) {
             menuApp = focusedApp
+        }
+    }
+
+    // Restore focus to the app whose options menu just closed.
+    androidx.compose.runtime.LaunchedEffect(menuApp) {
+        val current = menuApp
+        if (current != null) {
+            lastMenuPkg = current.packageName
+        } else {
+            val restorePkg = lastMenuPkg ?: return@LaunchedEffect
+            lastMenuPkg = null
+            kotlinx.coroutines.delay(60)
+            runCatching { appFocusRequesters[restorePkg]?.requestFocus() }
         }
     }
 
@@ -185,29 +198,27 @@ fun AppDrawerTab(
 
     // Scroll state for the (only) grid.
     val gridState: LazyGridState = rememberLazyGridState()
-
-    // Bug 17: entry claim — scroll the target app into view,
-    // then claim its requester (retrying; lazy items attach
-    // after the scroll lands).
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        val targetPkg = lastFocusedPkg?.takeIf { pkg -> filtered.any { it.packageName == pkg } }
-            ?: filtered.firstOrNull()?.packageName
-            ?: return@LaunchedEffect
-        val index = filtered.indexOfFirst { it.packageName == targetPkg }
-        if (index > 0) gridState.scrollToItem(index)
-        kotlinx.coroutines.delay(120)
-        repeat(6) { attempt ->
-            val ok = runCatching {
-                appFocusRequesters.getOrPut(targetPkg) {
-                    androidx.compose.ui.focus.FocusRequester()
-                }.requestFocus(); true
+    val sliderScope = rememberCoroutineScope()
+    val currentFiltered by rememberUpdatedState(filtered)
+    val claimEntry: () -> Boolean = {
+        val list = currentFiltered
+        if (list.isEmpty()) {
+            runCatching { emptyFocus.requestFocus(); true }.getOrDefault(false)
+        } else if (gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0) {
+            sliderScope.launch { gridState.scrollToItem(0) }
+            false
+        } else {
+            val firstPkg = list.first().packageName
+            runCatching {
+                appFocusRequesters.getOrPut(firstPkg) { FocusRequester() }.requestFocus()
+                true
             }.getOrDefault(false)
-            com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                "drawer entry try $attempt req=$ok target=$targetPkg"
-            )
-            if (ok == true) return@LaunchedEffect
-            kotlinx.coroutines.delay(90)
         }
+    }
+    val currentClaimEntry by rememberUpdatedState(claimEntry)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim { currentClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
     }
 
     // A–Z fast-scroll (v0.1.12, item 4): the first index in the
@@ -225,7 +236,6 @@ fun AppDrawerTab(
         }
         map
     }
-    val sliderScope = rememberCoroutineScope()
     var dragLetter by remember { mutableStateOf<Char?>(null) }
     fun jumpToLetter(letter: Char) {
         dragLetter = letter
@@ -316,14 +326,20 @@ fun AppDrawerTab(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                // v0.2.2, item 31: search is gone, so the empty
-                // state is category-only — no "try a different
-                // search" wording.
-                Text(
-                    "No apps in this category yet.",
-                    style = OverclockedTypography.bodyMedium,
-                    color = OverclockedColors.TextMuted
-                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .focusRequester(emptyFocus)
+                        .focusOutline(16.dp)
+                        .focusable()
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        "No apps in this category yet.",
+                        style = OverclockedTypography.bodyMedium,
+                        color = OverclockedColors.TextMuted
+                    )
+                }
             }
         } else {
             // The app grid itself (v0.1.12, item 4): 8 columns
@@ -347,13 +363,14 @@ fun AppDrawerTab(
                         modifier = Modifier
                             .focusRequester(
                                 appFocusRequesters.getOrPut(app.packageName) {
-                                    androidx.compose.ui.focus.FocusRequester()
+                                    FocusRequester()
                                 }
                             )
                             .onFocusChanged {
                                 if (it.isFocused) {
                                     focusedApp = app
-                                    lastFocusedPkg = app.packageName
+                                } else if (focusedApp?.packageName == app.packageName) {
+                                    focusedApp = null
                                 }
                             }
                     )
@@ -509,9 +526,9 @@ private fun GridAppTile(
         modifier = modifier
             .clip(RoundedCornerShape(18.dp))
             .background(com.overclocked.launcher.ui.theme.tileCardColor())
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .onFocusChanged { resumeFocused = it.isFocused }
             .focusOutline()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 8.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

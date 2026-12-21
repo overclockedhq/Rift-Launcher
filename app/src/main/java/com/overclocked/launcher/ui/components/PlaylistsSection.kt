@@ -42,6 +42,7 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.combinedClickable
+import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.tileCardColor
 
 /**
@@ -87,6 +88,7 @@ fun PlaylistsSection(
      *  collections, same actions (open / surprise / create /
      *  rename / delete). */
     fullPage: Boolean = false,
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -201,6 +203,7 @@ fun PlaylistsSection(
                 onNewPlaylist = { newPlaylistOpen = true },
                 onPlaylistOptions = { playlist -> playlistMenuTarget = playlist },
                 onBack = onBack,
+                onRegisterEntryClaim = onRegisterEntryClaim,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -299,6 +302,7 @@ private fun PlaylistCard(
         border = BorderStroke(1.dp, accent.copy(alpha = 0.18f)),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
+            .focusOutline(12.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {

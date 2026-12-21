@@ -75,7 +75,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * The last pager/column slot is an "add a page" ghost; choosing a
  * template is the caller's job ([onAddPage]).
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun HomePagesHost(
     mode: HomeLayoutMode,
@@ -344,9 +344,13 @@ fun HomePagesHost(
                         Modifier
                             .fillMaxSize()
                             .focusGroup()
-                            .focusProperties {
-                                canFocus = page == pagerState.settledPage
-                            }
+                            .then(
+                                if (page != pagerState.settledPage) {
+                                    Modifier.focusProperties {
+                                        enter = { androidx.compose.ui.focus.FocusRequester.Cancel }
+                                    }
+                                } else Modifier
+                            )
                             .onFocusChanged { if (it.hasFocus) focusedPage = page }
                     ) {
                         if (page < pageCount) {

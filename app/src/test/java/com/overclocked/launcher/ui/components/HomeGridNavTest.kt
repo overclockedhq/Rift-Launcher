@@ -254,4 +254,54 @@ class HomeGridNavTest {
             }
         }
     }
+
+    @Test fun emptyGridWalksCellByCellAndStopsAtAllEdges() {
+        val empty = HomeGridNav.Grid(emptyList(), columns = 12, emptyRowCount = 6)
+        assertEquals(Target.EmptyCell(0, 0), empty.entryTarget(null))
+        assertEquals(Target.Edge, empty.step(Selection.CellSel(0, 0), FocusDirection.Left))
+        assertEquals(Target.Edge, empty.step(Selection.CellSel(0, 0), FocusDirection.Up))
+        assertEquals(
+            listOf(
+                Target.EmptyCell(1, 0),
+                Target.EmptyCell(1, 1),
+                Target.EmptyCell(0, 1),
+                Target.EmptyCell(0, 0)
+            ),
+            walk(
+                empty,
+                Selection.CellSel(0, 0),
+                listOf(
+                    FocusDirection.Right, FocusDirection.Down,
+                    FocusDirection.Left, FocusDirection.Up
+                )
+            )
+        )
+        assertEquals(Target.Edge, empty.step(Selection.CellSel(11, 5), FocusDirection.Right))
+        assertEquals(Target.Edge, empty.step(Selection.CellSel(11, 5), FocusDirection.Down))
+    }
+
+    @Test fun multiCellWidgetNeighborsResolveOccupiedAndEmptyCells() {
+        val grid = HomeGridNav.Grid(
+            tiles = listOf(
+                Tile("wide", col = 2, row = 1, spanCols = 3, spanRows = 2),
+                Tile("side", col = 5, row = 2, spanCols = 2, spanRows = 2)
+            ),
+            columns = 12,
+            emptyRowCount = 6
+        )
+        assertEquals(Target.EmptyCell(5, 1), grid.step(Selection.TileSel("wide"), FocusDirection.Right))
+        assertEquals(Target.EmptyCell(1, 1), grid.step(Selection.TileSel("wide"), FocusDirection.Left))
+        assertEquals(Target.EmptyCell(2, 0), grid.step(Selection.TileSel("wide"), FocusDirection.Up))
+        assertEquals(Target.EmptyCell(2, 3), grid.step(Selection.TileSel("wide"), FocusDirection.Down))
+        assertEquals(Target.Primary("wide"), grid.step(Selection.TileSel("side"), FocusDirection.Left))
+    }
+
+    @Test fun emptyCellSentinelDoesNotHijackTileEntry() {
+        val populated = pagesGrid()
+        assertEquals(Target.Primary("jbi"), populated.entryTarget("cell:2:3"))
+        assertEquals(Target.Primary("jbi"), populated.entryTarget(null))
+
+        val empty = HomeGridNav.Grid(emptyList(), columns = 12, emptyRowCount = 6)
+        assertEquals(Target.EmptyCell(0, 0), empty.entryTarget("cell:2:3"))
+    }
 }

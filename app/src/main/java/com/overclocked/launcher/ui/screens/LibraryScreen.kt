@@ -16,6 +16,7 @@ import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -475,6 +476,7 @@ fun LibraryScreen(
      * past a detail's exit trap.
      */
     onModalFocusChanged: (Boolean) -> Unit = {},
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -726,6 +728,37 @@ fun LibraryScreen(
     // Flow (hoisted out of the grid); the SegPill header is
     // an overlay sibling and survives untouched.
     val playlistsActive = subTab == LibrarySubTab.GAMES && playlistsView && games.isNotEmpty()
+    var subViewEntryClaim by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    val emptyCardFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val libraryGridState = rememberLazyGridState()
+    val claimEntry: () -> Boolean = {
+        if (overlaySystem != null || openCollection != null || detailGame != null || fullDetailGame != null || menuGame != null) {
+            false
+        } else if (coverFlowActive || pickerActive || playlistsActive) {
+            subViewEntryClaim?.invoke() == true
+        } else if (libraryGridState.firstVisibleItemIndex > 0 || libraryGridState.firstVisibleItemScrollOffset > 0) {
+            libraryScope.launch { runCatching { libraryGridState.scrollToItem(0) } }
+            false
+        } else {
+            when {
+                subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS ->
+                    subViewEntryClaim?.invoke() == true || runCatching { gamesPillFocus.requestFocus(); true }.getOrDefault(false)
+                linkedSystems.isEmpty() || systemsWithGames.isEmpty() ->
+                    runCatching { emptyCardFocus.requestFocus(); true }.getOrDefault(false)
+                else -> {
+                    val target = lastOpenedSystem?.takeIf { it in systemsWithGames } ?: systemsWithGames.firstOrNull()
+                    runCatching { consoleFocusRequesters[target?.name]?.requestFocus(); true }.getOrDefault(false)
+                        || runCatching { gamesPillFocus.requestFocus(); true }.getOrDefault(false)
+                }
+            }
+        }
+    }
+    val currentClaimEntry by androidx.compose.runtime.rememberUpdatedState(claimEntry)
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onRegisterEntryClaim { currentClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
+    }
+
     // Note 1: the legacy console-tile grid (shown when the
     // shelf picker is inactive) also lands entry focus on
     // the restored/first console instead of nowhere.
@@ -741,29 +774,6 @@ fun LibraryScreen(
             requestFocusRetrying(consoleFocusRequesters[target?.name], "grid entry -> ${target?.name}") {
                 focusedConsoleName == target?.name
             }
-        }
-    }
-
-    // R3 hotfix (Dec 20): console-view entry re-assert.
-    // MainActivity's entry seed claims the library
-    // group ~350ms after the tab switch and geometric
-    // search lands on the tab pills; if the picker's
-    // own entry claim lost that race, focus started on
-    // the pills and the console list was unreachable
-    // until a tab-flip re-ran the claim. After the
-    // seed window, if no console row has reported
-    // focus, claim the restored/first console again.
-    LaunchedEffect(pickerActive, overlaySystem, subTab, pickerSession) {
-        if (!pickerActive || overlaySystem != null) return@LaunchedEffect
-        focusedConsoleName = null
-        kotlinx.coroutines.delay(900)
-        if (!pickerActive || overlaySystem != null) return@LaunchedEffect
-        if (focusedConsoleName != null) return@LaunchedEffect
-        val target = lastOpenedSystem?.takeIf { it in systemsWithGames }
-            ?: systemsWithGames.firstOrNull()
-        libFocusLog("picker entry re-assert -> ${target?.name} (no row focus after seed window)")
-        requestFocusRetrying(consoleFocusRequesters[target?.name], "picker re-assert -> ${target?.name}") {
-            focusedConsoleName == target?.name
         }
     }
 
@@ -897,6 +907,7 @@ fun LibraryScreen(
                 // Flow detail (activity-level counter).
                 yPressRequests = yPressRequests,
                 detailBottomClearance = detailBottomClearance,
+                onRegisterEntryClaim = { subViewEntryClaim = it },
                 // B77: Cover Flow reaches down to just above the dock. bottomClearance
                 // carries a 24dp scroll gap meant for lists; the caption only needs a
                 // few dp, so the covers get that space.
@@ -953,7 +964,8 @@ fun LibraryScreen(
                 onRowFocused = { system -> focusedConsoleName = system.name },
                 // R3 hotfix: first row Up routes to the
                 // Games tab pill.
-                upTarget = gamesPillFocus
+                upTarget = gamesPillFocus,
+                onRegisterEntryClaim = { subViewEntryClaim = it }
             )
         } else if (playlistsActive) {
             com.overclocked.launcher.ui.components.PlaylistsSection(
@@ -975,12 +987,14 @@ fun LibraryScreen(
                 onRenamePlaylist = onRenamePlaylist,
                 onDeletePlaylist = onDeletePlaylist,
                 fullPage = true,
+                onRegisterEntryClaim = { subViewEntryClaim = it },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance)
             )
         } else {
         LazyVerticalGrid(
+            state = libraryGridState,
             columns = GridCells.Fixed(gridColumns.coerceIn(3, 8)),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1008,7 +1022,8 @@ fun LibraryScreen(
                         comebackGameIds = milestoneComebackGames,
                         gameFirstSeen = gameFirstSeen,
                         trackingStartMs = milestoneTrackingStartMs,
-                        onRequestCapturesAccess = onRequestCapturesAccess
+                        onRequestCapturesAccess = onRequestCapturesAccess,
+                        onRegisterEntryClaim = { subViewEntryClaim = it }
                     )
                 }
             } else if (subTab == LibrarySubTab.ACHIEVEMENTS) {
@@ -1023,7 +1038,8 @@ fun LibraryScreen(
                         gameLogoArtwork = gameLogoArtwork,
                         playtime = playtime,
                         focusGameId = achievementsFocusGameId,
-                        onFocusConsumed = onAchievementsFocusConsumed
+                        onFocusConsumed = onAchievementsFocusConsumed,
+                        onRegisterEntryClaim = { subViewEntryClaim = it }
                     )
                 }
                 // Dock clearance, same as the Games page footer, so the dock never
@@ -1082,7 +1098,12 @@ fun LibraryScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .focusRequester(emptyCardFocus)
+                            .focusOutline(16.dp)
+                            .focusable()
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
@@ -1114,7 +1135,12 @@ fun LibraryScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .focusRequester(emptyCardFocus)
+                            .focusOutline(16.dp)
+                            .focusable()
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(
@@ -1198,6 +1224,13 @@ fun LibraryScreen(
                                     }
                                     true
                                 }
+                                .focusOutline()
+                                // Bug 17: report focus gains so the
+                                // grid-entry claim can verify.
+                                .onFocusChanged {
+                                    if (it.isFocused) focusedConsoleName = system.name
+                                    else if (focusedConsoleName == system.name) focusedConsoleName = null
+                                }
                                 .combinedClickable(
                                     onClick = {
                                         lastOpenedSystem = system
@@ -1211,12 +1244,6 @@ fun LibraryScreen(
                                         overlaySystem = system
                                     }
                                 )
-                                .focusOutline()
-                                // Bug 17: report focus gains so the
-                                // grid-entry claim can verify.
-                                .onFocusChanged {
-                                    if (it.isFocused) focusedConsoleName = system.name
-                                }
                                 .onGloballyPositioned {
                                     tileBounds = tileBounds + (system.name to it.boundsInRoot())
                                 },
@@ -1457,12 +1484,14 @@ fun LibraryScreen(
             // to the dock.
             val pickerTargetName = (lastOpenedSystem?.takeIf { it in systemsWithGames }
                 ?: systemsWithGames.firstOrNull())?.name
-            val pickerTargetFocus = remember(pickerTargetName) {
-                pickerTargetName?.let {
-                    consoleFocusRequesters.getOrPut(it) {
-                        androidx.compose.ui.focus.FocusRequester()
+            val pickerTargetFocus = remember(pickerTargetName, subTab, coverFlowActive, playlistsActive, systemsWithGames.size) {
+                if (subTab == LibrarySubTab.GAMES && !coverFlowActive && !playlistsActive && systemsWithGames.isNotEmpty()) {
+                    pickerTargetName?.let {
+                        consoleFocusRequesters.getOrPut(it) {
+                            androidx.compose.ui.focus.FocusRequester()
+                        }
                     }
-                }
+                } else null
             }
             val switcherVisible = subTab == LibrarySubTab.GAMES && games.isNotEmpty()
             Spacer(

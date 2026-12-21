@@ -406,7 +406,7 @@ fun UpdatesSettingsRows(
                 .background(if (flash || selected) accent.copy(alpha = 0.16f) else Color.Transparent)
                 .then(if (flash) Modifier.border(1.5.dp, accent) else Modifier)
                 .onGloballyPositioned { onRowPositioned(entryId, it.positionInRoot().y) }
-                .then(if (onClick != null) Modifier.clickable { onSelectEntry(entryId); if (inSearch) onJump() else onClick() }.focusOutline() else Modifier)
+                .then(if (onClick != null) Modifier.focusOutline().clickable { onSelectEntry(entryId); if (inSearch) onJump() else onClick() } else Modifier)
                 .padding(horizontal = 14.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -423,7 +423,7 @@ fun UpdatesSettingsRows(
         "rift_auto_update" -> row("Check for updates automatically", "On launch, on wake, and daily in the background") {
             Box(
                 Modifier.width(50.dp).height(29.dp).clip(RoundedCornerShape(999.dp)).background(if (state.autoCheckEnabled) accent else Color(0xFF2B2A33), RoundedCornerShape(999.dp))
-                    .clickable { scope.launch { AppUpdate.setAutoCheck(context, repository, !state.autoCheckEnabled) } }.focusOutline().padding(3.dp),
+                    .focusOutline().clickable { scope.launch { AppUpdate.setAutoCheck(context, repository, !state.autoCheckEnabled) } }.padding(3.dp),
                 contentAlignment = if (state.autoCheckEnabled) Alignment.CenterEnd else Alignment.CenterStart
             ) { Box(Modifier.size(23.dp).background(if (state.autoCheckEnabled) Color.White else Color(0xFF8B8996), androidx.compose.foundation.shape.CircleShape)) }
         }
@@ -455,7 +455,7 @@ fun UpdatesSettingsRows(
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = accent, trackColor = OverclockedColors.CardElevated)
                         }
                     }
-                    Text("View on GitHub", style = sans(13.5f, 800, accent), modifier = Modifier.clickable { latestTag?.let { AppUpdate.openReleasePage(context, it) } }.focusOutline().padding(top = 8.dp, bottom = 2.dp))
+                    Text("View on GitHub", style = sans(13.5f, 800, accent), modifier = Modifier.focusOutline().clickable { latestTag?.let { AppUpdate.openReleasePage(context, it) } }.padding(top = 8.dp, bottom = 2.dp))
                 } else {
                     Text("You're up to date.", style = sans(13f, 800, OverclockedColors.TextPrimary), modifier = Modifier.padding(top = 8.dp))
                 }

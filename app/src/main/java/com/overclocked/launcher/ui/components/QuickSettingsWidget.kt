@@ -125,8 +125,8 @@ fun QuickSettingsWidgetCard(
             .fillMaxWidth()
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
-            .focusOutline(),
+            .focusOutline(12.dp)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
         colors = CardDefaults.cardColors(containerColor = tileCardColor()), border = TileBorder
     ) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {

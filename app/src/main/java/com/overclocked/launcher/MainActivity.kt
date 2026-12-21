@@ -1973,6 +1973,10 @@ fun LauncherApp(
     val libraryContentFocusRequester = remember { FocusRequester() }
     val appsContentFocusRequester = remember { FocusRequester() }
     val settingsContentFocusRequester = remember { FocusRequester() }
+    val screenEntryClaims = remember { mutableMapOf<Screen, () -> Boolean>() }
+    var lastSeededScreen by remember { mutableStateOf<Screen?>(null) }
+    var prevScreen by remember { mutableStateOf(screen) }
+    var settingsReturnFromSubScreen by remember { mutableStateOf(false) }
     var libraryContentHasFocus by remember { mutableStateOf(false) }
     // Bug 19: true while a library modal (detail/binder/options)
     // owns focus — dock interceptors stand down so they cannot
@@ -2094,10 +2098,27 @@ fun LauncherApp(
     // browser re-seeds focus (its in-window overlay displaced
     // the focus node underneath — Bug 17 exit restore).
     LaunchedEffect(screen, quickSettingsOpen, addWidgetPickerOpen, setupOpen, dockVisible, artworkBrowserTarget) {
+        if (screen != prevScreen) {
+            if (screen == Screen.SETTINGS && (prevScreen == Screen.ARTWORK || prevScreen == Screen.PLATFORMS)) {
+                settingsReturnFromSubScreen = true
+            } else if (screen == Screen.SETTINGS) {
+                settingsReturnFromSubScreen = false
+            }
+            if (prevScreen == Screen.HOME || screen == Screen.HOME) {
+                lastHomeTileId = null
+            }
+            focusedHomeItem = null
+            prevScreen = screen
+        }
         if (quickSettingsOpen || addWidgetPickerOpen || setupOpen || !dockVisible) return@LaunchedEffect
         if (artworkBrowserTarget != null) return@LaunchedEffect
         // Let the tab's AnimatedContent swap settle first.
         delay(350)
+        val tabChanged = screen != lastSeededScreen
+        if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS && screen != Screen.SETTINGS) {
+            lastSeededScreen = screen
+            return@LaunchedEffect
+        }
         val contentHasFocus = when (screen) {
             Screen.HOME -> homeContentHasFocus
             Screen.LIBRARY -> libraryContentHasFocus
@@ -2105,35 +2126,50 @@ fun LauncherApp(
             Screen.SETTINGS -> settingsContentHasFocus
             else -> true
         }
-        if (!dockHasFocus && !contentHasFocus) {
-            // Bug 17: entry focus lands on the screen's CONTENT
-            // (its focus group's first item), not the dock. The
-            // dock Home item is only the fallback when the
-            // content request cannot land (e.g. an empty grid
-            // mid-load), so a tab switch never leaves focus
-            // nowhere or parked on the dock by default.
-            // R3 hotfix: HOME seeds through the page's
-            // primary-targeted entry claim (tile card /
-            // JBI Play), not the content group requester
-            // — a direct group request parks focus on the
-            // group node itself. Other screens keep their
-            // group claims (Settings/All Apps verified
-            // working on device).
-            val landed = if (screen == Screen.HOME) {
-                claimHomeEntry(currentHomePage)
-            } else {
+        if (tabChanged || (!dockHasFocus && !contentHasFocus)) {
+            lastSeededScreen = screen
+            var landed = false
+            for (attempt in 0 until 8) {
+                val nowHasFocus = when (screen) {
+                    Screen.HOME -> homeContentHasFocus
+                    Screen.LIBRARY -> libraryContentHasFocus
+                    Screen.APPS -> appsContentHasFocus
+                    Screen.SETTINGS -> settingsContentHasFocus
+                    else -> true
+                }
+                if (!tabChanged && (dockHasFocus || nowHasFocus)) {
+                    landed = true
+                    break
+                }
+                if (tabChanged && attempt > 0 && nowHasFocus && !dockHasFocus) {
+                    landed = true
+                    break
+                }
+                val claimed = if (screen == Screen.HOME) {
+                    claimHomeEntry(currentHomePage)
+                } else {
+                    screenEntryClaims[screen]?.invoke() == true
+                }
+                if (claimed) {
+                    landed = true
+                    break
+                }
+                delay(80)
+            }
+            if (!landed) {
                 val contentRequester = when (screen) {
+                    Screen.HOME -> homeContentFocusRequester
                     Screen.LIBRARY -> libraryContentFocusRequester
                     Screen.APPS -> appsContentFocusRequester
                     Screen.SETTINGS -> settingsContentFocusRequester
                     else -> null
                 }
-                contentRequester?.let {
+                landed = contentRequester?.let {
                     runCatching { it.requestFocus(); true }.getOrDefault(false)
-                }
+                } == true
             }
-            RiftEditFocus.log("entry seed screen=$screen contentReq=$landed")
-            if (landed != true) {
+            RiftEditFocus.log("entry seed screen=$screen tabChanged=$tabChanged contentReq=$landed")
+            if (!landed) {
                 runCatching { homeFocusRequester.requestFocus() }
             }
         }
@@ -5437,6 +5473,32 @@ fun LauncherApp(
             // strip. Screens run full-bleed underneath it and clear it
             // with bottomClearance inside their own scrollable content.
             val focusManager = LocalFocusManager.current
+            var lastHomeVerticalMoveMs by remember { mutableStateOf(0L) }
+            fun homeGridNavigationAllowed(): Boolean =
+                screen == Screen.HOME &&
+                    !homeEditing &&
+                    homeContentHasFocus &&
+                    !dockHasFocus &&
+                    !quickSettingsOpen && !setupOpen && !addWidgetPickerOpen &&
+                    statDetail == null && emulatorPickerGame == null && !ctShowOpen &&
+                    artworkBrowserTarget == null && retargetHeroWidget == null && fitEditorTarget == null &&
+                    !homeLayoutMenuOpen && !xWidgetPanelOpen && xMenuTarget == null &&
+                    xStatKey == null && !xDriveModeOpen && detailWidgetId == null &&
+                    playlistPickerGame == null && !pagesOverviewOpen && !addPageDialogOpen &&
+                    deletePageConfirm == null && !socialPanelOpen
+            fun tryHomeGridVertical(
+                event: androidx.compose.ui.input.key.KeyEvent,
+                dir: FocusDirection
+            ): Boolean {
+                if (!homeGridNavigationAllowed()) return false
+                val nowMs = event.nativeKeyEvent.eventTime
+                if (event.nativeKeyEvent.repeatCount > 0 && nowMs - lastHomeVerticalMoveMs < 110L) {
+                    return true
+                }
+                lastHomeVerticalMoveMs = nowMs
+                val handlerPage = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) 0 else currentHomePage
+                return homeDirectionHandlers[handlerPage]?.invoke(dir) == true
+            }
             // Rift Resume: the dive overlay must live OUTSIDE
             // the camera-scaled layer below — inside it, the
             // layer transform applied a second time to the
@@ -5522,6 +5584,7 @@ fun LauncherApp(
                         if (dockVisible || dockAutoHide == DockAutoHide.OFF) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
+                        if (tryHomeGridVertical(event, FocusDirection.Down)) return@onPreviewKeyEvent true
                         // We perform the move ourselves and consume the
                         // key, so the default traversal does not move
                         // a second stop for the same press.
@@ -5552,6 +5615,7 @@ fun LauncherApp(
                             RiftEditFocus.log("root Up interceptor stands down (editing)")
                             return@onPreviewKeyEvent false
                         }
+                        if (tryHomeGridVertical(event, FocusDirection.Up)) return@onPreviewKeyEvent true
                         // Bug 17: Settings gets the dock rescue too.
                         if (screen != Screen.HOME && screen != Screen.LIBRARY && screen != Screen.APPS && screen != Screen.SETTINGS) return@onPreviewKeyEvent false
                         // Bug 19: a library modal owns focus —
@@ -5587,27 +5651,22 @@ fun LauncherApp(
                             else -> homeContentHasFocus
                         }
                         if (dockHasFocus || !contentHasFocus) {
-                            // R3 hotfix: HOME rescue claims
-                            // the tile primary; other
-                            // screens keep their group
-                            // claims (verified working).
-                            val landed = if (screen == Screen.HOME) {
-                                claimHomeEntry(currentHomePage)
-                            } else {
-                                val contentRequester = when (screen) {
-                                    Screen.LIBRARY -> libraryContentFocusRequester
-                                    Screen.APPS -> appsContentFocusRequester
-                                    Screen.SETTINGS -> settingsContentFocusRequester
-                                    else -> null
-                                }
-                                contentRequester?.let {
-                                    runCatching { it.requestFocus(); true }.getOrDefault(false)
-                                }
+                            val landed = when (screen) {
+                                Screen.HOME -> claimHomeEntry(currentHomePage)
+                                Screen.LIBRARY, Screen.APPS, Screen.SETTINGS ->
+                                    screenEntryClaims[screen]?.invoke() == true ||
+                                        when (screen) {
+                                            Screen.LIBRARY -> libraryContentFocusRequester
+                                            Screen.APPS -> appsContentFocusRequester
+                                            Screen.SETTINGS -> settingsContentFocusRequester
+                                            else -> null
+                                        }?.let { runCatching { it.requestFocus(); true }.getOrDefault(false) } == true
+                                else -> false
                             }
                             RiftEditFocus.log(
                                 "dock up-rescue screen=$screen dockFocus=$dockHasFocus contentReq=$landed"
                             )
-                            if (landed != true) {
+                            if (!landed) {
                                 runCatching { homeFocusRequester.requestFocus() }
                             }
                             return@onPreviewKeyEvent true
@@ -5651,6 +5710,7 @@ fun LauncherApp(
                             else -> homeContentHasFocus
                         }
                         if (!contentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
+                        if (tryHomeGridVertical(event, FocusDirection.Down)) return@onPreviewKeyEvent true
                         if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
                         runCatching { homeFocusRequester.requestFocus() }
                         true
@@ -5718,7 +5778,6 @@ fun LauncherApp(
                 val screenStateHolder = rememberSaveableStateHolder()
                 AnimatedContent(
                     targetState = screen,
-                    modifier = Modifier.onFocusChanged { homeContentHasFocus = it.hasFocus },
                     transitionSpec = {
                         val forward = targetState.ordinal > initialState.ordinal
                         val enter = slideInHorizontally(
@@ -5996,7 +6055,14 @@ fun LauncherApp(
                                 modifier = Modifier.fillMaxSize()
                             )
                             }
-                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            DisposableEffect(Unit) {
+                                onDispose { homeContentHasFocus = false }
+                            }
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onFocusChanged { homeContentHasFocus = it.hasFocus }
+                            ) {
                                 SideEffect {
                                     homeViewportWidthDp = maxWidth.value
                                     homeViewportHeightDp = maxHeight.value
@@ -6040,6 +6106,10 @@ fun LauncherApp(
                                     .onFocusChanged { libraryContentHasFocus = it.hasFocus }
                             ) {
                             LibraryScreen(
+                            onRegisterEntryClaim = { claim ->
+                                if (claim == null) screenEntryClaims.remove(Screen.LIBRARY)
+                                else screenEntryClaims[Screen.LIBRARY] = claim
+                            },
                             yPressRequests = yPressRequests.collectAsState().value,
                             onModalFocusChanged = { libraryModalOpen = it },
                             games = visibleGames,
@@ -6251,6 +6321,10 @@ fun LauncherApp(
                                     .focusGroup()
                                     .onFocusChanged { appsContentHasFocus = it.hasFocus }
                             ) { AppDrawerTab(
+                            onRegisterEntryClaim = { claim ->
+                                if (claim == null) screenEntryClaims.remove(Screen.APPS)
+                                else screenEntryClaims[Screen.APPS] = claim
+                            },
                             apps = installedApps,
                             layout = drawerLayout,
                             onLayoutSelected = { layout ->
@@ -6307,6 +6381,12 @@ fun LauncherApp(
                                 .focusGroup()
                                 .onFocusChanged { settingsContentHasFocus = it.hasFocus }
                         ) { SettingsScreen(
+                            onRegisterEntryClaim = { claim ->
+                                if (claim == null) screenEntryClaims.remove(Screen.SETTINGS)
+                                else screenEntryClaims[Screen.SETTINGS] = claim
+                            },
+                            restoreEntryOnReturn = settingsReturnFromSubScreen,
+                            onRestoreEntryConsumed = { settingsReturnFromSubScreen = false },
                             // v0.1.12: no home-style picker — the
                             // styles are widgets now.
                             userName = userName,

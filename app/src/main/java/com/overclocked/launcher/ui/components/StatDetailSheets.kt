@@ -110,7 +110,8 @@ private fun SheetHeader(title: String, subtitle: String, onClose: () -> Unit) {
                 .clip(RoundedCornerShape(19.dp))
                 .background(OverclockedColors.Card)
                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(19.dp))
-                .clickable(onClick = onClose).focusOutline(),
+                .focusOutline(19.dp)
+                .clickable(onClick = onClose),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -455,7 +456,7 @@ fun StorageDetailSheet(
                             colors = CardDefaults.cardColors(
                                 containerColor = if (isSelected) accent else OverclockedColors.CardElevated
                             ),
-                            modifier = Modifier.clickable { selectedIndex = index }.focusOutline()
+                            modifier = Modifier.focusOutline().clickable { selectedIndex = index }
                         ) {
                             Text(
                                 text = volume.label,
