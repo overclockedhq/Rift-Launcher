@@ -5582,8 +5582,10 @@ fun LauncherApp(
                             return@onPreviewKeyEvent false
                         }
                         if (dockVisible || dockAutoHide == DockAutoHide.OFF) return@onPreviewKeyEvent false
+                        if (libraryModalOpen) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
+                        if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
                         if (tryHomeGridVertical(event, FocusDirection.Down)) return@onPreviewKeyEvent true
                         // We perform the move ourselves and consume the
                         // key, so the default traversal does not move

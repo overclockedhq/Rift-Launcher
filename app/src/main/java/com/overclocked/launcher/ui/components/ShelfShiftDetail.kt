@@ -15,12 +15,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -381,7 +381,7 @@ fun ShelfShiftDetail(
         // loop stopped early. MANAGE chips do not report
         // an owner, so that claim keeps the panel check.
         fun verified(): Boolean =
-            if (owner != null && owner != ShelfFocusOwner.MANAGE) {
+            if (owner != null) {
                 focusOwnerState.value == owner
             } else {
                 panelHasFocusState.value
@@ -661,7 +661,15 @@ fun ShelfShiftDetail(
                             else -> milestonesScroll
                         }
                         val canScroll = if (forward) active.canScrollForward else active.canScrollBackward
-                        if (!optionsOpenState.value && anchorFocusedState.value && canScroll) {
+                        if (!panelHasFocusState.value) {
+                            val targetOwner = when {
+                                undoPendingState.value -> ShelfFocusOwner.UNDO
+                                optionsOpenState.value -> ShelfFocusOwner.MANAGE
+                                else -> ShelfFocusOwner.PLAY
+                            }
+                            if (down) runCatching { requesterFor(targetOwner).requestFocus() }
+                            true
+                        } else if (!optionsOpenState.value && anchorFocusedState.value && canScroll) {
                             // Scroll-first while a column
                             // anchor holds focus; at the
                             // scroll edge this falls through
@@ -719,10 +727,7 @@ fun ShelfShiftDetail(
             Modifier
                 .fillMaxSize()
                 .graphicsLayer { alpha = p }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { requestClose() }
+                .pointerInput(Unit) { detectTapGestures { requestClose() } }
         ) {
             if (boxArt != null) {
                 Image(
@@ -840,7 +845,13 @@ fun ShelfShiftDetail(
                 // (System Note 9).
                 .focusProperties {
                     exit = { FocusRequester.Cancel }
-                    enter = { playFocus }
+                    enter = {
+                        when {
+                            undoPendingState.value -> undoFocus
+                            optionsOpenState.value -> firstChipFocus
+                            else -> playFocus
+                        }
+                    }
                 }
                 .focusGroup()
                 // Bug 19: panel focus tracking for the
@@ -849,10 +860,7 @@ fun ShelfShiftDetail(
                     panelHasFocus = it.hasFocus
                     if (it.hasFocus) panelEverFocused = true
                 }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { }
+                .consumeAllPointers()
                 // Right-stick wheel scrolls land at screen
                 // centre; catch them on the panel (initial
                 // pass) and scroll the active column. The
@@ -884,14 +892,21 @@ fun ShelfShiftDetail(
                         .fillMaxWidth()
                         .padding(start = unit * 2.8f, end = unit * 2.6f)
                 ) {
-                    if (m < 1f) {
+                    if (!optionsOpen || m < 1f) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                // The layer beneath the manage
-                                // layer is unfocusable until it
-                                // closes (System Note 9).
-                                .focusProperties { canFocus = !optionsOpen }
+                                .focusProperties {
+                                    enter = {
+                                        if (optionsOpenState.value) FocusRequester.Cancel
+                                        else FocusRequester.Default
+                                    }
+                                    exit = {
+                                        if (!optionsOpenState.value) FocusRequester.Cancel
+                                        else FocusRequester.Default
+                                    }
+                                }
+                                .focusGroup()
                                 .graphicsLayer {
                                     alpha = 1f - m
                                     translationX = -24.dp.toPx() * m
@@ -946,11 +961,26 @@ fun ShelfShiftDetail(
                             )
                         }
                     }
-                    if (m > 0f) {
+                    if (optionsOpen || m > 0f) {
                         Box(
                             Modifier
                                 .fillMaxSize()
-                                .focusProperties { canFocus = optionsOpen }
+                                .focusProperties {
+                                    enter = {
+                                        if (!optionsOpenState.value) FocusRequester.Cancel
+                                        else firstChipFocus
+                                    }
+                                    exit = {
+                                        if (optionsOpenState.value) FocusRequester.Cancel
+                                        else FocusRequester.Default
+                                    }
+                                }
+                                .focusGroup()
+                                .onFocusChanged {
+                                    if (it.hasFocus && optionsOpenState.value) {
+                                        focusOwner = ShelfFocusOwner.MANAGE
+                                    }
+                                }
                                 .graphicsLayer {
                                     alpha = m
                                     translationX = 40.dp.toPx() * (1f - m)
@@ -1270,8 +1300,8 @@ private fun ShelfDetails(
                         .glow(accent.copy(alpha = 0.40f), unit * 1.4f, RoundedCornerShape(999.dp))
                         .clip(RoundedCornerShape(999.dp))
                         .background(accent)
-                        .clickable(onClick = onPlay)
                         .focusOutline()
+                        .clickable(onClick = onPlay)
                         .padding(horizontal = unit * 2.2f, vertical = unit * 1.1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1737,8 +1767,8 @@ private fun ShelfStarCircle(
                 if (favorite) ShelfStarYellow.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.38f),
                 CircleShape
             )
-            .clickable(onClick = onToggle)
-            .focusOutline(),
+            .focusOutline()
+            .clickable(onClick = onToggle),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -1779,9 +1809,9 @@ internal fun ShelfPill(
                 },
                 RoundedCornerShape(999.dp)
             )
-            .clickable(onClick = onClick)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = unit * 1.8f, vertical = unit * 1.1f),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1950,8 +1980,8 @@ private fun ShelfOptions(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(unit * 0.9f))
-                            .clickable { if (!inPlaylist) onAddToPlaylist(playlist.id) }
                             .focusOutline()
+                            .clickable { if (!inPlaylist) onAddToPlaylist(playlist.id) }
                             .padding(horizontal = unit * 1f, vertical = unit * 0.8f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1980,8 +2010,8 @@ private fun ShelfOptions(
                             Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (newPlaylistName.isNotBlank()) accent else Color.White.copy(alpha = 0.08f))
-                                .clickable(onClick = onCreatePlaylist)
                                 .focusOutline()
+                                .clickable(onClick = onCreatePlaylist)
                                 .padding(horizontal = unit * 1.6f, vertical = unit * 0.9f)
                         ) {
                             Text("Create", style = sans(u * 1.3f, 800, Color.White))
@@ -1992,8 +2022,8 @@ private fun ShelfOptions(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(unit * 0.9f))
-                            .clickable(onClick = onNewPlaylistOpen)
                             .focusOutline()
+                            .clickable(onClick = onNewPlaylistOpen)
                             .padding(horizontal = unit * 1f, vertical = unit * 0.8f),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2072,9 +2102,9 @@ internal fun <T> ShelfChipRow(
                             RoundedCornerShape(999.dp)
                         )
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onSelect(value) }
                         .onFocusChanged { focused = it.isFocused }
                         .focusOutline()
+                        .clickable { onSelect(value) }
                         .padding(horizontal = unit * 1.2f, vertical = unit * 0.6f)
                 ) {
                     Text(
@@ -2124,9 +2154,9 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
                 RoundedCornerShape(unit * 1.2f)
             )
             .clip(RoundedCornerShape(unit * 1.2f))
-            .clickable(onClick = data.onClick)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
+            .clickable(onClick = data.onClick)
             .padding(horizontal = unit * 1.3f, vertical = unit * 1.1f),
         verticalAlignment = Alignment.CenterVertically
     ) {

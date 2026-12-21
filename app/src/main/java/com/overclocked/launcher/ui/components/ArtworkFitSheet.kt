@@ -26,20 +26,27 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.ArtworkFitMode
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
 
 /**
@@ -75,8 +82,23 @@ fun ArtworkFitSheet(
         // zoom + buttons is taller than a landscape sheet, and the
         // old plain Column clipped the Save button with no way to
         // reach it.
+        val firstFocus = remember { FocusRequester() }
+        var sheetHasFocus by remember { mutableStateOf(false) }
+        val sheetHasFocusState = rememberUpdatedState(sheetHasFocus)
+        val sheetView = LocalView.current
+        LaunchedEffect(Unit) {
+            repeat(20) {
+                if (sheetHasFocusState.value) return@LaunchedEffect
+                runCatching {
+                    if (sheetView.isInTouchMode) sheetView.requestFocusFromTouch()
+                    firstFocus.requestFocus()
+                }
+                kotlinx.coroutines.delay(60L)
+            }
+        }
         Column(
             modifier = Modifier
+                .onFocusChanged { sheetHasFocus = it.hasFocus }
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState())
         ) {
@@ -109,6 +131,7 @@ fun ArtworkFitSheet(
                 FitChip(
                     label = "Fill",
                     selected = draft.mode == ArtworkFitMode.FILL,
+                    modifier = Modifier.focusRequester(firstFocus),
                     onClick = { draft = draft.copy(mode = ArtworkFitMode.FILL) }
                 )
                 FitChip(
@@ -156,11 +179,17 @@ fun ArtworkFitSheet(
 }
 
 @Composable
-private fun FitChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun FitChip(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     val accent = LocalAccentColor.current
     Card(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(999.dp))
+            .focusOutline()
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(
             containerColor = if (selected) accent else Color(0xB324232B)

@@ -799,7 +799,7 @@ fun LibraryScreen(
     // to the dock, after which the detail's Y handler never
     // sees the key.
     val modalFocusOwned = shelfOpen || coverDetailOpen || openCollection != null ||
-        (overlaySystem != null && consoleOptionsOpen) || fullDetailGame != null
+        overlaySystem != null || fullDetailGame != null || menuGame != null
     LaunchedEffect(modalFocusOwned) {
         libFocusLog("modal focus owned=$modalFocusOwned (shelf=$shelfOpen coverDetail=$coverDetailOpen binder=${openCollection != null} consoleOptions=$consoleOptionsOpen fullDetail=${fullDetailGame != null})")
         onModalFocusChanged(modalFocusOwned)
@@ -858,14 +858,18 @@ fun LibraryScreen(
         // console, collection, game detail or menu sits
         // above, the library beneath (tabs, picker, grids)
         // cannot take focus; closing the layer restores it.
+        val libraryUnderlayBlocked = overlaySystem != null || openCollection != null ||
+            detailGame != null || fullDetailGame != null || menuGame != null
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .focusGroup()
                 .focusProperties {
-                    canFocus = overlaySystem == null && openCollection == null &&
-                        detailGame == null && fullDetailGame == null && menuGame == null
+                    enter = {
+                        if (libraryUnderlayBlocked) androidx.compose.ui.focus.FocusRequester.Cancel
+                        else androidx.compose.ui.focus.FocusRequester.Default
+                    }
                 }
+                .focusGroup()
         ) {
         if (coverFlowActive) {
             com.overclocked.launcher.ui.components.CoverFlowLibrary(
@@ -3353,8 +3357,8 @@ private fun DriveModeChip(
             .background(if (selected) accent else Color(0xB324232B), RoundedCornerShape(999.dp))
             .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         if (leadingIcon != null) {
@@ -3436,9 +3440,28 @@ internal fun EmulatorPickerContent(
 ) {
     val accent = LocalAccentColor.current
     var pickedMode by remember(game.id) { mutableStateOf(gameDriveMode) }
+    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var sheetHasFocus by remember { mutableStateOf(false) }
+    val sheetHasFocusState = androidx.compose.runtime.rememberUpdatedState(sheetHasFocus)
+    val sheetView = androidx.compose.ui.platform.LocalView.current
+    val emulators = remember(game.id) {
+        (listOf(game.system.defaultEmulator) + game.system.alternates).distinct()
+    }
+    val fetchButtonShown = metadata == null || !metadata.hasAnything
+    LaunchedEffect(game.id) {
+        repeat(20) {
+            if (sheetHasFocusState.value) return@LaunchedEffect
+            runCatching {
+                if (sheetView.isInTouchMode) sheetView.requestFocusFromTouch()
+                firstFocus.requestFocus()
+            }
+            kotlinx.coroutines.delay(60)
+        }
+    }
 
         Column(
             modifier = Modifier
+                .onFocusChanged { sheetHasFocus = it.hasFocus }
                 .padding(horizontal = 20.dp, vertical = 8.dp)
                 .verticalScroll(rememberScrollState())
         ) {
@@ -3466,6 +3489,7 @@ internal fun EmulatorPickerContent(
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = onFetchMetadata,
+                    modifier = Modifier.focusRequester(firstFocus).focusOutline(),
                     colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
                 ) { Text("Fetch details", color = OverclockedColors.TextPrimary) }
             } else if (!metadata.hasAnything) {
@@ -3477,6 +3501,7 @@ internal fun EmulatorPickerContent(
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
                     onClick = onFetchMetadata,
+                    modifier = Modifier.focusRequester(firstFocus).focusOutline(),
                     colors = ButtonDefaults.buttonColors(containerColor = OverclockedColors.CardElevated)
                 ) { Text("Try fetching again", color = OverclockedColors.TextPrimary) }
             } else {
@@ -3523,17 +3548,18 @@ internal fun EmulatorPickerContent(
             Spacer(modifier = Modifier.height(16.dp))
             Kicker("Emulator for this game")
             Spacer(modifier = Modifier.height(8.dp))
-            (listOf(game.system.defaultEmulator) + game.system.alternates).distinct().forEach { emulator ->
+            emulators.forEachIndexed { index, emulator ->
                 val isPicked = emulator == rememberedEmulator
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
+                        .then(if (!fetchButtonShown && index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                        .focusOutline()
                         .clickable {
                             onEmulatorChosen(emulator)
                             onDismiss()
-                        }
-                        .focusOutline(),
+                        },
                     colors = CardDefaults.cardColors(
                         containerColor = if (isPicked) accent else com.overclocked.launcher.ui.theme.tileCardColor()
                     ), border = com.overclocked.launcher.ui.theme.TileBorder
@@ -3551,11 +3577,12 @@ internal fun EmulatorPickerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
+                    .then(if (!fetchButtonShown && emulators.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier)
+                    .focusOutline()
                     .clickable {
                         onUseConsoleDefault()
                         onDismiss()
-                    }
-                    .focusOutline(),
+                    },
                 colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()), border = com.overclocked.launcher.ui.theme.TileBorder
             ) {
                 Text(

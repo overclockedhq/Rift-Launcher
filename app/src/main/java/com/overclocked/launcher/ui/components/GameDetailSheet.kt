@@ -3,7 +3,7 @@ package com.overclocked.launcher.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -288,8 +288,8 @@ fun GameDetailSheet(
                                 .clip(CircleShape)
                                 .background(if (favorite) accent.copy(alpha = 0.15f) else Color.Transparent)
                                 .border(1.dp, if (favorite) accent else Color.White.copy(alpha = 0.15f), CircleShape)
-                                .clickable { onToggleFavorite() }
-                                .focusOutline(),
+                                .focusOutline()
+                                .clickable { onToggleFavorite() },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -533,8 +533,8 @@ private fun DetailChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(if (selected) accent else Color(0xB324232B), RoundedCornerShape(999.dp))
             .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
             .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
         Text(

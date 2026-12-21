@@ -1090,17 +1090,36 @@ internal fun ConsoleShelfDetail(
         widthAnim.animateTo(0.225f, tween(600, easing = ShelfShiftEasing))
     }
     val firstChipFocus = remember { FocusRequester() }
-    LaunchedEffect(state, system.name) {
+    var optionsHasFocus by remember { mutableStateOf(false) }
+    var landingEmptyHasFocus by remember { mutableStateOf(false) }
+    val optionsHasFocusState = rememberUpdatedState(optionsHasFocus)
+    val landingEmptyHasFocusState = rememberUpdatedState(landingEmptyHasFocus)
+    val suspendedState = rememberUpdatedState(suspended)
+    val stateSnapshot = rememberUpdatedState(state)
+    LaunchedEffect(state, system.name, suspended) {
+        if (suspended) return@LaunchedEffect
         libFocusLog("console ${system.name} state -> $state")
-        kotlinx.coroutines.delay(120)
-        runCatching {
-            when (state) {
-                // The body lands focus on the first/restored
-                // game; with no games the rail's Add folder
-                // is the entry target.
-                ConsoleShelfState.LANDING ->
-                    if (games.isEmpty()) addFolderFocus.requestFocus() else Unit
-                ConsoleShelfState.OPTIONS -> firstChipFocus.requestFocus()
+        when (state) {
+            // The body lands focus on the first/restored
+            // game; with no games the rail's Add folder
+            // is the entry target.
+            ConsoleShelfState.LANDING -> {
+                if (games.isEmpty()) {
+                    repeat(20) {
+                        if (suspendedState.value || stateSnapshot.value != ConsoleShelfState.LANDING) return@LaunchedEffect
+                        if (landingEmptyHasFocusState.value) return@LaunchedEffect
+                        runCatching { addFolderFocus.requestFocus() }
+                        kotlinx.coroutines.delay(60)
+                    }
+                }
+            }
+            ConsoleShelfState.OPTIONS -> {
+                repeat(20) {
+                    if (suspendedState.value || stateSnapshot.value != ConsoleShelfState.OPTIONS) return@LaunchedEffect
+                    if (optionsHasFocusState.value) return@LaunchedEffect
+                    runCatching { firstChipFocus.requestFocus() }
+                    kotlinx.coroutines.delay(60)
+                }
             }
         }
     }
@@ -1135,9 +1154,19 @@ internal fun ConsoleShelfDetail(
             .fillMaxSize()
             .background(ConsolePanelBg)
             // Note 9: while a game detail/menu sits above,
-            // this layer cannot take focus at all.
+            // this layer cannot take focus at all (cancel enter
+            // on the focusGroup without setting canFocus=true on
+            // the group node itself).
+            .focusProperties {
+                enter = {
+                    when {
+                        suspendedState.value -> FocusRequester.Cancel
+                        stateSnapshot.value == ConsoleShelfState.OPTIONS -> firstChipFocus
+                        else -> FocusRequester.Default
+                    }
+                }
+            }
             .focusGroup()
-            .focusProperties { canFocus = !suspended }
             .onPreviewKeyEvent { e ->
                 if (suspended) return@onPreviewKeyEvent false
                 val down = e.type == KeyEventType.KeyDown
@@ -1162,6 +1191,13 @@ internal fun ConsoleShelfDetail(
                         }
                     }
                     down && e.key == Key.ButtonB -> { stepBack(); true }
+                    down && state == ConsoleShelfState.OPTIONS && !optionsHasFocusState.value && (
+                        e.key == Key.DirectionDown || e.key == Key.DirectionUp ||
+                            e.key == Key.DirectionLeft || e.key == Key.DirectionRight
+                        ) -> {
+                        runCatching { firstChipFocus.requestFocus() }
+                        true
+                    }
                     else -> false
                 }
             }
@@ -1194,7 +1230,13 @@ internal fun ConsoleShelfDetail(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusProperties {
+                        exit = { FocusRequester.Cancel }
+                        enter = {
+                            if (stateSnapshot.value == ConsoleShelfState.OPTIONS) firstChipFocus
+                            else FocusRequester.Default
+                        }
+                    }
                     .focusGroup()
                     .padding(
                         start = unit * 2.8f,
@@ -1333,7 +1375,9 @@ internal fun ConsoleShelfDetail(
                                         label = if (isPc) "Add PC game" else "Add folder",
                                         pressed = false,
                                         unit = unit,
-                                        modifier = Modifier.focusRequester(addFolderFocus),
+                                        modifier = Modifier
+                                            .focusRequester(addFolderFocus)
+                                            .onFocusChanged { landingEmptyHasFocus = it.hasFocus },
                                         onClick = { if (isPc) onAddPcGame() else onPickFolder() }
                                     )
                                 }
@@ -1389,9 +1433,9 @@ internal fun ConsoleShelfDetail(
                                                         }
                                                         true
                                                     }
-                                                    .combinedClickable(onClick = { onYPressGame(game) })
                                                     .onFocusChanged { rowFocused = it.isFocused }
                                                     .focusOutline()
+                                                    .combinedClickable(onClick = { onYPressGame(game) })
                                                     .padding(horizontal = unit * 0.8f, vertical = unit * 0.4f),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -1417,7 +1461,10 @@ internal fun ConsoleShelfDetail(
                     }
                     ConsoleShelfState.OPTIONS -> {
                         LazyColumn(
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .onFocusChanged { optionsHasFocus = it.hasFocus },
                             verticalArrangement = Arrangement.spacedBy(unit * 0.8f)
                         ) {
                             item(key = "options-header") {
@@ -1635,9 +1682,9 @@ private fun ConsoleSetupRow(
                 if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onYPress()
                 true
             }
-            .combinedClickable(onClick = onClick)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
+            .combinedClickable(onClick = onClick)
             .padding(horizontal = unit * 1.1f, vertical = unit * 0.8f),
         verticalAlignment = Alignment.CenterVertically
     ) {

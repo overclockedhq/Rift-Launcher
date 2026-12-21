@@ -19,8 +19,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -34,7 +34,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -85,6 +87,7 @@ import kotlinx.coroutines.withContext
  * button. Grid tap-to-launch is untouched — this screen never
  * opens from a grid tap.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun GameDetailScreen(
     game: GameEntry,
@@ -111,10 +114,6 @@ fun GameDetailScreen(
     val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
 
     val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(50)
-        runCatching { playFocus.requestFocus() }
-    }
 
     // RetroAchievements set for this game (B72): resolved live
     // when the screen opens; the tab's in-memory caches make a
@@ -136,6 +135,9 @@ fun GameDetailScreen(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val dialogView = androidx.compose.ui.platform.LocalView.current
+        var detailHasFocus by remember { mutableStateOf(false) }
+        val detailHasFocusState = androidx.compose.runtime.rememberUpdatedState(detailHasFocus)
+        val editOpenState = androidx.compose.runtime.rememberUpdatedState(editOpen)
         androidx.compose.runtime.SideEffect {
             val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
             if (window != null) {
@@ -146,12 +148,51 @@ fun GameDetailScreen(
                 )
             }
         }
-                Box(
+        LaunchedEffect(game.id) {
+            repeat(20) {
+                if (detailHasFocusState.value) return@LaunchedEffect
+                runCatching {
+                    if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                    playFocus.requestFocus()
+                }
+                kotlinx.coroutines.delay(60)
+            }
+        }
+        LaunchedEffect(detailHasFocus, editOpen) {
+            if (!detailHasFocus && !editOpen) {
+                kotlinx.coroutines.delay(140)
+                if (!detailHasFocusState.value && !editOpenState.value) {
+                    runCatching {
+                        if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                        playFocus.requestFocus()
+                    }
+                }
+            }
+        }
+        Box(
             modifier = Modifier
                 .fillMaxSize()
+                .focusProperties {
+                    exit = { androidx.compose.ui.focus.FocusRequester.Cancel }
+                    enter = { playFocus }
+                }
+                .focusGroup()
+                .onFocusChanged { detailHasFocus = it.hasFocus }
                 .onPreviewKeyEvent { e ->
                     val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
                     val key = e.key
+                    if (down && !detailHasFocusState.value && (
+                        key == androidx.compose.ui.input.key.Key.DirectionDown ||
+                        key == androidx.compose.ui.input.key.Key.DirectionUp ||
+                        key == androidx.compose.ui.input.key.Key.DirectionLeft ||
+                        key == androidx.compose.ui.input.key.Key.DirectionRight
+                    )) {
+                        runCatching {
+                            if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                            playFocus.requestFocus()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
                     if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
                         val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
                         val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
@@ -509,10 +550,19 @@ private fun EditMetadataDialog(
         unfocusedBorderColor = OverclockedColors.CardElevated,
         cursorColor = accent
     )
+    val firstFieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Edit metadata", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
         text = {
+            val dialogView = androidx.compose.ui.platform.LocalView.current
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(50)
+                runCatching {
+                    if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                    firstFieldFocus.requestFocus()
+                }
+            }
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "Your edits stick — a later scrape only fills in fields you left blank.",
@@ -524,7 +574,7 @@ private fun EditMetadataDialog(
                     value = description, onValueChange = { description = it },
                     label = { Text("Description", color = OverclockedColors.TextMuted) },
                     minLines = 3, maxLines = 6,
-                    modifier = Modifier.fillMaxWidth(), colors = fieldColors
+                    modifier = Modifier.fillMaxWidth().focusRequester(firstFieldFocus), colors = fieldColors
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
