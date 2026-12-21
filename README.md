@@ -23,101 +23,111 @@
 </p>
 
 <p align="center">
-  <sub><a href="#jump-back-in"><strong>Jump Back In</strong></a> · <a href="#rift-radio"><strong>Rift Radio</strong></a> · <a href="#control-center"><strong>Control Center</strong></a> · <a href="#downloads--driver-updates"><strong>Driver update alerts</strong></a> · <a href="#milestones--achievements"><strong>Milestones</strong></a></sub>
+  <sub><a href="#jump-back-in"><strong>Jump Back In</strong></a> · <a href="#rift-radio"><strong>Rift Radio</strong></a> · <a href="#control-center"><strong>Control Center</strong></a> · <a href="#library-cover-flow--playlists"><strong>Library & Playlists</strong></a> · <a href="#downloads--driver-updates"><strong>Driver update alerts</strong></a> · <a href="#milestones--achievements"><strong>Milestones</strong></a></sub>
 </p>
 
 > [!IMPORTANT]
-> **Rift 0.5.8 is out** — Jump Back In resume, Rift Radio, a rebuilt Control Center, and Blade-first downloads.
+> **Rift 0.5.9 is out** — Shelf Shift V2 game details, the Console Shelf, RIFT MONTHLY playlists, a glass Home redesign, Radio Pack 2, and a rebuilt focus system that finally feels fluid.
 >
 > **Dual-screen support is in development for 0.6.0.** Own an AYN Thor? We're looking for testers — there's no cap. Say hello in the [Discord](https://discord.gg/S7d3Dh7tnz) or message [Overclocked HQ](https://overclockedhq.com/rift) on Instagram or Facebook.
 
 ## Inside Rift
 
-🎮 **Library** &nbsp; One-tap ROM folder linking (ES-DE layout auto-detected), Grid / List / Cover Flow views, favorites, playlists, and artwork + metadata from ScreenScraper, SteamGridDB, IGDB, TheGamesDB, EmuMovies and MobyGames.
+🎮 **Library** &nbsp; One-tap ROM folder linking (ES-DE layout auto-detected), a Console Shelf that puts games first with per-console setup beside them, Grid / List / Cover Flow views, Shelf Shift game details with a Y manage layer, and artwork + metadata from ScreenScraper, SteamGridDB, IGDB, TheGamesDB, EmuMovies and MobyGames.
 
-⏩ **Jump Back In** &nbsp; Leave a game running, answer a message, tap back in — Rift takes you straight to where you were. Still-running games wear a cracked-edge indicator so you always know what's live.
+📖 **Playlists** &nbsp; RIFT MONTHLY turns your collections into a magazine rack — Favorites, Continue Playing, Most Played and Surprise Me issues you flip through, plus playlists you build yourself.
 
-🎵 **Rift Radio** &nbsp; A home-screen soundtrack from Rios. Full tracks, a now-playing pill that follows you around Rift, and music that resumes right where it left off.
+⏩ **Jump Back In** &nbsp; Leave a game running, answer a message, tap back in — Rift takes you straight to where you were. Still-running games wear a coral cracked-edge indicator so you always know what's live.
+
+🎵 **Rift Radio** &nbsp; A home-screen soundtrack from Rios. Full tracks, a now-playing pill that follows you around Rift, and music that resumes right where it left off. On by default — Pack 1 downloads itself, Pack 2 is one tap away.
 
 🏆 **Milestones & Achievements** &nbsp; Playtime, sessions and beaten-game tracking with Rift milestones — plus RetroAchievements unlocks that earn Rift points.
 
 ⬇️ **Downloads** &nbsp; Emulators and GPU drivers from official sources, with live checks against GitHub releases so you hear about updates on your device, not days later.
 
-🎛️ **Control Center** &nbsp; Live performance meters, movable tiles, Wi-Fi controls and a Radio tile — one panel over your library, without leaving the launcher. A slim metrics overlay keeps FPS, temps and battery on screen in-game.
+🎛️ **Control Center** &nbsp; Live performance meters, movable tiles, Wi-Fi controls, ClusterTune and fan modes, and a Radio tile — one panel over your game, without leaving the launcher. A slim metrics overlay keeps FPS, temps and battery on screen in-game.
 
 👥 **Friends** &nbsp; See who's online without leaving Rift — link Discord or Steam and check presence from the Friends panel.
 
 ## Showcase
 
 <p align="center">
-  <img src="docs/readme/home-scroll.gif" width="100%" alt="The Rift home screen in motion — scrolling the Games row past Jump Back In, Free This Week and ClusterTune widgets">
+  <img src="docs/readme/home-widgets.jpg" width="100%" alt="The Rift home screen — Jump Back In hero for a still-running game, Also Recent rail, All Games wall and glass widgets">
   <br>
   <sub>The Rift home screen — your games, widgets, and Jump Back In, all one scroll away.</sub>
 </p>
 
 <p align="center">
-  <img src="docs/readme/home-widgets.jpg" width="49%" alt="Rift home screen with Games, Jump Back In, Free This Week and ClusterTune widgets">
-  <img src="docs/readme/library-grid.jpg" width="49%" alt="Console library grid — Switch, PS2, PSP, GameCube, PS3, Xbox 360 and Steam">
+  <img src="docs/readme/library-grid.jpg" width="49%" alt="Console list with a tall art column — Switch, PS2, PSP, GameCube, PS3 and more">
+  <img src="docs/readme/console-shelf.jpg" width="49%" alt="Console Shelf — games first, with per-console setup and recommended drivers beside them">
 </p>
 <p align="center">
-  <img src="docs/readme/cover-flow.jpg" width="49%" alt="Cover Flow browsing with big box art">
-  <img src="docs/readme/game-detail.jpg" width="49%" alt="Game detail sheet with metadata, play stats and milestones">
+  <img src="docs/readme/cover-flow-detail.jpg" width="49%" alt="Cover Flow full-screen game detail with gameplay video and About">
+  <img src="docs/readme/game-detail.jpg" width="49%" alt="Shelf Shift game detail — tall art column, About, milestones, Play, Mark as beaten and Hide">
+</p>
+<p align="center">
+  <img src="docs/readme/y-options.jpg" width="49%" alt="The Y manage layer — drive and fan modes, change emulator, pin to home, artwork actions">
+  <img src="docs/readme/playlist-rack.jpg" width="49%" alt="RIFT MONTHLY playlist rack — the Favorites issue with its contents page">
 </p>
 <p align="center">
   <img src="docs/readme/milestones.jpg" width="49%" alt="Milestones overview — unlocked count, play streak and next closest milestone">
   <img src="docs/readme/achievements.jpg" width="49%" alt="Achievements library progress with per-game completion">
 </p>
 <p align="center">
-  <img src="docs/readme/jump-back-in.jpg" width="98%" alt="The Jump Back In widget pointing at a still-running game">
+  <img src="docs/readme/jump-back-in.jpg" width="98%" alt="The Jump Back In hero pointing at a still-running game, coral Resume cracks showing">
 </p>
 <p align="center">
-  <img src="docs/readme/control-center.jpg" width="49%" alt="Control Center panel with live FPS, CPU, GPU and RAM meters">
-  <img src="docs/readme/metrics-overlay.jpg" width="49%" alt="In-game metrics overlay showing FPS, temps, power and battery">
+  <img src="docs/readme/widget-also-recent.jpg" width="24%" alt="Also Recent widget">
+  <img src="docs/readme/widget-all-games.jpg" width="24%" alt="All Games wall widget">
+  <img src="docs/readme/widget-battery-forecast.jpg" width="24%" alt="Battery Forecast widget">
+  <img src="docs/readme/widget-thermals.jpg" width="24%" alt="Thermals widget">
 </p>
 <p align="center">
-  <img src="docs/readme/radio-now-playing.jpg" width="49%" alt="Rift Radio now playing">
-  <img src="docs/readme/radio-tracks.jpg" width="49%" alt="Rift Radio track list with star ratings">
+  <img src="docs/readme/widget-updates.jpg" width="24%" alt="Updates widget">
+  <img src="docs/readme/widget-quick-toggles.jpg" width="24%" alt="Quick Toggles widget">
+  <img src="docs/readme/widget-up-next.jpg" width="24%" alt="Up Next widget">
+  <img src="docs/readme/widget-points.jpg" width="24%" alt="Points this week widget">
 </p>
 <p align="center">
-  <img src="docs/readme/downloads.jpg" width="49%" alt="Downloads and update alerts settings">
+  <img src="docs/readme/control-center.jpg" width="49%" alt="Control Center panel with Radio card and live FPS, CPU, GPU and RAM meters">
+  <img src="docs/readme/control-center-tiles.jpg" width="49%" alt="Control Center tiles — ClusterTune, fan modes, Wi-Fi, Bluetooth and quick toggles">
+</p>
+<p align="center">
+  <img src="docs/readme/radio-now-playing.jpg" width="49%" alt="Rift Radio now playing with playback settings">
+  <img src="docs/readme/radio-packs.jpg" width="49%" alt="Rift Radio packs — Pack 1, Pack 2 and your own My Pack">
+</p>
+<p align="center">
   <img src="docs/readme/gpu-drivers.jpg" width="49%" alt="GPU driver catalog filtered to this device">
-</p>
-<p align="center">
   <img src="docs/readme/emulators.jpg" width="49%" alt="Emulator list with update badges">
-  <img src="docs/readme/steam-library.jpg" width="49%" alt="Steam and PC games sheet with Grid, List and Cover Flow views and a recommended driver">
 </p>
 <p align="center">
+  <img src="docs/readme/playlist-binder.jpg" width="49%" alt="Playlist contents — numbered games with play stats">
   <img src="docs/readme/friends.jpg" width="49%" alt="Friends panel with Discord presence">
-  <img src="docs/readme/settings-appearance.jpg" width="49%" alt="Appearance settings with accent colors and live preview">
 </p>
 
-<p align="center"><sub>Captured on an AYN Odin 3 Max running Rift 0.5.8.</sub></p>
+<p align="center"><sub>Captured on an AYN Odin 3 Max running Rift 0.5.9.</sub></p>
 
 ## Jump Back In
 
 Most launchers forget your game the second you leave it. Rift doesn't.
 
-When a game is still running, Rift keeps track of the session and marks it with a cracked-edge indicator that pulses on the tile. Tap it and you dive straight back into the game — no cold boot, no emulator splash, no lost place. The Jump Back In widget on your home screen always points at the game you're actually in the middle of.
+When a game is still running, Rift keeps track of the session and marks it with a coral cracked-edge indicator on the Jump Back In hero. Tap Resume and you dive straight back into the game — no cold boot, no emulator splash, no lost place. The Jump Back In widget on your home screen always points at the game you're actually in the middle of, with an Also Recent rail for everything else you've touched today.
 
 <p align="center">
-  <img src="docs/releases/0.5.8/rift-0-5-8-resume.gif" width="620" alt="Leaving a game for a message, then jumping straight back in with Rift">
-</p>
-
-<p align="center">
-  <img src="docs/readme/jump-back-in.jpg" width="620" alt="The Jump Back In widget on the home screen, pointing at the game still in progress">
+  <img src="docs/readme/jump-back-in.jpg" width="620" alt="The Jump Back In hero on the home screen, pointing at the game still in progress">
 </p>
 
 > Verified on the AYN Odin 3 Max. Resume behavior depends on the game and emulator keeping their session alive — if Android has already closed a game, Rift starts it fresh.
 
 ## Rift Radio
 
-Your home screen gets a soundtrack. Rift Radio plays full tracks from **Rios** — Pack 1 ships with 13 songs, downloaded on first use so the launcher stays lean.
+Your home screen gets a soundtrack. Rift Radio plays full tracks from **Rios** — Pack 1 (13 songs) downloads itself on first use so the launcher stays lean, and **Pack 2** (9 more tracks) is one tap away in the pack browser. Star tracks across packs and they collect into **My Pack**, your own rotation.
 
-The now-playing pill rides in the status bar while you browse, playback picks up where it left off, and a track you paused yourself stays paused. More packs are on the way.
+Radio is on by default (turn it off any time in Settings › Radio). The now-playing pill rides in the status bar while you browse, playback picks up where it left off, and a track you paused yourself stays paused.
 
 <p align="center">
   <img src="docs/readme/radio-now-playing.jpg" width="49%" alt="Rift Radio now playing">
-  <img src="docs/readme/radio-tracks.jpg" width="49%" alt="Rift Radio track list">
+  <img src="docs/readme/radio-packs.jpg" width="49%" alt="Rift Radio packs — Pack 1, Pack 2, Pack 3 coming soon, and My Pack">
 </p>
 
 <p align="center">
@@ -126,11 +136,11 @@ The now-playing pill rides in the status bar while you browse, playback picks up
 
 ## Control Center
 
-One panel for the stuff you actually check mid-session: live performance meters, Wi-Fi, quick toggles, joystick lights, and a Radio tile — with movable tiles you arrange your way.
+One panel for the stuff you actually check mid-session: live performance meters, Wi-Fi, quick toggles, joystick lights, ClusterTune and fan modes, and a Radio tile — with movable tiles you arrange your way. Press Y to edit tiles or pause and resume your game without leaving the panel.
 
 <p align="center">
-  <img src="docs/releases/0.5.8/rift-0-5-8-control-center.gif" width="49%" alt="Rift Control Center panel">
   <img src="docs/readme/control-center.jpg" width="49%" alt="Control Center open over a game, with live FPS, temperature and RAM meters">
+  <img src="docs/readme/control-center-tiles.jpg" width="49%" alt="Control Center tiles — ClusterTune profiles, fan modes and quick toggles">
 </p>
 
 Prefer your numbers always visible? The slim metrics overlay rides along the top of the screen in-game — FPS, CPU temp, power draw, battery and RAM at a glance.
@@ -141,21 +151,29 @@ Prefer your numbers always visible? The slim metrics overlay rides along the top
 
 Rift also speaks [ClusterTune](https://overclockedhq.com/rift): set a drive mode globally or per game, and Rift applies it when the game launches.
 
-## Library & Cover Flow
+## Library, Cover Flow & Playlists
 
-Point Rift at one parent ROM folder and it finds your console subfolders automatically (ES-DE layout), or link folders per console — including multiple folders and NAS storage. Browse in Grid, List, or Cover Flow; open a game for artwork, video, description, manuals where available, and one-tap launch in your chosen emulator.
+Point Rift at one parent ROM folder and it finds your console subfolders automatically (ES-DE layout), or link folders per console — including multiple folders and NAS storage.
 
-Per-game performance profiles, playtime tracking, favorites, playlists and smart collections come standard. Your Steam library sits alongside your ROMs, and artwork scrapes from the sources you choose — every login is optional.
+Each console lands on the **Console Shelf**: games first, with that console's setup — default emulator, drive mode, ROM folders, recommended drivers — in a rail beside them. Press Y on a console to edit its setup in place. Browse in Grid, List, or Cover Flow; open a game and **Shelf Shift** gives you the tall art column, About, milestones and a gameplay strip, with Play, Mark as beaten and Hide right there. Press Y inside a game for the manage layer — drive and fan modes, emulator, pin to home, artwork.
+
+Per-game performance profiles, playtime tracking, favorites and smart collections come standard. Your Steam library sits alongside your ROMs, and artwork scrapes from the sources you choose — every login is optional.
 
 <p align="center">
-  <img src="docs/readme/cover-flow.gif" width="620" alt="Cover Flow in motion — scrolling the library and opening Evil West's game details">
-  <br>
-  <sub>Cover Flow — flip through your library and open any game's details without leaving the flow.</sub>
+  <img src="docs/readme/library-grid.jpg" width="49%" alt="Console list with Games, Milestones and Achievements tabs">
+  <img src="docs/readme/console-shelf.jpg" width="49%" alt="Console Shelf — games first, setup rail beside them">
 </p>
 
 <p align="center">
-  <img src="docs/readme/library-grid.jpg" width="49%" alt="Console library grid">
-  <img src="docs/readme/steam-library.jpg" width="49%" alt="Steam and PC games alongside your ROMs">
+  <img src="docs/readme/cover-flow-detail.jpg" width="49%" alt="Cover Flow full-screen detail with gameplay video">
+  <img src="docs/readme/y-options.jpg" width="49%" alt="The Y manage layer inside a game">
+</p>
+
+**Playlists** wear a magazine: **RIFT MONTHLY** puts Favorites, Continue Playing, Most Played and Surprise Me on a rack as issues with contents pages, and your own playlists sit beside them.
+
+<p align="center">
+  <img src="docs/readme/playlist-rack.jpg" width="49%" alt="RIFT MONTHLY — the Favorites issue on the rack">
+  <img src="docs/readme/playlist-binder.jpg" width="49%" alt="Playlist contents — numbered games with play stats">
 </p>
 
 ## Downloads & driver updates
@@ -166,10 +184,6 @@ Rift keeps your handheld current so you don't have to babysit release pages:
 - **GPU drivers** with live checks against each project's GitHub releases, filtered to your device's GPU, with a recommended pick per console.
 - **Update alerts on-device** — Rift checks daily in the background, at launch, and when you open Downloads. When something new lands, you get a toast over your game and a Blade notification: *download complete, press A to view.*
 - **Multi-download** with per-download progress — queue a few and keep browsing.
-
-<p align="center">
-  <img src="docs/readme/downloads.jpg" width="620" alt="Downloads hub with emulator and driver updates">
-</p>
 
 <p align="center">
   <img src="docs/readme/gpu-drivers.jpg" width="49%" alt="GPU drivers filtered to this device's Adreno">
@@ -194,10 +208,10 @@ Per game, Rift breaks it down further — milestone cards with progress toward e
   <img src="docs/readme/achievements-detail.jpg" width="49%" alt="Per-game achievements with points remaining and latest unlock">
 </p>
 
-Every game's detail sheet carries its own milestone progress, playtime and session stats:
+Every game's Shelf Shift detail carries its own milestone progress, playtime and session stats:
 
 <p align="center">
-  <img src="docs/readme/game-detail.jpg" width="620" alt="Game detail sheet showing metadata, play stats and milestone progress">
+  <img src="docs/readme/game-detail.jpg" width="620" alt="Shelf Shift game detail showing metadata, play stats and milestone progress">
 </p>
 
 ## Friends
@@ -217,7 +231,7 @@ Link Discord or Steam in Accounts and the Friends panel shows who's online, idle
 | **Controls** | Gamepad-first: D-pad / stick navigation with Xbox, PlayStation or Nintendo button prompts (your pick in Settings). Touch works everywhere too |
 | **You bring** | Your own games and emulators. Rift includes no games, BIOS files or emulator binaries — it launches the emulators you install |
 
-> **Dual-screen (AYN Thor):** support is in development for 0.6.0 and not in 0.5.8 yet. Thor owners who want to test early builds are very welcome — see [Coming in 0.6.0](#coming-in-060).
+> **Dual-screen (AYN Thor):** support is in development for 0.6.0 and not in 0.5.9 yet. Thor owners who want to test early builds are very welcome — see [Coming in 0.6.0](#coming-in-060).
 
 ## Install
 
@@ -236,7 +250,7 @@ Link Discord or Steam in Accounts and the Friends panel shows who's online, idle
 
 ## Coming in 0.6.0
 
-Dual-screen support headlines the next release: a second-screen experience for devices like the AYN Thor, built and polished with community testers before it ships. The backend is in place and gated off in 0.5.8 — nobody gets a half-finished dual-screen mode.
+Dual-screen support headlines the next release: a second-screen experience for devices like the AYN Thor, built and polished with community testers before it ships. The backend is in place and gated off in 0.5.9 — nobody gets a half-finished dual-screen mode.
 
 **Own a Thor?** Testing spots are uncapped. Join the [Discord](https://discord.gg/S7d3Dh7tnz) or message Overclocked HQ on Instagram/Facebook, and we'll get you set up with test builds and the in-app tester report form.
 
