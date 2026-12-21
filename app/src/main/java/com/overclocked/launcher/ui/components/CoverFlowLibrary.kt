@@ -15,12 +15,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.rememberScrollState
@@ -242,8 +241,7 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
             Modifier
                 .fillMaxSize()
                 .background(OverclockedColors.Background.copy(alpha = min(1f, p * 1.8f)))
-                .focusProperties { canFocus = false }
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.onScrimClick() }
+                .pointerInput(Unit) { detectTapGestures { state.onScrimClick() } }
         )
         CoverFlowDetailArt(
             artworkPath = frame.artworkPath,
@@ -805,7 +803,7 @@ fun CoverFlowLibrary(
                         .offset { IntOffset(0, (-topInsetPx).roundToInt()) }
                         .requiredSize(with(density) { wPx.toDp() }, with(density) { screenH.toDp() })
                         .background(OverclockedColors.Background.copy(alpha = p))
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { closeDetail() }
+                        .pointerInput(Unit) { detectTapGestures { closeDetail() } }
                 )
                 CoverFlowDetailArt(
                     artworkPath = gameArtwork[game.id],
@@ -1124,7 +1122,7 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgre
     Box(
         modifier
             .background(Color(0xFF16151B))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+            .consumeAllPointers(),
         contentAlignment = Alignment.Center
     ) {
         if (art != null) Image(
@@ -1253,33 +1251,45 @@ internal fun CoverFlowDetailPanel(
     val menuOpenState = androidx.compose.runtime.rememberUpdatedState(menuOpen)
     val m = menuProgress
 
+    var panelHasFocus by remember { mutableStateOf(false) }
+    var menuHasFocus by remember { mutableStateOf(false) }
+    val panelHasFocusState = androidx.compose.runtime.rememberUpdatedState(panelHasFocus)
+    val menuHasFocusState = androidx.compose.runtime.rememberUpdatedState(menuHasFocus)
+
+    suspend fun requestDetailFocusRetrying(targetIsMenu: Boolean) {
+        val requester = if (targetIsMenu) firstChipFocus else launchFocus
+        repeat(20) {
+            if (menuOpenState.value != targetIsMenu) return
+            if (if (targetIsMenu) menuHasFocusState.value else (panelHasFocusState.value && !menuHasFocusState.value)) return
+            runCatching { requester.requestFocus() }
+            kotlinx.coroutines.delay(60)
+        }
+    }
+
     LaunchedEffect(game.id) {
         // Metadata comes from the existing aggregator (ScreenScraper first); fetch once when missing.
         if (metadata == null) onFetchMetadata()
-        kotlinx.coroutines.delay(120)
-        runCatching { launchFocus.requestFocus() }
+        kotlinx.coroutines.delay(80)
+        requestDetailFocusRetrying(targetIsMenu = menuOpenState.value)
     }
     LaunchedEffect(menuOpen) {
         // Land focus inside whichever layer is arriving: the
         // first performance chip in the Y menu, Launch back
         // in the detail.
-        kotlinx.coroutines.delay(90)
-        runCatching { if (menuOpen) firstChipFocus.requestFocus() else launchFocus.requestFocus() }
+        kotlinx.coroutines.delay(60)
+        requestDetailFocusRetrying(targetIsMenu = menuOpen)
     }
     // Bug 19: focus self-heal. If focus leaves the panel while
     // the detail is open (dock rescue bypassing the exit trap,
     // a tap on non-focusable art), pull it back to the layer
     // owner and log the escape. Y itself no longer depends on
     // focus (activity counter), but D-pad travel does.
-    var panelHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(panelHasFocus, menuOpen) {
         if (!panelHasFocus) {
             kotlinx.coroutines.delay(140)
-            if (!panelHasFocus) {
-                val ok = runCatching {
-                    if (menuOpen) firstChipFocus.requestFocus() else launchFocus.requestFocus()
-                }.getOrNull()
-                RiftEditFocus.log("coverflow detail heal req=$ok menuOpen=$menuOpen")
+            if (!panelHasFocusState.value) {
+                requestDetailFocusRetrying(targetIsMenu = menuOpenState.value)
+                RiftEditFocus.log("coverflow detail heal menuOpen=${menuOpenState.value}")
             }
         }
     }
@@ -1289,10 +1299,13 @@ internal fun CoverFlowDetailPanel(
             // panel (the ModalSurface pattern) so D-pad travel
             // can never escape to the carousel or dock behind
             // it — escaped focus was how scrolling killed Y.
-            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusProperties {
+                exit = { FocusRequester.Cancel }
+                enter = { if (menuOpenState.value) firstChipFocus else launchFocus }
+            }
             .focusGroup()
             .onFocusChanged { panelHasFocus = it.hasFocus }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+            .consumeAllPointers()
             // Fix round (Chris's Odin test, Dec 19, 2026): the
             // right stick's wheel scrolls are dispatched at the
             // screen centre, so with the gameplay video card
@@ -1435,8 +1448,8 @@ internal fun CoverFlowDetailPanel(
                             .glow(accent.copy(alpha = 0.40f), 14.dp, RoundedCornerShape(999.dp))
                             .clip(RoundedCornerShape(999.dp))
                             .background(accent)
-                            .clickable(onClick = onLaunch)
                             .focusOutline()
+                            .clickable(onClick = onLaunch)
                             .padding(horizontal = 22.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1489,11 +1502,11 @@ internal fun CoverFlowDetailPanel(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(9.dp))
+                                    .focusOutline()
                                     .clickable {
                                         if (!inPlaylist) onAddToPlaylist(playlist.id)
                                         playlistOpen = false
                                     }
-                                    .focusOutline()
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1519,6 +1532,7 @@ internal fun CoverFlowDetailPanel(
                                     Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(if (newPlaylistName.isNotBlank()) accent else Color.White.copy(alpha = 0.08f))
+                                        .focusOutline()
                                         .clickable {
                                             if (newPlaylistName.isNotBlank()) {
                                                 onCreatePlaylist(newPlaylistName.trim())
@@ -1527,7 +1541,6 @@ internal fun CoverFlowDetailPanel(
                                                 playlistOpen = false
                                             }
                                         }
-                                        .focusOutline()
                                         .padding(horizontal = 16.dp, vertical = 9.dp)
                                 ) {
                                     Text("Create", style = sans(13f, 800, Color.White))
@@ -1538,8 +1551,8 @@ internal fun CoverFlowDetailPanel(
                                 Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(9.dp))
-                                    .clickable { newPlaylistOpen = true }
                                     .focusOutline()
+                                    .clickable { newPlaylistOpen = true }
                                     .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1557,14 +1570,21 @@ internal fun CoverFlowDetailPanel(
         // Milestones) cross-slides with the Y menu over the
         // same art (mockup morph, .55s cubic-bezier).
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (m < 1f) {
+            if (!menuOpen || m < 1f) {
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        alpha = 1f - m
-                        translationX = -28.dp.toPx() * m
-                        scaleX = 1f - 0.015f * m
-                        scaleY = 1f - 0.015f * m
-                    }
+                    Modifier
+                        .fillMaxSize()
+                        .focusProperties {
+                            enter = { if (menuOpenState.value) FocusRequester.Cancel else FocusRequester.Default }
+                            exit = { if (!menuOpenState.value) FocusRequester.Cancel else FocusRequester.Default }
+                        }
+                        .focusGroup()
+                        .graphicsLayer {
+                            alpha = 1f - m
+                            translationX = -28.dp.toPx() * m
+                            scaleX = 1f - 0.015f * m
+                            scaleY = 1f - 0.015f * m
+                        }
                 ) {
                     DetailScrollBody(
                         game = game,
@@ -1576,12 +1596,20 @@ internal fun CoverFlowDetailPanel(
                     )
                 }
             }
-            if (m > 0f) {
+            if (menuOpen || m > 0f) {
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        alpha = m
-                        translationX = 48.dp.toPx() * (1f - m)
-                    }
+                    Modifier
+                        .fillMaxSize()
+                        .focusProperties {
+                            enter = { if (!menuOpenState.value) FocusRequester.Cancel else firstChipFocus }
+                            exit = { if (menuOpenState.value) FocusRequester.Cancel else FocusRequester.Default }
+                        }
+                        .focusGroup()
+                        .onFocusChanged { menuHasFocus = it.hasFocus }
+                        .graphicsLayer {
+                            alpha = m
+                            translationX = 48.dp.toPx() * (1f - m)
+                        }
                 ) {
                     DetailYMenu(
                         emulatorLabel = emulatorLabel,
@@ -1680,9 +1708,9 @@ private fun DetailPill(
                 },
                 RoundedCornerShape(999.dp)
             )
-            .clickable(onClick = onClick)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = 18.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2028,9 +2056,9 @@ private fun ManageRow(data: ManageRowData, modifier: Modifier = Modifier) {
                 RoundedCornerShape(12.dp)
             )
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = data.onClick)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
+            .clickable(onClick = data.onClick)
             .padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2116,9 +2144,9 @@ private fun <T> PerfChipRow(
                             RoundedCornerShape(999.dp)
                         )
                         .clip(RoundedCornerShape(999.dp))
-                        .clickable { onSelect(value) }
                         .onFocusChanged { focused = it.isFocused }
                         .focusOutline()
+                        .clickable { onSelect(value) }
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(

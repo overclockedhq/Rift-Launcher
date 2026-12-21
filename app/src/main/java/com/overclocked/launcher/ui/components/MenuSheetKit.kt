@@ -626,7 +626,7 @@ fun HomeRightPanel(
 ) {
     val accent = LocalAccentColor.current
     val bodyScroll = rememberScrollState()
-    androidx.compose.ui.window.Dialog(
+    Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
     ) {

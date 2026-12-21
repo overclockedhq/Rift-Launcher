@@ -55,6 +55,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -348,12 +351,22 @@ fun ArtworkBrowserScreen(
     // B77: the browser is an in-window overlay, so it must swallow every touch
     // (taps between thumbnails used to reach the library behind it) and keep
     // gamepad focus inside itself.
-    val modalFocus = com.overclocked.launcher.ui.components.rememberModalFocus()
+    val firstSourceFocus = remember { FocusRequester() }
+    var browserHasFocus by remember { mutableStateOf(false) }
+    val browserHasFocusState = androidx.compose.runtime.rememberUpdatedState(browserHasFocus)
+    LaunchedEffect(Unit) {
+        repeat(20) {
+            if (browserHasFocusState.value) return@LaunchedEffect
+            runCatching { firstSourceFocus.requestFocus() }
+            kotlinx.coroutines.delay(60L)
+        }
+    }
     // Mockup sub-screen padding: 14dp top, 16dp sides, 12dp bottom.
     Column(
         modifier = modifier
             .fillMaxSize()
-            .modalOverlay(modalFocus)
+            .modalOverlay(enterTarget = firstSourceFocus)
+            .onFocusChanged { browserHasFocus = it.hasFocus }
             .background(OverclockedColors.Background)
             // v0.3.0: the redesign's soft accent wash, still opaque.
             .background(
@@ -373,8 +386,8 @@ fun ArtworkBrowserScreen(
                 color = accent,
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onClose)
                     .focusOutline()
+                    .clickable(onClick = onClose)
                     .padding(4.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -457,11 +470,13 @@ fun ArtworkBrowserScreen(
                                 ) else Modifier
                             )
                             .then(
-                                Modifier.clickable {
-                                    if (isUpload) onUploadImage?.invoke()
-                                    else source = entry
-                                }.focusOutline()
+                                if (selected) Modifier.focusRequester(firstSourceFocus) else Modifier
                             )
+                            .focusOutline()
+                            .clickable {
+                                if (isUpload) onUploadImage?.invoke()
+                                else source = entry
+                            }
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1019,7 +1034,8 @@ private fun BrowserSegmentedPill(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (isSelected) accent else Color.Transparent)
-                    .clickable { onSelect(option) }.focusOutline()
+                    .focusOutline()
+                    .clickable { onSelect(option) }
                     .padding(horizontal = 13.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -1157,7 +1173,8 @@ private fun ArtPreviewCard(
                                     CircleShape
                                 )
                             )
-                            .clickable { onTintSelected(argb) }.focusOutline(),
+                            .focusOutline()
+                            .clickable { onTintSelected(argb) },
                         contentAlignment = Alignment.Center
                     ) {
                         if (selected) {

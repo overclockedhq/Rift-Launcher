@@ -26,11 +26,17 @@ import androidx.compose.ui.input.pointer.pointerInput
  *   itself when it opens, so A / arrows never act on the screen behind.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-fun Modifier.modalOverlay(focusRequester: FocusRequester? = null): Modifier {
+fun Modifier.modalOverlay(
+    focusRequester: FocusRequester? = null,
+    enterTarget: FocusRequester? = null
+): Modifier {
     var m = this.consumeAllPointers()
     if (focusRequester != null) m = m.focusRequester(focusRequester)
     return m
-        .focusProperties { exit = { FocusRequester.Cancel } }
+        .focusProperties {
+            exit = { FocusRequester.Cancel }
+            if (enterTarget != null) enter = { enterTarget }
+        }
         .focusGroup()
 }
 

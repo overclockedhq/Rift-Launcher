@@ -1332,6 +1332,7 @@ private fun DividerTab(
  * menu sits over the binder) key handling and back step
  * aside, following the Console Shelf precedent.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun PlaylistBinder(
     collections: List<PlaylistCollection>,
@@ -1374,7 +1375,6 @@ fun PlaylistBinder(
     val emptyFocusRequester = remember { FocusRequester() }
     val railState = rememberLazyListState()
     val gridState = rememberLazyGridState()
-    val modalFocus = rememberModalFocus()
     val motionReduced = rememberResumeMotionReduced()
     val flip = remember { Animatable(0f) }
     // Note 14: contents crossfade on tab changes, so the
@@ -1409,27 +1409,30 @@ fun PlaylistBinder(
     // change driven by rail-tab focus keeps focus on the
     // rail tab (the user is mid tab-pick; right returns to
     // the grid) instead of landing on the first game.
+    var binderHasFocus by remember { mutableStateOf(false) }
+    val binderHasFocusState = rememberUpdatedState(binderHasFocus)
+    val suspendedState = rememberUpdatedState(suspended)
+    val entryTarget: FocusRequester =
+        (focusedGame ?: games.firstOrNull())?.let { cardFocusRequesters.getOrPut(it.id) { FocusRequester() } }
+            ?: emptyFocusRequester
+
     LaunchedEffect(suspended, selectedKey) {
         if (!suspended) {
             if (railSelectedKey == selectedKey) {
                 railSelectedKey = null
                 return@LaunchedEffect
             }
-            delay(90)
-            // R2 Bug 4: verified claim — retry until the
-            // target card reports focus gain (the old
-            // single-shot request could lose to the flip
-            // animation's recomposition and strand focus).
+            delay(60L)
             val targetGame = focusedGame ?: games.firstOrNull()
-            val target = targetGame?.let { cardFocusRequesters[it.id] }
+            val target = targetGame?.let { cardFocusRequesters.getOrPut(it.id) { FocusRequester() } }
                 ?: emptyFocusRequester
-            for (attempt in 0 until 20) {
-                if (targetGame != null && focusedGameId == targetGame.id) break
+            repeat(20) {
+                if (suspendedState.value || binderHasFocusState.value) return@LaunchedEffect
                 runCatching { target.requestFocus() }
-                delay(80)
+                delay(80L)
             }
             com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                "playlist binder claim -> ${targetGame?.id} focused=$focusedGameId"
+                "playlist binder claim -> ${targetGame?.id} focused=$focusedGameId hasFocus=$binderHasFocus"
             )
         }
     }
@@ -1439,7 +1442,8 @@ fun PlaylistBinder(
     BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .modalOverlay(modalFocus)
+            .modalOverlay(enterTarget = if (suspended) FocusRequester.Cancel else entryTarget)
+            .onFocusChanged { binderHasFocus = it.hasFocus }
             .onPreviewKeyEvent { e ->
                 if (suspended) return@onPreviewKeyEvent false
                 val down = e.type == KeyEventType.KeyDown
@@ -1804,11 +1808,12 @@ private fun BinderRailTab(
                 shape = shape
             )
             .focusRequester(focusRequester)
-            .combinedClickable(onClick = onClick)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
+            .focusOutline()
+            .combinedClickable(onClick = onClick)
             .padding(end = if (active) 0.dp else unit * 0.8f, top = unit * 0.55f, bottom = unit * 0.55f),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1905,11 +1910,12 @@ private fun BinderGameCard(
                 shape = shape
             )
             .focusRequester(focusRequester)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
             }
+            .focusOutline()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(unit * 0.85f),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2024,8 +2030,9 @@ private fun BinderPill(
                 },
                 shape = shape
             )
-            .combinedClickable(enabled = enabled, onClick = onClick)
             .onFocusChanged { focused = it.isFocused }
+            .focusOutline()
+            .combinedClickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = unit * 1.7f, vertical = unit * 0.95f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(unit * 0.55f)

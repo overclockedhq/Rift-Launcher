@@ -33,7 +33,17 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import com.overclocked.launcher.ui.components.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
@@ -89,10 +99,26 @@ fun OptionsMenuContent(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 ) {
     val accent = LocalAccentColor.current
+    val firstOptionFocus = remember { FocusRequester() }
+    var menuHasFocus by remember { mutableStateOf(false) }
+    val menuHasFocusState = rememberUpdatedState(menuHasFocus)
+    val view = LocalView.current
+    LaunchedEffect(options) {
+        if (options.isEmpty()) return@LaunchedEffect
+        repeat(20) {
+            if (menuHasFocusState.value) return@LaunchedEffect
+            runCatching {
+                if (view.isInTouchMode) view.requestFocusFromTouch()
+                firstOptionFocus.requestFocus()
+            }
+            kotlinx.coroutines.delay(60)
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
             .glassPanel(accent, shape)
+            .onFocusChanged { menuHasFocus = it.hasFocus }
             .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -115,9 +141,16 @@ fun OptionsMenuContent(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            options.chunked(2).forEach { pair ->
+            options.chunked(2).forEachIndexed { rowIdx, pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pair.forEach { option -> OptionButton(option, Modifier.weight(1f)) }
+                    pair.forEachIndexed { colIdx, option ->
+                        OptionButton(
+                            option,
+                            Modifier
+                                .weight(1f)
+                                .then(if (rowIdx == 0 && colIdx == 0) Modifier.focusRequester(firstOptionFocus) else Modifier)
+                        )
+                    }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
@@ -152,8 +185,8 @@ private fun OptionButton(option: MenuOption, modifier: Modifier = Modifier) {
             .height(40.dp)
             .background(Color(0xB824232B), RoundedCornerShape(12.dp))
             .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(12.dp))
-            .clickable(onClick = option.onClick)
             .focusOutline()
+            .clickable(onClick = option.onClick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
