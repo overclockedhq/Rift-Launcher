@@ -84,6 +84,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.util.lerp
 import androidx.compose.ui.geometry.Rect
@@ -227,7 +228,11 @@ private suspend fun requestFocusRetrying(
         libFocusLog("claim $label FAILED (no requester attached)")
         return
     }
-    repeat(6) { attempt ->
+    // R3 hotfix (Dec 20): 20 attempts (~1.6s) so a
+    // claim survives the entry-seed window instead of
+    // expiring before the screen settles (see the
+    // picker claim in ConsoleShelf.kt).
+    repeat(20) { attempt ->
         runCatching { requester.requestFocus() }
         kotlinx.coroutines.delay(80)
         if (verify()) {
@@ -235,7 +240,7 @@ private suspend fun requestFocusRetrying(
             return
         }
     }
-    libFocusLog("claim $label FAILED after 6 attempts")
+    libFocusLog("claim $label FAILED after 20 attempts")
 }
 
 /**
@@ -476,6 +481,13 @@ fun LibraryScreen(
     var overlaySystem by remember { mutableStateOf<GameSystem?>(null) }
     var lastOpenedSystem by remember { mutableStateOf<GameSystem?>(null) }
     val consoleFocusRequesters = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
+    // R3 hotfix (Dec 20): header pill requesters for the
+    // explicit console-view focus routes (tab pills ↔
+    // console list). Geometric search from the pills
+    // dropped focus straight to the dock, skipping the
+    // list; these make Down/Up deterministic.
+    val gamesPillFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val consolePillFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Variant A landing state: toolbar sort/art choices
     // (Bug 16: no tile choice — ratio derives from Art),
     // the last game that held focus (back-restore target),
@@ -549,8 +561,21 @@ fun LibraryScreen(
     val shelfProgress = remember { Animatable(0f) }
     val libraryScope = rememberCoroutineScope()
     val shelfOpen = detailGame != null
+    val libraryFocusManager = LocalFocusManager.current
     LaunchedEffect(shelfOpen) {
         if (shelfOpen) {
+            // R3 hotfix (Dec 20): opening the detail
+            // drops whatever focus the games body held.
+            // A canFocus flip alone does not revoke
+            // focus a tile already holds, and a tile
+            // keeping focus behind the detail consumed
+            // Y (re-opening the same detail as a no-op)
+            // while the detail's own claim raced it.
+            // The detail claims its Play next; until it
+            // lands, Y falls through to the counter
+            // fallback instead of dying on the tile.
+            libraryFocusManager.clearFocus()
+            libFocusLog("shelf open: body focus cleared for detail claim")
             shelfProgress.animateTo(1f, tween(600, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
         }
     }
@@ -719,6 +744,29 @@ fun LibraryScreen(
         }
     }
 
+    // R3 hotfix (Dec 20): console-view entry re-assert.
+    // MainActivity's entry seed claims the library
+    // group ~350ms after the tab switch and geometric
+    // search lands on the tab pills; if the picker's
+    // own entry claim lost that race, focus started on
+    // the pills and the console list was unreachable
+    // until a tab-flip re-ran the claim. After the
+    // seed window, if no console row has reported
+    // focus, claim the restored/first console again.
+    LaunchedEffect(pickerActive, overlaySystem, subTab, pickerSession) {
+        if (!pickerActive || overlaySystem != null) return@LaunchedEffect
+        focusedConsoleName = null
+        kotlinx.coroutines.delay(900)
+        if (!pickerActive || overlaySystem != null) return@LaunchedEffect
+        if (focusedConsoleName != null) return@LaunchedEffect
+        val target = lastOpenedSystem?.takeIf { it in systemsWithGames }
+            ?: systemsWithGames.firstOrNull()
+        libFocusLog("picker entry re-assert -> ${target?.name} (no row focus after seed window)")
+        requestFocusRetrying(consoleFocusRequesters[target?.name], "picker re-assert -> ${target?.name}") {
+            focusedConsoleName == target?.name
+        }
+    }
+
     val coverFlowGames = remember(games) { games.sortedBy { it.title.lowercase() } }
     // Dec 12 takeover: while a Cover Flow game's detail is open the
     // header hides and Cover Flow gets the full height (see below).
@@ -855,7 +903,11 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        top = if (coverDetailOpen) 56.dp else 54.dp,
+                        // R3 hotfix: 96dp restored — the
+                        // view switcher sits below the
+                        // status bar again (two header
+                        // rows), so content clears both.
+                        top = if (coverDetailOpen) 56.dp else 96.dp,
                         bottom = if (coverDetailOpen) 12.dp else (bottomClearance - 20.dp).coerceAtLeast(8.dp)
                     )
             )
@@ -879,7 +931,7 @@ fun LibraryScreen(
                 hiddenGames = hiddenGames,
                 onUnhideGame = onUnhideGame,
                 pickerSession = pickerSession,
-                topPadding = 54.dp,
+                topPadding = 96.dp,
                 bottomClearance = bottomClearance,
                 onTileBounds = { system, rect ->
                     tileBounds = tileBounds + (system.name to rect)
@@ -898,7 +950,10 @@ fun LibraryScreen(
                 },
                 // Bug 17: picker row focus gains verify the
                 // restore claim above.
-                onRowFocused = { system -> focusedConsoleName = system.name }
+                onRowFocused = { system -> focusedConsoleName = system.name },
+                // R3 hotfix: first row Up routes to the
+                // Games tab pill.
+                upTarget = gamesPillFocus
             )
         } else if (playlistsActive) {
             com.overclocked.launcher.ui.components.PlaylistsSection(
@@ -922,7 +977,7 @@ fun LibraryScreen(
                 fullPage = true,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 20.dp, top = 54.dp, bottom = bottomClearance)
+                    .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance)
             )
         } else {
         LazyVerticalGrid(
@@ -935,7 +990,7 @@ fun LibraryScreen(
             // pill (Milestones / Achievements / empty library).
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, end = 20.dp, top = 54.dp, bottom = 20.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = 20.dp)
         ) {
             // v0.4.5 (wave 1): the Milestones page — the second tab
             // inside this page. The Games page below stays untouched.
@@ -1365,31 +1420,60 @@ fun LibraryScreen(
         // fade left is the top bar's own, byte-identical to Home.
         // Hidden while a Cover Flow detail or the Shelf Shift
         // detail takes over the screen.
+        // R3 hotfix (Dec 20, R3-4): the library draws its
+        // own 56dp top scrim UNDER the header (MainActivity
+        // drops the top bar's scrim on this screen while
+        // no detail takeover is up), so the tab pills
+        // render bright above the fade instead of sitting
+        // dimmed beneath the bar's shadow. Scrolling
+        // content still fades under the status bar.
+        if (!coverDetailOpen && !shelfOpen && overlaySystem == null) {
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .background(com.overclocked.launcher.ui.components.TopBarScrim)
+            )
+        }
         if (!coverDetailOpen && !shelfOpen && overlaySystem == null) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
         ) {
-            // R2 Bug 10 (Dec 20): the tab pills move up into
-            // the top-bar band, level with the status pill
-            // (the bar's left slot is empty on every
-            // library tab now — the pills ARE the tab
-            // switcher, the old bar title just repeated
-            // them). Content top paddings drop 96 → 54dp
-            // to match, so the art column starts right
-            // under the pills instead of floating below
-            // dead space.
+            // R3 hotfix (Dec 20, R3-2/3/6): two header
+            // rows. Row 1 keeps the tab pills in the
+            // top-bar band (R2 Bug 10) but compact and
+            // inside the 22.5% art column (R3-3). Row 2
+            // restores the view switcher / points pill
+            // below the status bar (R3-2 — #173 lifted
+            // it behind the status pill). Content top
+            // paddings are back to 96dp to clear both
+            // rows. Pill D-pad routes are explicit
+            // (R3-6): Down from any tab pill lands on
+            // the console list, Right off the last pill
+            // reaches the switcher instead of dropping
+            // to the dock.
+            val pickerTargetName = (lastOpenedSystem?.takeIf { it in systemsWithGames }
+                ?: systemsWithGames.firstOrNull())?.name
+            val pickerTargetFocus = remember(pickerTargetName) {
+                pickerTargetName?.let {
+                    consoleFocusRequesters.getOrPut(it) {
+                        androidx.compose.ui.focus.FocusRequester()
+                    }
+                }
+            }
+            val switcherVisible = subTab == LibrarySubTab.GAMES && games.isNotEmpty()
             Spacer(
                 Modifier
                     .fillMaxWidth()
                     .height(8.dp)
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                Modifier
+                    .fillMaxWidth(0.225f)
+                    .padding(start = 20.dp, end = 4.dp)
             ) {
             // Note 1: tab chips are real focus stops — D-pad /
             // stick movement is free between the tab rows and
@@ -1397,17 +1481,41 @@ fun LibraryScreen(
             com.overclocked.launcher.ui.components.SegTrack {
                 com.overclocked.launcher.ui.components.SegPill(
                     "Games", subTab == LibrarySubTab.GAMES,
-                    onClick = { subTab = LibrarySubTab.GAMES }
+                    onClick = { subTab = LibrarySubTab.GAMES },
+                    compact = true,
+                    focusRequester = gamesPillFocus,
+                    focusProperties = { pickerTargetFocus?.let { down = it } }
                 )
                 com.overclocked.launcher.ui.components.SegPill(
                     "Milestones", subTab == LibrarySubTab.MILESTONES,
-                    onClick = { subTab = LibrarySubTab.MILESTONES }
+                    onClick = { subTab = LibrarySubTab.MILESTONES },
+                    compact = true,
+                    focusProperties = { pickerTargetFocus?.let { down = it } }
                 )
                 com.overclocked.launcher.ui.components.SegPill(
                     "Achievements", subTab == LibrarySubTab.ACHIEVEMENTS,
-                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS }
+                    onClick = { subTab = LibrarySubTab.ACHIEVEMENTS },
+                    compact = true,
+                    focusProperties = {
+                        pickerTargetFocus?.let { down = it }
+                        right = if (switcherVisible) consolePillFocus
+                            else androidx.compose.ui.focus.FocusRequester.Cancel
+                    }
                 )
             }
+            }
+            Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 32.dp)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             Spacer(modifier = Modifier.weight(1f))
             if (subTab != LibrarySubTab.GAMES) {
                 // Mockup B: the right end of the tab row always has
@@ -1447,7 +1555,15 @@ fun LibraryScreen(
                 com.overclocked.launcher.ui.components.SegTrack {
                     com.overclocked.launcher.ui.components.SegPill(
                         "Console", !playlistsView && libraryViewMode != GamesViewMode.COVER_FLOW,
-                        onClick = { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        onClick = { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) },
+                        // R3 hotfix (R3-6): Left returns
+                        // to the tab pills, Down lands
+                        // on the console list.
+                        focusRequester = consolePillFocus,
+                        focusProperties = {
+                            left = gamesPillFocus
+                            pickerTargetFocus?.let { down = it }
+                        }
                     )
                     com.overclocked.launcher.ui.components.SegPill(
                         "Cover Flow", !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW,
@@ -1455,7 +1571,14 @@ fun LibraryScreen(
                     )
                     com.overclocked.launcher.ui.components.SegPill(
                         "Playlists", playlistsView,
-                        onClick = { playlistsView = true }
+                        onClick = { playlistsView = true },
+                        // R3 hotfix (R3-6): Right off
+                        // the switcher's end clamps
+                        // instead of dropping to the
+                        // dock.
+                        focusProperties = {
+                            right = androidx.compose.ui.focus.FocusRequester.Cancel
+                        }
                     )
                 }
             }
@@ -1580,6 +1703,12 @@ fun LibraryScreen(
                             detailGame = game
                         },
                         onOpenDetails = { game -> fullDetailGame = game },
+                        // R3 hotfix: while the Shelf Shift
+                        // detail / full detail / options
+                        // menu sits above, the body makes
+                        // no focus claims and its tiles do
+                        // not consume Y.
+                        suspended = shelfOpen || fullDetailGame != null || menuGame != null,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -2179,6 +2308,14 @@ internal fun ConsoleGamesBody(
     onLongPressGame: (GameEntry) -> Unit,
     onYPressGame: (GameEntry) -> Unit = {},
     onOpenDetails: (GameEntry) -> Unit = {},
+    // R3 hotfix (Dec 20): true while a detail/menu layer
+    // sits above this body. While suspended the body
+    // makes no focus claims (a claim here steals focus
+    // out of the detail) and its tiles do not consume
+    // Y (a consumed Y re-opens the same detail as a
+    // no-op and starves the detail's Y counter
+    // fallback — the console detail-Y failure).
+    suspended: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -2241,6 +2378,12 @@ internal fun ConsoleGamesBody(
     // before the claim cannot fake a landing).
     var bodyFocusedGameId by remember { mutableStateOf<String?>(null) }
     suspend fun landGameFocus(reason: String, forceFirst: Boolean = false) {
+        // R3 hotfix: never claim game focus while a
+        // detail/menu layer owns the screen above.
+        if (suspended) {
+            libFocusLog("body focus ($reason) skipped — suspended under a layer")
+            return
+        }
         if (displayGames.isEmpty() || effectiveLayout == GamesViewMode.COVER_FLOW) return
         val targetId = if (forceFirst) displayGames.first().id
             else initialFocusGameId?.takeIf { id -> displayGames.any { it.id == id } }
@@ -2517,6 +2660,7 @@ internal fun ConsoleGamesBody(
                         onClick = { onLaunchGame(game) },
                         onLongClick = { onLongPressGame(game) },
                         onYPress = { onYPressGame(game) },
+                        ySuspended = suspended,
                         modifier = Modifier
                             .focusRequester(focusRequesterFor(game.id))
                             .onFocusChanged {
@@ -2569,6 +2713,7 @@ internal fun ConsoleGamesBody(
                                 onLongClick = { onLongPressGame(game) },
                                 // v0.4.5 (wave 1): Y opens the detail menu.
                                 onYPress = { onYPressGame(game) },
+                                ySuspended = suspended,
                                 modifier = Modifier
                                     .focusRequester(focusRequesterFor(game.id))
                                     .onFocusChanged {
@@ -2611,6 +2756,7 @@ internal fun ConsoleGamesBody(
                 onOpenDetails = onOpenDetails,
                 onLongPressGame = onLongPressGame,
                 onYPressGame = onYPressGame,
+                ySuspended = suspended,
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         }
@@ -2653,6 +2799,11 @@ private fun CoverFlowGames(
     onOpenDetails: (GameEntry) -> Unit,
     onLongPressGame: (GameEntry) -> Unit,
     onYPressGame: (GameEntry) -> Unit,
+    // R3 hotfix (Dec 20): while a detail/menu layer sits
+    // above the carousel, cover Y is not consumed (see
+    // GameRowCard) so the detail's Y counter fallback
+    // still fires.
+    ySuspended: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -2773,7 +2924,7 @@ private fun CoverFlowGames(
                                 .clip(RoundedCornerShape(12.dp))
                                 .focusRequester(focusRequesterFor(game.id))
                                 .onPreviewKeyEvent { e ->
-                                    if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
+                                    if (e.key != androidx.compose.ui.input.key.Key.ButtonY || ySuspended) return@onPreviewKeyEvent false
                                     if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
                                         onYPressGame(game)
                                     }
@@ -2932,6 +3083,12 @@ private fun ConsoleGameGridTile(
     onLongClick: () -> Unit,
     // v0.4.5 (wave 1): Y opens the game's detail menu.
     onYPress: (() -> Unit)? = null,
+    // R3 hotfix (Dec 20): while a detail/menu layer sits
+    // above this tile, Y is not consumed here (see
+    // GameRowCard) — the press must reach the detail's
+    // Y counter fallback instead of re-opening the same
+    // detail as a no-op.
+    ySuspended: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2953,7 +3110,7 @@ private fun ConsoleGameGridTile(
             .clip(RoundedCornerShape(12.dp))
             .registerResumeTile(resumeKey)
             .onPreviewKeyEvent { e ->
-                if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
+                if (e.key != androidx.compose.ui.input.key.Key.ButtonY || ySuspended) return@onPreviewKeyEvent false
                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
                     onYPress?.invoke()
                 }

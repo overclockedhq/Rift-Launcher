@@ -140,7 +140,15 @@ private suspend fun requestFocusRetrying(
         libFocusLog("claim $label FAILED (no requester attached)")
         return
     }
-    repeat(6) { attempt ->
+    // R3 hotfix (Dec 20): 20 attempts (~1.6s). Six
+    // attempts expired inside the entry-seed window —
+    // MainActivity's 350ms seed claimed the library
+    // group (landing on the tab pills) after the
+    // picker's claim had already given up, so console
+    // entry started on the pills with the list
+    // unreachable. The longer window re-claims the
+    // row after the seed lands.
+    repeat(20) { attempt ->
         runCatching { requester.requestFocus() }
         kotlinx.coroutines.delay(80)
         if (verify()) {
@@ -148,7 +156,7 @@ private suspend fun requestFocusRetrying(
             return
         }
     }
-    libFocusLog("claim $label FAILED after 6 attempts")
+    libFocusLog("claim $label FAILED after 20 attempts")
 }
 
 /** Compact short name for kickers and the ghost text. */
@@ -527,6 +535,11 @@ internal fun ConsoleShelfPicker(
     // Bug 17: reports each row focus gain so the library's
     // picker-restore claim can verify its landing.
     onRowFocused: (GameSystem) -> Unit = {},
+    // R3 hotfix (Dec 20): explicit Up target for the
+    // first row (the library's Games tab pill) — the
+    // console-view walk is list → Up → pills → Down →
+    // list, with no geometric-search detour to the dock.
+    upTarget: FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -678,6 +691,11 @@ internal fun ConsoleShelfPicker(
                             unitPx = unitPx,
                             uSp = uSp,
                             focusRequester = requester,
+                            // R3 hotfix: only the first
+                            // row routes Up to the pills;
+                            // lower rows keep spatial Up
+                            // to the row above.
+                            upTarget = if (system == systems.firstOrNull()) upTarget else null,
                             onFocused = {
                                 focusedSystem = system
                                 lastRowFocusGain = system
@@ -763,6 +781,9 @@ private fun ConsoleShelfRow(
     unitPx: Float,
     uSp: Float,
     focusRequester: FocusRequester,
+    // R3 hotfix: explicit Up route (first row → tab
+    // pills); null keeps spatial search.
+    upTarget: FocusRequester? = null,
     onFocused: () -> Unit,
     onTileBounds: (Rect) -> Unit,
     onOpen: () -> Unit,
@@ -802,6 +823,11 @@ private fun ConsoleShelfRow(
             .border(1.dp, if (focused) accent else Color.White.copy(alpha = 0.07f), shape)
             .clip(shape)
             .focusRequester(focusRequester)
+            .then(
+                if (upTarget != null) {
+                    Modifier.focusProperties { up = upTarget }
+                } else Modifier
+            )
             .onPreviewKeyEvent { e ->
                 if (e.key != Key.ButtonY) return@onPreviewKeyEvent false
                 if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onOpenOptions()

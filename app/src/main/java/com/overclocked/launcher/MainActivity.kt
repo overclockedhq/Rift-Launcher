@@ -1943,6 +1943,25 @@ fun LauncherApp(
     // tile (sparse free-placement grid), so focus can never trap
     // in the dock waiting for a touch.
     val homeContentFocusRequester = remember { FocusRequester() }
+    // R3 hotfix (Dec 20, 2026): per-page Home entry claims
+    // and grid directional handlers, registered by each
+    // page's widgets section. Claims land on tile PRIMARY
+    // focusables (card / Jump Back In Play). #173 claimed
+    // the content GROUP requester instead; Compose grants
+    // a direct group request to the group node itself
+    // (enter=Default never delegates), so focus parked on
+    // an invisible container and Home read as dead. The
+    // group requester stays as the fallback when a page
+    // has no claimable tile (stats-only page, mid-load).
+    val homeEntryClaims = remember { mutableMapOf<Int, () -> Boolean>() }
+    val homeDirectionHandlers =
+        remember { mutableMapOf<Int, (FocusDirection) -> Boolean>() }
+    fun claimHomeEntry(page: Int): Boolean {
+        val claim = homeEntryClaims[page] ?: homeEntryClaims[0]
+        if (claim?.invoke() == true) return true
+        return runCatching { homeContentFocusRequester.requestFocus(); true }
+            .getOrDefault(false)
+    }
     // Bug 17 / Bug 3 (Dec 20 retest): per-screen content focus
     // groups, mirroring the home rescue. Entry seeding and the
     // dock Up-rescue request these directly instead of relying
@@ -2093,15 +2112,25 @@ fun LauncherApp(
             // content request cannot land (e.g. an empty grid
             // mid-load), so a tab switch never leaves focus
             // nowhere or parked on the dock by default.
-            val contentRequester = when (screen) {
-                Screen.HOME -> homeContentFocusRequester
-                Screen.LIBRARY -> libraryContentFocusRequester
-                Screen.APPS -> appsContentFocusRequester
-                Screen.SETTINGS -> settingsContentFocusRequester
-                else -> null
-            }
-            val landed = contentRequester?.let {
-                runCatching { it.requestFocus(); true }.getOrDefault(false)
+            // R3 hotfix: HOME seeds through the page's
+            // primary-targeted entry claim (tile card /
+            // JBI Play), not the content group requester
+            // — a direct group request parks focus on the
+            // group node itself. Other screens keep their
+            // group claims (Settings/All Apps verified
+            // working on device).
+            val landed = if (screen == Screen.HOME) {
+                claimHomeEntry(currentHomePage)
+            } else {
+                val contentRequester = when (screen) {
+                    Screen.LIBRARY -> libraryContentFocusRequester
+                    Screen.APPS -> appsContentFocusRequester
+                    Screen.SETTINGS -> settingsContentFocusRequester
+                    else -> null
+                }
+                contentRequester?.let {
+                    runCatching { it.requestFocus(); true }.getOrDefault(false)
+                }
             }
             RiftEditFocus.log("entry seed screen=$screen contentReq=$landed")
             if (landed != true) {
@@ -2140,7 +2169,11 @@ fun LauncherApp(
         RiftEditFocus.log("watchdog: home focus lost — re-claiming content")
         for (attempt in 0 until 10) {
             if (homeContentHasFocus) break
-            runCatching { homeContentFocusRequester.requestFocus() }
+            // R3 hotfix: re-claim the tile primary, not
+            // the content group (group requests park
+            // focus on the invisible group node — the
+            // watchdog was re-claiming a dead target).
+            claimHomeEntry(currentHomePage)
             kotlinx.coroutines.delay(90)
         }
         RiftEditFocus.log("watchdog: re-claim done contentFocus=$homeContentHasFocus")
@@ -2153,7 +2186,7 @@ fun LauncherApp(
         if (!homeEditing && screen == Screen.HOME) {
             delay(150)
             if (!dockHasFocus && !homeContentHasFocus) {
-                val landed = runCatching { homeContentFocusRequester.requestFocus(); true }.getOrDefault(false)
+                val landed = claimHomeEntry(currentHomePage)
                 RiftEditFocus.log("edit exit focus restore req=$landed")
                 if (landed != true) runCatching { homeFocusRequester.requestFocus() }
             }
@@ -2200,7 +2233,11 @@ fun LauncherApp(
                 RiftEditFocus.log("pages landing ok: page=$currentHomePage after $attempt tries")
                 return@LaunchedEffect
             }
-            val ok = runCatching { homeContentFocusRequester.requestFocus(); true }.getOrDefault(false)
+            // R3 hotfix: land on the incoming page's
+            // tile primary (restored tile or first
+            // cell), verified by homeContentHasFocus
+            // above — not the page's content group.
+            val ok = claimHomeEntry(currentHomePage)
             RiftEditFocus.log(
                 "pages landing try $attempt: page=$currentHomePage req=$ok contentFocus=$homeContentHasFocus"
             )
@@ -5550,15 +5587,22 @@ fun LauncherApp(
                             else -> homeContentHasFocus
                         }
                         if (dockHasFocus || !contentHasFocus) {
-                            val contentRequester = when (screen) {
-                                Screen.HOME -> homeContentFocusRequester
-                                Screen.LIBRARY -> libraryContentFocusRequester
-                                Screen.APPS -> appsContentFocusRequester
-                                Screen.SETTINGS -> settingsContentFocusRequester
-                                else -> null
-                            }
-                            val landed = contentRequester?.let {
-                                runCatching { it.requestFocus(); true }.getOrDefault(false)
+                            // R3 hotfix: HOME rescue claims
+                            // the tile primary; other
+                            // screens keep their group
+                            // claims (verified working).
+                            val landed = if (screen == Screen.HOME) {
+                                claimHomeEntry(currentHomePage)
+                            } else {
+                                val contentRequester = when (screen) {
+                                    Screen.LIBRARY -> libraryContentFocusRequester
+                                    Screen.APPS -> appsContentFocusRequester
+                                    Screen.SETTINGS -> settingsContentFocusRequester
+                                    else -> null
+                                }
+                                contentRequester?.let {
+                                    runCatching { it.requestFocus(); true }.getOrDefault(false)
+                                }
                             }
                             RiftEditFocus.log(
                                 "dock up-rescue screen=$screen dockFocus=$dockHasFocus contentReq=$landed"
@@ -5933,6 +5977,17 @@ fun LauncherApp(
                                     homeContentFocusRequester
                                 } else null,
                                 restoreTileId = lastHomeTileId,
+                                // R3 hotfix: per-page primary
+                                // entry claim + grid
+                                // directional handler.
+                                onRegisterEntryClaim = { claim ->
+                                    if (claim == null) homeEntryClaims.remove(homePage)
+                                    else homeEntryClaims[homePage] = claim
+                                },
+                                onRegisterDirectionHandler = { handler ->
+                                    if (handler == null) homeDirectionHandlers.remove(homePage)
+                                    else homeDirectionHandlers[homePage] = handler
+                                },
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
@@ -5957,6 +6012,15 @@ fun LauncherApp(
                                         currentHomePage = it
                                     },
                                     editing = homeEditing,
+                                    // R3 hotfix: the pager
+                                    // delegates directional
+                                    // presses to the settled
+                                    // page's arithmetic grid
+                                    // handler before spatial
+                                    // search / edge-flip.
+                                    pageDirectionHandler = { page, dir ->
+                                        homeDirectionHandlers[page]?.invoke(dir) == true
+                                    },
                                     onAddPage = ::addHomePage,
                                     onDeletePage = { index -> deletePageConfirm = index },
                                     modifier = Modifier.fillMaxSize(),
@@ -6727,7 +6791,15 @@ fun LauncherApp(
                         use24Hour = clock24Hour,
                         batteryDisplay = batteryDisplay,
                         onLongPressGreeting = { addWidgetPickerOpen = true },
-                        scrim = screen != Screen.SETTINGS,
+                        // R3 hotfix (Dec 20, R3-4): on the
+                        // library (no detail takeover) the
+                        // bar's scrim would dim the tab
+                        // pills that now share its band —
+                        // the library draws its own scrim
+                        // under the pills instead. Detail
+                        // takeovers keep the bar scrim.
+                        scrim = screen != Screen.SETTINGS &&
+                            !(screen == Screen.LIBRARY && !libraryCoverDetailOpen),
                         // B65: the Games Library title lives in the
                         // top bar now (left slot, where the greeting
                         // sits on Home) — the status pill keeps the

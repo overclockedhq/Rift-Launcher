@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -217,6 +218,11 @@ fun UnifiedHomeScreen(
     // dock finds nothing (sparse free-placement grid), so stick-up
     // can never trap focus in the dock.
     contentFocusRequester: FocusRequester? = null,
+    // R3 hotfix: registration passthrough for the widgets
+    // section's primary-targeted entry claim and grid
+    // directional handler (see HomeWidgetsSection).
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    onRegisterDirectionHandler: (((FocusDirection) -> Boolean)?) -> Unit = {},
     // Bug 17: tile to re-focus when the section (re)composes
     // after a tab round-trip — the origin tile, restored.
     restoreTileId: String? = null,
@@ -605,6 +611,8 @@ fun UnifiedHomeScreen(
                     maxGridRow = maxGridRow,
                     fixedCellDp = fixedGridMetrics?.cellWidthDp,
                     restoreTileId = restoreTileId,
+                    onRegisterEntryClaim = onRegisterEntryClaim,
+                    onRegisterDirectionHandler = onRegisterDirectionHandler,
                     modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
                 )
             }
