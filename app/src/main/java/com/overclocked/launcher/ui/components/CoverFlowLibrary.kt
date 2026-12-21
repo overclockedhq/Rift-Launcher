@@ -315,6 +315,7 @@ fun CoverFlowLibrary(
      * only fire for the focused node's ancestors).
      */
     yPressRequests: Int = 0,
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     /** Render-test hooks. */
     initialIndex: Int = 0,
     initiallySelected: Boolean = false,
@@ -398,6 +399,15 @@ fun CoverFlowLibrary(
     var frozenStartRect by remember { mutableStateOf<FloatArray?>(null) }
     val carouselFocus = remember { FocusRequester() }
     var carouselFocused by remember { mutableStateOf(false) }
+    val currentSelected by rememberUpdatedState(selected)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim {
+            if (currentSelected == null) {
+                runCatching { carouselFocus.requestFocus(); true }.getOrDefault(false)
+            } else true
+        }
+        onDispose { onRegisterEntryClaim(null) }
+    }
     // A smaller library: keep the position valid.
     LaunchedEffect(last) {
         if (position.value > last) { position.snapTo(last.toFloat()); target = last }

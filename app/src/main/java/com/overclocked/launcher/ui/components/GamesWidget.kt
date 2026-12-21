@@ -60,6 +60,8 @@ import com.overclocked.launcher.ui.theme.HomeGlassBorder
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.homeGlassBackground
 import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.cellRows
@@ -99,6 +101,8 @@ fun GamesLibraryWidgetCard(
     onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     // Home refresh (Dec 19, 2026): the box-art motion (row and
     // wall) holds still while the card itself is focused, so a
     // cover can be picked without chasing it.
@@ -127,12 +131,18 @@ fun GamesLibraryWidgetCard(
             .fillMaxWidth()
             .height(size.heightDp.dp)
             .clip(RoundedCornerShape(20.dp))
-            .combinedClickable(onClick = { if (!editing) onTap() }, onLongClick = onLongPress)
+            .focusProperties { canFocus = !editing }
+            .then(
+                if (primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
             .onFocusChanged {
                 cardFocused = it.isFocused
+                primaryFocusReporter(it.isFocused)
                 if (it.isFocused) onFocused()
             }
-            .then(if (editing) Modifier else Modifier.focusOutline()),
+            .combinedClickable(onClick = { if (!editing) onTap() }, onLongClick = onLongPress),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         border = HomeGlassBorder,
         shape = RoundedCornerShape(20.dp)

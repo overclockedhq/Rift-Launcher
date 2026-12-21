@@ -556,66 +556,66 @@ fun UnifiedHomeScreen(
             // more, added from the add-widgets picker — plus the
             // pinned apps, which are APP widgets in this same flow
             // since v0.2.2, item 26 (no pinned section any more).
-            // Nothing renders here until one is added (unless editing).
-            if (displayWidgets.isNotEmpty() || editing) {
-                // Bug 12: 8dp (was 16) — raised top limit.
-                Spacer(modifier = Modifier.height(8.dp))
-                HomeWidgetsSection(
-                    onFocusedItem = onFocusedItem, // v0.2.3, bug 48
-                    onOpenWidgetDetail = onOpenWidgetDetail,
-                    quickTogglesPickerTick = quickTogglesPickerTick,
-                    widgets = displayWidgets,
-                    games = games,
-                    apps = apps,
-                    playtime = playtime,
-                    jumpBackInGame = jumpBackInGame,
-                    jumpBackInRanked = jumpBackInRanked,
-                    onOpenGameDetails = onOpenGameDetails,
-                    onLaunchApp = onLaunchApp,
-                    onLaunchGame = onLaunchGame,
-                    editing = editing,
-                    chromeFocusRequester = editChromeFocusRequester,
-                    onFrameFocused = onEditFrameFocused,
-                    pickedUpId = pickedUpWidgetId
-                        ?: pickedUpPinned?.let { "pinned:$it" },
-                    externalPickup = pickedUpStat != null || pickedUpDriveMode,
-                    onPickUp = onPickUpWidgetInFlow,
-                    onDrop = handleDrop,
-                    onRemoveWidget = onRemoveWidgetInFlow,
-                    onMoveWidget = onMoveWidgetInFlow,
-                    onResizeWidget = onResizeWidgetInFlow,
-                    gameArtwork = gameArtwork,
-                    gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
-                    gameIconArtwork = gameIconArtwork,
-                    gameArtworkFit = gameArtworkFit,
-                    onRetargetHero = onRetargetHero,
-                    onOpenQuickSettings = onOpenQuickSettings,
-                    driveModeUi = driveModeUi,
-                    driveModeCompact = driveModeCompact,
-                    quickSettingsToggles = quickSettingsToggles,
-                    batterySamples = batterySamples,
-                    onTapStat = onTapStat,
-                    updateState = updateState,
-                    onTapUpdates = onTapUpdates,
-                    onRequestMediaPermission = onRequestMediaPermission,
-                    onOpenAchievements = onOpenAchievements,
-                    onRetargetWidget = onRetargetWidget,
-                    onChangePhotoWidget = onChangePhotoWidget,
-                    milestoneStates = milestoneStates,
-                    comebackGameIds = comebackGameIds,
-                    onWidgetEscapeAbove = onWidgetEscapeAbove,
-                    statEscapeAboveLocalYPx = statEscapeAboveLocalYPx,
-                    onDragFingerY = { localY -> autoScroll.fingerRootY = widgetsTopY + localY },
-                    dragScrollCompPx = autoScroll.compensationPx,
-                    gridColumns = gridColumns,
-                    maxGridRow = maxGridRow,
-                    fixedCellDp = fixedGridMetrics?.cellWidthDp,
-                    restoreTileId = restoreTileId,
-                    onRegisterEntryClaim = onRegisterEntryClaim,
-                    onRegisterDirectionHandler = onRegisterDirectionHandler,
-                    modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
-                )
-            }
+            // Always mount the section (even on an empty Home or
+            // blank page) so its empty grid cells stay focusable
+            // and reachable via D-pad.
+            // Bug 12: 8dp (was 16) — raised top limit.
+            Spacer(modifier = Modifier.height(8.dp))
+            HomeWidgetsSection(
+                onFocusedItem = onFocusedItem, // v0.2.3, bug 48
+                onOpenWidgetDetail = onOpenWidgetDetail,
+                quickTogglesPickerTick = quickTogglesPickerTick,
+                widgets = displayWidgets,
+                games = games,
+                apps = apps,
+                playtime = playtime,
+                jumpBackInGame = jumpBackInGame,
+                jumpBackInRanked = jumpBackInRanked,
+                onOpenGameDetails = onOpenGameDetails,
+                onLaunchApp = onLaunchApp,
+                onLaunchGame = onLaunchGame,
+                editing = editing,
+                chromeFocusRequester = editChromeFocusRequester,
+                onFrameFocused = onEditFrameFocused,
+                pickedUpId = pickedUpWidgetId
+                    ?: pickedUpPinned?.let { "pinned:$it" },
+                externalPickup = pickedUpStat != null || pickedUpDriveMode,
+                onPickUp = onPickUpWidgetInFlow,
+                onDrop = handleDrop,
+                onRemoveWidget = onRemoveWidgetInFlow,
+                onMoveWidget = onMoveWidgetInFlow,
+                onResizeWidget = onResizeWidgetInFlow,
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork, // v0.2.3, bug 41
+                gameIconArtwork = gameIconArtwork,
+                gameArtworkFit = gameArtworkFit,
+                onRetargetHero = onRetargetHero,
+                onOpenQuickSettings = onOpenQuickSettings,
+                driveModeUi = driveModeUi,
+                driveModeCompact = driveModeCompact,
+                quickSettingsToggles = quickSettingsToggles,
+                batterySamples = batterySamples,
+                onTapStat = onTapStat,
+                updateState = updateState,
+                onTapUpdates = onTapUpdates,
+                onRequestMediaPermission = onRequestMediaPermission,
+                onOpenAchievements = onOpenAchievements,
+                onRetargetWidget = onRetargetWidget,
+                onChangePhotoWidget = onChangePhotoWidget,
+                milestoneStates = milestoneStates,
+                comebackGameIds = comebackGameIds,
+                onWidgetEscapeAbove = onWidgetEscapeAbove,
+                statEscapeAboveLocalYPx = statEscapeAboveLocalYPx,
+                onDragFingerY = { localY -> autoScroll.fingerRootY = widgetsTopY + localY },
+                dragScrollCompPx = autoScroll.compensationPx,
+                gridColumns = gridColumns,
+                maxGridRow = maxGridRow,
+                fixedCellDp = fixedGridMetrics?.cellWidthDp,
+                restoreTileId = restoreTileId,
+                onRegisterEntryClaim = onRegisterEntryClaim,
+                onRegisterDirectionHandler = onRegisterDirectionHandler,
+                modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
+            )
 
             if (driveModeVisible && !driveModeAtTop) {
                 Spacer(modifier = Modifier.height(16.dp))

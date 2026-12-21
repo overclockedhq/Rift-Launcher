@@ -45,6 +45,7 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.HomeGlassBorder
 import com.overclocked.launcher.ui.theme.homeGlassBackground
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.overclocked.launcher.ui.theme.OverclockedTypography
@@ -212,7 +213,8 @@ fun DriveModeCard(
                     onFocused = { onFocusedItem(FocusedHomeItem(widgetId = "drive-mode")) },
                     onFocusLost = { onFocusedItem(focusLostItem("drive-mode")) },
                     focusRequester = driveFocus,
-                    onFocusChanged = { driveFocused = it }
+                    onFocusChanged = { driveFocused = it },
+                    editing = editing
                 )
                 if (editing) {
                     RemoveBadge(
@@ -245,8 +247,8 @@ fun DriveModeCard(
                         colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated),
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
+                            .focusOutline(12.dp)
                             .clickable(onClick = onToggleCompact)
-                            .focusOutline()
                     ) {
                         Text(
                             text = if (compact) "Expand: show status" else "Shrink: modes only",
@@ -293,13 +295,25 @@ fun DriveModeCardBody(
     // can claim focus; the widget body leaves this null and
     // its frame owns focus in edit mode.
     focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
-    onFocusChanged: (Boolean) -> Unit = {}
+    onFocusChanged: (Boolean) -> Unit = {},
+    editing: Boolean = false
 ) {
     val accent = LocalAccentColor.current
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
     // Bug 7: square-grid row thresholds (see DriveModeCard).
     val small = effectiveSize.heightDp < 120f
     val tiny = effectiveSize.heightDp <= 90f
     val ready = ui.status is ClusterTune.Status.Ready
+    val hasInnerButtons = ready || ui.showInstallAction || ui.showOpenAction
+    val cardIsPrimary = !hasInnerButtons
+    androidx.compose.runtime.SideEffect {
+        if (focusRequester == null) {
+            innerControlsReporter(hasInnerButtons && (ready || (ui.showInstallAction && ui.showOpenAction)))
+        }
+    }
+    val cardRequester = focusRequester ?: if (cardIsPrimary) primaryFocusRequester else null
     val statusText = when {
         ui.applying -> "Applying…"
         ui.status is ClusterTune.Status.Ready ->
@@ -338,17 +352,22 @@ fun DriveModeCardBody(
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
+            .focusProperties { canFocus = cardIsPrimary && !editing }
             .then(
-                if (focusRequester != null) {
-                    Modifier.focusRequester(focusRequester)
+                if (cardRequester != null) {
+                    Modifier.focusRequester(cardRequester)
                 } else Modifier
             )
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
             .onFocusChanged {
-                onFocusChanged(it.isFocused)
+                if (cardIsPrimary) {
+                    onFocusChanged(it.isFocused)
+                    if (focusRequester == null) primaryFocusReporter(it.isFocused)
+                } else {
+                    onFocusChanged(it.hasFocus)
+                }
                 if (it.hasFocus) onFocused() else onFocusLost()
             }
-            .focusOutline()
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
     ) {
         Box(Modifier.fillMaxSize().homeGlassBackground()) {
             Column(
@@ -384,9 +403,10 @@ fun DriveModeCardBody(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    ClusterTune.DriveMode.entries.forEach { mode ->
+                    ClusterTune.DriveMode.entries.forEachIndexed { index, mode ->
                         val selected = mode == ui.currentMode
                         val tileShape = RoundedCornerShape(if (small) 11.dp else 13.dp)
+                        val isPrimaryStop = ready && index == 0 && focusRequester == null
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -410,8 +430,18 @@ fun DriveModeCardBody(
                                     else Color.White.copy(alpha = 0.10f),
                                     tileShape
                                 )
-                                .clickable(enabled = !ui.applying && ready) { ui.onApply(mode) }
-                                .focusOutline(if (small) 11.dp else 13.dp),
+                                .then(
+                                    if (isPrimaryStop && primaryFocusRequester != null) {
+                                        Modifier.focusRequester(primaryFocusRequester)
+                                    } else Modifier
+                                )
+                                .onFocusChanged {
+                                    if (isPrimaryStop) primaryFocusReporter(it.isFocused)
+                                    if (it.isFocused) onFocused()
+                                }
+                                .clickable(enabled = ready && !editing) {
+                                    if (!ui.applying) ui.onApply(mode)
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -442,12 +472,40 @@ fun DriveModeCardBody(
                 if (ui.showInstallAction || ui.showOpenAction) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (ui.showInstallAction) {
-                            TextButton(onClick = ui.onInstallClusterTune, modifier = Modifier.focusOutline()) {
+                            val isPrimaryAction = !ready && focusRequester == null
+                            TextButton(
+                                onClick = ui.onInstallClusterTune,
+                                modifier = Modifier
+                                    .then(
+                                        if (isPrimaryAction && primaryFocusRequester != null) {
+                                            Modifier.focusRequester(primaryFocusRequester)
+                                        } else Modifier
+                                    )
+                                    .onFocusChanged {
+                                        if (isPrimaryAction) primaryFocusReporter(it.isFocused)
+                                        if (it.isFocused) onFocused()
+                                    }
+                                    .focusOutline()
+                            ) {
                                 Text("Install ClusterTune", color = accent)
                             }
                         }
                         if (ui.showOpenAction) {
-                            TextButton(onClick = ui.onOpenClusterTune, modifier = Modifier.focusOutline()) {
+                            val isPrimaryAction = !ready && !ui.showInstallAction && focusRequester == null
+                            TextButton(
+                                onClick = ui.onOpenClusterTune,
+                                modifier = Modifier
+                                    .then(
+                                        if (isPrimaryAction && primaryFocusRequester != null) {
+                                            Modifier.focusRequester(primaryFocusRequester)
+                                        } else Modifier
+                                    )
+                                    .onFocusChanged {
+                                        if (isPrimaryAction) primaryFocusReporter(it.isFocused)
+                                        if (it.isFocused) onFocused()
+                                    }
+                                    .focusOutline()
+                            ) {
                                 Text("Open ClusterTune", color = accent)
                             }
                         }
@@ -472,10 +530,13 @@ fun DriveModeCardBody(
 fun DriveModePlaceholderCard(
     effectiveSize: TileSize,
     onLongPress: () -> Unit = {},
-    onFocused: () -> Unit = {}
+    onFocused: () -> Unit = {},
+    editing: Boolean = false
 ) {
     // Bug 7: square-grid row thresholds (see DriveModeCard).
     val tiny = effectiveSize.heightDp <= 90f
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp),
@@ -483,11 +544,17 @@ fun DriveModePlaceholderCard(
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
-            .combinedClickable(onClick = {}, onLongClick = onLongPress)
+            .focusProperties { canFocus = !editing }
+            .then(
+                if (primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
             .onFocusChanged {
+                primaryFocusReporter(it.isFocused)
                 if (it.isFocused) onFocused()
             }
-            .focusOutline()
+            .combinedClickable(onClick = {}, onLongClick = onLongPress)
     ) {
         Box(Modifier.fillMaxSize().homeGlassBackground()) {
             Column(

@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,12 +27,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import com.overclocked.launcher.ui.theme.focusOutline
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
@@ -167,6 +171,7 @@ fun AchievementsTab(
     // open; consumed once that game's set has resolved.
     focusGameId: String? = null,
     onFocusConsumed: () -> Unit = {},
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val username by RetroAchievements.username.collectAsState()
@@ -180,6 +185,8 @@ fun AchievementsTab(
         onDispose { com.overclocked.launcher.data.DualScreenBus.clearHover() }
     }
     val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
+    val msgFocus = remember { FocusRequester() }
+    val firstChipFocus = remember { FocusRequester() }
     // 0.5.6 item 4: manual RA refresh (the fallback next to the
     // automatic exit-refresh). force=true bypasses the 45 s buffer
     // gap; the in-flight coalesce still applies inside
@@ -279,29 +286,33 @@ fun AchievementsTab(
         restoreFocusId = null
     }
 
-    // Bug 17 (Dec 20): first entry claims the first card once
-    // sets resolve — tab switches used to leave focus behind
-    // on the previous tab.
-    var entryClaimed by remember { mutableStateOf(false) }
-    LaunchedEffect(states) {
-        if (entryClaimed || detailId != null || restoreFocusId != null) return@LaunchedEffect
-        val firstId = raGames.firstOrNull {
-            states[it.id] is RetroAchievements.ResolveResult.Ok
-        }?.id ?: return@LaunchedEffect
-        delay(220)
-        repeat(5) { attempt ->
-            val ok = runCatching {
-                cardFocus.getOrPut(firstId) { FocusRequester() }.requestFocus(); true
-            }.getOrDefault(false)
-            com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                "achievements entry try $attempt req=$ok target=$firstId"
-            )
-            if (ok == true) {
-                entryClaimed = true
-                return@LaunchedEffect
-            }
-            delay(90)
+    val matchedForClaim = remember(raGames, states) {
+        raGames.mapNotNull { game ->
+            (states[game.id] as? RetroAchievements.ResolveResult.Ok)?.let { game to it.progress }
         }
+    }
+    val firstMatchedId = remember(matchedForClaim, sort, playtime) {
+        achSortedGames(matchedForClaim, sort, playtime).firstOrNull()?.first?.id
+    }
+    val claimEntry: () -> Boolean = {
+        if (detailId != null) {
+            false
+        } else {
+            val req = when {
+                username == null || raGames.isEmpty() -> msgFocus
+                firstMatchedId != null -> cardFocus[firstMatchedId] ?: firstChipFocus
+                else -> firstChipFocus
+            }
+            runCatching {
+                req.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
+    }
+    val latestClaimEntry by rememberUpdatedState(claimEntry)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim { latestClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
     }
 
     BackHandler(enabled = detailId != null) {
@@ -318,6 +329,7 @@ fun AchievementsTab(
             AchMessageCard(
                 "Sign in to RetroAchievements in Settings → Accounts to see achievement sets for your games.",
                 "You will need your RetroAchievements username and the web API key from your control panel (Settings → Keys).",
+                modifier = Modifier.focusRequester(msgFocus),
             )
             return@Column
         }
@@ -325,6 +337,7 @@ fun AchievementsTab(
             AchMessageCard(
                 "Signed in as $username — but no games here have RetroAchievements sets in this build.",
                 "Cartridge systems (NES, SNES, Game Boy, Genesis…) are supported; disc-based systems (PS1, PS2, PSP, GameCube…) are coming next.",
+                modifier = Modifier.focusRequester(msgFocus),
             )
             return@Column
         }
@@ -428,11 +441,12 @@ fun AchievementsTab(
 
         // Sort chips (mockup Concept A chips, same pill style).
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AchSort.entries.forEach { option ->
+            AchSort.entries.forEachIndexed { index, option ->
                 AchChip(
                     label = option.label,
                     selected = sort == option,
                     onClick = { sort = option },
+                    modifier = if (index == 0) Modifier.focusRequester(firstChipFocus) else Modifier,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -632,11 +646,14 @@ private fun achLastLabel(
 }
 
 @Composable
-private fun AchMessageCard(first: String, second: String) {
+private fun AchMessageCard(first: String, second: String, modifier: Modifier = Modifier) {
     Column(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
             .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(1.dp, AchLine, RoundedCornerShape(18.dp))
+            .focusOutline(18.dp)
+            .focusable()
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -723,10 +740,10 @@ private fun AchProgressBar(percent: Int, mastered: Boolean, thick: Boolean, modi
 
 /** Mockup .chip: pill, card fill, accent when selected. */
 @Composable
-private fun AchChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun AchChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val accent = LocalAccentColor.current
     Box(
-        Modifier
+        modifier
             .background(if (selected) accent else AchCard, RoundedCornerShape(99.dp))
             .border(1.dp, if (selected) accent else AchLine, RoundedCornerShape(99.dp))
             .ccClick(99.dp, onClick = onClick)

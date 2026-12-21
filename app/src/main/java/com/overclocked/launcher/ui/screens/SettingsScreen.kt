@@ -578,7 +578,10 @@ fun SettingsScreen(
     updateAutoDownload: Boolean = false,
     onUpdateAutoDownloadConsumed: () -> Unit = {},
     // 0.5.2: manual check found a newer build — pop the prompt.
-    onUpdateAvailable: (tag: String, versionCode: Int?) -> Unit = { _, _ -> }
+    onUpdateAvailable: (tag: String, versionCode: Int?) -> Unit = { _, _ -> },
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    restoreEntryOnReturn: Boolean = false,
+    onRestoreEntryConsumed: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
     // Position memory: Settings unmounts when a sub-screen (Platforms,
@@ -845,48 +848,55 @@ fun SettingsScreen(
     // into the search field).
     var landedRailTab by remember { mutableStateOf<String?>(null) }
     var landedEntryId by remember { mutableStateOf<String?>(null) }
-    var settingsMountedOnce by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        // Entry-focus table (R2 Bug 11): first mount lands
-        // on the selected rail tab — never the search
-        // field, never the dock. Returns from sub-screens
-        // restore the entry Chris left from.
-        // Let the AnimatedContent swap (300ms) settle first.
-        kotlinx.coroutines.delay(380)
-        val firstMount = !settingsMountedOnce
-        var landed = false
-        if (firstMount) {
-            val tabName = page.name
-            landedRailTab = null
-            for (attempt in 0 until 20) {
-                runCatching {
-                    railTabFocusRequesters.getOrPut(tabName) { FocusRequester() }.requestFocus()
-                }
-                kotlinx.coroutines.delay(90)
-                if (landedRailTab == tabName) { landed = true; break }
-            }
-            com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                "settings entry claim first-mount tab=$tabName landed=$landed"
-            )
-        }
-        if (!landed) {
-            val targetId = SETTING_ENTRIES.firstOrNull { it.id == selectedEntryId }
+    val currentPage by rememberUpdatedState(page)
+    val currentSelectedEntryId by rememberUpdatedState(selectedEntryId)
+    val currentRestoreEntryOnReturn by rememberUpdatedState(restoreEntryOnReturn)
+    val currentSearching by rememberUpdatedState(searching)
+    val claimEntry: () -> Boolean = {
+        if (currentRestoreEntryOnReturn) {
+            val targetId = SETTING_ENTRIES.firstOrNull { it.id == currentSelectedEntryId }
                 ?.let { it.parentFoldId ?: it.id }
             if (targetId != null) {
-                landedEntryId = null
-                for (attempt in 0 until 20) {
-                    runCatching {
-                        entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus()
-                    }
-                    kotlinx.coroutines.delay(90)
-                    if (landedEntryId == targetId) { landed = true; break }
-                }
-                com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                    "settings entry claim entry=$targetId landed=$landed return=$settingsMountedOnce"
-                )
+                if (rowPositions[targetId] != null) pendingScrollEntryId = targetId
+                val ok = runCatching {
+                    entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus()
+                    true
+                }.getOrDefault(false)
+                if (ok) onRestoreEntryConsumed()
+                ok
+            } else {
+                onRestoreEntryConsumed()
+                runCatching {
+                    railTabFocusRequesters.getOrPut(currentPage.name) { FocusRequester() }.requestFocus()
+                    true
+                }.getOrDefault(false)
+            }
+        } else {
+            if (currentSearching) searchQuery = ""
+            runCatching {
+                railTabFocusRequesters.getOrPut(currentPage.name) { FocusRequester() }.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
+    }
+    val currentClaimEntry by rememberUpdatedState(claimEntry)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim { currentClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
+    }
+    LaunchedEffect(Unit) {
+        // Fallback entry claim when SettingsScreen is mounted
+        // standalone (previews/tests) without MainActivity's
+        // coordinated tab-switch claim.
+        kotlinx.coroutines.delay(420)
+        if (landedRailTab == null && landedEntryId == null) {
+            val tabName = currentPage.name
+            for (attempt in 0 until 15) {
+                if (currentClaimEntry()) break
+                kotlinx.coroutines.delay(90)
+                if (landedRailTab == tabName || landedEntryId != null) break
             }
         }
-        settingsMountedOnce = true
     }
     BackHandler(enabled = gamesAppsOpen) {
         gamesAppsOpen = false
@@ -1390,6 +1400,7 @@ fun SettingsScreen(
 
 internal val SettingsFaint = Color(0xFF6F6D7D)
 private val LocalSearchTokens = androidx.compose.runtime.compositionLocalOf<List<String>> { emptyList() }
+private val LocalSettingsEntryFocusRequester = androidx.compose.runtime.compositionLocalOf<FocusRequester?> { null }
 internal val SettingsElevated2 = Color(0xFF2B2A33)
 internal val SettingsHairline = Color.White.copy(alpha = 0.08f)
 private val SettingsStrongLine = Color.White.copy(alpha = 0.13f)
@@ -1481,8 +1492,8 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
                     .focusRequester(containerFocus)
                     .focusProperties { canFocus = !editing }
                     .onFocusChanged { focused = it.isFocused }
-                    .clickable { editing = true }
                     .focusOutline()
+                    .clickable { editing = true }
             ) {
             OutlinedTextField(
                 value = query,
@@ -1498,8 +1509,8 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(SettingsElevated2, RoundedCornerShape(999.dp))
-                                .clickable { onClear() }
                                 .focusOutline()
+                                .clickable { onClear() }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -1566,8 +1577,8 @@ private fun SettingsRail(
                         .then(if (selected) Modifier.border(1.5.dp, accent, RoundedCornerShape(12.dp)) else Modifier)
                         .focusRequester(tabFocusRequesters.getOrPut(tab.name) { FocusRequester() })
                         .onFocusChanged { if (it.isFocused) onTabFocusLanded(tab.name) }
-                        .clickable { onSelect(tab) }
                         .focusOutline()
+                        .clickable { onSelect(tab) }
                         .padding(horizontal = 11.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.Top
                 ) {
@@ -1662,13 +1673,15 @@ private fun SettingsTabPane(
                 // died there. A focusGroup requester delegates
                 // to the group's enter target (first focusable
                 // row), so the claim lands on the entry's row.
+                val entryRequester = entryFocusRequesters.getOrPut(entry.id) { FocusRequester() }
                 Column(
-                    Modifier
-                        .focusRequester(entryFocusRequesters.getOrPut(entry.id) { FocusRequester() })
-                        .focusGroup()
-                        .onFocusChanged { if (it.hasFocus) onEntryFocusLanded(entry.id) }
+                    Modifier.onFocusChanged { if (it.hasFocus) onEntryFocusLanded(entry.id) }
                 ) {
-                    entryContent(entry, false)
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalSettingsEntryFocusRequester provides entryRequester
+                    ) {
+                        entryContent(entry, false)
+                    }
                 }
             }
         }
@@ -1804,6 +1817,8 @@ private fun SettingsRowShell(
     trailing: @Composable RowScope.() -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val entryFocusRequester = if (!child) LocalSettingsEntryFocusRequester.current else null
+    val rowTakesFocus = enabled && onClick != null
     var focused by remember { mutableStateOf(false) }
     val bg = when {
         flash || selected || focused -> accent.copy(alpha = 0.16f)
@@ -1818,7 +1833,14 @@ private fun SettingsRowShell(
             .then(if (flash) Modifier.border(1.5.dp, accent) else Modifier)
             .onGloballyPositioned { onRowPositioned(entry.id, it.positionInRoot().y) }
             .onFocusChanged { focused = it.hasFocus; if (it.hasFocus) onSelectEntry(entry.id) }
-            .then(if (enabled && onClick != null) Modifier.clickable { onSelectEntry(entry.id); onClick() }.focusOutline() else Modifier)
+            .then(
+                if (rowTakesFocus) {
+                    Modifier
+                        .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
+                        .focusOutline()
+                        .clickable { onSelectEntry(entry.id); onClick!!() }
+                } else Modifier
+            )
             .padding(start = if (child) 34.dp else 14.dp, top = 9.dp, end = 14.dp, bottom = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1839,7 +1861,11 @@ private fun SettingsRowShell(
             }
         }
         Spacer(Modifier.width(14.dp))
-        trailing()
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalSettingsEntryFocusRequester provides if (!rowTakesFocus) entryFocusRequester else null
+        ) {
+            trailing()
+        }
     }
 }
 
@@ -1855,14 +1881,16 @@ private fun SettingsValueTrailing(value: String) {
 @Composable
 internal fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val accent = LocalAccentColor.current
+    val entryRequester = LocalSettingsEntryFocusRequester.current
     Box(
         Modifier
             .width(50.dp)
             .height(29.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (checked) accent else SettingsElevated2, RoundedCornerShape(999.dp))
-            .clickable { onCheckedChange(!checked) }
+            .then(if (entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
             .focusOutline()
+            .clickable { onCheckedChange(!checked) }
             .padding(3.dp),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
     ) {
@@ -1873,6 +1901,7 @@ internal fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit
 @Composable
 internal fun SettingsSegmented(options: List<String>, selected: String, onSelect: (String) -> Unit) {
     val accent = LocalAccentColor.current
+    val entryRequester = LocalSettingsEntryFocusRequester.current
     Row(
         Modifier
             .clip(RoundedCornerShape(999.dp))
@@ -1881,7 +1910,7 @@ internal fun SettingsSegmented(options: List<String>, selected: String, onSelect
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        options.forEach { option ->
+        options.forEachIndexed { index, option ->
             val on = option == selected
             Text(
                 option,
@@ -1897,8 +1926,9 @@ internal fun SettingsSegmented(options: List<String>, selected: String, onSelect
                     .heightIn(min = 30.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (on) accent else Color.Transparent, RoundedCornerShape(999.dp))
-                    .clickable { onSelect(option) }
+                    .then(if (index == 0 && entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
                     .focusOutline()
+                    .clickable { onSelect(option) }
                     .padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
@@ -1908,9 +1938,14 @@ internal fun SettingsSegmented(options: List<String>, selected: String, onSelect
 @Composable
 private fun SettingsDropdown(value: String, options: List<String>, onSelect: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    val entryRequester = LocalSettingsEntryFocusRequester.current
     Box {
         Row(
-            Modifier.clickable { open = true }.focusOutline().padding(horizontal = 4.dp, vertical = 4.dp),
+            Modifier
+                .then(if (entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
+                .focusOutline()
+                .clickable { open = true }
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(value, style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted), maxLines = 1)
@@ -2052,8 +2087,8 @@ private fun ResumeDiagnosticsTrailing(repository: LauncherRepository?) {
             maxLines = 1,
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .clickable { show = true }
                 .focusOutline()
+                .clickable { show = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
@@ -2122,8 +2157,8 @@ private fun RadioDiagnosticsTrailing() {
             maxLines = 1,
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .clickable { show = true }
                 .focusOutline()
+                .clickable { show = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
@@ -2201,7 +2236,8 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
     val currentOnValueChange = rememberUpdatedState(onValueChange)
     val shown = dragState.value ?: value
     val fraction = ((shown - min) / (max - min)).coerceIn(0f, 1f)
-    val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    val entryRequester = LocalSettingsEntryFocusRequester.current
+    val focusRequester = entryRequester ?: remember { androidx.compose.ui.focus.FocusRequester() }
     fun setFromX(x: Float, widthPx: Int, thumbPx: Float) {
         val usable = (widthPx - thumbPx).coerceAtLeast(1f)
         val raw = min + ((x - thumbPx / 2f) / usable).coerceIn(0f, 1f) * (max - min)
@@ -2271,16 +2307,18 @@ private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, wi
 
 @Composable
 private fun SettingsSwatches(accentArgb: Int, onAccentChanged: (Int) -> Unit, onCustomClick: () -> Unit) {
+    val entryRequester = LocalSettingsEntryFocusRequester.current
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        ACCENT_PRESETS.forEach { (_, argb) ->
+        ACCENT_PRESETS.forEachIndexed { index, (_, argb) ->
             Box(
                 Modifier
                     .size(24.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(argb), RoundedCornerShape(8.dp))
                     .then(if (argb == accentArgb) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
-                    .clickable { onAccentChanged(argb) }
+                    .then(if (index == 0 && entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
                     .focusOutline()
+                    .clickable { onAccentChanged(argb) }
             )
         }
         Text(
@@ -2290,8 +2328,8 @@ private fun SettingsSwatches(accentArgb: Int, onAccentChanged: (Int) -> Unit, on
                 .size(24.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(SettingsElevated2, RoundedCornerShape(8.dp))
-                .clickable { onCustomClick() }
                 .focusOutline()
+                .clickable { onCustomClick() }
                 .padding(start = 7.dp, top = 1.dp)
         )
     }
@@ -2436,11 +2474,11 @@ private fun RadioNowPlayingCard() {
                 .size(44.dp)
                 .clip(CircleShape)
                 .background(Color(0xFFE5483F), CircleShape)
+                .focusOutline()
                 .clickable {
                     if (off) cardScope.launch { com.overclocked.launcher.data.RiftRadio.setEnabled(cardContext, true) }
                     else com.overclocked.launcher.data.RiftRadio.togglePlayPause()
-                }
-                .focusOutline(),
+                },
             contentAlignment = Alignment.Center
         ) {
             if (playing) {
@@ -2460,8 +2498,8 @@ private fun RadioNowPlayingCard() {
                 .clip(CircleShape)
                 .background(Color(0xFF1B1414), CircleShape)
                 .border(1.dp, Color(0xFF3A2A2A), CircleShape)
-                .clickable { com.overclocked.launcher.data.RiftRadio.next() }
-                .focusOutline(),
+                .focusOutline()
+                .clickable { com.overclocked.launcher.data.RiftRadio.next() },
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2714,8 +2752,8 @@ private fun RadioPacksBackRow(title: String, onBack: () -> Unit) {
             Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-                .clickable { onBack() }
                 .focusOutline()
+                .clickable { onBack() }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Text("‹ Packs", style = com.overclocked.launcher.controlcenter.sans(12f, 700, OverclockedColors.TextPrimary), maxLines = 1)
@@ -2750,8 +2788,8 @@ private fun RadioRatedTrailing(context: android.content.Context) {
             Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-                .clickable { scope.launch { com.overclocked.launcher.data.RiftRadio.resetRatings(context) } }
                 .focusOutline()
+                .clickable { scope.launch { com.overclocked.launcher.data.RiftRadio.resetRatings(context) } }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Text("Reset my ratings", style = com.overclocked.launcher.controlcenter.sans(12f, 600, OverclockedColors.TextPrimary), maxLines = 1)
@@ -2808,8 +2846,8 @@ private fun RadioStorageContent(context: android.content.Context) {
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0xFF1E1616), RoundedCornerShape(999.dp))
                     .border(1.dp, Color(0xFF3A2A2A), RoundedCornerShape(999.dp))
-                    .clickable { com.overclocked.launcher.data.RiftRadio.downloadMissing() }
                     .focusOutline()
+                    .clickable { com.overclocked.launcher.data.RiftRadio.downloadMissing() }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(if (downloading != null) "Checking packs…" else "Repair packs", style = com.overclocked.launcher.controlcenter.sans(12f, 600, Color(0xFFECE4E4)))
@@ -2821,6 +2859,7 @@ private fun RadioStorageContent(context: android.content.Context) {
                     .background(if (RadioSettingsUiState.deleteAllArmed) Color(0xFFC93E35) else Color.Transparent, RoundedCornerShape(999.dp))
                     .border(1.dp, Color(0xFF6E2B26), RoundedCornerShape(999.dp))
                     .alpha(if (downloaded == 0) 0.55f else 1f)
+                    .focusOutline()
                     .clickable(enabled = downloaded > 0) {
                         if (RadioSettingsUiState.deleteAllArmed) {
                             com.overclocked.launcher.data.RiftRadio.deleteAllDownloads()
@@ -2829,7 +2868,6 @@ private fun RadioStorageContent(context: android.content.Context) {
                             RadioSettingsUiState.deleteAllArmed = true
                         }
                     }
-                    .focusOutline()
                     .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -3544,7 +3582,8 @@ private fun SettingsEntryContent(
                                 Card(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .clickable { onConsoleDefaultEmulatorSelected(system, emulator) }.focusOutline(),
+                                        .focusOutline()
+                                        .clickable { onConsoleDefaultEmulatorSelected(system, emulator) },
                                     colors = CardDefaults.cardColors(
                                         containerColor = if (selected) accent else Color(0xB324232B)
                                     ),
@@ -3570,7 +3609,8 @@ private fun SettingsEntryContent(
                             Card(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onConsoleDriveModeSelected(system, null) }.focusOutline(),
+                                    .focusOutline()
+                                    .clickable { onConsoleDriveModeSelected(system, null) },
                                 colors = CardDefaults.cardColors(
                                     containerColor = if (defaultSelected) accent else OverclockedColors.CardElevated
                                 )
@@ -3586,7 +3626,8 @@ private fun SettingsEntryContent(
                                 Card(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .clickable { onConsoleDriveModeSelected(system, mode) }.focusOutline(),
+                                        .focusOutline()
+                                        .clickable { onConsoleDriveModeSelected(system, mode) },
                                     colors = CardDefaults.cardColors(
                                         containerColor = if (selected) accent else Color(0xB324232B)
                                     ),
@@ -4710,10 +4751,11 @@ if (profileDialogOpen) {
                                                     if (selected) Color.White else Color.White.copy(alpha = 0.14f),
                                                     RoundedCornerShape(10.dp)
                                                 )
+                                                .focusOutline()
                                                 .clickable {
                                                     onBuiltInBackgroundSelected(bg)
                                                     onPreviewWallpaperChange( null)
-                                                }.focusOutline(),
+                                                },
                                             contentAlignment = Alignment.Center
                                         ) {
                                             if (selected) {
@@ -5196,7 +5238,8 @@ private fun SidebarItem(page: SettingsPage, selected: Boolean, badgeCount: Int =
                     1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp)
                 ) else Modifier
             )
-            .clickable(onClick = onClick).focusOutline()
+            .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -5270,7 +5313,7 @@ private fun SettingCard(
             .padding(bottom = 10.dp)
             .then(
                 if (onClick != null) Modifier.clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onClick).focusOutline()
+                    .focusOutline().clickable(onClick = onClick)
                 else Modifier
             )
     ) {
@@ -5396,8 +5439,8 @@ private fun DownloadRow(
             .fillMaxWidth()
             .heightIn(min = 53.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -6226,7 +6269,8 @@ internal fun SegmentedPill(
                     .then(if (isSelected) Modifier.glow(accent.copy(alpha = 0.45f), 12.dp, RoundedCornerShape(999.dp)) else Modifier)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (isSelected) accent else Color.Transparent)
-                    .clickable { onSelect(option) }.focusOutline()
+                    .focusOutline()
+                    .clickable { onSelect(option) }
                     .padding(horizontal = 13.dp, vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -6380,7 +6424,8 @@ private fun DropdownPill(value: String, options: List<String>, onSelect: (String
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(OverclockedColors.CardElevated)
-                .clickable { expanded = true }.focusOutline()
+                .focusOutline()
+                .clickable { expanded = true }
                 .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -6508,7 +6553,8 @@ internal fun AccentSwatchRow(
                         if (selected) Modifier.border(2.dp, Color.White, CircleShape)
                         else Modifier
                     )
-                    .clickable { onSelect(argb) }.focusOutline(),
+                    .focusOutline()
+                    .clickable { onSelect(argb) },
                 contentAlignment = Alignment.Center
             ) {
                 if (selected) {
@@ -6524,7 +6570,8 @@ internal fun AccentSwatchRow(
                     .size(40.dp)
                     .clip(CircleShape)
                     .border(1.5.dp, OverclockedColors.TextMuted, CircleShape)
-                    .clickable { onCustomClick() }.focusOutline(),
+                    .focusOutline()
+                    .clickable { onCustomClick() },
                 contentAlignment = Alignment.Center
             ) {
                 Text("+", color = OverclockedColors.TextMuted, style = OverclockedTypography.titleMedium)

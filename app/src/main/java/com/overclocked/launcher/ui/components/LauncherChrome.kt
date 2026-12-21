@@ -305,8 +305,8 @@ private fun DockItem(
             .then(if (selected) Modifier.glow(accent.copy(alpha = 0.45f), 14.dp, RoundedCornerShape(999.dp)) else Modifier)
             .background(if (selected) accent else Color.Transparent, RoundedCornerShape(999.dp))
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .clickable(onClick = onClick)
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -453,8 +453,8 @@ fun SegPill(
                     Modifier.focusProperties(focusProperties)
                 } else Modifier
             )
-            .clickable(onClick = onClick)
             .focusOutline()
+            .clickable(onClick = onClick)
             .padding(
                 horizontal = when {
                     compact -> 5.dp
@@ -529,8 +529,8 @@ fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .size(34.dp)
             .background(Color(0xFF24232B), CircleShape)
             .border(1.dp, GlassLine, CircleShape)
-            .clickable(onClick = onClick)
-            .focusOutline(),
+            .focusOutline()
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) { Text("✕", style = sans(13f, 800, OverclockedColors.TextPrimary)) }
 }
@@ -592,8 +592,8 @@ fun PillButton(
                 if (primary) Modifier.background(accent, shape)
                 else Modifier.background(Color(0xCC1E1D24), shape).border(1.dp, GlassLine, shape)
             )
-            .clickable(enabled = enabled, onClick = onClick)
             .focusOutline()
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = if (small) 12.dp else 18.dp, vertical = if (small) 7.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {

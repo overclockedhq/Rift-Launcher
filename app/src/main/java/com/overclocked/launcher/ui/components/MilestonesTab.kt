@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,11 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +75,7 @@ import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.data.RiftPoints
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.TileBorder
+import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
 import com.overclocked.launcher.ui.theme.tileCardColor
 import com.overclocked.launcher.ui.theme.tileCardElevatedColor
@@ -207,6 +211,7 @@ fun MilestonesTab(
     gameFirstSeen: Map<String, Long> = emptyMap(),
     trackingStartMs: Long = 0L,
     onRequestCapturesAccess: () -> Unit = {},
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -218,6 +223,7 @@ fun MilestonesTab(
     var chipFocused by remember { mutableStateOf(false) }
     var restoreFocusId by remember { mutableStateOf<String?>(null) }
     val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
+    val emptyMsgFocus = remember { FocusRequester() }
 
     // RA sync state for the overall card's sync line.
     var raSyncing by remember { mutableStateOf(false) }
@@ -316,24 +322,24 @@ fun MilestonesTab(
     }
     val detail = summaries.firstOrNull { it.game.id == detailId }
 
-    // Bug 17 (Dec 20): first entry claims the first card —
-    // switching to this tab used to leave focus wherever the
-    // previous tab put it.
-    LaunchedEffect(Unit) {
-        delay(220)
-        if (detailId == null && restoreFocusId == null) {
-            val firstId = summaries.firstOrNull()?.game?.id ?: return@LaunchedEffect
-            repeat(5) { attempt ->
-                val ok = runCatching {
-                    cardFocus.getOrPut(firstId) { FocusRequester() }.requestFocus(); true
-                }.getOrDefault(false)
-                com.overclocked.launcher.ui.components.RiftEditFocus.log(
-                    "milestones entry try $attempt req=$ok target=$firstId"
-                )
-                if (ok == true) return@LaunchedEffect
-                delay(90)
-            }
+    val firstSortedId = remember(summaries, sort) {
+        msSortedSummaries(summaries, sort).firstOrNull()?.game?.id
+    }
+    val claimEntry: () -> Boolean = {
+        if (detailId != null) {
+            false
+        } else {
+            val req = if (firstSortedId != null) cardFocus[firstSortedId] else emptyMsgFocus
+            runCatching {
+                req?.requestFocus()
+                true
+            }.getOrDefault(false)
         }
+    }
+    val latestClaimEntry by rememberUpdatedState(claimEntry)
+    DisposableEffect(Unit) {
+        onRegisterEntryClaim { latestClaimEntry() }
+        onDispose { onRegisterEntryClaim(null) }
     }
 
     // Dual screen, list view: the games list (then the category milestones)
@@ -484,7 +490,10 @@ fun MilestonesTab(
         }
 
         if (sorted.isEmpty()) {
-            MsMessageCard("No games in your library yet — link a ROM folder and your milestone shelf will fill in here.")
+            MsMessageCard(
+                "No games in your library yet — link a ROM folder and your milestone shelf will fill in here.",
+                modifier = Modifier.focusRequester(emptyMsgFocus)
+            )
         } else {
             // Cover grid: 4 across (mockup), chunked rows.
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -1405,11 +1414,15 @@ private fun MsTierTile(
 }
 
 @Composable
-private fun MsMessageCard(text: String) {
+private fun MsMessageCard(text: String, modifier: Modifier = Modifier) {
     Box(
-        Modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
             .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(TileBorder, RoundedCornerShape(18.dp))
+            .focusOutline(18.dp)
+            .focusable()
             .padding(horizontal = 18.dp, vertical = 16.dp)
     ) {
         Text(text, style = sans(14.5f, 500, MsMuted, lineHeight = 1.5f))

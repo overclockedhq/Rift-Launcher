@@ -163,7 +163,8 @@ fun PillButton(
             .clip(RoundedCornerShape(999.dp))
             .background(containerColor, RoundedCornerShape(999.dp))
             .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled) { onClick() }.focusOutline()
+            .focusOutline()
+            .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -852,9 +853,43 @@ fun StatsStrip(
     BoxWithConstraints(modifier = modifier.fillMaxWidth().height(stripHeightDp)) {
         val availableWidth = maxWidth
         val density = LocalDensity.current
-        val cellWidthPx = with(density) {
-            (availableWidth / HOME_GRID_COLUMNS).toPx()
-        }.coerceAtLeast(1f)
+        val cellWidthDp = availableWidth / HOME_GRID_COLUMNS
+        val cellWidthPx = with(density) { cellWidthDp.toPx() }.coerceAtLeast(1f)
+        if (!editing && pickedUpStat == null) {
+            val occupiedCols = remember(visible, effCols, statSizes, dragSizes) {
+                buildSet {
+                    visible.forEach { key ->
+                        val col = effCols[key] ?: 0
+                        val span = (dragSizes[key] ?: statSizes[key] ?: TileSize(0.31f, 110f)).spanCols()
+                        for (c in col until (col + span).coerceAtMost(HOME_GRID_COLUMNS)) add(c)
+                    }
+                }
+            }
+            for (col in 0 until HOME_GRID_COLUMNS) {
+                if (col in occupiedCols) continue
+                key("strip-empty-$col") {
+                    var cellFocused by remember { mutableStateOf(false) }
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset((col * cellWidthPx).roundToInt(), 0) }
+                            .width(cellWidthDp)
+                            .fillMaxHeight()
+                            .padding(4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (cellFocused) Color.White.copy(alpha = 0.05f)
+                                else Color.Transparent
+                            )
+                            .onFocusChanged {
+                                cellFocused = it.isFocused
+                                if (it.isFocused) onFocusedItem(null)
+                            }
+                            .focusOutline(12.dp)
+                            .focusable()
+                    )
+                }
+            }
+        }
         visible.forEach { key ->
             val storedSize = statSizes[key] ?: TileSize(0.31f, 110f)
             val size = dragSizes[key] ?: storedSize
@@ -1095,12 +1130,12 @@ private fun StatTile(
                     .height(size.heightDp.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .focusRequester(statFocus)
-                    .combinedClickable(onClick = onTap, onLongClick = onLongPress)
                     .onFocusChanged {
                         statFocused = it.isFocused
                         if (it.hasFocus) onFocused() else onFocusLost()
                     }
                     .focusOutline()
+                    .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             )
         } else {
             val (stTotal, _, stUsed) = remember { storageStats() }
@@ -1137,12 +1172,12 @@ private fun StatTile(
                     .height(size.heightDp.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .focusRequester(statFocus)
-                    .combinedClickable(onClick = onTap, onLongClick = onLongPress)
                     .onFocusChanged {
                         statFocused = it.isFocused
                         if (it.hasFocus) onFocused() else onFocusLost()
                     }
                     .focusOutline()
+                    .combinedClickable(onClick = onTap, onLongClick = onLongPress)
             )
         }
         if (editing) {
@@ -1262,8 +1297,8 @@ fun RemoveBadge(onClick: () -> Unit, modifier: Modifier = Modifier) {
             .size(28.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(accent)
-            .clickable(onClick = onClick)
-            .focusOutline(),
+            .focusOutline(14.dp)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text("×", style = OverclockedTypography.titleMedium, color = accent.readableOn())
@@ -1298,8 +1333,8 @@ private fun EditMiniButton(text: String, enabled: Boolean, onClick: () -> Unit) 
         colors = CardDefaults.cardColors(containerColor = OverclockedColors.CardElevated),
         modifier = Modifier
             .clip(RoundedCornerShape(12.dp))
+            .focusOutline(12.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .focusOutline()
     ) {
         Text(
             text = text,
@@ -1417,8 +1452,8 @@ fun AppRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
+            .focusOutline(12.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .focusOutline()
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
