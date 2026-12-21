@@ -279,8 +279,14 @@ fun HomePagesHost(
                             com.overclocked.launcher.ui.components.RiftEditFocus.log(
                                 "pages $direction grid-claimed (settled ${pagerState.settledPage})"
                             )
+                            com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                "pager $direction: arithmetic claimed (page=${pagerState.settledPage})"
+                            )
                             return@onPreviewKeyEvent true
                         }
+                        com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                            "pager $direction: arithmetic fell through (page=${pagerState.settledPage})"
+                        )
                         if (!horizontal) return@onPreviewKeyEvent false
                         if (focusManager.moveFocus(direction)) {
                             // Focus may have crossed into the

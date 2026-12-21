@@ -361,6 +361,9 @@ fun HomeWidgetsSection(
     // the pager drive them.
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     onRegisterDirectionHandler: (((androidx.compose.ui.focus.FocusDirection) -> Boolean)?) -> Unit = {},
+    // Round 4: dock Up-return claim (bottom-most stop),
+    // registered beside the entry claim.
+    onRegisterDockReturnClaim: ((() -> Boolean)?) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // v0.3.4, item 4: widget text about 12% bigger (and one weight step
@@ -731,27 +734,102 @@ fun HomeWidgetsSection(
             emptyRowCount = if (showEmptyCells) emptyRowCount else 0
         )
     }
-    fun requestGridTarget(target: HomeGridNav.Target): Boolean = when (target) {
-        is HomeGridNav.Target.Primary -> {
-            val requester = tilePrimaryRequesters[target.tileId]
-            if (requester == null) {
-                RiftEditFocus.log("grid nav -> ${target.tileId} FAILED (no primary requester)")
-                false
-            } else {
-                // An unattached requester throws; report
-                // that honestly so callers fall back
-                // instead of treating a dead claim as
-                // landed (the #173 seed/watchdog mistake).
-                runCatching { requester.requestFocus() }.isSuccess
-            }
-        }
-        is HomeGridNav.Target.EmptyCell -> {
-            val requester = emptyCellRequesters.getOrPut(
+    // Round 4 (Dec 20): which tile primaries are actually
+    // attached to a focusable node right now, reported by
+    // each card / Play pill / DriveMode body as it composes
+    // (LocalTilePrimaryAttachReporter). A primary that
+    // exists in tilePrimaryRequesters but never attaches
+    // (non-clickable card, body that never reads the
+    // local) is a dead claim target — the census below
+    // names it on the DEBUG readout instead of letting it
+    // swallow D-pad presses silently.
+    val attachedPrimaryIds = remember { mutableStateOf<Set<String>>(emptySet()) }
+    fun reportPrimaryAttached(tileId: String, attached: Boolean) {
+        attachedPrimaryIds.value =
+            if (attached) attachedPrimaryIds.value + tileId
+            else attachedPrimaryIds.value - tileId
+    }
+    androidx.compose.runtime.SideEffect {
+        val unattached = ordered.map { it.id }.filter { it !in attachedPrimaryIds.value }
+        HomeFocusDebug.registryLine.value =
+            "primaries attached ${attachedPrimaryIds.value.size}/${ordered.size}" +
+                if (unattached.isEmpty()) "" else " unattached=$unattached"
+        HomeFocusDebug.focusedLine.value =
+            "focus primary=${focusedPrimaryId.value} key=${focusedKeyNow.value}"
+    }
+    fun isTargetClaimable(target: HomeGridNav.Target): Boolean = when (target) {
+        is HomeGridNav.Target.Primary ->
+            tilePrimaryRequesters[target.tileId] != null &&
+                target.tileId in attachedPrimaryIds.value
+        is HomeGridNav.Target.EmptyCell -> showEmptyCells
+        HomeGridNav.Target.Edge -> false
+    }
+    // One claim attempt. Compose 1.7's requestFocus()
+    // returns Unit — there is no success Boolean to
+    // honor; a requester attached to a non-focusable
+    // node fails silently (#174 read "did not throw" as
+    // landed). Round 4 therefore verifies arrival from
+    // the section's own focus reports (see claimWalk)
+    // and treats a throw / missing requester as the
+    // only synchronous failure.
+    fun claimGridTarget(target: HomeGridNav.Target, why: String): Boolean {
+        val requester = when (target) {
+            is HomeGridNav.Target.Primary -> tilePrimaryRequesters[target.tileId]
+            is HomeGridNav.Target.EmptyCell -> emptyCellRequesters.getOrPut(
                 "$EMPTY_CELL_PREFIX${target.col}:${target.row}"
             ) { androidx.compose.ui.focus.FocusRequester() }
-            runCatching { requester.requestFocus() }.isSuccess
+            HomeGridNav.Target.Edge -> null
         }
+        if (requester == null) {
+            HomeFocusDebug.event("$why -> $target NO-REQUESTER")
+            return false
+        }
+        val attached = isTargetClaimable(target)
+        val threw = runCatching { requester.requestFocus() }.isFailure
+        HomeFocusDebug.event("$why -> $target attached=$attached threw=$threw")
+        return !threw
+    }
+    fun claimArrived(target: HomeGridNav.Target): Boolean = when (target) {
+        is HomeGridNav.Target.Primary -> focusedPrimaryId.value == target.tileId
+        is HomeGridNav.Target.EmptyCell ->
+            focusedKeyNow.value == "$EMPTY_CELL_PREFIX${target.col}:${target.row}"
         HomeGridNav.Target.Edge -> false
+    }
+    // Claim walk (round 4 watchdog honesty): claim the
+    // first claimable candidate, verify focus actually
+    // arrived, retry the same target once (its requester
+    // may attach a frame later), then fall to the next
+    // candidate. It never silently snaps back to the
+    // entry tile: every hop lands on the DEBUG readout.
+    // Returns true when the walk was issued (press
+    // consumed); false only when no candidate is
+    // claimable at all.
+    fun claimCandidates(candidates: List<HomeGridNav.Target>, why: String): Boolean {
+        val first = HomeGridNav.firstClaimable(candidates, ::isTargetClaimable)
+        if (first == null) {
+            HomeFocusDebug.event("$why: no claimable candidate in $candidates")
+            return false
+        }
+        HomeFocusDebug.event("$why walk: first=$first of ${candidates.size} candidates")
+        navScope.launch {
+            val ordered = candidates.dropWhile { it != first }
+            for (target in ordered) {
+                if (!isTargetClaimable(target)) continue
+                repeat(2) { attempt ->
+                    if (!claimGridTarget(target, if (attempt == 0) why else "$why-retry")) {
+                        return@repeat
+                    }
+                    kotlinx.coroutines.delay(80)
+                    val arrived = claimArrived(target)
+                    HomeFocusDebug.event(
+                        "$why verify $target arrived=$arrived primary=${focusedPrimaryId.value} key=${focusedKeyNow.value}"
+                    )
+                    if (arrived) return@launch
+                }
+            }
+            HomeFocusDebug.event("$why: ALL CLAIMS FAILED focus=${focusedKeyNow.value}")
+        }
+        return true
     }
     fun currentGridSelection(): HomeGridNav.Selection? {
         focusedPrimaryId.value?.let { return HomeGridNav.Selection.TileSel(it) }
@@ -769,33 +847,59 @@ fun HomeWidgetsSection(
     // spatial search and the pager/dock rescues.
     fun handleGridDirection(dir: androidx.compose.ui.focus.FocusDirection): Boolean {
         if (editing || pickedUpId != null || externalPickup) return false
-        val selection = currentGridSelection() ?: return false
-        val target = gridNav.step(selection, dir)
-        if (target is HomeGridNav.Target.Edge) return false
-        RiftEditFocus.log("grid nav $selection $dir -> $target")
-        return requestGridTarget(target)
+        val selection = currentGridSelection()
+        if (selection == null) {
+            HomeFocusDebug.event("arith $dir: no selection (primary=${focusedPrimaryId.value} key=${focusedKeyNow.value}) -> spatial")
+            return false
+        }
+        val candidates = gridNav.candidates(selection, dir)
+        if (candidates.isEmpty()) {
+            HomeFocusDebug.event("arith $selection $dir -> Edge (fall-through)")
+            return false
+        }
+        HomeFocusDebug.event("arith $selection $dir candidates=$candidates")
+        return claimCandidates(candidates, "arith-$dir")
     }
     // Entry claim: land on the restored tile's primary
-    // (or the first tile / first empty cell), verified
-    // against the section's own focus reports.
+    // (or the first tile / first empty cell). Round 4:
+    // the fallback chain is this grid's reading order —
+    // a landing that cannot claim its first choice lands
+    // on the first claimable stop of THIS page, never on
+    // another page's tile and never on a focus group.
     fun claimGridEntry(): Boolean {
         if (editing) return false
         val restored = lastFocusedKey.value?.takeIf { !it.startsWith(EMPTY_CELL_PREFIX) }
-        val target = gridNav.entryTarget(restored)
+        val entry = gridNav.entryTarget(restored)
+        if (entry is HomeGridNav.Target.Edge) return false
+        val chain = (listOf(entry) + gridNav.readingOrderTargets()).distinct()
+        HomeFocusDebug.event("entry claim -> $entry (restored=$restored)")
+        return claimCandidates(chain, "entry")
+    }
+    // Dock return (round 4): Up from the dock re-enters
+    // at the bottom-most stop nearest the column Chris
+    // left from — never the entry tile at the top.
+    fun claimDockReturn(): Boolean {
+        if (editing) return false
+        val hintTile = lastFocusedKey.value?.let { gridNav.tile(it) }
+        val colHint = hintTile?.let { it.col + it.spanCols / 2 } ?: 0
+        val target = gridNav.dockReturnTarget(colHint)
         if (target is HomeGridNav.Target.Edge) return false
-        RiftEditFocus.log("grid entry claim -> $target (restored=$restored)")
-        return requestGridTarget(target)
+        val chain = (listOf(target) + gridNav.readingOrderTargets().asReversed()).distinct()
+        HomeFocusDebug.event("dock-return claim -> $target (colHint=$colHint)")
+        return claimCandidates(chain, "dock-return")
     }
     // Re-registered every recomposition so the claims
     // always close over the current grid/placements.
     androidx.compose.runtime.SideEffect {
         onRegisterEntryClaim { claimGridEntry() }
         onRegisterDirectionHandler { dir -> handleGridDirection(dir) }
+        onRegisterDockReturnClaim { claimDockReturn() }
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             onRegisterEntryClaim(null)
             onRegisterDirectionHandler(null)
+            onRegisterDockReturnClaim(null)
         }
     }
     fun reportEmptyCellFocus(col: Int, row: Int) {
@@ -1002,6 +1106,9 @@ fun HomeWidgetsSection(
                             } else if (focusedPrimaryId.value == widget.id) {
                                 focusedPrimaryId.value = null
                             }
+                        },
+                        onPrimaryAttachChanged = { attached ->
+                            reportPrimaryAttached(widget.id, attached)
                         },
                         onGridDirection = { dir -> handleGridDirection(dir) },
                         onFrameFocused = { frameRequesters[widget.id]?.let(onFrameFocused) },
@@ -1948,6 +2055,17 @@ val LocalHomeCellDp = androidx.compose.runtime.compositionLocalOf { 96f }
 // D-pad stop while a game is loaded).
 val LocalTilePrimaryFocusRequester =
     androidx.compose.runtime.compositionLocalOf<androidx.compose.ui.focus.FocusRequester?> { null }
+
+/**
+ * Round 4: reports whether the tile's primary requester
+ * is attached to a focusable node (true on compose,
+ * false on dispose). The section's registry census
+ * names any tile whose primary never attaches — a dead
+ * claim target that would otherwise swallow D-pad
+ * presses silently.
+ */
+val LocalTilePrimaryAttachReporter =
+    androidx.compose.runtime.compositionLocalOf<(Boolean) -> Unit> { {} }
 val LocalTilePrimaryFocusReporter =
     androidx.compose.runtime.compositionLocalOf<(Boolean) -> Unit> { {} }
 
@@ -2016,6 +2134,8 @@ private fun EditableWidgetFrame(
     // group nodes themselves; this replaces them.
     primaryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onPrimaryFocusChanged: (Boolean) -> Unit = {},
+    // Round 4: primary-attachment census reporter.
+    onPrimaryAttachChanged: (Boolean) -> Unit = {},
     onGridDirection: (androidx.compose.ui.focus.FocusDirection) -> Boolean = { false },
     onFrameFocused: () -> Unit = {},
     onFrameFocusChanged: (Boolean) -> Unit = {},
@@ -2582,6 +2702,9 @@ private fun EditableWidgetFrame(
                 // requester + reporter for its card (see
                 // HomeWidgetCard / JumpBackInHeroCard).
                 LocalTilePrimaryFocusRequester provides primaryFocusRequester,
+                LocalTilePrimaryAttachReporter provides { attached: Boolean ->
+                    onPrimaryAttachChanged(attached)
+                },
                 LocalTilePrimaryFocusReporter provides { focused: Boolean ->
                     primaryFocused = focused
                     onPrimaryFocusChanged(focused)
@@ -2809,6 +2932,20 @@ private fun HomeWidgetCard(
     // takes the requester instead).
     val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    // Round 4: this card carries the tile's primary
+    // stop when it is clickable + container-focusable,
+    // or when it is not clickable at all (Favorites:
+    // the container becomes the stop so the tile is
+    // claimable; its chips stay inner stops). With a
+    // non-focusable container (Jump Back In with a
+    // game) the Play pill carries the primary instead.
+    val primaryAttachReporter = LocalTilePrimaryAttachReporter.current
+    val cardCarriesPrimary = primaryFocusRequester != null &&
+        (!clickable || containerFocusable)
+    androidx.compose.runtime.DisposableEffect(cardCarriesPrimary) {
+        if (cardCarriesPrimary) primaryAttachReporter(true)
+        onDispose { if (cardCarriesPrimary) primaryAttachReporter(false) }
+    }
     val liftPx = with(density) { 2.dp.toPx() }
     val shadowPx = with(density) { 10.dp.toPx() }
     // R2 Bug 4: with a non-focusable container the lift
@@ -2864,6 +3001,24 @@ private fun HomeWidgetCard(
                         }
                         // Sole edit ring: the card draws no
                         // outline while editing.
+                        .then(if (editing) Modifier else Modifier.focusOutline(HomeWidgetRadius))
+                    // Round 4: a non-clickable card still
+                    // carries the tile's primary stop
+                    // (focusable container, no click) so
+                    // traversal/entry claims can land on
+                    // every tile; inner controls (chips)
+                    // stay reachable by spatial travel
+                    // from the container stop.
+                    else if (primaryFocusRequester != null) Modifier
+                        .focusRequester(primaryFocusRequester)
+                        .focusable()
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            innerHasFocus = it.hasFocus
+                            onFocusState(it.isFocused)
+                            primaryFocusReporter(it.isFocused)
+                            if (it.isFocused) onFocused()
+                        }
                         .then(if (editing) Modifier else Modifier.focusOutline(HomeWidgetRadius))
                     else Modifier
                 ),
@@ -3077,6 +3232,16 @@ private fun JumpBackInHeroCard(
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val playFocus = primaryFocusRequester
         ?: remember { androidx.compose.ui.focus.FocusRequester() }
+    // Round 4: with a game loaded the Play pill carries
+    // this tile's primary stop — report its attachment
+    // to the registry census (with no game, the card
+    // container carries it instead).
+    val primaryAttachReporter = LocalTilePrimaryAttachReporter.current
+    androidx.compose.runtime.DisposableEffect(game != null, primaryFocusRequester) {
+        val carries = game != null && primaryFocusRequester != null
+        if (carries) primaryAttachReporter(true)
+        onDispose { if (carries) primaryAttachReporter(false) }
+    }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,

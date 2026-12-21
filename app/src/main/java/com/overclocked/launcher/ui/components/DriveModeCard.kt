@@ -331,6 +331,19 @@ fun DriveModeCardBody(
         } else {
             null
         }
+    // Round 4: as a home widget this body carries the
+    // tile's primary stop (the frame's primary requester
+    // via LocalTilePrimaryFocusRequester) so traversal
+    // claims can land here; the mode pills stay inner
+    // stops. The legacy section card passes its own
+    // requester explicitly and keeps that behavior.
+    val primaryFocusRequester = focusRequester ?: LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val primaryAttachReporter = LocalTilePrimaryAttachReporter.current
+    androidx.compose.runtime.DisposableEffect(primaryFocusRequester) {
+        if (primaryFocusRequester != null) primaryAttachReporter(true)
+        onDispose { if (primaryFocusRequester != null) primaryAttachReporter(false) }
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp),
@@ -339,13 +352,14 @@ fun DriveModeCardBody(
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
             .then(
-                if (focusRequester != null) {
-                    Modifier.focusRequester(focusRequester)
+                if (primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
                 } else Modifier
             )
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
             .onFocusChanged {
                 onFocusChanged(it.isFocused)
+                if (primaryFocusRequester != null) primaryFocusReporter(it.isFocused)
                 if (it.hasFocus) onFocused() else onFocusLost()
             }
             .focusOutline()
@@ -476,6 +490,16 @@ fun DriveModePlaceholderCard(
 ) {
     // Bug 7: square-grid row thresholds (see DriveModeCard).
     val tiny = effectiveSize.heightDp <= 90f
+    // Round 4: the placeholder carries the tile's
+    // primary stop too, so the tile stays claimable
+    // while ClusterTune state loads.
+    val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
+    val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val primaryAttachReporter = LocalTilePrimaryAttachReporter.current
+    androidx.compose.runtime.DisposableEffect(primaryFocusRequester) {
+        if (primaryFocusRequester != null) primaryAttachReporter(true)
+        onDispose { if (primaryFocusRequester != null) primaryAttachReporter(false) }
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = RoundedCornerShape(16.dp),
@@ -483,8 +507,14 @@ fun DriveModePlaceholderCard(
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
             .clip(RoundedCornerShape(16.dp))
+            .then(
+                if (primaryFocusRequester != null) {
+                    Modifier.focusRequester(primaryFocusRequester)
+                } else Modifier
+            )
             .combinedClickable(onClick = {}, onLongClick = onLongPress)
             .onFocusChanged {
+                if (primaryFocusRequester != null) primaryFocusReporter(it.isFocused)
                 if (it.isFocused) onFocused()
             }
             .focusOutline()

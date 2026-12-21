@@ -215,6 +215,132 @@ class HomeGridNavTest {
         assertEquals(Target.Edge, bare.entryTarget(null))
     }
 
+    /**
+     * Chris's page 1 shape (Dec 20 screenshots): Jump
+     * Back In Large across the top, Battery + All Games +
+     * Pick for me beneath, Thermals strip low. The R4
+     * trap: Down from JBI never left the widget.
+     */
+    private fun chrisPage1() = HomeGridNav.Grid(
+        tiles = listOf(
+            Tile("jbi", col = 0, row = 0, spanCols = 12, spanRows = 3),
+            Tile("battery", col = 0, row = 3, spanCols = 3, spanRows = 3),
+            Tile("allgames", col = 3, row = 3, spanCols = 6, spanRows = 2),
+            Tile("pickforme", col = 9, row = 3, spanCols = 3, spanRows = 2),
+            Tile("thermals", col = 3, row = 5, spanCols = 6, spanRows = 1)
+        ),
+        columns = 12,
+        emptyRowCount = 6
+    )
+
+    @Test fun downFromJumpBackInLandsOnTileBelow() {
+        val grid = chrisPage1()
+        // First Down candidate is the tile directly below
+        // JBI's left edge; the walk then continues down
+        // and back up through real stops.
+        assertEquals(
+            Target.Primary("battery"),
+            grid.step(Selection.TileSel("jbi"), FocusDirection.Down)
+        )
+        val targets = walk(
+            grid, Selection.TileSel("jbi"),
+            listOf(
+                FocusDirection.Down, FocusDirection.Right,
+                FocusDirection.Up, FocusDirection.Up
+            )
+        )
+        assertEquals(
+            listOf(
+                Target.Primary("battery"),
+                Target.Primary("allgames"),
+                Target.Primary("jbi"),
+                // Top edge: Edge hands Up to the stats claim.
+                Target.Edge
+            ),
+            targets
+        )
+    }
+
+    @Test fun deadFirstCandidateFallsToNextStop() {
+        // The R4 confinement mechanism: the first Down
+        // candidate's primary never attached (dead claim
+        // target). The ordered candidate list + first
+        // claimable selection must reach the next stop
+        // instead of dying into spatial search.
+        val grid = chrisPage1()
+        val candidates = grid.candidates(Selection.TileSel("jbi"), FocusDirection.Down)
+        assertEquals(Target.Primary("battery"), candidates.first())
+        val attached = setOf("jbi", "allgames", "pickforme", "thermals") // battery dead
+        val landed = HomeGridNav.firstClaimable(candidates) { target ->
+            when (target) {
+                is Target.Primary -> target.tileId in attached
+                is Target.EmptyCell -> true
+                Target.Edge -> false
+            }
+        }
+        assertEquals(Target.Primary("allgames"), landed)
+    }
+
+    @Test fun dockReturnLandsOnBottomTileNotEntry() {
+        val grid = chrisPage1()
+        // Bottom-most tile wins (battery bottom edge row 6,
+        // thermals row 6 — nearest center column breaks it).
+        assertEquals(Target.Primary("battery"), grid.dockReturnTarget(0))
+        assertEquals(Target.Primary("thermals"), grid.dockReturnTarget(6))
+        // Sparse page: dock return lands on its only tile.
+        val page2 = HomeGridNav.Grid(
+            tiles = listOf(Tile("solo", col = 3, row = 2, spanCols = 2, spanRows = 2)),
+            columns = 12,
+            emptyRowCount = 6
+        )
+        assertEquals(Target.Primary("solo"), page2.dockReturnTarget(0))
+        // Empty page: bottom empty cell, never Edge while
+        // the field exists.
+        val empty = HomeGridNav.Grid(emptyList(), columns = 12, emptyRowCount = 6)
+        assertEquals(Target.EmptyCell(4, 5), empty.dockReturnTarget(4))
+    }
+
+    @Test fun pageTwoLandingStaysOnPageTwo() {
+        // Sparse page 2: entry + reading-order fallback
+        // chain contains only page-2 stops — a failed
+        // first claim can never resolve to page 1's JBI.
+        val page2 = HomeGridNav.Grid(
+            tiles = listOf(Tile("solo", col = 3, row = 2, spanCols = 2, spanRows = 2)),
+            columns = 12,
+            emptyRowCount = 6
+        )
+        val chain = (listOf(page2.entryTarget(null)) + page2.readingOrderTargets()).distinct()
+        assertEquals(Target.Primary("solo"), chain.first())
+        assertTrue(chain.none { it == Target.Primary("jbi") })
+        // Even with the solo primary dead, the chain
+        // lands on a page-2 empty cell.
+        val landed = HomeGridNav.firstClaimable(chain) { it is Target.EmptyCell }
+        assertEquals(Target.EmptyCell(0, 0), landed)
+    }
+
+    @Test fun downScansPastEmptyBandToTileBelow() {
+        // Scroll-down shape: a fully empty band between
+        // the selection and a tile below (band rows past
+        // the empty field contribute occupied stops).
+        val grid = HomeGridNav.Grid(
+            tiles = listOf(
+                Tile("top", col = 0, row = 0, spanCols = 2, spanRows = 1),
+                Tile("deep", col = 0, row = 5, spanCols = 2, spanRows = 1)
+            ),
+            columns = 12,
+            emptyRowCount = 2
+        )
+        val candidates = grid.candidates(Selection.TileSel("top"), FocusDirection.Down)
+        assertEquals(
+            listOf(
+                Target.EmptyCell(0, 1),
+                Target.EmptyCell(1, 1),
+                Target.Primary("deep")
+            ),
+            candidates
+        )
+    }
+
     @Test fun everyLandingIsAPrimaryOrEmptyCellNeverAContainer() {
         // The #173 regression in one assertion: traversal
         // targets are tile primaries / empty cells only.

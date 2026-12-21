@@ -1956,11 +1956,30 @@ fun LauncherApp(
     val homeEntryClaims = remember { mutableMapOf<Int, () -> Boolean>() }
     val homeDirectionHandlers =
         remember { mutableMapOf<Int, (FocusDirection) -> Boolean>() }
+    // Round 4: per-page dock-return claims (bottom-most
+    // stop) and the stats-strip entry requester (Up at
+    // the grid's top edge claims the strip explicitly).
+    val homeDockReturnClaims = remember { mutableMapOf<Int, () -> Boolean>() }
+    val statsEntryFocusRequester = remember { FocusRequester() }
+    // Round 4 honesty: a page claim never falls back to
+    // another page's claim (the page-2 bounce: landing on
+    // page 2 claimed page 1's Jump Back In) and never
+    // reports a group request as landed (a direct group
+    // request parks focus on the group node — the #173
+    // bug). Unregistered page = false; callers retry.
     fun claimHomeEntry(page: Int): Boolean {
-        val claim = homeEntryClaims[page] ?: homeEntryClaims[0]
-        if (claim?.invoke() == true) return true
-        return runCatching { homeContentFocusRequester.requestFocus(); true }
-            .getOrDefault(false)
+        val claim = homeEntryClaims[page]
+        if (claim == null) {
+            com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                "entry claim page=$page: no claim registered (retry)"
+            )
+            return false
+        }
+        return claim.invoke()
+    }
+    fun claimHomeDockReturn(page: Int): Boolean {
+        val claim = homeDockReturnClaims[page] ?: return false
+        return claim.invoke()
     }
     // Bug 17 / Bug 3 (Dec 20 retest): per-screen content focus
     // groups, mirroring the home rescue. Entry seeding and the
@@ -2167,6 +2186,9 @@ fun LauncherApp(
         kotlinx.coroutines.delay(600)
         if (homeContentHasFocus || dockHasFocus) return@LaunchedEffect
         RiftEditFocus.log("watchdog: home focus lost — re-claiming content")
+        com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+            "watchdog: focus lost -> entry claim page=$currentHomePage"
+        )
         for (attempt in 0 until 10) {
             if (homeContentHasFocus) break
             // R3 hotfix: re-claim the tile primary, not
@@ -2225,10 +2247,13 @@ fun LauncherApp(
         }
         if (currentHomePage !in homePages.indices) return@LaunchedEffect
         RiftEditFocus.log("pages landing: page=$currentHomePage contentFocus=$homeContentHasFocus")
+        com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+            "landing: page=$currentHomePage contentFocus=$homeContentHasFocus"
+        )
         // Let the pager finish its transition and the incoming
         // page attach the content requester before asking.
         delay(400)
-        repeat(6) { attempt ->
+        repeat(10) { attempt ->
             if (homeContentHasFocus) {
                 RiftEditFocus.log("pages landing ok: page=$currentHomePage after $attempt tries")
                 return@LaunchedEffect
@@ -5522,6 +5547,18 @@ fun LauncherApp(
                         if (dockVisible || dockAutoHide == DockAutoHide.OFF) return@onPreviewKeyEvent false
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
+                        // Round 4: arithmetic grid travel
+                        // first (see the dock-visible Down
+                        // interceptor) — spatial search is
+                        // the grid-edge fall-through only.
+                        if (screen == Screen.HOME && homeContentHasFocus && !dockHasFocus &&
+                            homeDirectionHandlers[currentHomePage]?.invoke(FocusDirection.Down) == true
+                        ) {
+                            com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                "root Down(hidden dock): arithmetic claimed"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
                         // We perform the move ourselves and consume the
                         // key, so the default traversal does not move
                         // a second stop for the same press.
@@ -5562,6 +5599,38 @@ fun LauncherApp(
                         if (quickSettingsOpen || setupOpen || addWidgetPickerOpen) return@onPreviewKeyEvent false
                         if (statDetail != null || emulatorPickerGame != null || ctShowOpen) return@onPreviewKeyEvent false
                         if (artworkBrowserTarget != null || retargetHeroWidget != null || fitEditorTarget != null) return@onPreviewKeyEvent false
+                        // Round 4: arithmetic grid travel
+                        // first on Home (this root preview
+                        // interceptor otherwise preempts the
+                        // grid handler with spatial search
+                        // on every Up press — the R4 trap).
+                        // At the grid's top edge the handler
+                        // returns false and spatial runs; if
+                        // spatial also fails while content
+                        // holds focus, claim the stats
+                        // strip explicitly (spatial search
+                        // exiting the grid group never
+                        // reached it on device).
+                        if (screen == Screen.HOME && homeContentHasFocus && !dockHasFocus) {
+                            if (homeDirectionHandlers[currentHomePage]?.invoke(FocusDirection.Up) == true) {
+                                com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                    "root Up: arithmetic claimed (page=$currentHomePage)"
+                                )
+                                return@onPreviewKeyEvent true
+                            }
+                            if (focusManager.moveFocus(FocusDirection.Up)) {
+                                com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                    "root Up: spatial moved (grid edge fall-through)"
+                                )
+                                return@onPreviewKeyEvent true
+                            }
+                            val statsOk = runCatching { statsEntryFocusRequester.requestFocus() }
+                                .isSuccess
+                            com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                "root Up: spatial failed -> stats claim req=$statsOk"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
                         if (focusManager.moveFocus(FocusDirection.Up)) return@onPreviewKeyEvent true
                         // Bug 3 (Dec 20): the rescue below used to
                         // request the content group only on HOME,
@@ -5591,8 +5660,15 @@ fun LauncherApp(
                             // the tile primary; other
                             // screens keep their group
                             // claims (verified working).
+                            // Round 4: dock return re-enters
+                            // at the grid's bottom-most stop
+                            // (dock-return claim), falling
+                            // back to the entry claim only
+                            // when no dock-return claim is
+                            // registered.
                             val landed = if (screen == Screen.HOME) {
-                                claimHomeEntry(currentHomePage)
+                                claimHomeDockReturn(currentHomePage) ||
+                                    claimHomeEntry(currentHomePage)
                             } else {
                                 val contentRequester = when (screen) {
                                     Screen.LIBRARY -> libraryContentFocusRequester
@@ -5651,7 +5727,37 @@ fun LauncherApp(
                             else -> homeContentHasFocus
                         }
                         if (!contentHasFocus || dockHasFocus) return@onPreviewKeyEvent false
-                        if (focusManager.moveFocus(FocusDirection.Down)) return@onPreviewKeyEvent true
+                        // Round 4 (Dec 20): arithmetic grid
+                        // travel FIRST. This root interceptor
+                        // runs in the preview phase, before
+                        // the pager/card handlers, so its
+                        // spatial moveFocus preempted the
+                        // arithmetic handler on every Down
+                        // press — spatial search from Jump
+                        // Back In's inner stops never left
+                        // the widget, and its failure yanked
+                        // focus to the dock (Chris's R4
+                        // trap). The grid handler now gets
+                        // the press first; spatial + dock
+                        // rescue run only at the grid's
+                        // bottom edge.
+                        if (screen == Screen.HOME &&
+                            homeDirectionHandlers[currentHomePage]?.invoke(FocusDirection.Down) == true
+                        ) {
+                            com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                "root Down: arithmetic claimed (page=$currentHomePage)"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        if (focusManager.moveFocus(FocusDirection.Down)) {
+                            com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                                "root Down: spatial moved (grid edge fall-through)"
+                            )
+                            return@onPreviewKeyEvent true
+                        }
+                        com.overclocked.launcher.ui.components.HomeFocusDebug.event(
+                            "root Down: spatial failed -> dock Home"
+                        )
                         runCatching { homeFocusRequester.requestFocus() }
                         true
                     }
@@ -5988,6 +6094,11 @@ fun LauncherApp(
                                     if (handler == null) homeDirectionHandlers.remove(homePage)
                                     else homeDirectionHandlers[homePage] = handler
                                 },
+                                onRegisterDockReturnClaim = { claim ->
+                                    if (claim == null) homeDockReturnClaims.remove(homePage)
+                                    else homeDockReturnClaims[homePage] = claim
+                                },
+                                statsEntryFocusRequester = statsEntryFocusRequester,
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
@@ -6736,6 +6847,19 @@ fun LauncherApp(
                                 }
                             }
                     )
+                }
+
+                // Round 4 DEBUG FOCUS readout (Dec 20, 2026):
+                // Home focus survived three fix rounds on code
+                // reading, so this build ships evidence. The
+                // overlay mirrors HomeFocusDebug: handler path
+                // per D-pad press, model target, requester
+                // attachment, claim result, verified focus,
+                // and the primary-registry census. DEBUG
+                // builds only; remove once round 4 holds on
+                // Chris's Odin (logcat lines stay).
+                if (com.overclocked.launcher.BuildConfig.DEBUG && screen == Screen.HOME) {
+                    HomeFocusDebugOverlay()
                 }
 
                 // Fixed top bar (v0.1.11): the status bar (battery % /
@@ -10280,4 +10404,51 @@ internal fun appLookMenuRows(
         com.overclocked.launcher.ui.components.YMenuRow(label, icons.Close) { onReset(slot) }
     }
     return looks + change + resets
+}
+
+// Round 4 DEBUG FOCUS readout body (Dec 20, 2026). Lives in
+// its own composable: inlining it in LauncherApp pushed that
+// method past the JVM 64KB limit ("Method too large" codegen
+// failure). Mirrors HomeFocusDebug: registry census, verified
+// focus, last audit events. DEBUG-gated at the call site;
+// delete with HomeFocusDebug once round 4 holds on device.
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.HomeFocusDebugOverlay() {
+    Box(
+        modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(start = 12.dp, top = 64.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.72f))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Column {
+            Text(
+                "DEBUG FOCUS (R4 audit — screenshot this)",
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                color = Color(0xFFFFD166),
+                maxLines = 1
+            )
+            Text(
+                com.overclocked.launcher.ui.components.HomeFocusDebug.registryLine.value,
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 2
+            )
+            Text(
+                com.overclocked.launcher.ui.components.HomeFocusDebug.focusedLine.value,
+                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                maxLines = 1
+            )
+            com.overclocked.launcher.ui.components.HomeFocusDebug.events.forEach { line ->
+                Text(
+                    line,
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFB9F6CA),
+                    maxLines = 2
+                )
+            }
+        }
+    }
 }

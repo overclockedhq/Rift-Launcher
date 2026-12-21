@@ -218,11 +218,16 @@ fun UnifiedHomeScreen(
     // dock finds nothing (sparse free-placement grid), so stick-up
     // can never trap focus in the dock.
     contentFocusRequester: FocusRequester? = null,
+    // Round 4: stats-strip entry claim (Up at the grid's
+    // top edge). Attached only on the current page, like
+    // contentFocusRequester (Note 10).
+    statsEntryFocusRequester: FocusRequester? = null,
     // R3 hotfix: registration passthrough for the widgets
     // section's primary-targeted entry claim and grid
     // directional handler (see HomeWidgetsSection).
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     onRegisterDirectionHandler: (((FocusDirection) -> Boolean)?) -> Unit = {},
+    onRegisterDockReturnClaim: ((() -> Boolean)?) -> Unit = {},
     // Bug 17: tile to re-focus when the section (re)composes
     // after a tab round-trip — the origin tile, restored.
     restoreTileId: String? = null,
@@ -510,6 +515,7 @@ fun UnifiedHomeScreen(
                     },
                     onDragFingerY = { localY -> autoScroll.fingerRootY = stripTopY + localY },
                     dragScrollCompPx = autoScroll.compensationPx,
+                    entryFocusRequester = if (contentFocusRequester != null) statsEntryFocusRequester else null,
                     // Continuous canvas: the strip keeps one
                     // page's width at the canvas start instead of
                     // stretching across the whole canvas.
@@ -613,6 +619,7 @@ fun UnifiedHomeScreen(
                     restoreTileId = restoreTileId,
                     onRegisterEntryClaim = onRegisterEntryClaim,
                     onRegisterDirectionHandler = onRegisterDirectionHandler,
+                    onRegisterDockReturnClaim = onRegisterDockReturnClaim,
                     modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
                 )
             }

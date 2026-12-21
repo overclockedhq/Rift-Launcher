@@ -819,6 +819,12 @@ fun StatsStrip(
     // Home refresh focus sweep: strip tiles report focus like
     // flow widgets, so Y never opens a stale tile's menu.
     onFocusedItem: (FocusedHomeItem?) -> Unit = {},
+    // Round 4: deterministic Up-from-grid entry — the
+    // first visible stat carries this requester so an
+    // Up press at the grid's top edge claims the strip
+    // explicitly instead of relying on spatial search
+    // exiting the grid's focus group.
+    entryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     modifier: Modifier = Modifier
 ) {
     val visible = statOrder.filter { it !in hiddenStats }
@@ -883,6 +889,7 @@ fun StatsStrip(
                 onDropOutside = { bottomEdgePx -> onDropStatOutside(key, col, bottomEdgePx) },
                 onDragFingerY = onDragFingerY,
                 dragScrollCompPx = dragScrollCompPx,
+                entryFocusRequester = if (key == visible.firstOrNull()) entryFocusRequester else null,
                 onFocused = { onFocusedItem(FocusedHomeItem(widgetId = "stat:$key")) },
                 onFocusLost = { onFocusedItem(focusLostItem("stat:$key")) },
                 onResizeLive = { dragSizes = dragSizes + (key to it) },
@@ -960,6 +967,8 @@ private fun StatTile(
     // during this drag.
     dragScrollCompPx: Float = 0f,
     onFocused: () -> Unit = {},
+    // Round 4: strip entry requester (first stat only).
+    entryFocusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     // Fix round (Notes 12/22): report focus loss too, so the
     // X key never acts on a stat tile focus has left.
     onFocusLost: () -> Unit = {},
@@ -976,7 +985,8 @@ private fun StatTile(
     // tile's focus deterministically (bounded retry, logged),
     // the same claim discipline the widget frames use — the
     // outline lands on the grabbed stat once, immediately.
-    val statFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val ownStatFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val statFocus = entryFocusRequester ?: ownStatFocus
     var statFocused by remember { mutableStateOf(false) }
     LaunchedEffect(pickedUp) {
         if (pickedUp) {
