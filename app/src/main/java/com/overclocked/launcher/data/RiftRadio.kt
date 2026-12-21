@@ -800,7 +800,7 @@ object RiftRadio {
     // ---- Prefs ----
 
     fun enabledFlow(context: Context): Flow<Boolean> =
-        context.downloadsDataStore.data.map { it[ENABLED_KEY] ?: false }
+        context.downloadsDataStore.data.map { it[ENABLED_KEY] ?: true }
 
     fun mixFlow(context: Context): Flow<RadioMix> =
         context.downloadsDataStore.data.map {
@@ -1632,6 +1632,7 @@ object RiftRadio {
             _state.value = State.Downloading(percent = 100, phase = phase)
             refreshDownloaded()
             if (!moveTo(RadioDownloadPhase.READY)) return
+            setPackState(pack.id, PackState(PackStatus.INSTALLED, 100))
             val pending = pendingPlayTrackId
             val readyNow = _state.value as? State.Ready
             when {
