@@ -103,10 +103,10 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.platform.LocalDensity
 
-private val PERF_LABELS = listOf(0 to "Standard", 1 to "Performance", 2 to "High")
-private val FAN_LABELS = listOf(0 to "Off", 1 to "Quiet", 4 to "Smart", 5 to "Sport")
-private const val PERF_HIGH = 2
-private val HIGH_PERF_DISABLED_FANS = setOf(0, 1)
+internal val PERF_LABELS = listOf(0 to "Standard", 1 to "Performance", 2 to "High")
+internal val FAN_LABELS = listOf(0 to "Off", 1 to "Quiet", 4 to "Smart", 5 to "Sport")
+internal const val PERF_HIGH = 2
+internal val HIGH_PERF_DISABLED_FANS = setOf(0, 1)
 
 fun fanLabel(v: Int?) = FAN_LABELS.firstOrNull { it.first == v }?.second ?: "–"
 fun perfLabel(v: Int?) = PERF_LABELS.firstOrNull { it.first == v }?.second ?: "–"
@@ -309,7 +309,7 @@ private fun OpenFooter(a: CcActions) {
 }
 
 @Composable
-private fun Presets(ui: CcUi, a: CcActions) {
+internal fun Presets(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Preset.entries.forEach { p ->
@@ -632,7 +632,7 @@ private fun BarCard(name: String, num: String, frac: Float, accent: Color, detai
 }
 
 @Composable
-private fun SegLg(
+internal fun SegLg(
     options: List<Pair<Int, String>>,
     selected: Int?,
     failed: Boolean,
@@ -778,7 +778,7 @@ private fun OverlayOptionsContent(ui: CcUi, a: CcActions) {
 }
 
 /** Receives the bounds (in the panel Box) of the header overlay options button, so the dropdown opens right under it. */
-private val LocalCcOverlayMenuAnchor = staticCompositionLocalOf<(Rect) -> Unit> { {} }
+internal val LocalCcOverlayMenuAnchor = staticCompositionLocalOf<(Rect) -> Unit> { {} }
 
 /**
  * Overlay options toggle in the header, beside the OVL button: an accent-filled pill with a
@@ -786,7 +786,7 @@ private val LocalCcOverlayMenuAnchor = staticCompositionLocalOf<(Rect) -> Unit> 
  * controller) drops the overlay options menu down from the top right.
  */
 @Composable
-private fun OverlayOptionsMenuButton(accent: Color) {
+internal fun OverlayOptionsMenuButton(accent: Color) {
     val open by CcPanelState.overlayMenuOpenFlow.collectAsState()
     val report = LocalCcOverlayMenuAnchor.current
     Box(
@@ -819,7 +819,7 @@ private fun OverlayOptionsMenuButton(accent: Color) {
  * Touch outside it closes it; B / Back closes it first (see the panel key handlers).
  */
 @Composable
-private fun androidx.compose.foundation.layout.BoxScope.OverlayOptionsDropdown(ui: CcUi, a: CcActions, anchor: Rect?) {
+internal fun androidx.compose.foundation.layout.BoxScope.OverlayOptionsDropdown(ui: CcUi, a: CcActions, anchor: Rect?) {
     val accent = ui.accent
     val density = LocalDensity.current
     val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -986,8 +986,8 @@ private fun FanSection(ui: CcUi, a: CcActions, edit: Boolean) {
     }
 }
 
-private val CLUSTER_LABELS = listOf(0 to "Chill", 1 to "Balanced", 2 to "Sport", 3 to "Beast")
-private val CLUSTER_NOTES = listOf("Lowest power, coolest", "Everyday gaming", "One step below full", "Full stock clocks")
+internal val CLUSTER_LABELS = listOf(0 to "Chill", 1 to "Balanced", 2 to "Sport", 3 to "Beast")
+internal val CLUSTER_NOTES = listOf("Lowest power, coolest", "Everyday gaming", "One step below full", "Full stock clocks")
 
 /**
  * Build 34: CPU cluster caps through ClusterTune's public API (Chill, Balanced,
@@ -1037,7 +1037,7 @@ private fun ClusterSection(ui: CcUi, a: CcActions, edit: Boolean) {
 }
 
 @Composable
-private fun ClusterLink(label: String, accent: Color, onClick: () -> Unit) {
+internal fun ClusterLink(label: String, accent: Color, onClick: () -> Unit) {
     Row(Modifier.padding(top = 8.dp).ccClick(6.dp) { onClick() }, verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = sans(14f, 800, accent))
         Spacer(Modifier.width(6.dp))
@@ -1056,7 +1056,7 @@ private fun Sliders(ui: CcUi, a: CcActions) {
 
 /** Dec 16: Rift Radio now playing, wired to the existing RiftRadio player. */
 @Composable
-private fun RadioRow(ui: CcUi, a: CcActions) {
+internal fun RadioRow(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val enabled = ui.radioTitle != null
     Column(
@@ -1243,7 +1243,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.WifiDetailView(ui: Cc
 }
 
 @Composable
-private fun SliderRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: Float, accent: Color, labelWidth: Int = 92, onChange: (Float) -> Unit) {
+internal fun SliderRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: Float, accent: Color, labelWidth: Int = 92, onChange: (Float) -> Unit) {
     var width by remember { mutableStateOf(1) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.size(32.dp).background(Cc.Card2, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
@@ -1353,7 +1353,7 @@ object CcOpenFocus { var tile: TileId? = null }
 private const val TilesPerRow = 4
 
 @Composable
-private fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, ssid: String? = null, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun Tog(t: TileUi, accent: Color, edit: Boolean, modifier: Modifier = Modifier, ssid: String? = null, lit: Boolean = false, onFocus: (Boolean) -> Unit = {}, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val ringC = t.ringColor ?: accent
     // Mockup pass: wide pill tile, icon on the left, name with its state underneath.
     Row(
@@ -1414,7 +1414,7 @@ fun TileId.icon() = when (this) {
 }
 
 @Composable
-private fun Actions(ui: CcUi, a: CcActions) {
+internal fun Actions(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -1850,7 +1850,7 @@ private fun SquareMeter(label: String, big: String, small: String, smallTag: Str
 
 /** Mockup battery tile: three spaced readouts instead of one bar. */
 @Composable
-private fun BatteryReadouts(s: CcStats, accent: Color) {
+internal fun BatteryReadouts(s: CcStats, accent: Color) {
     Row(
         Modifier.fillMaxWidth()
             .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
@@ -1892,7 +1892,7 @@ private fun HeaderStatus(ui: CcUi, accent: Color) {
 
 /** Mockup "prime" card: a titled block with icon, subtitle and the existing controls inside. */
 @Composable
-private fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, trailing: String?, content: @Composable () -> Unit) {
+internal fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, trailing: String?, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(18.dp)).padding(14.dp),
@@ -1920,7 +1920,7 @@ private fun meterKeyOf(m: CcMeter) = when (m) {
 
 /** Overlay toggle in the gap under the header status pill: "OVL" in accent when on, muted when off. */
 @Composable
-private fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTap: () -> Unit) {
+internal fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTap: () -> Unit) {
     Box(
         Modifier.padding(top = 2.dp).size(48.dp)
             .then(if (edit) Modifier else Modifier.ccClick(999.dp) { onTap() })

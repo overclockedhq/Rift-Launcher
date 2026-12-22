@@ -49,6 +49,7 @@ object CcIcons {
     val Moon = icon("moon", listOf("M15 3.5A8.5 8.5 0 1 0 20.5 14 7 7 0 0 1 15 3.5z"))
     val Plane = icon("plane", listOf("M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9L2 14v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5L21 16z"))
     val Bolt = icon("bolt", listOf("M13 2 4 14h8l-1 8 9-12h-8l1-8z"))
+    val Fan = icon("fan", listOf("M12 12c0-4 1.2-7.5 4.2-8.2 1.6 2.6.6 6.2-1.4 8.2", "M12 12c3.5 2 7.1 2.4 9.2.2-1.4-2.8-5-3.6-8.2-2.6", "M12 12c-3.5 2-4.8 5.4-3.2 8.2 3-.4 5.4-3.2 5.8-6.4", "M12 12c-2-3.5-5.6-5.2-8.4-3.8 1.2 2.9 4.4 4.6 7.6 4.2"), listOf(circle(12f, 12f, 1.6f)))
     val Pad = icon("pad", listOf(rect(2f, 7f, 20f, 11f, 4f), "M7 12h.01M9.5 10v4M7.5 12h3M16 11.2h.01M18 13h.01"))
     val Trig = icon("trig", listOf("M4 16V9a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v7", "M8 16h8", "M7 12h2M15 12h2"))
     val Led = icon("led", listOf(circle(12f, 12f, 4f), "M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"))

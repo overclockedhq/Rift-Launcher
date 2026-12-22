@@ -413,4 +413,12 @@ object DualScreenBus {
 
     /** Launches a game by id (set by the launcher host; quick-actions rail and Home shelf use it). */
     @Volatile var launchGame: ((String) -> Unit)? = null
+
+    /**
+     * Compact bottom Control Center paging. Set while that panel is on the
+     * physical bottom screen; L1 / R1 call [compactControlPage] with -1 / +1.
+     */
+    @Volatile var compactControlActive: Boolean = false
+    @Volatile var compactControlPage: ((Int) -> Unit)? = null
+    @Volatile var bottomControlKeys: ((android.view.KeyEvent) -> Boolean)? = null
 }

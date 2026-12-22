@@ -333,8 +333,22 @@ class MainActivity : ComponentActivity() {
             com.overclocked.launcher.controlcenter.ControlCenterOverlay.dispatchExternalKey(event)
             return true
         }
-        return com.overclocked.launcher.ui.dual.DualStickCombo.handle(event) ||
-            com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+        // Simulated bottom view: keys stay on this window, so the compact Control Center
+        // gets L1 / R1 and the rest of its controller handling here.
+        val dualSimBottom = com.overclocked.launcher.data.DualScreenBus.simulating.value &&
+            com.overclocked.launcher.data.DualScreenPrefs.previewBottom.value
+        if (com.overclocked.launcher.ui.dual.DualStickCombo.handle(event) ||
+            com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event)
+        ) return true
+        if (dualSimBottom && com.overclocked.launcher.data.DualScreenBus.bottomControlKeys?.invoke(event) == true) return true
+        if (dualSimBottom && event.keyCode == KeyEvent.KEYCODE_BUTTON_A &&
+            com.overclocked.launcher.data.DualScreenBus.bottomControlKeys != null
+        ) {
+            return super.dispatchKeyEvent(
+                KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState)
+            )
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

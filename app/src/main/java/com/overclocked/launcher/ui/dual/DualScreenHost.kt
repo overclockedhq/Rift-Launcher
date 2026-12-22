@@ -217,8 +217,17 @@ private class RiftBottomPresentation(
         super.onStop()
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        DualStickCombo.handle(event) || DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (DualStickCombo.handle(event) || DualFocusCombo.handle(event)) return true
+        if (DualScreenBus.bottomControlKeys?.invoke(event) == true) return true
+        // A activates the focused compact-panel control, same as the overlay panel.
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_A && DualScreenBus.bottomControlKeys != null) {
+            return super.dispatchKeyEvent(
+                android.view.KeyEvent(event.downTime, event.eventTime, event.action, android.view.KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState)
+            )
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
