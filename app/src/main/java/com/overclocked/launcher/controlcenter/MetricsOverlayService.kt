@@ -136,6 +136,8 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
     private var transparent by mutableStateOf(false)
     private var opacity by mutableStateOf(1f)
     private var alignment by mutableStateOf(OverlayAlignment.LEFT)
+    /** Top bar HUD text size (fraction of the default; 1 = current default = max). */
+    private var topBarScale by mutableStateOf(1f)
     private var posX by mutableStateOf(0)
     private var posY by mutableStateOf(0)
 
@@ -170,6 +172,7 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             transparent = cfg.overlayBackgroundEnum == OverlayBackground.TRANSPARENT
             opacity = cfg.overlayOpacityValue
             alignment = cfg.overlayAlignmentEnum
+            topBarScale = cfg.overlayTopBarScaleValue
             metrics = cfg.overlayMetricList.ifEmpty { OverlayMetric.Defaults }
             clampPos()
             if (metricsOn) {
@@ -199,6 +202,7 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                     transparent = c.overlayBackgroundEnum == OverlayBackground.TRANSPARENT
                     opacity = c.overlayOpacityValue
                     alignment = c.overlayAlignmentEnum
+                    topBarScale = c.overlayTopBarScaleValue
                     val newStyle = c.overlayStyleEnum
                     if (view == null) {
                         // Turned back on while the service stayed
@@ -257,6 +261,7 @@ class MetricsOverlayService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                         transparent = transparent,
                         opacity = opacity,
                         alignment = alignment,
+                        textScale = topBarScale,
                         onTap = { openOverlayOptions() },
                     )
                 } else {

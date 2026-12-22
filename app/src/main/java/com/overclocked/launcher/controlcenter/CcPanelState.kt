@@ -19,4 +19,14 @@ object CcPanelState {
     val overlayOptions: StateFlow<Boolean> = _overlayOptions
     fun requestOverlayOptions() { _overlayOptions.value = true }
     fun clearOverlayOptions() { _overlayOptions.value = false }
+
+    /**
+     * True while the Control Center's top-right overlay options dropdown is open, so B / Back
+     * closes the dropdown first instead of the whole panel.
+     */
+    private val _overlayMenuOpen = MutableStateFlow(false)
+    val overlayMenuOpenFlow: StateFlow<Boolean> = _overlayMenuOpen
+    var overlayMenuOpen: Boolean
+        get() = _overlayMenuOpen.value
+        set(v) { _overlayMenuOpen.value = v }
 }

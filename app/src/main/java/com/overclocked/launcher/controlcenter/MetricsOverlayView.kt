@@ -143,9 +143,15 @@ fun MetricsOverlayTopBar(
     /** Dec 16: background opacity 0..1 from the transparency slider. */
     opacity: Float = if (transparent) 0f else 1f,
     alignment: OverlayAlignment = OverlayAlignment.LEFT,
+    /**
+     * Top bar HUD text size as a fraction of the default (1.0 = 100%, the current default and the
+     * maximum). Clamped to [OverlayTopBarScale.MIN]..1, so the bar only ever shrinks.
+     */
+    textScale: Float = 1f,
     /** Dec 16: a tap on the bar opens the overlay options (in the control center). */
     onTap: () -> Unit = {},
 ) {
+    val s = OverlayTopBarScale.clamp(textScale)
     fun readable(style: TextStyle) = if (opacity < 0.5f) style.copy(
         shadow = Shadow(Color.Black.copy(alpha = 0.9f), Offset(0f, 2f), 6f)
     ) else style
@@ -165,11 +171,11 @@ fun MetricsOverlayTopBar(
                     strokeWidth = 1.dp.toPx(),
                 )
             }
-            .padding(horizontal = 12.dp, vertical = 3.dp),
+            .padding(horizontal = 12.dp, vertical = (3 * s).dp),
         // Tight cluster anchored to the chosen edge: adding metrics
         // grows it away from that edge.
         horizontalArrangement = Arrangement.spacedBy(
-            10.dp,
+            (10 * s).dp,
             when (alignment) {
                 OverlayAlignment.LEFT -> Alignment.Start
                 OverlayAlignment.CENTER -> Alignment.CenterHorizontally
@@ -181,9 +187,9 @@ fun MetricsOverlayTopBar(
         metrics.forEach { m ->
             // One inline line per metric: "CPU 71°", "FPS 59".
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(m.shortLabel, style = readable(mono(8f, 700, Cc.Muted, 0.08f)))
-                Spacer(Modifier.width(4.dp))
-                Text(m.value(stats) ?: "—", style = readable(sans(13f, 800, Cc.Ink)))
+                Text(m.shortLabel, style = readable(mono(8f * s, 700, Cc.Muted, 0.08f)), maxLines = 1, softWrap = false)
+                Spacer(Modifier.width((4 * s).dp))
+                Text(m.value(stats) ?: "-", style = readable(sans(13f * s, 800, Cc.Ink)), maxLines = 1, softWrap = false)
             }
         }
     }

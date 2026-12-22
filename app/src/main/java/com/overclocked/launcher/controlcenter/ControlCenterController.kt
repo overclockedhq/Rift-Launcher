@@ -81,7 +81,7 @@ class ControlCenterController(
         // Dec 16: the panel reads Rift's Settings transparency + Solid tiles instead of its own glass slider.
         scope.launch { launcherRepo.tileOpacity.collect { o -> ui = ui.copy(launcherTileOpacity = o) } }
         scope.launch { launcherRepo.solidTiles.collect { s -> ui = ui.copy(solidTiles = s) } }
-        scope.launch { CcPanelState.overlayOptions.collect { o -> ui = ui.copy(overlayOptionsOpen = o); if (o) CcPanelState.clearOverlayOptions() } }
+        scope.launch { CcPanelState.overlayOptions.collect { o -> ui = ui.copy(overlayOptionsOpen = o); if (o) { CcPanelState.clearOverlayOptions(); scope.launch { kotlinx.coroutines.delay(1500); ui = ui.copy(overlayOptionsOpen = false) } } } }
         scope.launch {
             com.overclocked.launcher.data.RiftRadio.state.collect { st ->
                 val ready = st as? com.overclocked.launcher.data.RiftRadio.State.Ready
@@ -1024,6 +1024,10 @@ class ControlCenterController(
 
     override fun setOverlayBackground(background: OverlayBackground) {
         scope.launch { repo.update { it.copy(overlayBackground = background.name) } }
+    }
+
+    override fun setOverlayTopBarScale(v: Float) {
+        scope.launch { repo.update { it.copy(overlayTopBarScale = OverlayTopBarScale.clamp(v)) } }
     }
 
     override fun setOverlayAlignment(alignment: OverlayAlignment) {

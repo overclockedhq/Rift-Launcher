@@ -94,6 +94,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.platform.LocalDensity
 
 private val PERF_LABELS = listOf(0 to "Standard", 1 to "Performance", 2 to "High")
 private val FAN_LABELS = listOf(0 to "Off", 1 to "Quiet", 4 to "Smart", 5 to "Sport")
@@ -107,6 +115,7 @@ fun perfLabel(v: Int?) = PERF_LABELS.firstOrNull { it.first == v }?.second ?: "�
  * The glass panel itself (no veil, no window). All sizes are mockup CSS px
  * (see [Cc]); wrap in [ControlCenterScale] when hosting on a device.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifier, drawHandle: Boolean = true, handleInside: Boolean = false, showStatusPill: Boolean = true) {
     val accent = ui.accent
@@ -116,8 +125,18 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
     else RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
     val sign = if (right) -1f else 1f
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalCcAccent provides accent, LocalCcShowStatusPill provides showStatusPill) {
-        Box(modifier.width(cfg.panelWidth.px.dp).fillMaxHeight()) {
+    // Top-right overlay options dropdown: open state lives in CcPanelState so B / Back can close it.
+    val menuOpen by CcPanelState.overlayMenuOpenFlow.collectAsState()
+    val menuAllowed = ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail
+    val showMenu = menuOpen && menuAllowed
+    var menuAnchor by remember { mutableStateOf<Rect?>(null) }
+    var panelRoot by remember { mutableStateOf(Offset.Zero) }
+    // Dec 16: tapping the live overlay opens the panel with its overlay options open.
+    LaunchedEffect(ui.overlayOptionsOpen) { if (ui.overlayOptionsOpen) CcPanelState.overlayMenuOpen = true }
+    LaunchedEffect(menuAllowed) { if (!menuAllowed) CcPanelState.overlayMenuOpen = false }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { CcPanelState.overlayMenuOpen = false } }
+    androidx.compose.runtime.CompositionLocalProvider(LocalCcAccent provides accent, LocalCcShowStatusPill provides showStatusPill, LocalCcOverlayMenuAnchor provides { r: Rect -> menuAnchor = r.translate(-panelRoot) }) {
+        Box(modifier.width(cfg.panelWidth.px.dp).fillMaxHeight().onGloballyPositioned { panelRoot = it.positionInRoot() }) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -126,12 +145,24 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                     .clip(shape)
                     .drawBehind { drawGlass(accent, if (ui.solidTiles) 0.97f else (ui.launcherTileOpacity ?: cfg.glass).coerceIn(0.2f, 1f), right) }
             )
-            ScrollingPanelBody(
-                ui, actions,
-                Modifier
-                    .fillMaxSize()
-                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp),
-            )
+            Box(
+                Modifier.fillMaxSize()
+                    // While the dropdown is open, focus stays inside it (the panel underneath cannot take focus).
+                    .focusProperties { enter = { if (showMenu) androidx.compose.ui.focus.FocusRequester.Cancel else androidx.compose.ui.focus.FocusRequester.Default } }
+                    .focusGroup()
+            ) {
+                ScrollingPanelBody(
+                    ui, actions,
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp),
+                )
+            }
+            if (showMenu) OverlayOptionsDropdown(ui, actions, if (cfg.hidden(CcSection.HEADER)) null else menuAnchor)
+            // If the header module was removed in edit mode, keep the options reachable at the top right.
+            if (cfg.hidden(CcSection.HEADER) && !showMenu && menuAllowed) {
+                Box(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 18.dp)) { OverlayOptionsMenuButton(accent) }
+            }
             if (drawHandle) {
                 Box(
                     Modifier
@@ -519,7 +550,7 @@ private fun SectionBlocks(ui: CcUi, a: CcActions, edit: Boolean) {
             cur == CcSection.BATTERY -> { Box(Modifier.fillMaxWidth().padding(bottom = if (edit) 12.dp else 14.dp)) { bat() }; i++ }
             cur == CcSection.PERF -> { PerfSection(ui, a, edit); i++ }
             cur == CcSection.FAN -> { FanSection(ui, a, edit); i++ }
-            cur == CcSection.METRICS -> { MetricsSection(ui, a, edit); i++ }
+            cur == CcSection.METRICS -> { i++ }
             cur == CcSection.PRESETS -> { Module(cur) { Presets(ui, a) }; i++ }
             cur == CcSection.STATS -> { Module(cur) { StatsSection(ui, a, edit) }; i++ }
             cur == CcSection.SLIDERS -> { Box(Modifier.fillMaxWidth()) { Module(cur) { Sliders(ui, a) } }; i++ }
@@ -643,118 +674,253 @@ private fun SegLg(
 }
 
 /**
- * Metrics overlay picker (v0.4.2, concept "Shown on overlay"): the metrics
- * as checkboxes that apply immediately, plus Reset. The concept's Done
- * button has no meaning here — the picker is a live section of the panel,
- * not a modal. Below the checkboxes: the style (Pill / Top bar), the pill
- * size preset (pill only), and the shared background (Opaque /
- * Transparent) for both styles.
+ * Overlay options content (v0.4.2 picker, now in the top-right dropdown beside OVL): the metrics
+ * as checkboxes that apply immediately, the style (Pill / Top bar), the pill size preset (pill
+ * only), the top bar alignment and HUD text size (top bar only), the background transparency
+ * slider, and Reset.
  */
 @Composable
-private fun MetricsSection(ui: CcUi, a: CcActions, edit: Boolean) {
+private fun OverlayOptionsContent(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val canOverlay = Settings.canDrawOverlays(LocalContext.current)
     val style = ui.config.overlayStyleEnum
-    Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
-        Editable(edit, accent, 14, minus = { a.removeSection(CcSection.METRICS) }, a = a, section = CcSection.METRICS, highlighted = ui.editHighlight == "METRICS", picked = ui.pickedSection == CcSection.METRICS) {
-            Column {
-                // Dec 16: the metric options are collapsed behind "Overlay options" in the main
-                // view; the quick toggle in the header turns the overlay itself on or off.
-                var expanded by remember { mutableStateOf(ui.overlayOptionsOpen) }
-                androidx.compose.runtime.LaunchedEffect(ui.overlayOptionsOpen) { if (ui.overlayOptionsOpen) expanded = true }
-                Row(Modifier.fillMaxWidth().ccClick { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { Kicker("Overlay options", accent, if (ui.config.overlayOn) "On" else null) }
-                    if (!edit) Text(if (expanded) "Hide" else "Show", style = mono(11f, 700, accent, 0.1f))
-                }
-                if (edit || expanded) Column {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OverlayMetric.entries.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { m ->
-                                MetricCheck(
-                                    m = m,
-                                    on = m.name in ui.config.overlayMetrics,
-                                    accent = accent,
-                                    modifier = Modifier.weight(1f),
-                                    onToggle = { a.toggleOverlayMetric(m) },
-                                )
-                            }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
+    Column {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OverlayMetric.entries.chunked(2).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { m ->
+                            MetricCheck(
+                                m = m,
+                                on = m.name in ui.config.overlayMetrics,
+                                accent = accent,
+                                modifier = Modifier.weight(1f),
+                                onToggle = { a.toggleOverlayMetric(m) },
+                            )
                         }
+                        if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
-                }
-                // Style: Pill or the Steam Deck-style top bar.
-                Spacer(Modifier.height(10.dp))
-                FieldLab("Style")
-                TinySeg(
-                    OverlayStyle.entries.map { it.label },
-                    style.ordinal, accent, Modifier.fillMaxWidth(),
-                ) { a.setOverlayStyle(OverlayStyle.entries[it]) }
-                // Pill size presets (the corner-handle resize was hard to use).
-                if (style == OverlayStyle.PILL) {
-                    Spacer(Modifier.height(10.dp))
-                    FieldLab("Pill size")
-                    TinySeg(
-                        OverlayPillSize.entries.map { it.label },
-                        ui.config.overlayPillSizeEnum.ordinal, accent, Modifier.fillMaxWidth(),
-                    ) { a.setOverlayPillSize(OverlayPillSize.entries[it]) }
-                }
-                // Top-bar alignment (Left / Center / Right) — top bar only.
-                if (style == OverlayStyle.TOP_BAR) {
-                    Spacer(Modifier.height(10.dp))
-                    FieldLab("Alignment")
-                    TinySeg(
-                        OverlayAlignment.entries.map { it.label },
-                        ui.config.overlayAlignmentEnum.ordinal, accent, Modifier.fillMaxWidth(),
-                    ) { a.setOverlayAlignment(OverlayAlignment.entries[it]) }
-                }
-                // Dec 16: background transparency slider, 0% (fully opaque) to 100% (fully transparent), both styles.
-                Spacer(Modifier.height(10.dp))
-                val bgOpacity = ui.config.overlayOpacityValue
-                FieldLab("Transparency · ${((1f - bgOpacity) * 100).roundToInt()}%")
-                var opW by remember { mutableStateOf(1) }
-                val setTransparency: (Float) -> Unit = { t -> a.setOverlayOpacity(1f - t.coerceIn(0f, 1f)) }
-                SliderTrack(
-                    1f - bgOpacity, accent, 10.dp,
-                    Modifier.fillMaxWidth().height(18.dp)
-                        .onSizeChanged { opW = it.width.coerceAtLeast(1) }
-                        .ccFocus()
-                        .onPreviewKeyEvent { e ->
-                            if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (e.key) {
-                                Key.DirectionLeft -> { a.setOverlayOpacity((bgOpacity + 0.05f).coerceIn(0f, 1f)); true }
-                                Key.DirectionRight -> { a.setOverlayOpacity((bgOpacity - 0.05f).coerceIn(0f, 1f)); true }
-                                else -> false
-                            }
-                        }
-                        .focusable()
-                        .pointerInput(Unit) { detectTapGestures { setTransparency(it.x / opW) } }
-                        .pointerInput(Unit) { detectDragGestures { ch, _ -> setTransparency(ch.position.x / opW) } },
-                )
-                Row(
-                    Modifier.padding(top = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .background(Cc.Card2, Pill)
-                            .border(1.dp, Cc.Line, Pill)
-                            .ccClick { a.resetOverlayMetrics() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text("Reset", style = sans(13f, 800, Cc.Ink)) }
-                    if (!canOverlay) {
-                        Text(
-                            "Needs “Display over other apps” to show over games.",
-                            style = sans(12f, 600, Cc.Muted),
-                        )
-                    }
-                }
                 }
             }
+            // Style: Pill or the Steam Deck-style top bar.
+            Spacer(Modifier.height(10.dp))
+            FieldLab("Style")
+            TinySeg(
+                OverlayStyle.entries.map { it.label },
+                style.ordinal, accent, Modifier.fillMaxWidth(),
+            ) { a.setOverlayStyle(OverlayStyle.entries[it]) }
+            // Pill size presets (the corner-handle resize was hard to use).
+            if (style == OverlayStyle.PILL) {
+                Spacer(Modifier.height(10.dp))
+                FieldLab("Pill size")
+                TinySeg(
+                    OverlayPillSize.entries.map { it.label },
+                    ui.config.overlayPillSizeEnum.ordinal, accent, Modifier.fillMaxWidth(),
+                ) { a.setOverlayPillSize(OverlayPillSize.entries[it]) }
+            }
+            // Top-bar alignment (Left / Center / Right) — top bar only.
+            if (style == OverlayStyle.TOP_BAR) {
+                Spacer(Modifier.height(10.dp))
+                FieldLab("Alignment")
+                TinySeg(
+                    OverlayAlignment.entries.map { it.label },
+                    ui.config.overlayAlignmentEnum.ordinal, accent, Modifier.fillMaxWidth(),
+                ) { a.setOverlayAlignment(OverlayAlignment.entries[it]) }
+            }
+            // Top bar HUD text size: 60% up to the current default (100%), which is the maximum.
+            if (style == OverlayStyle.TOP_BAR) {
+                Spacer(Modifier.height(10.dp))
+                HudSizeControl(ui.config.overlayTopBarScaleValue, accent) { a.setOverlayTopBarScale(it) }
+            }
+            // Dec 16: background transparency slider, 0% (fully opaque) to 100% (fully transparent), both styles.
+            Spacer(Modifier.height(10.dp))
+            val bgOpacity = ui.config.overlayOpacityValue
+            FieldLab("Transparency · ${((1f - bgOpacity) * 100).roundToInt()}%")
+            var opW by remember { mutableStateOf(1) }
+            val setTransparency: (Float) -> Unit = { t -> a.setOverlayOpacity(1f - t.coerceIn(0f, 1f)) }
+            SliderTrack(
+                1f - bgOpacity, accent, 10.dp,
+                Modifier.fillMaxWidth().height(18.dp)
+                    .onSizeChanged { opW = it.width.coerceAtLeast(1) }
+                    .ccFocus()
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            Key.DirectionLeft -> { a.setOverlayOpacity((bgOpacity + 0.05f).coerceIn(0f, 1f)); true }
+                            Key.DirectionRight -> { a.setOverlayOpacity((bgOpacity - 0.05f).coerceIn(0f, 1f)); true }
+                            else -> false
+                        }
+                    }
+                    .focusable()
+                    .pointerInput(Unit) { detectTapGestures { setTransparency(it.x / opW) } }
+                    .pointerInput(Unit) { detectDragGestures { ch, _ -> setTransparency(ch.position.x / opW) } },
+            )
+            Row(
+                Modifier.padding(top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    Modifier
+                        .background(Cc.Card2, Pill)
+                        .border(1.dp, Cc.Line, Pill)
+                        .ccClick { a.resetOverlayMetrics() }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("Reset", style = sans(13f, 800, Cc.Ink)) }
+                if (!canOverlay) {
+                    Text(
+                        "Needs “Display over other apps” to show over games.",
+                        style = sans(12f, 600, Cc.Muted),
+                    )
+                }
+            }
+    }
+}
+
+/** Receives the bounds (in the panel Box) of the header overlay options button, so the dropdown opens right under it. */
+private val LocalCcOverlayMenuAnchor = staticCompositionLocalOf<(Rect) -> Unit> { {} }
+
+/**
+ * Overlay options toggle in the header, beside the OVL button: an accent-filled pill with a
+ * sliders icon and "OPTIONS", so it pops against the dark panel. Tapping it (or A on the
+ * controller) drops the overlay options menu down from the top right.
+ */
+@Composable
+private fun OverlayOptionsMenuButton(accent: Color) {
+    val open by CcPanelState.overlayMenuOpenFlow.collectAsState()
+    val report = LocalCcOverlayMenuAnchor.current
+    Box(
+        Modifier.padding(top = 2.dp).height(48.dp)
+            .onGloballyPositioned { report(it.boundsInRoot()) }
+            .ccClick(999.dp) { CcPanelState.overlayMenuOpen = !open }
+            .padding(horizontal = 3.dp)
+            .semantics { contentDescription = if (open) "Hide overlay options" else "Overlay options" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier
+                .glow(accent.copy(alpha = if (open) 0.7f else 0.45f), 14.dp, Pill)
+                .background(if (open) Cc.Card2 else accent, Pill)
+                .border(1.5.dp, if (open) accent else Color.White.copy(alpha = 0.35f), Pill)
+                .padding(start = 9.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CcIcon(CcIcons.Sliders, if (open) accent else Color.White, 14.dp)
+            Spacer(Modifier.width(5.dp))
+            Text("OPTIONS", style = mono(11f, 700, if (open) accent else Color.White, 0.08f), maxLines = 1)
+            Spacer(Modifier.width(4.dp))
+            Text(if (open) "\u25B4" else "\u25BE", style = sans(11f, 800, if (open) accent else Color.White), maxLines = 1)
         }
     }
+}
+
+/**
+ * The overlay options menu, dropped down from the top right under the header OPTIONS button.
+ * Touch outside it closes it; B / Back closes it first (see the panel key handlers).
+ */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.OverlayOptionsDropdown(ui: CcUi, a: CcActions, anchor: Rect?) {
+    val accent = ui.accent
+    val density = LocalDensity.current
+    val firstFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(60)
+        runCatching { firstFocus.requestFocus() }
+    }
+    // Scrim: catches taps outside the menu.
+    Box(
+        Modifier.matchParentSize()
+            .background(Color.Black.copy(alpha = 0.35f))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { CcPanelState.overlayMenuOpen = false }
+    )
+    val shape = RoundedCornerShape(20.dp)
+    val right = ui.config.panelSide == PanelSide.RIGHT
+    val topPx = anchor?.bottom ?: with(density) { 110.dp.toPx() }
+    val endPad = if (right) 24.dp else 26.dp
+    val topPad = with(density) { topPx.toDp() } + 4.dp
+    BoxWithConstraints(Modifier.matchParentSize()) {
+        val maxH = (maxHeight - topPad - 16.dp).coerceAtLeast(120.dp)
+        val menuW = (maxWidth - endPad - 22.dp).coerceAtMost(400.dp)
+        val scroll = androidx.compose.foundation.rememberScrollState()
+        Column(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = topPad, end = endPad)
+                .width(menuW)
+                .heightIn(max = maxH)
+                .zIndex(5f)
+                .glow(Color.Black.copy(alpha = 0.6f), 30.dp, shape)
+                .clip(shape)
+                .background(Color(0xFF1A191F), shape)
+                .border(1.5.dp, accent.copy(alpha = 0.6f), shape)
+                .focusGroup()
+                .verticalScroll(scroll)
+                .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp),
+        ) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Kicker("Overlay options", accent, if (ui.config.overlayOn) "On" else "Off") }
+                Box(
+                    Modifier.background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill)
+                        .ccClick { CcPanelState.overlayMenuOpen = false }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                ) { Text("Close", style = mono(10.5f, 700, Cc.Ink, 0.08f)) }
+            }
+            Box(Modifier.focusRequester(firstFocus).focusGroup()) { OverlayOptionsContent(ui, a) }
+        }
+    }
+}
+
+/**
+ * Top bar HUD text size: minus / slider / plus, from 60% up to 100%. 100% is the current default
+ * size and the hard maximum, so the stat numbers can only shrink and grow back to the default.
+ */
+@Composable
+private fun HudSizeControl(value: Float, accent: Color, onChange: (Float) -> Unit) {
+    val v = OverlayTopBarScale.clamp(value)
+    val frac = (v - OverlayTopBarScale.MIN) / (OverlayTopBarScale.MAX - OverlayTopBarScale.MIN)
+    val step: (Int) -> Unit = { dir -> onChange(OverlayTopBarScale.clamp(((v + dir * OverlayTopBarScale.STEP) * 20f).roundToInt() / 20f)) }
+    FieldLab("HUD text size \u00B7 " + (v * 100).roundToInt() + "%")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HudSizeStep("\u2212", enabled = v > OverlayTopBarScale.MIN + 0.001f, accent = accent) { step(-1) }
+        var w by remember { mutableStateOf(1) }
+        val setFromX: (Float) -> Unit = { x ->
+            val f = (x / w).coerceIn(0f, 1f)
+            onChange(OverlayTopBarScale.clamp(OverlayTopBarScale.MIN + f * (OverlayTopBarScale.MAX - OverlayTopBarScale.MIN)))
+        }
+        SliderTrack(
+            frac, accent, 10.dp,
+            Modifier.weight(1f).height(18.dp)
+                .onSizeChanged { w = it.width.coerceAtLeast(1) }
+                .ccFocus()
+                .onPreviewKeyEvent { e ->
+                    if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (e.key) {
+                        Key.DirectionLeft -> { step(-1); true }
+                        Key.DirectionRight -> { step(1); true }
+                        else -> false
+                    }
+                }
+                .focusable()
+                .pointerInput(Unit) { detectTapGestures { setFromX(it.x) } }
+                .pointerInput(Unit) { detectDragGestures { ch, _ -> setFromX(ch.position.x) } },
+        )
+        HudSizeStep("+", enabled = v < OverlayTopBarScale.MAX - 0.001f, accent = accent) { step(1) }
+    }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text("Smaller", style = mono(9.5f, 600, Cc.Muted, 0.08f))
+        Text("Default (max)", style = mono(9.5f, 600, Cc.Muted, 0.08f))
+    }
+}
+
+@Composable
+private fun HudSizeStep(label: String, enabled: Boolean, accent: Color, onTap: () -> Unit) {
+    Box(
+        Modifier.size(34.dp)
+            .background(Cc.Card2, CircleShape)
+            .border(1.dp, if (enabled) accent.copy(alpha = 0.55f) else Cc.Line, CircleShape)
+            .then(if (enabled) Modifier.ccClick { onTap() } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = sans(18f, 800, if (enabled) Cc.Ink else Cc.Faint)) }
 }
 
 @Composable
@@ -1362,6 +1528,8 @@ fun freeLayoutItems(ui: CcUi): List<String> {
             k == CcSection.TOGGLES.name || k == CcSection.SLIDERS.name -> false
             k.startsWith("TILE_") -> k.removePrefix("TILE_") in tileNames
             k == CcSection.VOLUME.name || k == CcSection.OVERLAY_TOGGLE.name -> false
+            // Overlay options moved to the top-right dropdown beside OVL in the header.
+            k == CcSection.METRICS.name -> false
             k in METER_KEYS -> !cfg.meterHiddenKey(k)
             else -> {
                 val s = CcSection.entries.firstOrNull { it.name == k } ?: return@filter false
@@ -1525,8 +1693,11 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (LocalCcShowStatusPill.current) CcStatusPill(accent)
                     }
-                    if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
-                        OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (!edit && ui.view == CcView.OPEN) OverlayOptionsMenuButton(accent)
+                        if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
+                            OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
+                        }
                     }
                 }
             }
@@ -1545,7 +1716,7 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             CcSection.PERF -> PerfSection(ui, a, false)
             CcSection.FAN -> FanSection(ui, a, false)
             CcSection.CLUSTER -> ClusterSection(ui, a, false)
-            CcSection.METRICS -> MetricsSection(ui, a, edit)
+            CcSection.METRICS -> {}
             CcSection.BRIGHTNESS -> SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
             CcSection.RADIO -> RadioRow(ui, a)
             CcSection.ACTIONS -> Actions(ui, a)

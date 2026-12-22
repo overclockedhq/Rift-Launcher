@@ -135,6 +135,8 @@ open class CcActions {
     open fun removeMeterSquare(key: String) {}
     /** Dec 16: overlay background opacity (1 opaque .. 0 transparent). */
     open fun setOverlayOpacity(v: Float) {}
+    /** Top bar HUD text size (fraction of the default; clamped to 60%..100%, 100% = current default = max). */
+    open fun setOverlayTopBarScale(v: Float) {}
     /** Dec 16: Rift Radio row. */
     open fun radioToggle() {}
     open fun radioNext() {}

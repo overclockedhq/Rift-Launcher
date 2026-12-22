@@ -151,6 +151,12 @@ data class CcConfig(
     val overlayPillSize: String = OverlayPillSize.NORMAL.name,
     val overlayBackground: String = OverlayBackground.OPAQUE.name,
     val overlayAlignment: String = OverlayAlignment.LEFT.name,
+    /**
+     * Top bar HUD text size as a fraction of the current default size (1.0 = 100%, the maximum).
+     * Users can only shrink the top bar stat numbers (down to [OverlayTopBarScale.MIN]) and grow
+     * them back up to the default; it never goes above 100%.
+     */
+    val overlayTopBarScale: Float = 1f,
 ) {
     /** Saved order first, then any block the saved list lacks (older configs), no duplicates. */
     val orderedSections: List<CcSection> get() {
@@ -256,6 +262,9 @@ data class CcConfig(
     }
 
     /** Overlay background opacity actually used. */
+    /** Top bar HUD text size, clamped to [OverlayTopBarScale.MIN]..1 (the current default is the max). */
+    val overlayTopBarScaleValue: Float get() = OverlayTopBarScale.clamp(overlayTopBarScale)
+
     val overlayOpacityValue: Float get() = (overlayOpacity ?: if (overlayBackgroundEnum == OverlayBackground.TRANSPARENT) 0f else 1f).coerceIn(0f, 1f)
 
     /**

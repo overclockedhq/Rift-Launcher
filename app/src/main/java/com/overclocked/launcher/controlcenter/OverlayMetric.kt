@@ -67,3 +67,14 @@ enum class OverlayAlignment(val label: String) {
     CENTER("Center"),
     RIGHT("Right");
 }
+
+/**
+ * Top bar HUD text size range: [MIN] (smallest) up to [MAX] = 1.0, which is the current default
+ * size and the hard maximum (never bigger). [STEP] is one D-pad / button press.
+ */
+object OverlayTopBarScale {
+    const val MIN = 0.6f
+    const val MAX = 1f
+    const val STEP = 0.05f
+    fun clamp(v: Float): Float = if (v.isNaN()) MAX else v.coerceIn(MIN, MAX)
+}
