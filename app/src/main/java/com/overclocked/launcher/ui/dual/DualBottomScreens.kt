@@ -52,7 +52,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.overclocked.launcher.controlcenter.ControlCenterController
-import com.overclocked.launcher.controlcenter.ControlCenterPanel
+import com.overclocked.launcher.controlcenter.DualBottomControlCenterHost
+import com.overclocked.launcher.controlcenter.handleBottomControlCenterKey
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.controlcenter.sans
@@ -102,8 +103,12 @@ fun DualIdleSecondary() {
                         DualBottomMode.HOME -> DualHomeShelf()
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                DualQuickRail(null)
+                // Compact Control Center fills the bottom screen; the quick rail stays
+                // for Apps / Home, and for the hover hero above.
+                if (mode != DualBottomMode.CONTROL) {
+                    Spacer(Modifier.height(10.dp))
+                    DualQuickRail(null)
+                }
             }
         }
     }
@@ -251,16 +256,18 @@ fun DualControlPanelEmbed() {
     val controller = remember { ControlCenterController(context.applicationContext, scope, {}, {}) }
     DisposableEffect(controller) {
         controller.start()
-        onDispose { }
+        DualScreenBus.bottomControlKeys = { event -> handleBottomControlCenterKey(controller, event) }
+        onDispose { DualScreenBus.bottomControlKeys = null }
     }
     androidx.compose.runtime.CompositionLocalProvider(
         com.overclocked.launcher.ui.components.LocalControllerType provides controller.controllerType
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            // The embedded panel never draws its own status pill: the dual-screen status bar
-            // setting decides which one physical screen shows Rift's status bar.
-            ControlCenterPanel(controller.ui, controller, Modifier, drawHandle = false, showStatusPill = false)
-        }
+        // Compact two-page layout: this embed is only composed on the physical
+        // bottom display (or the simulated bottom view). Swap screens never
+        // moves DualBottomScreen off that display, so the compact panel stays
+        // on the bottom even when content roles swap. Edit, curve, Wi-Fi and
+        // joystick-light views fall back to the regular panel.
+        DualBottomControlCenterHost(controller.ui, controller, controller)
     }
 }
 
