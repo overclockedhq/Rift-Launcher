@@ -380,7 +380,17 @@ class ControlCenterController(
 
     override fun perf(v: Int) {
         scope.launch {
-            val ok = odin(Key.PERF_MODE to v.toString())
+            // Odin crashes if High Performance (2) runs with fan Off (0) or Quiet (1).
+            // Bump the fan to Smart (4) before switching into High Performance.
+            val currentFan = ui.fan ?: withContext(Dispatchers.IO) { OdinControl.readInt(ctx, Key.FAN_MODE) }
+            val bumpFan = v == 2 && (currentFan == 0 || currentFan == 1)
+            val ok = if (bumpFan) {
+                odin(Key.FAN_MODE to "4", Key.PERF_MODE to v.toString()).also {
+                    if (it) withContext(Dispatchers.IO) { OdinControl.notifyFanUi(ctx) }
+                }
+            } else {
+                odin(Key.PERF_MODE to v.toString())
+            }
             ui = ui.copy(perfFailed = !ok)
             repo.update { it.copy(activePreset = null) }
             refresh()
@@ -389,6 +399,8 @@ class ControlCenterController(
 
     override fun fan(v: Int) {
         scope.launch {
+            val currentPerf = ui.perf ?: withContext(Dispatchers.IO) { OdinControl.readInt(ctx, Key.PERF_MODE) }
+            if (currentPerf == 2 && (v == 0 || v == 1)) return@launch
             val ok = odin(Key.FAN_MODE to v.toString())
             if (ok) withContext(Dispatchers.IO) { OdinControl.notifyFanUi(ctx) }
             ui = ui.copy(fanFailed = !ok)
@@ -399,7 +411,8 @@ class ControlCenterController(
 
     override fun preset(p: Preset) {
         scope.launch {
-            val w = mutableListOf(Key.PERF_MODE to p.perf.toString(), Key.FAN_MODE to p.fan.toString())
+            val safeFan = if (p.perf == 2 && (p.fan == 0 || p.fan == 1)) 4 else p.fan
+            val w = mutableListOf(Key.PERF_MODE to p.perf.toString(), Key.FAN_MODE to safeFan.toString())
             p.hz?.let { hz -> val r = "$hz.0"; w += Key.MIN_REFRESH to r; w += Key.PEAK_REFRESH to r }
             val ok = odin(*w.toTypedArray())
             withContext(Dispatchers.IO) { OdinControl.notifyFanUi(ctx) }

@@ -160,6 +160,16 @@ class LiveStats(private val context: Context) {
             SfShared.candidates = SfFrameStats.candidateLayers(
                 SfFrameStats.parseLayerList(layersDump), focused, context.packageName,
             ).filter { SfFrameStats.isSafeLayerName(it) }
+            // DroidDeck starts on its Steam UI SurfaceView and spawns droiddeck_wayland_game#<id>
+            // once a game launches. Drop the cached UI layer when that game surface appears so
+            // the re-probe switches straight to the game without affecting any other app.
+            if (SfFrameStats.isDroidDeckPackage(focused) &&
+                SfShared.layer != null &&
+                !SfFrameStats.isDroidDeckGameLayer(SfShared.layer!!) &&
+                SfShared.candidates.any { SfFrameStats.isDroidDeckGameLayer(it) }
+            ) {
+                SfShared.layer = null
+            }
             SfShared.resolvedAtMs = nowMs
             SfShared.misses = 0
             android.util.Log.d(

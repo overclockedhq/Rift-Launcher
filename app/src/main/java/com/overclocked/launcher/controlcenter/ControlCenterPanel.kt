@@ -97,6 +97,8 @@ import kotlin.math.roundToInt
 
 private val PERF_LABELS = listOf(0 to "Standard", 1 to "Performance", 2 to "High")
 private val FAN_LABELS = listOf(0 to "Off", 1 to "Quiet", 4 to "Smart", 5 to "Sport")
+private const val PERF_HIGH = 2
+private val HIGH_PERF_DISABLED_FANS = setOf(0, 1)
 
 fun fanLabel(v: Int?) = FAN_LABELS.firstOrNull { it.first == v }?.second ?: "–"
 fun perfLabel(v: Int?) = PERF_LABELS.firstOrNull { it.first == v }?.second ?: "–"
@@ -599,21 +601,43 @@ private fun BarCard(name: String, num: String, frac: Float, accent: Color, detai
 }
 
 @Composable
-private fun SegLg(options: List<Pair<Int, String>>, selected: Int?, failed: Boolean, accent: Color, onSelect: (Int) -> Unit) {
+private fun SegLg(
+    options: List<Pair<Int, String>>,
+    selected: Int?,
+    failed: Boolean,
+    accent: Color,
+    disabledValues: Set<Int> = emptySet(),
+    onSelect: (Int) -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().background(Cc.SegBg, Pill).border(1.dp, if (failed) Cc.Bad else Cc.Line, Pill).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         options.forEach { (v, label) ->
-            val on = v == selected
+            val disabled = v in disabledValues
+            val on = v == selected && !disabled
             Box(
                 Modifier.weight(1f)
                     .then(if (on) Modifier.glow(accent.copy(alpha = 0.4f), 16.dp, Pill) else Modifier)
                     .background(if (on) accent else Color.Transparent, Pill)
-                    .ccClick { onSelect(v) }
+                    .then(if (disabled) Modifier else Modifier.ccClick { onSelect(v) })
                     .padding(horizontal = 6.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(label, style = sans(15f, 800, if (on) Color.White else Cc.Muted), maxLines = 1) }
+            ) {
+                Text(
+                    label,
+                    style = sans(
+                        15f,
+                        800,
+                        when {
+                            disabled -> Cc.Muted.copy(alpha = 0.32f)
+                            on -> Color.White
+                            else -> Cc.Muted
+                        },
+                    ),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -774,7 +798,13 @@ private fun FanSection(ui: CcUi, a: CcActions, edit: Boolean) {
         Editable(edit, ui.accent, minus = { a.removeSection(CcSection.FAN) }, a = a, section = CcSection.FAN, highlighted = ui.editHighlight == "FAN", picked = ui.pickedSection == CcSection.FAN) {
             Column {
                 Kicker("Fan", ui.accent, if (ui.fanFailed) "Didn't stick" else null)
-                SegLg(FAN_LABELS, ui.fan, ui.fanFailed, ui.accent) { a.fan(it) }
+                SegLg(
+                    FAN_LABELS,
+                    ui.fan,
+                    ui.fanFailed,
+                    ui.accent,
+                    disabledValues = if (ui.perf == PERF_HIGH) HIGH_PERF_DISABLED_FANS else emptySet(),
+                ) { a.fan(it) }
                 if (!edit) {
                     Row(
                         Modifier.padding(top = 8.dp).ccClick(6.dp) { a.openCurve() },
