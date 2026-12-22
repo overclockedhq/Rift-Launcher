@@ -47,7 +47,9 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -563,6 +565,32 @@ fun ShelfShiftDetail(
                 else -> "Last played ${days}d ago"
             }
         }
+    }
+
+    // 0.6.0 dual screen: the Y manage layer lives on the bottom screen while dual screen is active.
+    run {
+        val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
+        val resumeKey = if (game.id.startsWith("app:")) game.id else "game:" + game.id
+        val ms = remember(game.id, playtime) { Milestones.forGame(playtime, game.title) }
+        val nextMs = ms.firstOrNull { !it.unlocked }
+        DualShelfShiftScene(
+            game = game,
+            hero = com.overclocked.launcher.ui.components.dualHeroFor(
+                game, playtime?.let { mapOf((if (game.id.startsWith("app:")) game.id else "game:" + game.id) to it) } ?: emptyMap(),
+                artworkPath?.let { mapOf(game.id to it) } ?: emptyMap(),
+                emptyMap(),
+            ),
+            beaten = beaten,
+            hidden = hidden,
+            resumable = resumeUi?.isRunning(resumeKey) == true,
+            emulatorLabel = emulatorLabel,
+            rating = metadata?.rating,
+            milestoneLine = nextMs?.let { it.def.title + " next" } ?: "All milestones earned",
+            onPlay = onPlay,
+            onToggleBeaten = onToggleBeaten,
+            onHide = if (hidden) onUnhideGame else onHideGame,
+            onDetails = onOpenFullDetails,
+        )
     }
 
     BoxWithConstraints(
@@ -2190,5 +2218,49 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
                 tint = OverclockedColors.TextMuted, modifier = Modifier.size(unit * 1.5f)
             )
         }
+    }
+}
+
+/** 0.6.0 dual screen: Shelf Shift V2 publishes the open game and its manage actions. */
+@Composable
+private fun DualShelfShiftScene(
+    game: GameEntry,
+    hero: com.overclocked.launcher.data.DualHero,
+    beaten: Boolean,
+    hidden: Boolean,
+    resumable: Boolean,
+    emulatorLabel: String,
+    rating: Double?,
+    milestoneLine: String?,
+    onPlay: () -> Unit,
+    onToggleBeaten: () -> Unit,
+    onHide: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val owner = remember { Any() }
+    val play by rememberUpdatedState(onPlay)
+    val beatenCb by rememberUpdatedState(onToggleBeaten)
+    val hide by rememberUpdatedState(onHide)
+    val details by rememberUpdatedState(onDetails)
+    val scene = if (!dualActive) null else com.overclocked.launcher.data.DualScene.ShelfShiftDetail(
+        game = hero,
+        beaten = beaten,
+        hidden = hidden,
+        resumable = resumable,
+        emulatorLabel = emulatorLabel,
+        rating = rating,
+        milestoneLine = milestoneLine,
+        onPlay = { play() },
+        onToggleBeaten = { beatenCb() },
+        onHide = { hide() },
+        onDetails = { details() },
+    )
+    androidx.compose.runtime.SideEffect {
+        if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
+        else com.overclocked.launcher.data.DualScreenBus.release(owner)
+    }
+    DisposableEffect(owner) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.release(owner) }
     }
 }

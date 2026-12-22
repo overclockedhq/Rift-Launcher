@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -545,6 +546,9 @@ internal fun ConsoleShelfPicker(
     // list, with no geometric-search detour to the dock.
     upTarget: FocusRequester? = null,
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    // 0.6.0 dual screen: game art for the bottom-screen console preview.
+    gameArtwork: Map<String, String> = emptyMap(),
+    gameHeroArtwork: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -639,6 +643,18 @@ internal fun ConsoleShelfPicker(
             lastRowFocusGain == target
         }
     }
+    // 0.6.0 dual screen: publish the highlighted console to the bottom screen's console preview.
+    DualConsolePickerScene(
+        focusedSystem = focusedSystem,
+        games = games,
+        playtime = playtime,
+        consoleArtwork = consoleArtwork,
+        gameArtwork = gameArtwork,
+        gameHeroArtwork = gameHeroArtwork,
+        emulatorLabelForSystem = emulatorLabelForSystem,
+        onOpen = onOpen,
+        onOpenOptions = onOpenOptions,
+    )
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val unit = maxWidth / 100f
         val unitPx = with(density) { unit.toPx() }
@@ -1031,10 +1047,15 @@ internal fun ConsoleShelfDetail(
     driversContent: @Composable () -> Unit = {},
     initiallyOpen: Boolean = false,
     libraryBody: @Composable () -> Unit,
+    // 0.6.0 dual screen: bottom-screen quick actions for the focused game.
+    onToggleBeatenGame: (GameEntry) -> Unit = {},
+    onHideGame: (GameEntry) -> Unit = {},
+    gameLogoArtwork: Map<String, String> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
     val coral2 = lerp(accent, Color.White, 0.45f)
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
     val density = LocalDensity.current
     val yName = controllerKeyName("Y", LocalControllerType.current)
     var state by remember(system.name, initialOptions) {
@@ -1146,6 +1167,26 @@ internal fun ConsoleShelfDetail(
         }
     }
     BackHandler(enabled = !suspended) { stepBack() }
+    DualConsoleDetailScene(
+        system = system,
+        games = games,
+        playtime = playtime,
+        gameArtwork = gameArtwork,
+        gameHeroArtwork = gameHeroArtwork,
+        gameLogoArtwork = gameLogoArtwork,
+        beatenGameIds = beatenGameIds,
+        emulatorLabel = emulatorLabel,
+        foldersLabel = if (!system.isRomSystem) (if (droidDeckFolderLinked) "DroidDeck linked" else "Not linked")
+        else folders.size.toString() + " linked",
+        profileLabel = if (system == GameSystem.SWITCH) "Drive mode" else "Performance",
+        profileValue = driveMode?.label ?: "Default",
+        tileSpan = tileSpan,
+        onLaunchGame = onLaunchGame,
+        onShelfShift = onYPressGame,
+        onToggleBeaten = onToggleBeatenGame,
+        onHide = onHideGame,
+        onSetup = { state = ConsoleShelfState.OPTIONS },
+    )
     val short = consoleShortName(system)
     val isPc = !system.isRomSystem
     val profileLabel = if (system == GameSystem.SWITCH) "Drive mode" else "Performance"
@@ -1290,6 +1331,9 @@ internal fun ConsoleShelfDetail(
                             // Bug 16: tile ratio derives from
                             // Art) and the all-games grid.
                             Box(Modifier.weight(1f).fillMaxHeight()) { libraryBody() }
+                            // 0.6.0 dual screen: Console Setup and Driver move to the bottom screen,
+                            // so the top stays games-first (approved dual-screen concept).
+                            if (!(dualActive && games.isNotEmpty())) {
                             Spacer(Modifier.width(unit * 2.2f))
                             // Slim right rail: setup, drivers,
                             // hidden games — reachable, never
@@ -1455,6 +1499,7 @@ internal fun ConsoleShelfDetail(
                                         }
                                     }
                                 }
+                            }
                             }
                         }
                         ModalHints(libraryHints(libraryCoverFlow), Modifier.padding(top = unit * 0.4f))
@@ -1716,5 +1761,133 @@ private fun ConsoleSetupRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+}
+
+/** Builds the dual-screen hero for a game from the library's art and playtime maps. */
+internal fun dualHeroFor(
+    game: GameEntry,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    gameLogoArtwork: Map<String, String> = emptyMap(),
+): com.overclocked.launcher.data.DualHero {
+    val pt = if (game.id.startsWith("app:")) playtime[game.id] else playtime["game:" + game.id]
+    return com.overclocked.launcher.data.DualHero(
+        id = game.id,
+        title = game.title,
+        platform = game.system.label,
+        heroArtPath = gameHeroArtwork[game.id],
+        boxArtPath = gameArtwork[game.id],
+        logoArtPath = gameLogoArtwork[game.id],
+        playtimeMinutes = pt?.totalMinutes ?: 0,
+        lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
+    )
+}
+
+/** 0.6.0 dual screen: Console Picker publishes its highlighted console while dual screen is active. */
+@Composable
+private fun DualConsolePickerScene(
+    focusedSystem: GameSystem?,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    consoleArtwork: Map<String, String>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    emulatorLabelForSystem: (GameSystem) -> String,
+    onOpen: (GameSystem) -> Unit,
+    onOpenOptions: (GameSystem) -> Unit,
+) {
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val system = focusedSystem
+    val owner = remember { Any() }
+    val open by rememberUpdatedState(onOpen)
+    val options by rememberUpdatedState(onOpenOptions)
+    val scene = if (!dualActive || system == null) null else {
+        val sg = games.filter { it.system == system }
+        val recents = consoleRecents(sg, playtime, 4)
+        val samples = (recents + sg.filter { it !in recents }).take(4)
+        com.overclocked.launcher.data.DualScene.ConsolePicker(
+            system = system,
+            name = system.label,
+            shortName = consoleShortName(system),
+            emulatorLabel = emulatorLabelForSystem(system),
+            gamesCount = sg.size,
+            playtimeMinutes = sg.sumOf { (playtime["game:" + it.id] ?: playtime[it.id])?.totalMinutes ?: 0 },
+            lastPlayedText = consoleLastPlayedText(sg, playtime),
+            artworkPath = consoleArtwork[system.name],
+            samples = samples.map { dualHeroFor(it, playtime, gameArtwork, gameHeroArtwork) },
+            onOpen = { open(system) },
+            onOptions = { options(system) },
+        )
+    }
+    val key = scene?.copy(onOpen = {}, onOptions = {})
+    androidx.compose.runtime.SideEffect {
+        if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
+        else com.overclocked.launcher.data.DualScreenBus.release(owner)
+    }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.release(owner) }
+    }
+}
+
+/** 0.6.0 dual screen: Console Detail publishes the opened console and its focused game. */
+@Composable
+private fun DualConsoleDetailScene(
+    system: GameSystem,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    gameLogoArtwork: Map<String, String>,
+    beatenGameIds: Set<String>,
+    emulatorLabel: String,
+    foldersLabel: String,
+    profileLabel: String,
+    profileValue: String,
+    tileSpan: Int,
+    onLaunchGame: (GameEntry) -> Unit,
+    onShelfShift: (GameEntry) -> Unit,
+    onToggleBeaten: (GameEntry) -> Unit,
+    onHide: (GameEntry) -> Unit,
+    onSetup: () -> Unit,
+) {
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val hover by com.overclocked.launcher.data.DualScreenBus.hover.collectAsState()
+    val owner = remember { Any() }
+    val launch by rememberUpdatedState(onLaunchGame)
+    val shelf by rememberUpdatedState(onShelfShift)
+    val beaten by rememberUpdatedState(onToggleBeaten)
+    val hide by rememberUpdatedState(onHide)
+    val setup by rememberUpdatedState(onSetup)
+    val byId by rememberUpdatedState(games)
+    val focusedGame = games.firstOrNull { it.id == hover?.id }
+        ?: consoleRecents(games, playtime, 1).firstOrNull()
+        ?: games.firstOrNull()
+    val scene = if (!dualActive) null else com.overclocked.launcher.data.DualScene.ConsoleDetail(
+        system = system,
+        name = system.label,
+        shortName = consoleShortName(system),
+        emulatorLabel = emulatorLabel,
+        gamesCount = games.size,
+        foldersLabel = foldersLabel,
+        profileLabel = profileLabel,
+        profileValue = profileValue,
+        tileSpan = tileSpan,
+        focused = focusedGame?.let { dualHeroFor(it, playtime, gameArtwork, gameHeroArtwork, gameLogoArtwork) },
+        focusedBeaten = focusedGame != null && focusedGame.id in beatenGameIds,
+        onPlay = { id -> byId.firstOrNull { it.id == id }?.let { launch(it) } },
+        onShelfShift = { id -> byId.firstOrNull { it.id == id }?.let { shelf(it) } },
+        onToggleBeaten = { id -> byId.firstOrNull { it.id == id }?.let { beaten(it) } },
+        onHide = { id -> byId.firstOrNull { it.id == id }?.let { hide(it) } },
+        onSetup = { setup() },
+    )
+    val key = scene?.copy(onPlay = {}, onShelfShift = {}, onToggleBeaten = {}, onHide = {}, onSetup = {})
+    androidx.compose.runtime.SideEffect {
+        if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
+        else com.overclocked.launcher.data.DualScreenBus.release(owner)
+    }
+    androidx.compose.runtime.DisposableEffect(owner) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.release(owner) }
     }
 }

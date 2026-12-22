@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -434,6 +435,32 @@ fun PlaylistRack(
     }
 
     BackHandler(enabled = selectedCollectionKey == null) { onBack() }
+
+    // 0.6.0 dual screen: the selected issue's lineup on the bottom screen.
+    run {
+        val entryGames = rackEntryGames(selected, allGames)
+        val entryDescription = when (val e = selected) {
+            is RackEntry.OfCollection -> playlistDescription(e.collection)
+            RackEntry.Surprise -> "One random game from your whole library"
+            RackEntry.NewPlaylist -> "A group across systems"
+        }
+        val feature = playlistFeatureGame(entryGames, playtime, gameArtwork, gameHeroArtwork, gameMetadata)
+        DualPlaylistRackScene(
+            key = selected.key,
+            title = selected.title,
+            tag = "ISSUE " + issueShort(entryGames, playtime),
+            description = entryDescription,
+            games = entryGames.map { dualHeroFor(it, playtime, gameArtwork, gameHeroArtwork) },
+            featureId = feature?.id,
+            tint = rackEntryTabColors(selected).first.value.toLong(), // Color.value is 64-bit
+            openLabel = when (selected) {
+                RackEntry.Surprise -> "Surprise me"
+                RackEntry.NewPlaylist -> "New playlist"
+                else -> "Open binder"
+            },
+            onOpen = { openEntry(selected) },
+        )
+    }
 
     BoxWithConstraints(
         modifier
@@ -1351,6 +1378,8 @@ fun PlaylistBinder(
     onToggleBeaten: (GameEntry) -> Unit,
     onRemoveGame: ((GameEntry) -> Unit)?,
     onClose: () -> Unit,
+    // 0.6.0 dual screen: Hide from the bottom-screen Y options.
+    onHideGame: (GameEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val collection = collections.firstOrNull { it.key == selectedKey } ?: collections.firstOrNull()
@@ -1436,6 +1465,25 @@ fun PlaylistBinder(
             )
         }
     }
+
+    BackHandler(enabled = !suspended) { onClose() }
+
+    // 0.6.0 dual screen: the binder's focused game on the bottom screen.
+    DualPlaylistBinderScene(
+        collectionKey = selectedKey,
+        title = collection?.title ?: "Playlist",
+        focusedGame = focusedGame,
+        playtime = playtime,
+        gameArtwork = gameArtwork,
+        gameHeroArtwork = gameHeroArtwork,
+        rating = focusedGame?.let { gameMetadata[it.id]?.rating },
+        beaten = focusedGame != null && focusedGame.id in beatenGameIds,
+        games = games,
+        onLaunchGame = onLaunchGame,
+        onOpenGame = onOpenGame,
+        onToggleBeaten = onToggleBeaten,
+        onHideGame = onHideGame,
+    )
 
     BackHandler(enabled = !suspended) { onClose() }
 
@@ -2057,5 +2105,86 @@ private fun BinderPill(
             style = sans(u * 1.35f, 800, if (primary) Color.White else OverclockedColors.TextPrimary),
             maxLines = 1
         )
+    }
+}
+
+/** 0.6.0 dual screen: Playlist Rack publishes the selected issue while dual screen is active. */
+@Composable
+private fun DualPlaylistRackScene(
+    key: String,
+    title: String,
+    tag: String,
+    description: String,
+    games: List<com.overclocked.launcher.data.DualHero>,
+    featureId: String?,
+    tint: Long,
+    openLabel: String,
+    onOpen: () -> Unit,
+) {
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val owner = remember { Any() }
+    val open by rememberUpdatedState(onOpen)
+    val scene = if (!dualActive) null else com.overclocked.launcher.data.DualScene.PlaylistRack(
+        key = key,
+        title = title,
+        tag = tag,
+        description = description,
+        games = games,
+        featureId = featureId,
+        tint = tint,
+        openLabel = openLabel,
+        onOpen = { open() },
+        onPlay = { id -> com.overclocked.launcher.data.DualScreenBus.launchGame?.invoke(id) },
+    )
+    androidx.compose.runtime.SideEffect {
+        if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
+        else com.overclocked.launcher.data.DualScreenBus.release(owner)
+    }
+    DisposableEffect(owner) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.release(owner) }
+    }
+}
+
+/** 0.6.0 dual screen: Playlist Binder publishes the open playlist and its focused game. */
+@Composable
+private fun DualPlaylistBinderScene(
+    collectionKey: String,
+    title: String,
+    focusedGame: GameEntry?,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String>,
+    rating: Double?,
+    beaten: Boolean,
+    games: List<GameEntry>,
+    onLaunchGame: (GameEntry) -> Unit,
+    onOpenGame: (GameEntry) -> Unit,
+    onToggleBeaten: (GameEntry) -> Unit,
+    onHideGame: (GameEntry) -> Unit,
+) {
+    val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val owner = remember { Any() }
+    val launch by rememberUpdatedState(onLaunchGame)
+    val openGame by rememberUpdatedState(onOpenGame)
+    val beatenCb by rememberUpdatedState(onToggleBeaten)
+    val hide by rememberUpdatedState(onHideGame)
+    val byId by rememberUpdatedState(games)
+    val scene = if (!dualActive) null else com.overclocked.launcher.data.DualScene.PlaylistBinder(
+        key = collectionKey,
+        title = title,
+        focused = focusedGame?.let { dualHeroFor(it, playtime, gameArtwork, gameHeroArtwork) },
+        beaten = beaten,
+        rating = rating,
+        onPlay = { id -> byId.firstOrNull { it.id == id }?.let { launch(it) } },
+        onShelfShift = { id -> byId.firstOrNull { it.id == id }?.let { openGame(it) } },
+        onToggleBeaten = { id -> byId.firstOrNull { it.id == id }?.let { beatenCb(it) } },
+        onHide = { id -> byId.firstOrNull { it.id == id }?.let { hide(it) } },
+    )
+    androidx.compose.runtime.SideEffect {
+        if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
+        else com.overclocked.launcher.data.DualScreenBus.release(owner)
+    }
+    DisposableEffect(owner) {
+        onDispose { com.overclocked.launcher.data.DualScreenBus.release(owner) }
     }
 }

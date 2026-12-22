@@ -969,7 +969,9 @@ fun LibraryScreen(
                 // R3 hotfix: first row Up routes to the
                 // Games tab pill.
                 upTarget = gamesPillFocus,
-                onRegisterEntryClaim = { subViewEntryClaim = it }
+                onRegisterEntryClaim = { subViewEntryClaim = it },
+                gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
             )
         } else if (playlistsActive) {
             com.overclocked.launcher.ui.components.PlaylistsSection(
@@ -1693,6 +1695,9 @@ fun LibraryScreen(
                     lastFocusedGameId = game.id
                     focusRestoreKey++
                 },
+                onToggleBeatenGame = onToggleGameBeaten,
+                onHideGame = onHideGame,
+                gameLogoArtwork = gameLogoArtwork,
                 driversContent = {
                     RecommendedDriverChips(
                         system = system,
@@ -1789,6 +1794,7 @@ fun LibraryScreen(
                 onRemoveGame = userPlaylist?.let { playlist ->
                     { game: GameEntry -> onRemoveGameFromPlaylist(playlist.id, game) }
                 },
+                onHideGame = onHideGame,
                 onClose = { openCollection = null },
                 modifier = Modifier.fillMaxSize()
             )

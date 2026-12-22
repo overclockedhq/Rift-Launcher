@@ -333,7 +333,8 @@ class MainActivity : ComponentActivity() {
             com.overclocked.launcher.controlcenter.ControlCenterOverlay.dispatchExternalKey(event)
             return true
         }
-        return com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+        return com.overclocked.launcher.ui.dual.DualStickCombo.handle(event) ||
+            com.overclocked.launcher.ui.dual.DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -1528,6 +1529,38 @@ fun LauncherApp(
     // section-local memory cannot restore the origin tile on
     // return). The section claims this tile on re-entry.
     var lastHomeTileId by remember { mutableStateOf<String?>(null) }
+    // 0.6.0 dual screen: mirror the game focused on Home (Jump Back In hero, Also Recent
+    // rail, All Games wall, Favorites / Pinned, Pick for Me, Most Played, ...) to the
+    // bottom screen's hover hero. Read-only observer of the existing focus report, so
+    // single-screen Home behavior is unchanged. Leaving Home clears only a hover Home set.
+    val dualHomeActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    val dualHomeHoverId = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(dualHomeActive, screen, focusedHomeItem?.gameId) {
+        val bus = com.overclocked.launcher.data.DualScreenBus
+        if (!dualHomeActive || screen != Screen.HOME) {
+            dualHomeHoverId[0]?.let { bus.clearHover(it) }
+            dualHomeHoverId[0] = null
+            return@LaunchedEffect
+        }
+        val gid = focusedHomeItem?.gameId
+            ?.takeIf { focusedHomeItem?.widgetId?.startsWith(com.overclocked.launcher.ui.components.FOCUS_LOST_PREFIX) != true }
+            ?: return@LaunchedEffect
+        val game = scannedGames.firstOrNull { it.id == gid } ?: return@LaunchedEffect
+        val pt = playtime["game:" + game.id] ?: playtime[game.id]
+        bus.hover(
+            com.overclocked.launcher.data.DualHero(
+                id = game.id,
+                title = game.title,
+                platform = game.system.label,
+                heroArtPath = gameHeroArtwork[game.id],
+                boxArtPath = gameArtwork[game.id],
+                logoArtPath = gameLogoArtwork[game.id],
+                playtimeMinutes = pt?.totalMinutes ?: 0,
+                lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
+            )
+        )
+        dualHomeHoverId[0] = game.id
+    }
     var xMenuTarget by remember { mutableStateOf<XMenuTarget?>(null) }
     var xWidgetPanelOpen by remember { mutableStateOf(false) }
     var xStatKey by remember { mutableStateOf<String?>(null) }
