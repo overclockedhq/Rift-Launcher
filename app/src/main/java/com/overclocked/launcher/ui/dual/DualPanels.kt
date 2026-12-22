@@ -44,6 +44,7 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.DualScene
+import com.overclocked.launcher.data.isNewViewScene
 import com.overclocked.launcher.data.DualScreenBus
 import com.overclocked.launcher.data.Milestones
 import com.overclocked.launcher.data.RetroAchievements
@@ -227,6 +228,11 @@ fun DualTopScreen() {
 /** [stage] true = the map / hero art side; false = the lists side. */
 @Composable
 private fun DualSceneContent(scene: DualScene, stage: Boolean) {
+    if (scene.isNewViewScene()) {
+        // 0.6.0 new views: the companion panel always lives on this (secondary) screen.
+        DualNewViewPanel(scene)
+        return
+    }
     if (stage) {
         Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
             when (scene) {
@@ -235,10 +241,24 @@ private fun DualSceneContent(scene: DualScene, stage: Boolean) {
                 is DualScene.MilestoneGame -> DualMilestoneGameTop(scene, Modifier.fillMaxSize())
                 is DualScene.Achievements -> DualAchievementsTop(scene.gameTitle, scene.progress, scene.heroArtPath, scene.boxArtPath, Modifier.fillMaxSize())
                 DualScene.Idle -> IdleBottom()
+                else -> DualNewViewPanel(scene)
             }
         }
     } else {
         DualListsScreen()
+    }
+}
+
+/** Companion panel for the 0.5.9 new views (full bleed, its own rail). */
+@Composable
+private fun DualNewViewPanel(scene: DualScene) {
+    when (scene) {
+        is DualScene.ConsolePicker -> DualConsolePickerPanel(scene)
+        is DualScene.ConsoleDetail -> DualConsoleDetailPanel(scene)
+        is DualScene.PlaylistRack -> DualPlaylistRackPanel(scene)
+        is DualScene.PlaylistBinder -> DualPlaylistBinderPanel(scene)
+        is DualScene.ShelfShiftDetail -> DualShelfShiftPanel(scene)
+        else -> IdleBottom()
     }
 }
 
@@ -253,6 +273,7 @@ private fun DualListsScreen() {
             is DualScene.MilestonesListScene -> MilestoneMap(s.states, Modifier.fillMaxSize())
             is DualScene.MilestoneGame -> GameMilestonesList(s.states)
             DualScene.Idle -> IdleBottom()
+            else -> DualNewViewPanel(s)
         }
     }
 }

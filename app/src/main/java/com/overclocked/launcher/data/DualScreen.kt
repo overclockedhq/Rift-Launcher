@@ -19,7 +19,7 @@ object DualScreenPrefs {
      * no-op, and Settings hides the Displays entries. 0.6.0 ships
      * dual-screen by flipping this one flag.
      */
-    const val DUAL_SCREEN_SHIPPED = false
+    const val DUAL_SCREEN_SHIPPED = true
 
     private const val PREFS = "rift_dual_screen"
     private const val KEY_ENABLED = "enabled"
@@ -173,6 +173,85 @@ sealed interface DualScene {
         val heroArtPath: String?,
         val boxArtPath: String?,
     ) : DualScene
+
+    /**
+     * 0.6.0 new-view splits (approved dual-screen concept): the top screen keeps the
+     * live 0.5.9 view, the other screen shows that view's companion panel.
+     */
+    data class ConsolePicker(
+        val system: GameSystem,
+        val name: String,
+        val shortName: String,
+        val emulatorLabel: String,
+        val gamesCount: Int,
+        val playtimeMinutes: Int,
+        val lastPlayedText: String,
+        val artworkPath: String?,
+        val samples: List<DualHero>,
+        val onOpen: () -> Unit,
+        val onOptions: () -> Unit,
+    ) : DualScene
+    data class ConsoleDetail(
+        val system: GameSystem,
+        val name: String,
+        val shortName: String,
+        val emulatorLabel: String,
+        val gamesCount: Int,
+        val foldersLabel: String,
+        val profileLabel: String,
+        val profileValue: String,
+        val tileSpan: Int,
+        val focused: DualHero?,
+        val focusedBeaten: Boolean,
+        val onPlay: (String) -> Unit,
+        val onShelfShift: (String) -> Unit,
+        val onToggleBeaten: (String) -> Unit,
+        val onHide: (String) -> Unit,
+        val onSetup: () -> Unit,
+    ) : DualScene
+    data class PlaylistRack(
+        val key: String,
+        val title: String,
+        val tag: String,
+        val description: String,
+        val games: List<DualHero>,
+        val featureId: String?,
+        val tint: Long,
+        val openLabel: String,
+        val onOpen: () -> Unit,
+        val onPlay: (String) -> Unit,
+    ) : DualScene
+    data class PlaylistBinder(
+        val key: String,
+        val title: String,
+        val focused: DualHero?,
+        val beaten: Boolean,
+        val rating: Double?,
+        val onPlay: (String) -> Unit,
+        val onShelfShift: (String) -> Unit,
+        val onToggleBeaten: (String) -> Unit,
+        val onHide: (String) -> Unit,
+    ) : DualScene
+    data class ShelfShiftDetail(
+        val game: DualHero,
+        val beaten: Boolean,
+        val hidden: Boolean,
+        val resumable: Boolean,
+        val emulatorLabel: String,
+        val rating: Double?,
+        val milestoneLine: String?,
+        val onPlay: () -> Unit,
+        val onToggleBeaten: () -> Unit,
+        val onHide: () -> Unit,
+        val onDetails: () -> Unit,
+    ) : DualScene
+}
+
+/** True for the 0.6.0 new-view scenes whose top is the live launcher UI. */
+fun DualScene.isNewViewScene(): Boolean = when (this) {
+    is DualScene.ConsolePicker, is DualScene.ConsoleDetail, is DualScene.PlaylistRack,
+    is DualScene.PlaylistBinder, is DualScene.ShelfShiftDetail -> true
+    else -> false
 }
 
 /** Shared state between the top (main) display and the bottom Presentation. */
@@ -192,6 +271,30 @@ object DualScreenBus {
     /** Clears [scene] only if it is still the one on screen. */
     fun clear(scene: DualScene) { if (_scene.value == scene) _scene.value = DualScene.Idle }
     fun clearIf(predicate: (DualScene) -> Boolean) { if (predicate(_scene.value)) _scene.value = DualScene.Idle }
+
+    // New-view scene stack: surfaces underneath (picker under console detail, rack
+    // under binder, detail under Shelf Shift) stay composed, so each surface claims
+    // the scene while it is on top and releases it on exit; the scene underneath is
+    // restored instead of falling back to Idle.
+    private val sceneClaims = LinkedHashMap<Any, DualScene>()
+
+    @Synchronized
+    fun claim(owner: Any, scene: DualScene) {
+        val wasTop = sceneClaims.keys.lastOrNull() === owner
+        val existed = sceneClaims.containsKey(owner)
+        sceneClaims[owner] = scene
+        if (!existed || wasTop) _scene.value = scene
+    }
+
+    @Synchronized
+    fun release(owner: Any) {
+        val owned = sceneClaims[owner] ?: return
+        val wasTop = sceneClaims.keys.lastOrNull() === owner
+        sceneClaims.remove(owner)
+        if (wasTop && _scene.value == owned) {
+            _scene.value = sceneClaims.values.lastOrNull() ?: DualScene.Idle
+        }
+    }
 
     private val _hover = MutableStateFlow<DualHero?>(null)
     /** Hover hero: the focused game while browsing Games, Home or Achievements. */

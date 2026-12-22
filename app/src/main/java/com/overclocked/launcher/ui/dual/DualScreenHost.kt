@@ -128,6 +128,53 @@ fun DualScreenHost(accent: Color) {
 }
 
 /** Hold Select and press R1: move controller focus to the other screen. Returns true when consumed. */
+/**
+ * L3 + R3 (both sticks pressed in): single-screen testing macro. In the single-screen
+ * preview it flips between the simulated top and bottom views; on a real second display
+ * it moves controller focus to the other screen (same as Select + R1). Fires once per
+ * chord on the second stick's key-down, and re-arms only after both sticks are released.
+ * Single stick presses pass through untouched.
+ */
+internal object DualStickCombo {
+    @Volatile private var leftDown = false
+    @Volatile private var rightDown = false
+    @Volatile private var fired = false
+    @Volatile private var swallowLeftUp = false
+    @Volatile private var swallowRightUp = false
+
+    fun handle(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code != android.view.KeyEvent.KEYCODE_BUTTON_THUMBL && code != android.view.KeyEvent.KEYCODE_BUTTON_THUMBR) return false
+        val left = code == android.view.KeyEvent.KEYCODE_BUTTON_THUMBL
+        val down = event.action == android.view.KeyEvent.ACTION_DOWN
+        val bus = DualScreenBus
+        if (!bus.active.value) {
+            leftDown = false; rightDown = false; fired = false
+            return false
+        }
+        if (!down) {
+            if (left) leftDown = false else rightDown = false
+            if (!leftDown && !rightDown) fired = false
+            val swallow = if (left) swallowLeftUp else swallowRightUp
+            if (swallow) {
+                if (left) swallowLeftUp = false else swallowRightUp = false
+                return true
+            }
+            return false
+        }
+        if (left) leftDown = true else rightDown = true
+        val otherDown = if (left) rightDown else leftDown
+        if (!otherDown) return false
+        if (event.repeatCount == 0 && !fired) {
+            fired = true
+            swallowLeftUp = true
+            swallowRightUp = true
+            if (bus.simulating.value) DualScreenPrefs.flipPreview() else bus.toggleFocus()
+        }
+        return true
+    }
+}
+
 internal object DualFocusCombo {
     @Volatile private var selectHeld = false
     fun handle(event: android.view.KeyEvent): Boolean {
@@ -171,7 +218,7 @@ private class RiftBottomPresentation(
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
-        DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
+        DualStickCombo.handle(event) || DualFocusCombo.handle(event) || super.dispatchKeyEvent(event)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
