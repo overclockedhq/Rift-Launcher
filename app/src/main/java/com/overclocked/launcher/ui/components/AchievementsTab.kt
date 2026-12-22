@@ -172,13 +172,26 @@ fun AchievementsTab(
     focusGameId: String? = null,
     onFocusConsumed: () -> Unit = {},
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    /**
+     * Dual screen, Swap screens: true when this is the Achievements library overview
+     * mirrored onto the bottom display. The mirror never publishes scenes or inputs.
+     */
+    dualMirror: Boolean = false,
 ) {
     val context = LocalContext.current
     val username by RetroAchievements.username.collectAsState()
     var states by remember { mutableStateOf<Map<String, RetroAchievements.ResolveResult>>(emptyMap()) }
     var detailId by remember { mutableStateOf<String?>(null) }
     val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
-    var sort by remember { mutableStateOf(AchSort.RECENT) }
+    var localSort by remember { mutableStateOf(AchSort.RECENT) }
+    val sharedSortName by com.overclocked.launcher.data.DualScreenBus.achSort.collectAsState()
+    val sort: AchSort = if (dualMirror) {
+        AchSort.entries.firstOrNull { it.name == sharedSortName } ?: AchSort.RECENT
+    } else localSort
+    val setSort: (AchSort) -> Unit = { s ->
+        localSort = s
+        com.overclocked.launcher.data.DualScreenBus.setAchSort(s.name)
+    }
     var restoreFocusId by remember { mutableStateOf<String?>(null) }
     var achFocusId by remember { mutableStateOf<String?>(null) }
     androidx.compose.runtime.DisposableEffect(Unit) {
@@ -273,7 +286,9 @@ fun AchievementsTab(
     LaunchedEffect(focusGameId, states) {
         val id = focusGameId ?: return@LaunchedEffect
         if (states[id] is RetroAchievements.ResolveResult.Ok) {
-            detailId = id
+            // Dual screen: pick the game for the bottom screen list instead of a takeover.
+            if (dualActive) com.overclocked.launcher.data.DualScreenBus.setAchSelected(id)
+            else detailId = id
             onFocusConsumed()
         }
     }
@@ -347,66 +362,48 @@ fun AchievementsTab(
         }
         val detail = matched.firstOrNull { it.first.id == detailId }
 
-        // Dual screen: the focused cover card drives the bottom screen's
-        // achievements list (same resolved states, no extra network calls).
-        val browse = if (detail == null && dualActive) matched.firstOrNull { it.first.id == achFocusId } else null
-        if (browse != null) {
-            val browseScene = com.overclocked.launcher.data.DualScene.Achievements(
-                gameTitle = browse.second.title,
-                progress = browse.second,
-                heroArtPath = gameHeroArtwork[browse.first.id],
-                boxArtPath = gameArtwork[browse.first.id],
-            )
-            androidx.compose.runtime.DisposableEffect(browseScene) {
-                com.overclocked.launcher.data.DualScreenBus.show(browseScene)
-                onDispose { com.overclocked.launcher.data.DualScreenBus.clear(browseScene) }
-            }
-        }
-
-        if (detail != null && dualActive) {
-            // 0.6.0 dual screen: game on top, its achievements on the bottom screen.
-            val dualScene = com.overclocked.launcher.data.DualScene.Achievements(
-                gameTitle = detail.second.title,
-                progress = detail.second,
-                heroArtPath = gameHeroArtwork[detail.first.id],
-                boxArtPath = gameArtwork[detail.first.id],
-            )
-            androidx.compose.runtime.DisposableEffect(dualScene) {
-                com.overclocked.launcher.data.DualScreenBus.show(dualScene)
-                onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
-            }
-            // Dual game view: the pre-screen (hero, name, percentage) stays on the
-            // main screen, the game's achievements on the secondary screen, in both
-            // Swap screens states. LB / RB cycle games; B returns to the list.
-            val cycleOrder = achSortedGames(matched, sort, playtime)
-            val cycleTo: (Int) -> Unit = { step ->
-                if (cycleOrder.size > 1) {
-                    val i = cycleOrder.indexOfFirst { it.first.id == detailId }.coerceAtLeast(0)
-                    val n = cycleOrder.size
-                    detailId = cycleOrder[(i + step + n) % n].first.id
-                }
-            }
-            val latestCycle by androidx.compose.runtime.rememberUpdatedState(cycleTo)
-            androidx.compose.runtime.DisposableEffect(Unit) {
-                val bus = com.overclocked.launcher.data.DualScreenBus
-                val handler: (Int) -> Unit = { step -> latestCycle(step) }
-                bus.cycleGame = handler
-                bus.setGameCycling(true)
-                onDispose {
-                    if (bus.cycleGame === handler) bus.cycleGame = null
-                    bus.setGameCycling(false)
-                }
-            }
-            com.overclocked.launcher.ui.dual.DualGameCycleFrame(Modifier.fillMaxWidth()) {
-                com.overclocked.launcher.ui.dual.DualAchievementsTop(
-                    gameTitle = dualScene.gameTitle,
-                    progress = detail.second,
-                    heroArtPath = dualScene.heroArtPath,
-                    boxArtPath = dualScene.boxArtPath,
-                    modifier = Modifier.fillMaxWidth().height(640.dp),
+        // Dual screen Achievements: the library progress overview and sort options stay
+        // on the top screen; the selected game's achievements list goes to the bottom
+        // screen. A game picked with A wins, else the focused cover card. Swap screens
+        // exchanges the halves: the list moves to the top screen and the library
+        // overview is mirrored onto the bottom screen.
+        if (dualActive && !dualMirror) {
+            val bus = com.overclocked.launcher.data.DualScreenBus
+            val pickedId by bus.achSelectedId.collectAsState()
+            val picked = matched.firstOrNull { it.first.id == pickedId }
+                ?: matched.firstOrNull { it.first.id == achFocusId }
+                ?: achSortedGames(matched, sort, playtime).firstOrNull()
+            androidx.compose.runtime.DisposableEffect(games, gameArtwork, gameHeroArtwork, gameLogoArtwork, playtime) {
+                bus.setAchievementsLibrary(
+                    com.overclocked.launcher.data.DualScreenBus.AchievementsLibraryInputs(
+                        games, gameArtwork, gameHeroArtwork, gameLogoArtwork, playtime
+                    )
                 )
+                onDispose { bus.setAchievementsLibrary(null) }
             }
-            return@Column
+            androidx.compose.runtime.LaunchedEffect(sort) { bus.setAchSort(sort.name) }
+            val libScene = com.overclocked.launcher.data.DualScene.AchievementsLibrary(
+                selected = picked?.let {
+                    com.overclocked.launcher.data.DualScene.Achievements(
+                        gameTitle = it.second.title,
+                        progress = it.second,
+                        heroArtPath = gameHeroArtwork[it.first.id],
+                        boxArtPath = gameArtwork[it.first.id],
+                    )
+                },
+            )
+            androidx.compose.runtime.DisposableEffect(libScene) {
+                bus.show(libScene)
+                onDispose {
+                    bus.clear(libScene)
+                    bus.setAchSelected(null)
+                }
+            }
+            val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+            if (dualSwapped) {
+                com.overclocked.launcher.ui.dual.DualListsOnTop(Modifier.fillMaxWidth().height(640.dp))
+                return@Column
+            }
         }
         if (detail != null) {
             AchGameDetail(
@@ -445,7 +442,7 @@ fun AchievementsTab(
                 AchChip(
                     label = option.label,
                     selected = sort == option,
-                    onClick = { sort = option },
+                    onClick = { setSort(option) },
                     modifier = if (index == 0) Modifier.focusRequester(firstChipFocus) else Modifier,
                 )
             }
@@ -504,7 +501,15 @@ fun AchievementsTab(
                                 heroArtPath = gameHeroArtwork[game.id],
                                 logoArtPath = gameLogoArtwork[game.id],
                                 lastLabel = achLastLabel(game, progress, playtime),
-                                onOpen = { detailId = game.id },
+                                onOpen = {
+                                    // Dual screen: A picks the game for the bottom screen's achievements
+                                    // list and keeps the library overview on the top screen.
+                                    if (dualMirror) com.overclocked.launcher.data.DualScreenBus.setAchSelected(game.id)
+                                    else if (dualActive) {
+                                        detailId = null
+                                        com.overclocked.launcher.data.DualScreenBus.setAchSelected(game.id)
+                                    } else detailId = game.id
+                                },
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                                     .onFocusChanged {
                                         if (it.hasFocus) {
