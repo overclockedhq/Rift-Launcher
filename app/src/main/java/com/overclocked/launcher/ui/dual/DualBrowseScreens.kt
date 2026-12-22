@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -317,52 +317,104 @@ private fun NvSetupCell(label: String, value: String, modifier: Modifier = Modif
     }
 }
 
-/** Playlist Rack companion: lineup strip for the selected issue, with Play and Open binder. */
+/** Playlist Rack companion: live contents of whichever cover is focused on the top screen. */
 @Composable
 fun DualPlaylistRackPanel(scene: DualScene.PlaylistRack) {
     val accent = LocalAccentColor.current
     val tint = Color(scene.tint.toULong())
     var picked by remember(scene.key) { mutableStateOf(scene.featureId) }
     val current = scene.games.firstOrNull { it.id == picked } ?: scene.games.firstOrNull()
+    val isNew = scene.kind == "new"
+    val isSurprise = scene.kind == "surprise"
     Box(Modifier.fillMaxSize().background(NvBg)) {
         Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(tint.copy(alpha = 0.28f), Color.Transparent), radius = 900f)))
         Column(Modifier.fillMaxSize().padding(top = 18.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
-                    NvKicker("Rift. Monthly · " + scene.tag)
-                    Text(scene.title, style = riftTitle(28f, 800, NvInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    NvKicker(if (isNew) "Playlist Rack · New playlist" else "Playlist Rack · Inside " + scene.title)
+                    Text(if (isNew) "Add new playlist" else scene.title, style = riftTitle(28f, 800, NvInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        scene.description + " · " + scene.games.size + (if (scene.games.size == 1) " game" else " games"),
+                        when {
+                            isNew -> scene.description
+                            isSurprise -> scene.description + " · " + scene.games.size + (if (scene.games.size == 1) " game" else " games") + " to pick from"
+                            else -> scene.description + " · " + scene.games.size + (if (scene.games.size == 1) " game" else " games")
+                        },
                         style = sans(12f, 600, NvMuted), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (current != null) NvPill("▶ Play " + current.title, strong = true) { scene.onPlay(current.id) }
-                    NvPill(scene.openLabel) { scene.onOpen() }
+                    if (!isNew && !isSurprise && current != null) NvPill("▶ Play " + current.title, strong = true) { scene.onPlay(current.id) }
+                    if (isSurprise || isNew) NvPill(scene.openLabel, strong = true) { scene.onOpen() }
+                    else NvPill(scene.openLabel) { scene.onOpen() }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            if (scene.games.isEmpty()) {
+            if (isNew) {
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth(0.72f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(NvGlass)
+                            .border(1.dp, NvLine, RoundedCornerShape(16.dp))
+                            .clickable { scene.onOpen() }
+                            .padding(horizontal = 26.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.size(54.dp).clip(RoundedCornerShape(999.dp)).background(accent.copy(alpha = 0.18f)).border(1.dp, accent, RoundedCornerShape(999.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("+", style = riftTitle(30f, 700, accent))
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Text("Create a new playlist", style = riftTitle(22f, 800, NvInk), maxLines = 1)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Group games from any system into your own playlist. Press A or tap here to name it, then add games from a game's detail menu.",
+                            style = sans(12.5f, 600, NvMuted),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+            } else if (scene.games.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text("Nothing here yet", style = sans(14f, 600, NvMuted))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Nothing here yet", style = sans(15f, 700, NvInk))
+                        Spacer(Modifier.height(4.dp))
+                        Text("Games you add to " + scene.title + " will show up here", style = sans(12f, 600, NvMuted))
+                    }
                 }
             } else {
-                LazyRow(
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                // Summary line: total playtime across the contents.
+                val totalMins = scene.games.sumOf { it.playtimeMinutes }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NvStat("Games", scene.games.size.toString(), Modifier.weight(1f))
+                    NvStat("Playtime", nvPlaytime(totalMins), Modifier.weight(1f))
+                    NvStat(
+                        if (isSurprise) "Pick" else "Selected",
+                        current?.title ?: "None",
+                        Modifier.weight(2f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyVerticalGrid(
+                    columns = androidx.compose.foundation.lazy.grid.GridCells.Adaptive(104.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(scene.games, key = { _, g -> g.id }) { i, g ->
-                        val sel = g.id == current?.id
+                    gridItemsIndexed(scene.games, key = { _, g -> g.id }) { i, g ->
+                        val sel = !isSurprise && g.id == current?.id
                         Column(
                             Modifier
-                                .width(128.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(NvGlass)
                                 .border(if (sel) 2.dp else 1.dp, if (sel) accent else NvLine, RoundedCornerShape(12.dp))
                                 .clickable { picked = g.id }
                         ) {
-                            NvCover(g, Modifier.fillMaxWidth(), ratio = 0.9f)
-                            Column(Modifier.padding(8.dp)) {
+                            NvCover(g, Modifier.fillMaxWidth(), ratio = 0.78f)
+                            Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                                 Text(String.format(java.util.Locale.US, "%02d", i + 1), style = mono(9.5f, 700, NvFaint))
                                 Text(g.title, style = sans(12f, 700, NvInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
@@ -375,23 +427,90 @@ fun DualPlaylistRackPanel(scene: DualScene.PlaylistRack) {
     }
 }
 
-/** Playlist Binder companion: focused game hero, rating, beaten star, playtime, Y options. */
+/** Playlist Binder companion: the focused game's full detail, one step further than the rack contents. */
 @Composable
 fun DualPlaylistBinderPanel(scene: DualScene.PlaylistBinder) {
+    val accent = LocalAccentColor.current
+    val context = LocalContext.current
     val hero = scene.focused
     Column(Modifier.fillMaxSize().background(NvBg)) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (hero != null) {
-                NvGameHero(hero, scene.title + " · Y options", beaten = scene.beaten, rating = scene.rating) {
-                    NvPill("▶ Play", strong = true) { scene.onPlay(hero.id) }
-                    NvPill("Shelf Shift") { scene.onShelfShift(hero.id) }
-                    NvPill(if (scene.beaten) "★ Beaten" else "★ Mark as beaten") { scene.onToggleBeaten(hero.id) }
-                    NvPill("Hide") { scene.onHide(hero.id) }
-                }
-            } else {
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (hero == null) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     NvKicker(scene.title)
                     Text("Nothing here yet", style = sans(14f, 600, NvMuted))
+                }
+            }
+        } else {
+            val art = rememberArtworkBitmap(context, hero.heroArtPath ?: hero.boxArtPath, maxDim = 1280)
+            val cover = rememberArtworkBitmap(context, hero.boxArtPath ?: hero.heroArtPath, maxDim = 512)
+            val logo = rememberArtworkBitmap(context, hero.logoArtPath, maxDim = 640)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                if (art != null) Image(art, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(NvBg.copy(alpha = 0.25f), NvBg.copy(alpha = 0.7f), NvBg.copy(alpha = 0.97f)))))
+                Row(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 16.dp), verticalAlignment = Alignment.Bottom) {
+                    if (cover != null) {
+                        Image(
+                            cover, hero.title, contentScale = ContentScale.Crop,
+                            modifier = Modifier.width(118.dp).aspectRatio(0.72f).clip(RoundedCornerShape(12.dp)).border(1.dp, NvLine, RoundedCornerShape(12.dp)),
+                        )
+                        Spacer(Modifier.width(18.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        NvKicker(scene.title + " · Game detail")
+                        Spacer(Modifier.height(6.dp))
+                        if (logo != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Image(logo, hero.title, contentScale = ContentScale.Fit, alignment = Alignment.BottomStart, modifier = Modifier.height(54.dp).width(220.dp))
+                                if (scene.beaten) Text("  ★", style = riftTitle(24f, 800, accent))
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(hero.title, style = riftTitle(28f, 800, NvInk), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                if (scene.beaten) Text("  ★", style = riftTitle(24f, 800, accent))
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                            NvHeroStat(hero.platform, "Platform")
+                            NvHeroStat(nvPlaytime(hero.playtimeMinutes), "Playtime")
+                            NvHeroStat(nvLastPlayed(hero.lastPlayedEpochMs), "Last played")
+                            nvRating(scene.rating)?.let { NvHeroStat(it, "Rating") }
+                            hero.achievementPercent?.let { NvHeroStat("$it%", "Achievements") }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NvManageCell(NvManage("▶ Play", "Launch " + hero.title, null, true) { scene.onPlay(hero.id) }, Modifier.weight(1f))
+                            NvManageCell(
+                                NvManage(
+                                    if (scene.beaten) "★ Beaten" else "★ Mark as beaten",
+                                    if (scene.beaten) "Beaten · star beside title" else "Not beaten yet",
+                                    null, false,
+                                ) { scene.onToggleBeaten(hero.id) },
+                                Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NvManageCell(NvManage("Hide game", "Remove from shelves", null, false) { scene.onHide(hero.id) }, Modifier.weight(1f))
+                            NvManageCell(
+                                NvManage("Milestones", scene.milestoneLine ?: (nvPlaytime(hero.playtimeMinutes) + " played"), NvHard, false) { scene.onShelfShift(hero.id) },
+                                Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            NvManageCell(
+                                NvManage(
+                                    "Achievements",
+                                    hero.achievementPercent?.let { "$it% complete · open game details" } ?: "Open game details",
+                                    null, false,
+                                ) { scene.onShelfShift(hero.id) },
+                                Modifier.weight(1f),
+                            )
+                            NvManageCell(NvManage("Shelf Shift", "Game options and details", null, false) { scene.onShelfShift(hero.id) }, Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }

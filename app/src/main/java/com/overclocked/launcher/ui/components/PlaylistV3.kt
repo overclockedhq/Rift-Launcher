@@ -459,6 +459,11 @@ fun PlaylistRack(
                 else -> "Open binder"
             },
             onOpen = { openEntry(selected) },
+            kind = when (selected) {
+                RackEntry.Surprise -> "surprise"
+                RackEntry.NewPlaylist -> "new"
+                else -> "collection"
+            },
         )
     }
 
@@ -2120,6 +2125,7 @@ private fun DualPlaylistRackScene(
     tint: Long,
     openLabel: String,
     onOpen: () -> Unit,
+    kind: String = "collection",
 ) {
     val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
     val owner = remember { Any() }
@@ -2135,6 +2141,7 @@ private fun DualPlaylistRackScene(
         openLabel = openLabel,
         onOpen = { open() },
         onPlay = { id -> com.overclocked.launcher.data.DualScreenBus.launchGame?.invoke(id) },
+        kind = kind,
     )
     androidx.compose.runtime.SideEffect {
         if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
@@ -2179,6 +2186,11 @@ private fun DualPlaylistBinderScene(
         onShelfShift = { id -> byId.firstOrNull { it.id == id }?.let { openGame(it) } },
         onToggleBeaten = { id -> byId.firstOrNull { it.id == id }?.let { beatenCb(it) } },
         onHide = { id -> byId.firstOrNull { it.id == id }?.let { hide(it) } },
+        milestoneLine = focusedGame?.let { g ->
+            val pt = if (g.id.startsWith("app:")) playtime[g.id] else playtime["game:" + g.id]
+            val ms = com.overclocked.launcher.data.Milestones.forGame(pt, g.title)
+            ms.firstOrNull { !it.unlocked }?.let { it.def.title + " next" } ?: "All milestones earned"
+        },
     )
     androidx.compose.runtime.SideEffect {
         if (scene != null) com.overclocked.launcher.data.DualScreenBus.claim(owner, scene)
