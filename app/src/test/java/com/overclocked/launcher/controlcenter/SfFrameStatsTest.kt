@@ -191,4 +191,82 @@ class SfFrameStatsTest {
         )
         assertEquals(listOf("droiddeck_wayland_game#8197"), layers)
     }
+
+    @Test fun droidDeckGameLayerIsFirstWhenFocusIsUnknown() {
+        // Odin 3 Pro: `dumpsys window windows` had no mCurrentFocus/mFocusedApp, so
+        // focusedPkg was null and droiddeck_wayland_game#25915 fell past MAX_PROBE (10).
+        val lines = mutableListOf(
+            "RequestedLayerState{StatusBar#6252 parentId=25902}",
+            "RequestedLayerState{NavigationBar0#6245 parentId=25901}",
+        )
+        for (i in 0 until 8) {
+            lines += "RequestedLayerState{com.android.settings/.SubSettings#${25560 + i} parentId=25492 z=1}"
+            lines += "RequestedLayerState{SurfaceView[com.android.settings/.SubSettings]#${25580 + i} parentId=25574}"
+        }
+        lines += "RequestedLayerState{SurfaceView[com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity](BLAST)#25905 parentId=25904}"
+        lines += "RequestedLayerState{com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity#25900 parentId=25899}"
+        lines += "RequestedLayerState{droiddeck_wayland_game#25915 parentId=25905 z=1}"
+        val layers = SfFrameStats.parseLayerList(lines.joinToString("\n"))
+        assertTrue(layers.size >= 15)
+        assertTrue("droiddeck_wayland_game#25915" in layers)
+
+        val unknownFocus = SfFrameStats.candidateLayers(layers, null, "com.overclocked.launcher")
+        assertEquals("droiddeck_wayland_game#25915", unknownFocus[0])
+        assertTrue(unknownFocus.indexOf("droiddeck_wayland_game#25915") < 10)
+        assertTrue(SfFrameStats.isSafeLayerName(unknownFocus[0]))
+    }
+
+    @Test fun knownOtherFocusedAppDoesNotPickDroidDeckGameLayer() {
+        val layers = SfFrameStats.parseLayerList(
+            """
+            RequestedLayerState{StatusBar#6252 parentId=25902}
+            RequestedLayerState{SurfaceView[com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity](BLAST)#25905 parentId=25904}
+            RequestedLayerState{droiddeck_wayland_game#25915 parentId=25905 z=1}
+            RequestedLayerState{com.xenia.emulator/.MainActivity#9000 parentId=8999}
+            RequestedLayerState{SurfaceView[com.xenia.emulator/.MainActivity](BLAST)#9001 parentId=9000}
+            RequestedLayerState{dev.eden.eden_emulator/.EmulationActivity#9100 parentId=9099}
+            RequestedLayerState{SurfaceView[dev.eden.eden_emulator/.EmulationActivity](BLAST)#9101 parentId=9100}
+            """.trimIndent(),
+        )
+        val xenia = SfFrameStats.candidateLayers(layers, "com.xenia.emulator", "com.overclocked.launcher")
+        assertEquals("SurfaceView[com.xenia.emulator/.MainActivity](BLAST)#9001", xenia.first())
+        assertFalse("droiddeck_wayland_game#25915" in xenia)
+
+        val eden = SfFrameStats.candidateLayers(layers, "dev.eden.eden_emulator", "com.overclocked.launcher")
+        assertEquals("SurfaceView[dev.eden.eden_emulator/.EmulationActivity](BLAST)#9101", eden.first())
+        assertFalse("droiddeck_wayland_game#25915" in eden)
+    }
+
+    @Test fun odinDroidDeckWaylandLatencyReadsAboutThirtyFps() {
+        // Real `dumpsys SurfaceFlinger --latency droiddeck_wayland_game#25915` tail from the
+        // Odin 3 Pro (Steam Big Picture, ~30 FPS). --latency keeps a 128-frame ring, so the
+        // earlier rows are filled in at the same ~32.95 ms cadence as the captured rows.
+        val captured = listOf(
+            "98205302630666  98205306419357  98205302630666",
+            "98205335585666  98205339374357  98205335585666",
+            "98205368966207  98205372337429  98205368966207",
+            "98205401503666  98205405295190  98205401503666",
+            "98205434461666  9223372036854775807     98205434461666",
+        )
+        val step = 32_958_611L
+        val first = 98_205_306_430_666L to 98_205_302_630_666L
+        val earlier = (40 downTo 1).map { k ->
+            "${first.second - k * step}  ${first.first - k * step}  ${first.second - k * step}"
+        }
+        val dump = (listOf("8333333") + earlier + captured).joinToString("\n")
+        // Sample clock just after the pending row's desired present time.
+        val now = 98_205_434_461_666L + 1_000_000L
+        val fps = SfFrameStats.fpsFromLatency(dump, now)
+        assertTrue("fps=$fps", fps != null && fps in 29..31)
+    }
+
+    @Test fun parseFocusedPackageReadsDisplaysDump() {
+        val displaysDump = """
+            Display: mDisplayId=0
+              mCurrentFocus=Window{b6c4e14 u0 com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity}
+              mFocusedApp=ActivityRecord{e1818d0 u0 com.droiddeck.launcher/.SessionActivity t2458}
+        """.trimIndent()
+        assertEquals("com.droiddeck.launcher", SfFrameStats.parseFocusedPackage(displaysDump))
+        assertNull(SfFrameStats.parseFocusedPackage("Display: mDisplayId=0\n"))
+    }
 }

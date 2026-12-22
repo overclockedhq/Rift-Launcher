@@ -117,7 +117,12 @@ object SfFrameStats {
         val out = mutableListOf<String>()
         fun addAll(list: List<String>) { list.forEach { if (it !in out) out += it } }
         val isDroidDeck = isDroidDeckPackage(focusedPkg)
-        if (isDroidDeck) {
+        // Also when focus is unknown (focusedPkg == null): on the Odin 3 Pro,
+        // `dumpsys window windows` can carry no mCurrentFocus/mFocusedApp line at all,
+        // so DroidDeck reads as unfocused and its game layer used to land after every
+        // SurfaceView/BLAST and '/' layer, past MAX_PROBE. Any other *known* focused
+        // app is untouched.
+        if (isDroidDeck || focusedPkg == null) {
             // DroidDeck's built-in Wayland/Vulkan compositor presents game frames on an
             // ASurfaceControl child layer (droiddeck_wayland_game#<id>) that carries
             // neither the package name, SurfaceView[, BLAST, nor '/'. Probe it first.
@@ -141,10 +146,6 @@ object SfFrameStats {
         // carry the focused package name, so probe BLAST layers too, not only SurfaceView[.
         addAll(candidates.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
         addAll(candidates.filter { '/' in it })
-        if (focusedPkg == null) {
-            // Strictly additive fallback when focus detection returns null while DroidDeck runs.
-            addAll(candidates.filter { isDroidDeckGameLayer(it) })
-        }
         return out
     }
 

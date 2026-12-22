@@ -134,6 +134,11 @@ class LiveStats(private val context: Context) {
     private fun sfFpsUncached(nowMs: Long): Int? {
         val rawFocused = OdinControl.pserverReadLines("dumpsys window windows")
             ?.let { SfFrameStats.parseFocusedPackage(it) }
+            // Odin 3 Pro (Android 14+): `dumpsys window windows` can have no
+            // mCurrentFocus/mFocusedApp line, which read as focused=null. The
+            // per-display dump carries both, so fall back to it.
+            ?: OdinControl.pserverReadLines("dumpsys window displays")
+                ?.let { SfFrameStats.parseFocusedPackage(it) }
         // The control center window is focusable now, so while it is open over a game
         // the focused package reads as Rift. Keep measuring the game underneath.
         val focused = if (ControlCenterOverlay.isOpen && rawFocused == context.packageName &&
@@ -163,7 +168,7 @@ class LiveStats(private val context: Context) {
             // DroidDeck starts on its Steam UI SurfaceView and spawns droiddeck_wayland_game#<id>
             // once a game launches. Drop the cached UI layer when that game surface appears so
             // the re-probe switches straight to the game without affecting any other app.
-            if (SfFrameStats.isDroidDeckPackage(focused) &&
+            if ((focused == null || SfFrameStats.isDroidDeckPackage(focused)) &&
                 SfShared.layer != null &&
                 !SfFrameStats.isDroidDeckGameLayer(SfShared.layer!!) &&
                 SfShared.candidates.any { SfFrameStats.isDroidDeckGameLayer(it) }
