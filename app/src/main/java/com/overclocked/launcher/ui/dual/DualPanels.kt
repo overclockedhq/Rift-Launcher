@@ -73,10 +73,18 @@ private fun mapStops(states: List<Milestones.State>): List<MapStop> =
 
 /** Top screen: the Milestone Map, six stops laid out as one path. */
 @Composable
-fun MilestoneMap(states: List<Milestones.State>, modifier: Modifier = Modifier) {
+fun MilestoneMap(
+    states: List<Milestones.State>,
+    modifier: Modifier = Modifier,
+    /** Milestone id to highlight (the focused milestone, or the focused game's next one). */
+    highlightId: String? = null,
+    /** Focused / picked game title, shown in the header. */
+    gameTitle: String? = null,
+) {
     val accent = LocalAccentColor.current
     val stops = mapStops(states)
     val next = Milestones.nextMilestone(states)
+    val highlighted = highlightId?.let { id -> states.firstOrNull { it.def.id == id } }
     val total = Milestones.totalPoints(states)
     val earned = states.count { it.unlocked }
     Box(modifier.background(DsBg, RoundedCornerShape(16.dp)).border(1.dp, DsLine, RoundedCornerShape(16.dp)).padding(24.dp)) {
@@ -84,8 +92,16 @@ fun MilestoneMap(states: List<Milestones.State>, modifier: Modifier = Modifier) 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
                     Text("MILESTONE MAP", style = mono(11f, 700, accent, spacingEm = 0.12f))
-                    Text("$earned of ${states.size} earned", style = riftTitle(28f, 700, DsInk))
-                    if (next != null) {
+                    if (gameTitle != null) {
+                        Text(gameTitle, style = riftTitle(24f, 700, DsInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text("$earned of ${states.size} earned", style = riftTitle(if (gameTitle != null) 20f else 28f, 700, if (gameTitle != null) DsMuted else DsInk))
+                    if (highlighted != null) {
+                        Text(
+                            "Selected: ${highlighted.def.title} · " + (if (highlighted.unlocked) "Earned" else highlighted.progressText),
+                            style = sans(14f, 700, accent), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (next != null) {
                         Text("Next up: ${next.def.title} · ${next.progressText}", style = sans(14f, 600, DsMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -125,6 +141,11 @@ fun MilestoneMap(states: List<Milestones.State>, modifier: Modifier = Modifier) 
                     val r = 7.dp.toPx()
                     for ((pos, s, color) in nodes) {
                         val isNext = next != null && s.def.id == next.def.id
+                        val isSel = highlighted != null && s.def.id == highlighted.def.id
+                        if (isSel) {
+                            drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.7f), Color.Transparent), center = pos, radius = r * 6f), radius = r * 6f, center = pos)
+                            drawCircle(DsInk, radius = r * 2.4f, center = pos, style = Stroke(width = 3.dp.toPx()))
+                        }
                         val chase = s.def.tier == Milestones.Tier.CHASE
                         if (isNext) {
                             drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.55f), Color.Transparent), center = pos, radius = r * 5f), radius = r * 5f, center = pos)
@@ -229,11 +250,18 @@ fun DualTopScreen() {
 @Composable
 private fun DualSceneContent(scene: DualScene, stage: Boolean) {
     if (scene is DualScene.AchievementsLibrary) {
-        // Library side on the stage screen (swap), list side otherwise.
+        // Library side on the stage screen (swap), companion side otherwise. The companion
+        // side lists the focused game's achievements, or shows its artwork once opened.
         if (stage) DualAchievementsLibraryMirror()
+        else DualAchievementsCompanion(scene)
+        return
+    }
+    if (scene is DualScene.MilestonesListScene) {
+        // Map on the lists side (bottom by default); Swap screens puts the mirrored
+        // Milestones list on the stage side (bottom) and the map on the top screen.
+        if (stage) DualMilestonesListMirror()
         else Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
-            if (scene.selected != null) DualAchievementsList(scene.selected.progress)
-            else Text("Select a game to see its achievements", style = sans(14f, 500, DsMuted))
+            MilestoneMap(scene.states, Modifier.fillMaxSize(), highlightId = scene.highlightId, gameTitle = scene.gameTitle)
         }
         return
     }
@@ -450,10 +478,7 @@ fun DualListsOnTop(modifier: Modifier = Modifier) {
         val scene by DualScreenBus.scene.collectAsState()
         val lib = scene as? DualScene.AchievementsLibrary
         if (lib != null) {
-            Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
-                if (lib.selected != null) DualAchievementsList(lib.selected.progress)
-                else Text("Select a game to see its achievements", style = sans(14f, 500, DsMuted))
-            }
+            DualAchievementsCompanion(lib)
         } else {
             DualListsScreen()
         }
@@ -489,3 +514,52 @@ fun DualStageToast(modifier: Modifier = Modifier) {
         interactive = false,
     )
 }
+
+/** Companion side of dual-screen Achievements: focused game's list, or its artwork once opened. */
+@Composable
+private fun DualAchievementsCompanion(scene: DualScene.AchievementsLibrary) {
+    val sel = scene.selected
+    if (scene.opened && sel != null) {
+        Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
+            DualAchievementsTop(sel.gameTitle, sel.progress, sel.heroArtPath, sel.boxArtPath, Modifier.fillMaxSize())
+        }
+    } else {
+        Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
+            if (sel != null) DualAchievementsList(sel.progress)
+            else Text("Select a game to see its achievements", style = sans(14f, 500, DsMuted))
+        }
+    }
+}
+
+/** Swap screens: the Milestones list drawn on the bottom display. */
+@Composable
+private fun DualMilestonesListMirror() {
+    val inputs by DualScreenBus.milestonesList.collectAsState()
+    val i = inputs
+    Box(Modifier.fillMaxSize().background(DsBg).padding(horizontal = 20.dp, vertical = 12.dp)) {
+        if (i != null) {
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(1),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item {
+                    com.overclocked.launcher.ui.components.MilestonesTab(
+                        playtime = i.playtime,
+                        games = i.games,
+                        beatenGameIds = i.beatenGameIds,
+                        gameArtwork = i.gameArtwork,
+                        gameHeroArtwork = i.gameHeroArtwork,
+                        gameLogoArtwork = i.gameLogoArtwork,
+                        milestoneStates = i.milestoneStates,
+                        capturesCount = i.capturesCount,
+                        comebackGameIds = i.comebackGameIds,
+                        gameFirstSeen = i.gameFirstSeen,
+                        trackingStartMs = i.trackingStartMs,
+                        dualMirror = true,
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -286,8 +286,11 @@ fun AchievementsTab(
     LaunchedEffect(focusGameId, states) {
         val id = focusGameId ?: return@LaunchedEffect
         if (states[id] is RetroAchievements.ResolveResult.Ok) {
-            // Dual screen: pick the game for the bottom screen list instead of a takeover.
-            if (dualActive) com.overclocked.launcher.data.DualScreenBus.setAchSelected(id)
+            // Dual screen: pick the game and open it (artwork on the other screen) instead of a takeover.
+            if (dualActive) {
+                com.overclocked.launcher.data.DualScreenBus.setAchSelected(id)
+                com.overclocked.launcher.data.DualScreenBus.setAchOpened(id)
+            }
             else detailId = id
             onFocusConsumed()
         }
@@ -330,6 +333,10 @@ fun AchievementsTab(
         onDispose { onRegisterEntryClaim(null) }
     }
 
+    val achOpenedShared by com.overclocked.launcher.data.DualScreenBus.achOpenedId.collectAsState()
+    BackHandler(enabled = dualActive && !dualMirror && achOpenedShared != null && detailId == null) {
+        com.overclocked.launcher.data.DualScreenBus.setAchOpened(null)
+    }
     BackHandler(enabled = detailId != null) {
         restoreFocusId = detailId
         detailId = null
@@ -370,9 +377,21 @@ fun AchievementsTab(
         if (dualActive && !dualMirror) {
             val bus = com.overclocked.launcher.data.DualScreenBus
             val pickedId by bus.achSelectedId.collectAsState()
-            val picked = matched.firstOrNull { it.first.id == pickedId }
-                ?: matched.firstOrNull { it.first.id == achFocusId }
+            val openedId by bus.achOpenedId.collectAsState()
+            // Hover / focus drives the bottom list, so moving to another game (e.g. Midnight
+            // Club) shows that game's achievements without clicking. A game picked with A
+            // only wins while nothing has been focused yet.
+            val focused = matched.firstOrNull { it.first.id == achFocusId }
+            val opened = matched.firstOrNull { it.first.id == openedId }
+            val picked = opened ?: focused
+                ?: matched.firstOrNull { it.first.id == pickedId }
                 ?: achSortedGames(matched, sort, playtime).firstOrNull()
+            // Moving focus to a different game leaves the opened artwork and returns to the list.
+            androidx.compose.runtime.LaunchedEffect(achFocusId) {
+                val o = bus.achOpenedId.value
+                if (o != null && achFocusId != null && achFocusId != o) bus.setAchOpened(null)
+            }
+            val showArtwork = opened != null && picked?.first?.id == opened.first.id
             androidx.compose.runtime.DisposableEffect(games, gameArtwork, gameHeroArtwork, gameLogoArtwork, playtime) {
                 bus.setAchievementsLibrary(
                     com.overclocked.launcher.data.DualScreenBus.AchievementsLibraryInputs(
@@ -383,6 +402,7 @@ fun AchievementsTab(
             }
             androidx.compose.runtime.LaunchedEffect(sort) { bus.setAchSort(sort.name) }
             val libScene = com.overclocked.launcher.data.DualScene.AchievementsLibrary(
+                opened = showArtwork,
                 selected = picked?.let {
                     com.overclocked.launcher.data.DualScene.Achievements(
                         gameTitle = it.second.title,
@@ -397,6 +417,7 @@ fun AchievementsTab(
                 onDispose {
                     bus.clear(libScene)
                     bus.setAchSelected(null)
+                    bus.setAchOpened(null)
                 }
             }
             val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
@@ -504,10 +525,16 @@ fun AchievementsTab(
                                 onOpen = {
                                     // Dual screen: A picks the game for the bottom screen's achievements
                                     // list and keeps the library overview on the top screen.
-                                    if (dualMirror) com.overclocked.launcher.data.DualScreenBus.setAchSelected(game.id)
+                                    if (dualMirror) {
+                                        com.overclocked.launcher.data.DualScreenBus.setAchSelected(game.id)
+                                        com.overclocked.launcher.data.DualScreenBus.setAchOpened(game.id)
+                                    }
                                     else if (dualActive) {
+                                        // Dual screen: A / click opens the game; the top keeps the
+                                        // library view and the other screen shows this game's artwork.
                                         detailId = null
                                         com.overclocked.launcher.data.DualScreenBus.setAchSelected(game.id)
+                                        com.overclocked.launcher.data.DualScreenBus.setAchOpened(game.id)
                                     } else detailId = game.id
                                 },
                                 modifier = Modifier.weight(1f).fillMaxHeight()

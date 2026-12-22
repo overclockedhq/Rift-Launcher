@@ -212,6 +212,11 @@ fun MilestonesTab(
     trackingStartMs: Long = 0L,
     onRequestCapturesAccess: () -> Unit = {},
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    /**
+     * Dual screen, Swap screens: true when this is the Milestones list mirrored onto
+     * the bottom display. The mirror never publishes scenes or inputs.
+     */
+    dualMirror: Boolean = false,
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -219,7 +224,15 @@ fun MilestonesTab(
     val raRiftPoints by RiftPoints.raPoints.collectAsState()
 
     var detailId by remember { mutableStateOf<String?>(null) }
-    var sort by remember { mutableStateOf(MsSort.RECENT) }
+    var localSort by remember { mutableStateOf(MsSort.RECENT) }
+    val sharedSortName by com.overclocked.launcher.data.DualScreenBus.msSort.collectAsState()
+    val sort: MsSort = if (dualMirror) {
+        MsSort.entries.firstOrNull { it.name == sharedSortName } ?: MsSort.RECENT
+    } else localSort
+    val setSort: (MsSort) -> Unit = { srt ->
+        localSort = srt
+        com.overclocked.launcher.data.DualScreenBus.setMsSort(srt.name)
+    }
     var chipFocused by remember { mutableStateOf(false) }
     var restoreFocusId by remember { mutableStateOf<String?>(null) }
     val cardFocus = remember { mutableMapOf<String, FocusRequester>() }
@@ -342,31 +355,89 @@ fun MilestonesTab(
         onDispose { onRegisterEntryClaim(null) }
     }
 
-    // Dual screen, list view: the games list (then the category milestones)
-    // stays on the main screen and the Milestone Map goes to the secondary
-    // screen. Selecting a game opens the dual game view: pre-screen on main,
-    // that game's milestones on secondary. Leaving the tab clears the scene,
-    // so the secondary screen returns to what it showed before.
+    // Dual screen, list view: the scrollable single-screen Milestones list (completion
+    // stats, sort options, games, Tonight's Chase and tiers) stays on the top screen and
+    // the Milestone Map goes to the bottom screen. The map follows the focused or picked
+    // game and highlights the focused milestone. LB / RB cycle games. Swap screens
+    // exchanges the two halves: the map moves to the top screen and the list is mirrored
+    // onto the bottom screen. Leaving the tab clears the scene.
     val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
-    if (dualActive) {
-        // Dual screen split: the Milestone Map takes the top screen and the milestones
-        // list (reward, Tonight's Chase, tier list) takes the bottom screen. Swap screens
-        // exchanges the two halves.
-        val dualScene: com.overclocked.launcher.data.DualScene = if (detail != null) {
-            com.overclocked.launcher.data.DualScene.MilestoneGame(
-                gameTitle = detail.game.title,
-                states = detail.states,
-                heroArtPath = gameHeroArtwork[detail.game.id],
-                boxArtPath = gameArtwork[detail.game.id],
+    val msFocusGameId by com.overclocked.launcher.data.DualScreenBus.msFocusGameId.collectAsState()
+    val msFocusMilestoneId by com.overclocked.launcher.data.DualScreenBus.msFocusMilestoneId.collectAsState()
+    val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+    val msDualGame = if (dualActive) summaries.firstOrNull { it.game.id == msFocusGameId } else null
+    if (dualActive && !dualMirror) {
+        val bus = com.overclocked.launcher.data.DualScreenBus
+        androidx.compose.runtime.DisposableEffect(
+            playtime, games, beatenGameIds, gameArtwork, gameHeroArtwork, gameLogoArtwork,
+            milestoneStates, capturesCount, comebackGameIds, gameFirstSeen, trackingStartMs,
+        ) {
+            bus.setMilestonesList(
+                com.overclocked.launcher.data.DualScreenBus.MilestonesListInputs(
+                    playtime = playtime,
+                    games = games,
+                    beatenGameIds = beatenGameIds,
+                    gameArtwork = gameArtwork,
+                    gameHeroArtwork = gameHeroArtwork,
+                    gameLogoArtwork = gameLogoArtwork,
+                    milestoneStates = milestoneStates,
+                    capturesCount = capturesCount,
+                    comebackGameIds = comebackGameIds,
+                    gameFirstSeen = gameFirstSeen,
+                    trackingStartMs = trackingStartMs,
+                )
             )
-        } else {
-            com.overclocked.launcher.data.DualScene.MilestonesScene(states)
+            onDispose {
+                bus.setMilestonesList(null)
+                bus.setMsFocusGame(null)
+                bus.setMsFocusMilestone(null)
+            }
         }
+        androidx.compose.runtime.LaunchedEffect(sort) { bus.setMsSort(sort.name) }
+        val dualScene: com.overclocked.launcher.data.DualScene =
+            com.overclocked.launcher.data.DualScene.MilestonesListScene(
+                states = msDualGame?.states ?: states,
+                gameTitle = msDualGame?.game?.title,
+                highlightId = if (msDualGame != null) msDualGame.next?.def?.id else msFocusMilestoneId,
+            )
         androidx.compose.runtime.DisposableEffect(dualScene) {
             com.overclocked.launcher.data.DualScreenBus.show(dualScene)
             onDispose { com.overclocked.launcher.data.DualScreenBus.clear(dualScene) }
         }
+        // LB / RB cycle games through the sorted shelf while the dual Milestones list is up.
+        val cycleOrder = msSortedSummaries(summaries, sort)
+        val latestOrder by androidx.compose.runtime.rememberUpdatedState(cycleOrder)
+        val latestFocus by androidx.compose.runtime.rememberUpdatedState(msFocusGameId)
+        androidx.compose.runtime.DisposableEffect(dualSwapped) {
+            if (dualSwapped) return@DisposableEffect onDispose { }
+            val handler: (Int) -> Unit = { step ->
+                val order = latestOrder
+                if (order.isNotEmpty()) {
+                    val cur = latestFocus
+                    val i = order.indexOfFirst { it.game.id == cur }
+                    val n = order.size
+                    val nextIndex = if (i < 0) (if (step > 0) 0 else n - 1) else (i + step + n) % n
+                    val nextId = order[nextIndex].game.id
+                    bus.setMsFocusGame(nextId)
+                    bus.setMsFocusMilestone(null)
+                    runCatching { cardFocus[nextId]?.requestFocus() }
+                }
+            }
+            bus.cycleGame = handler
+            bus.setGameCycling(true)
+            onDispose {
+                if (bus.cycleGame === handler) bus.cycleGame = null
+                bus.setGameCycling(false)
+            }
+        }
     }
+
+    val msMilestoneFocused: ((String) -> Unit)? = if (dualActive) {
+        { id ->
+            com.overclocked.launcher.data.DualScreenBus.setMsFocusMilestone(id)
+            com.overclocked.launcher.data.DualScreenBus.setMsFocusGame(null)
+        }
+    } else null
 
     Column(
         modifier = modifier.fillMaxWidth()
@@ -378,11 +449,11 @@ fun MilestonesTab(
                     false
                 } else when (event.key) {
                     Key.ButtonL1 -> {
-                        sort = MsSort.entries[(sort.ordinal + MsSort.entries.size - 1) % MsSort.entries.size]
+                        setSort(MsSort.entries[(sort.ordinal + MsSort.entries.size - 1) % MsSort.entries.size])
                         true
                     }
                     Key.ButtonR1 -> {
-                        sort = MsSort.entries[(sort.ordinal + 1) % MsSort.entries.size]
+                        setSort(MsSort.entries[(sort.ordinal + 1) % MsSort.entries.size])
                         true
                     }
                     else -> false
@@ -393,52 +464,16 @@ fun MilestonesTab(
         // points pill moved to the shared library header — no
         // in-page title block here anymore. The breakdown stays in
         // the overall card below.
-        if (detail != null && dualActive) {
-            // Dual game view: hero, name, percentage and milestones left on the main
-            // screen (the scene puts this game's milestones on the secondary screen).
-            // LB / RB cycle games; B returns to the list and the milestone map.
-            val cycleOrder = msSortedSummaries(summaries, sort)
-            val cycleTo: (Int) -> Unit = { step ->
-                if (cycleOrder.size > 1) {
-                    val i = cycleOrder.indexOfFirst { it.game.id == detailId }.coerceAtLeast(0)
-                    val n = cycleOrder.size
-                    detailId = cycleOrder[(i + step + n) % n].game.id
-                }
-            }
-            val latestCycle by androidx.compose.runtime.rememberUpdatedState(cycleTo)
-            androidx.compose.runtime.DisposableEffect(Unit) {
-                val bus = com.overclocked.launcher.data.DualScreenBus
-                val handler: (Int) -> Unit = { step -> latestCycle(step) }
-                bus.cycleGame = handler
-                bus.setGameCycling(true)
-                onDispose {
-                    if (bus.cycleGame === handler) bus.cycleGame = null
-                    bus.setGameCycling(false)
-                }
-            }
-            com.overclocked.launcher.ui.dual.DualGameCycleFrame(Modifier.fillMaxWidth()) {
-                com.overclocked.launcher.ui.dual.DualMilestoneGameTop(
-                    com.overclocked.launcher.data.DualScene.MilestoneGame(
-                        gameTitle = detail.game.title,
-                        states = detail.states,
-                        heroArtPath = gameHeroArtwork[detail.game.id],
-                        boxArtPath = gameArtwork[detail.game.id],
-                    ),
-                    Modifier.fillMaxWidth().height(640.dp),
-                )
-            }
-            return@Column
-        }
-        if (dualActive && detail == null) {
-            val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
-            if (dualSwapped) {
-                com.overclocked.launcher.ui.dual.DualListsOnTop(modifier.fillMaxWidth().height(760.dp))
-            } else {
-                com.overclocked.launcher.ui.dual.MilestoneMap(
-                    states,
-                    modifier.fillMaxWidth().height(760.dp)
-                )
-            }
+        if (dualActive && dualSwapped && !dualMirror) {
+            // Swap screens: the Milestone Map takes the top screen; the list is mirrored below.
+            val mapScene = com.overclocked.launcher.data.DualScreenBus.scene.collectAsState().value
+            val mapList = mapScene as? com.overclocked.launcher.data.DualScene.MilestonesListScene
+            com.overclocked.launcher.ui.dual.MilestoneMap(
+                mapList?.states ?: states,
+                modifier.fillMaxWidth().height(760.dp),
+                highlightId = mapList?.highlightId,
+                gameTitle = mapList?.gameTitle,
+            )
             return@Column
         }
         if (detail != null) {
@@ -483,7 +518,7 @@ fun MilestonesTab(
                     MsChip(
                         label = option.label,
                         selected = sort == option,
-                        onClick = { sort = option },
+                        onClick = { setSort(option) },
                         modifier = Modifier.onFocusChanged { chipFocused = it.isFocused },
                     )
                 }
@@ -533,7 +568,21 @@ fun MilestonesTab(
                                     boxArtPath = gameArtwork[summary.game.id],
                                     heroArtPath = gameHeroArtwork[summary.game.id],
                                     logoArtPath = gameLogoArtwork[summary.game.id],
-                                    onOpen = { detailId = summary.game.id },
+                                    onOpen = {
+                                        if (dualActive) {
+                                            // Dual screen: A / click picks the game; the list stays on the
+                                            // top screen and the Milestone Map follows the picked game.
+                                            com.overclocked.launcher.data.DualScreenBus.setMsFocusGame(summary.game.id)
+                                            com.overclocked.launcher.data.DualScreenBus.setMsFocusMilestone(null)
+                                        } else detailId = summary.game.id
+                                    },
+                                    onFocused = if (dualActive) {
+                                        {
+                                            com.overclocked.launcher.data.DualScreenBus.setMsFocusGame(summary.game.id)
+                                            com.overclocked.launcher.data.DualScreenBus.setMsFocusMilestone(null)
+                                        }
+                                    } else null,
+                                    selected = dualActive && msFocusGameId == summary.game.id,
                                     modifier = Modifier.weight(1f).fillMaxHeight()
                                         .focusRequester(cardFocus.getOrPut(summary.game.id) { FocusRequester() }),
                                 )
@@ -553,6 +602,8 @@ fun MilestonesTab(
             states = states.filter { it.def.tier == Milestones.Tier.CHASE },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
+            onMilestoneFocused = msMilestoneFocused,
+            focusedMilestoneId = if (dualActive && msDualGame == null) msFocusMilestoneId else null,
         )
         MsTierSection(
             tier = Milestones.Tier.EASY,
@@ -560,6 +611,8 @@ fun MilestonesTab(
             states = states.filter { it.def.tier == Milestones.Tier.EASY },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
+            onMilestoneFocused = msMilestoneFocused,
+            focusedMilestoneId = if (dualActive && msDualGame == null) msFocusMilestoneId else null,
         )
         MsTierSection(
             tier = Milestones.Tier.MEDIUM,
@@ -567,6 +620,8 @@ fun MilestonesTab(
             states = states.filter { it.def.tier == Milestones.Tier.MEDIUM },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
+            onMilestoneFocused = msMilestoneFocused,
+            focusedMilestoneId = if (dualActive && msDualGame == null) msFocusMilestoneId else null,
         )
         MsTierSection(
             tier = Milestones.Tier.HARD,
@@ -574,6 +629,8 @@ fun MilestonesTab(
             states = states.filter { it.def.tier == Milestones.Tier.HARD },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
+            onMilestoneFocused = msMilestoneFocused,
+            focusedMilestoneId = if (dualActive && msDualGame == null) msFocusMilestoneId else null,
         )
         MsTierSection(
             tier = Milestones.Tier.LEGENDARY,
@@ -581,6 +638,8 @@ fun MilestonesTab(
             states = states.filter { it.def.tier == Milestones.Tier.LEGENDARY },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
+            onMilestoneFocused = msMilestoneFocused,
+            focusedMilestoneId = if (dualActive && msDualGame == null) msFocusMilestoneId else null,
         )
         MsTierSection(
             tier = Milestones.Tier.FINISHER,
@@ -588,6 +647,8 @@ fun MilestonesTab(
             states = states.filter { it.def.tier == Milestones.Tier.FINISHER },
             capturesCount = capturesCount,
             onRequestCapturesAccess = onRequestCapturesAccess,
+            onMilestoneFocused = msMilestoneFocused,
+            focusedMilestoneId = if (dualActive && msDualGame == null) msFocusMilestoneId else null,
         )
 
         // Honest-by-design note (mockup strip, points line updated
@@ -924,6 +985,9 @@ private fun MsGameCard(
     logoArtPath: String?,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Dual screen: called when the card takes focus so the Milestone Map can follow it. */
+    onFocused: (() -> Unit)? = null,
+    selected: Boolean = false,
 ) {
     val mastered = summary.percent == 100
     val next = summary.next
@@ -936,7 +1000,9 @@ private fun MsGameCard(
                 if (mastered) SolidColor(MsGold.copy(alpha = 0.7f)) else TileBorder.brush,
                 RoundedCornerShape(16.dp),
             )
+            .then(if (selected) Modifier.border(2.dp, LocalAccentColor.current, RoundedCornerShape(16.dp)) else Modifier)
             .ccClick(16.dp, onClick = onOpen)
+            .then(if (onFocused != null) Modifier.onFocusChanged { if (it.isFocused) onFocused() } else Modifier)
             .padding(10.dp),
     ) {
         MsCover(
@@ -1256,6 +1322,8 @@ private fun MsChaseRail(
     states: List<Milestones.State>,
     capturesCount: Int?,
     onRequestCapturesAccess: () -> Unit,
+    onMilestoneFocused: ((String) -> Unit)? = null,
+    focusedMilestoneId: String? = null,
 ) {
     if (states.isEmpty()) return
     val accent = LocalAccentColor.current
@@ -1275,6 +1343,8 @@ private fun MsChaseRail(
                 chase = true,
                 capturesCount = capturesCount,
                 onRequestCapturesAccess = onRequestCapturesAccess,
+                onFocused = onMilestoneFocused?.let { cb -> { cb(state.def.id) } },
+                highlighted = focusedMilestoneId == state.def.id,
                 modifier = Modifier.width(240.dp),
             )
         }
@@ -1289,6 +1359,8 @@ private fun MsTierSection(
     states: List<Milestones.State>,
     capturesCount: Int?,
     onRequestCapturesAccess: () -> Unit,
+    onMilestoneFocused: ((String) -> Unit)? = null,
+    focusedMilestoneId: String? = null,
 ) {
     if (states.isEmpty()) return
     Spacer(Modifier.height(26.dp))
@@ -1315,6 +1387,8 @@ private fun MsTierSection(
                             chase = false,
                             capturesCount = capturesCount,
                             onRequestCapturesAccess = onRequestCapturesAccess,
+                            onFocused = onMilestoneFocused?.let { cb -> { cb(state.def.id) } },
+                            highlighted = focusedMilestoneId == state.def.id,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
@@ -1347,6 +1421,9 @@ private fun MsTierTile(
     capturesCount: Int?,
     onRequestCapturesAccess: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Dual screen: called when the tile takes focus so the Milestone Map can follow it. */
+    onFocused: (() -> Unit)? = null,
+    highlighted: Boolean = false,
 ) {
     val accent = LocalAccentColor.current
     val tier = msTierColor(state.def.tier)
@@ -1372,8 +1449,14 @@ private fun MsTierTile(
                 },
                 RoundedCornerShape(14.dp)
             )
+            .then(if (highlighted) Modifier.border(2.dp, accent, RoundedCornerShape(14.dp)) else Modifier)
             .then(
                 if (needsCaptures) Modifier.ccClick(14.dp, onClick = onRequestCapturesAccess)
+                else if (onFocused != null) Modifier.ccClick(14.dp, onClick = onFocused)
+                else Modifier
+            )
+            .then(
+                if (onFocused != null) Modifier.onFocusChanged { if (it.isFocused) onFocused() }
                 else Modifier
             )
             .padding(14.dp),

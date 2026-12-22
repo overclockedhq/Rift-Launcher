@@ -516,7 +516,7 @@ fun dualStatusBarOnBottom(): Boolean {
 }
 
 /** Width of the slim vertical status rail on the bottom screen, plus its edge gap. */
-val DualBottomStatusRailWidth = 58.dp
+val DualBottomStatusRailWidth = 50.dp
 private val DualBottomStatusRailGap = 6.dp
 
 /**
@@ -524,7 +524,7 @@ private val DualBottomStatusRailGap = 6.dp
  * The top screen keeps its horizontal status bar unchanged. The rail is a fixed slim
  * width in dp of this screen's own density, so it fits the bottom screen's bounds on
  * real dual-screen hardware and in the single-screen preview alike. Items stack top to
- * bottom: analog clock, battery icon and percent, Wi-Fi, Bluetooth, DND.
+ * bottom: digital clock (hour over minute, AM / PM), battery icon and percent, Wi-Fi, Bluetooth, DND.
  * Rift Radio is deliberately left off this rail (it stays on the top screen's status pill).
  * Never a focus stop.
  */
@@ -574,8 +574,21 @@ fun DualBottomStatusBar(modifier: Modifier = Modifier) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Analog clock: crisp dial, bold ticks, distinct hour and minute hands.
-        DualAnalogClock(now, accent, Modifier.size(DualBottomStatusRailWidth - DualBottomStatusRailGap * 2 - 6.dp))
+        // Digital clock: hour over minute in large bright digits, then AM / PM in the accent.
+        val h12 = ((now.hour + 11) % 12) + 1
+        Column(
+            Modifier
+                .background(Color(0xFF0B0A0F), RoundedCornerShape(10.dp))
+                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .padding(horizontal = 4.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Text(String.format(java.util.Locale.US, "%d", h12), style = mono(20f, 800, Color.White), maxLines = 1)
+            Text(String.format(java.util.Locale.US, "%02d", now.minute), style = mono(20f, 800, Color.White), maxLines = 1)
+            Spacer(Modifier.height(2.dp))
+            Text(if (now.hour < 12) "AM" else "PM", style = mono(10.5f, 800, accent, spacingEm = 0.1f), maxLines = 1)
+        }
         Box(Modifier.width(18.dp).height(1.dp).background(NvLine))
         if (battery >= 0) {
             com.overclocked.launcher.ui.components.BatteryGlyph(percent = battery)
@@ -647,74 +660,5 @@ fun DualOrientedContent(content: @Composable () -> Unit) {
         } else {
             content()
         }
-    }
-}
-
-/**
- * Legible analog clock for the bottom-screen status rail. Dark glass dial with a bright
- * ring, 12 crisp ticks (the four cardinal ticks longer and in the accent), a short thick
- * hour hand, a long thinner minute hand, and a clean accent center pin with a light core.
- * Strictly analog: no digits.
- */
-@Composable
-fun DualAnalogClock(now: java.time.LocalTime, accent: Color, modifier: Modifier = Modifier) {
-    androidx.compose.foundation.Canvas(modifier.aspectRatio(1f)) {
-        val r = size.minDimension / 2f
-        val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
-        // Subtle accent glow behind the dial for contrast against dark glass.
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.55f to accent.copy(alpha = 0.30f),
-                1f to Color.Transparent,
-                center = c,
-                radius = r,
-            ),
-            radius = r,
-            center = c,
-        )
-        val dialR = r * 0.92f
-        drawCircle(Color(0xFF0B0A0F), radius = dialR, center = c)
-        drawCircle(NvInk.copy(alpha = 0.85f), radius = dialR, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.07f))
-        for (i in 0 until 12) {
-            val cardinal = i % 3 == 0
-            val a = Math.toRadians(i * 30.0 - 90.0)
-            val outer = dialR * 0.86f
-            val inner = if (cardinal) dialR * 0.60f else dialR * 0.72f
-            val dx = kotlin.math.cos(a).toFloat()
-            val dy = kotlin.math.sin(a).toFloat()
-            drawLine(
-                color = if (cardinal) accent else NvInk.copy(alpha = 0.9f),
-                start = androidx.compose.ui.geometry.Offset(c.x + dx * inner, c.y + dy * inner),
-                end = androidx.compose.ui.geometry.Offset(c.x + dx * outer, c.y + dy * outer),
-                strokeWidth = if (cardinal) r * 0.11f else r * 0.07f,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            )
-        }
-        val minute = now.minute
-        val hour = now.hour % 12
-        fun hand(angleDeg: Double, length: Float, width: Float, color: Color, tail: Float) {
-            val a = Math.toRadians(angleDeg - 90.0)
-            val dx = kotlin.math.cos(a).toFloat()
-            val dy = kotlin.math.sin(a).toFloat()
-            // Dark outline under each hand keeps it readable over the ticks.
-            drawLine(
-                color = Color(0xFF0B0A0F),
-                start = androidx.compose.ui.geometry.Offset(c.x - dx * tail, c.y - dy * tail),
-                end = androidx.compose.ui.geometry.Offset(c.x + dx * length, c.y + dy * length),
-                strokeWidth = width + r * 0.08f,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            )
-            drawLine(
-                color = color,
-                start = androidx.compose.ui.geometry.Offset(c.x - dx * tail, c.y - dy * tail),
-                end = androidx.compose.ui.geometry.Offset(c.x + dx * length, c.y + dy * length),
-                strokeWidth = width,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            )
-        }
-        hand((hour + minute / 60f) * 30.0, dialR * 0.50f, r * 0.15f, NvInk, dialR * 0.12f)
-        hand(minute * 6.0, dialR * 0.78f, r * 0.09f, accent, dialR * 0.16f)
-        drawCircle(accent, radius = r * 0.13f, center = c)
-        drawCircle(NvInk, radius = r * 0.055f, center = c)
     }
 }

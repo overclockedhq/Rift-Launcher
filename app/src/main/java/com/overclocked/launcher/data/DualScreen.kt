@@ -166,15 +166,25 @@ sealed interface DualScene {
      */
     data class AchievementsLibrary(
         val selected: Achievements?,
+        /** True after A / click opens the selected game: the companion side shows its artwork. */
+        val opened: Boolean = false,
     ) : DualScene
 
     /** The Milestone Map on top, reward / chase / tier list on the bottom. */
     data class MilestonesScene(val states: List<Milestones.State>) : DualScene
     /**
-     * Milestones tab list view on dual screen: the games list (then category
-     * milestones) stays on the main screen, the Milestone Map fills the secondary.
+     * Milestones tab list view on dual screen: the scrollable single-screen Milestones
+     * list (stats, sort, games, tiers) stays on the main screen, the Milestone Map fills
+     * the secondary screen and follows the focused game / milestone. Swap screens
+     * exchanges the two halves.
      */
-    data class MilestonesListScene(val states: List<Milestones.State>) : DualScene
+    data class MilestonesListScene(
+        val states: List<Milestones.State>,
+        /** Focused / picked game title, shown on the map header. */
+        val gameTitle: String? = null,
+        /** Focused / picked milestone id, highlighted on the map. */
+        val highlightId: String? = null,
+    ) : DualScene
     /** One game's milestones on dual screen: hero pre-screen on main, that game's milestones on secondary. */
     data class MilestoneGame(
         val gameTitle: String,
@@ -329,6 +339,41 @@ object DualScreenBus {
     /** Game picked with A on the Achievements library while dual screen is on. */
     val achSelectedId: StateFlow<String?> = _achSelectedId.asStateFlow()
     fun setAchSelected(id: String?) { _achSelectedId.value = id }
+    private val _achOpenedId = MutableStateFlow<String?>(null)
+    /** Game opened with A / click on dual-screen Achievements; the other screen shows its artwork. */
+    val achOpenedId: StateFlow<String?> = _achOpenedId.asStateFlow()
+    fun setAchOpened(id: String?) { _achOpenedId.value = id }
+
+    /** Inputs for the Milestones list mirrored onto the bottom display when Swap screens is on. */
+    data class MilestonesListInputs(
+        val playtime: Map<String, com.overclocked.launcher.data.PlaytimeEntry>,
+        val games: List<com.overclocked.launcher.data.GameEntry>,
+        val beatenGameIds: Set<String>,
+        val gameArtwork: Map<String, String>,
+        val gameHeroArtwork: Map<String, String>,
+        val gameLogoArtwork: Map<String, String>,
+        val milestoneStates: List<Milestones.State>?,
+        val capturesCount: Int?,
+        val comebackGameIds: Set<String>,
+        val gameFirstSeen: Map<String, Long>,
+        val trackingStartMs: Long,
+    )
+    private val _milestonesList = MutableStateFlow<MilestonesListInputs?>(null)
+    val milestonesList: StateFlow<MilestonesListInputs?> = _milestonesList.asStateFlow()
+    fun setMilestonesList(inputs: MilestonesListInputs?) { _milestonesList.value = inputs }
+
+    private val _msSort = MutableStateFlow<String?>(null)
+    /** Shared Milestones sort (enum name) so the mirrored list follows the same sort. */
+    val msSort: StateFlow<String?> = _msSort.asStateFlow()
+    fun setMsSort(name: String?) { _msSort.value = name }
+    private val _msFocusGameId = MutableStateFlow<String?>(null)
+    /** Game focused or picked on the dual-screen Milestones list; the map follows it. */
+    val msFocusGameId: StateFlow<String?> = _msFocusGameId.asStateFlow()
+    fun setMsFocusGame(id: String?) { _msFocusGameId.value = id }
+    private val _msFocusMilestoneId = MutableStateFlow<String?>(null)
+    /** Milestone tile focused on the dual-screen Milestones list; highlighted on the map. */
+    val msFocusMilestoneId: StateFlow<String?> = _msFocusMilestoneId.asStateFlow()
+    fun setMsFocusMilestone(id: String?) { _msFocusMilestoneId.value = id }
 
     private val _hover = MutableStateFlow<DualHero?>(null)
     /** Hover hero: the focused game while browsing Games, Home or Achievements. */
