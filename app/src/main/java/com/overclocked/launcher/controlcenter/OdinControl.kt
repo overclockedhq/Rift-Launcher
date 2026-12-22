@@ -164,6 +164,8 @@ object OdinControl {
         Regex("""^dumpsys SurfaceFlinger --latency \| tr '\\n' '\\036'$"""),
         Regex("""^dumpsys SurfaceFlinger --latency "[A-Za-z0-9 ._/#\[\]\-()@:+~,]{1,220}" \| tr '\\n' '\\036'$"""),
         Regex("""^dumpsys window windows \| tr '\\n' '\\036'$"""),
+        // Focus fallback when `dumpsys window windows` has no focus line.
+        Regex("""^dumpsys window displays \| tr '\\n' '\\036'$"""),
         Regex("""^cat /proc/meminfo \| tr '\\n' '\\036'$"""),
     )
 
