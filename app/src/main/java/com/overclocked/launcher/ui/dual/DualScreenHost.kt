@@ -233,8 +233,11 @@ private class RiftBottomPresentation(
                   Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                   DualFocusFrame(isBottom = true) {
                     if (swapped()) {
+                        // Swap screens: the bottom display takes the map / hero art (stage) side.
+                        // DualBottomScreen resolves to the stage when swapped; DualTopScreen is the
+                        // top display's side and would have repeated the lists side here.
                         androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize()) {
-                            DualTopScreen()
+                            DualBottomScreen()
                             val sc = DualScreenBus.scene.collectAsState().value
                             if (sc != com.overclocked.launcher.data.DualScene.Idle) {
                                 DualStageToast(

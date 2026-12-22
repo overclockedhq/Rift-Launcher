@@ -349,6 +349,9 @@ fun MilestonesTab(
     // so the secondary screen returns to what it showed before.
     val dualActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
     if (dualActive) {
+        // Dual screen split: the Milestone Map takes the top screen and the milestones
+        // list (reward, Tonight's Chase, tier list) takes the bottom screen. Swap screens
+        // exchanges the two halves.
         val dualScene: com.overclocked.launcher.data.DualScene = if (detail != null) {
             com.overclocked.launcher.data.DualScene.MilestoneGame(
                 gameTitle = detail.game.title,
@@ -357,7 +360,7 @@ fun MilestonesTab(
                 boxArtPath = gameArtwork[detail.game.id],
             )
         } else {
-            com.overclocked.launcher.data.DualScene.MilestonesListScene(states)
+            com.overclocked.launcher.data.DualScene.MilestonesScene(states)
         }
         androidx.compose.runtime.DisposableEffect(dualScene) {
             com.overclocked.launcher.data.DualScreenBus.show(dualScene)
@@ -422,6 +425,18 @@ fun MilestonesTab(
                         boxArtPath = gameArtwork[detail.game.id],
                     ),
                     Modifier.fillMaxWidth().height(640.dp),
+                )
+            }
+            return@Column
+        }
+        if (dualActive && detail == null) {
+            val dualSwapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+            if (dualSwapped) {
+                com.overclocked.launcher.ui.dual.DualListsOnTop(modifier.fillMaxWidth().height(760.dp))
+            } else {
+                com.overclocked.launcher.ui.dual.MilestoneMap(
+                    states,
+                    modifier.fillMaxWidth().height(760.dp)
                 )
             }
             return@Column

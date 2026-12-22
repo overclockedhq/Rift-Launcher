@@ -397,6 +397,33 @@ fun CoverFlowLibrary(
     var frozenStartRect by remember { mutableStateOf<FloatArray?>(null) }
     val carouselFocus = remember { FocusRequester() }
     var carouselFocused by remember { mutableStateOf(false) }
+    // Dual screen: Cover Flow scrolling publishes the centered game as the hover hero,
+    // so the bottom screen shows that game's details instead of the Control Center.
+    val dualCoverActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
+    LaunchedEffect(dualCoverActive, target, games, selected) {
+        if (!dualCoverActive) return@LaunchedEffect
+        val idx = (selected ?: target).coerceIn(0, games.lastIndex)
+        val g = games.getOrNull(idx) ?: return@LaunchedEffect
+        val pt = playtime["game:" + g.id]
+        com.overclocked.launcher.data.DualScreenBus.hover(
+            com.overclocked.launcher.data.DualHero(
+                id = g.id,
+                title = g.title,
+                platform = g.system.label,
+                heroArtPath = null,
+                boxArtPath = gameArtwork[g.id],
+                logoArtPath = null,
+                playtimeMinutes = pt?.totalMinutes ?: 0,
+                lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
+            )
+        )
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            val bus = com.overclocked.launcher.data.DualScreenBus
+            if (bus.active.value) bus.clearHover()
+        }
+    }
     val currentSelected by rememberUpdatedState(selected)
     DisposableEffect(Unit) {
         onRegisterEntryClaim {

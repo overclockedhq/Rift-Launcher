@@ -159,6 +159,15 @@ sealed interface DualScene {
         val heroArtPath: String?,
         val boxArtPath: String?,
     ) : DualScene
+    /**
+     * Dual-screen Achievements browse: the library progress overview and sort options
+     * on the library side, the selected game's achievements list on the other side.
+     * Swap screens exchanges the two halves.
+     */
+    data class AchievementsLibrary(
+        val selected: Achievements?,
+    ) : DualScene
+
     /** The Milestone Map on top, reward / chase / tier list on the bottom. */
     data class MilestonesScene(val states: List<Milestones.State>) : DualScene
     /**
@@ -299,6 +308,27 @@ object DualScreenBus {
             _scene.value = sceneClaims.values.lastOrNull() ?: DualScene.Idle
         }
     }
+
+    /** Inputs for the Achievements library overview when Swap screens puts it on the bottom display. */
+    data class AchievementsLibraryInputs(
+        val games: List<com.overclocked.launcher.data.GameEntry>,
+        val gameArtwork: Map<String, String>,
+        val gameHeroArtwork: Map<String, String>,
+        val gameLogoArtwork: Map<String, String>,
+        val playtime: Map<String, com.overclocked.launcher.data.PlaytimeEntry>,
+    )
+    private val _achievementsLibrary = MutableStateFlow<AchievementsLibraryInputs?>(null)
+    val achievementsLibrary: StateFlow<AchievementsLibraryInputs?> = _achievementsLibrary.asStateFlow()
+    fun setAchievementsLibrary(inputs: AchievementsLibraryInputs?) { _achievementsLibrary.value = inputs }
+
+    private val _achSort = MutableStateFlow<String?>(null)
+    /** Shared Achievements sort (enum name) so the mirrored library follows the same sort. */
+    val achSort: StateFlow<String?> = _achSort.asStateFlow()
+    fun setAchSort(name: String?) { _achSort.value = name }
+    private val _achSelectedId = MutableStateFlow<String?>(null)
+    /** Game picked with A on the Achievements library while dual screen is on. */
+    val achSelectedId: StateFlow<String?> = _achSelectedId.asStateFlow()
+    fun setAchSelected(id: String?) { _achSelectedId.value = id }
 
     private val _hover = MutableStateFlow<DualHero?>(null)
     /** Hover hero: the focused game while browsing Games, Home or Achievements. */

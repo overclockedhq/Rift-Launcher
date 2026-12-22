@@ -228,6 +228,15 @@ fun DualTopScreen() {
 /** [stage] true = the map / hero art side; false = the lists side. */
 @Composable
 private fun DualSceneContent(scene: DualScene, stage: Boolean) {
+    if (scene is DualScene.AchievementsLibrary) {
+        // Library side on the stage screen (swap), list side otherwise.
+        if (stage) DualAchievementsLibraryMirror()
+        else Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
+            if (scene.selected != null) DualAchievementsList(scene.selected.progress)
+            else Text("Select a game to see its achievements", style = sans(14f, 500, DsMuted))
+        }
+        return
+    }
     if (scene.isNewViewScene()) {
         // 0.6.0 new views: the companion panel always lives on this (secondary) screen.
         DualNewViewPanel(scene)
@@ -437,7 +446,37 @@ private fun GameMilestonesList(states: List<Milestones.State>) {
 /** Swap screens: the lists side drawn over the top (main) display. */
 @Composable
 fun DualListsOnTop(modifier: Modifier = Modifier) {
-    Box(modifier) { DualListsScreen() }
+    Box(modifier) {
+        val scene by DualScreenBus.scene.collectAsState()
+        val lib = scene as? DualScene.AchievementsLibrary
+        if (lib != null) {
+            Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
+                if (lib.selected != null) DualAchievementsList(lib.selected.progress)
+                else Text("Select a game to see its achievements", style = sans(14f, 500, DsMuted))
+            }
+        } else {
+            DualListsScreen()
+        }
+    }
+}
+
+/** Swap screens: the Achievements library overview drawn on the bottom display. */
+@Composable
+private fun DualAchievementsLibraryMirror() {
+    val inputs by DualScreenBus.achievementsLibrary.collectAsState()
+    val i = inputs
+    Box(Modifier.fillMaxSize().background(DsBg).padding(horizontal = 20.dp, vertical = 12.dp)) {
+        if (i != null) {
+            com.overclocked.launcher.ui.components.AchievementsTab(
+                games = i.games,
+                gameArtwork = i.gameArtwork,
+                gameHeroArtwork = i.gameHeroArtwork,
+                gameLogoArtwork = i.gameLogoArtwork,
+                playtime = i.playtime,
+                dualMirror = true,
+            )
+        }
+    }
 }
 
 /** Swap screens: the Blade toast, drawn on the bottom display next to the map / art. */
