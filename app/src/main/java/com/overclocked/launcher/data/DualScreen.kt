@@ -220,6 +220,8 @@ sealed interface DualScene {
         val openLabel: String,
         val onOpen: () -> Unit,
         val onPlay: (String) -> Unit,
+        /** Rack entry kind: "collection", "surprise" or "new" (the Add new playlist cover). */
+        val kind: String = "collection",
     ) : DualScene
     data class PlaylistBinder(
         val key: String,
@@ -231,6 +233,8 @@ sealed interface DualScene {
         val onShelfShift: (String) -> Unit,
         val onToggleBeaten: (String) -> Unit,
         val onHide: (String) -> Unit,
+        /** Next milestone for the focused game ("Night Owl next"), or null when unknown. */
+        val milestoneLine: String? = null,
     ) : DualScene
     data class ShelfShiftDetail(
         val game: DualHero,

@@ -64,6 +64,7 @@ import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 // 0.6.0 dual screen, part 2: the bottom screen is never blank.
@@ -514,11 +515,98 @@ fun dualStatusBarOnBottom(): Boolean {
     return onBottom
 }
 
-/** Rift's status pill, drawn at the top end of the bottom screen when the setting puts it there. */
+/** Width of the slim vertical status rail on the bottom screen, plus its edge gap. */
+val DualBottomStatusRailWidth = 50.dp
+private val DualBottomStatusRailGap = 6.dp
+
+/**
+ * Rift's status on the physical BOTTOM screen, as a custom slim vertical side rail.
+ * The top screen keeps its horizontal status bar unchanged. The rail is a fixed slim
+ * width in dp of this screen's own density, so it fits the bottom screen's bounds on
+ * real dual-screen hardware and in the single-screen preview alike. Items stack top to
+ * bottom: clock (hour over minute), battery icon and percent, Wi-Fi, Bluetooth, DND.
+ * Never a focus stop.
+ */
 @Composable
 fun DualBottomStatusBar(modifier: Modifier = Modifier) {
-    Box(modifier.padding(top = 8.dp, end = 18.dp)) {
-        com.overclocked.launcher.ui.components.StatusPill(use24Hour = false, batteryDisplay = com.overclocked.launcher.data.BatteryDisplayMode.ICON_AND_PERCENT)
+    val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    var battery by remember { mutableStateOf(com.overclocked.launcher.ui.components.batteryPercent(context)) }
+    var wifi by remember { mutableStateOf(com.overclocked.launcher.ui.components.wifiSignalInfo(context)) }
+    var bluetooth by remember { mutableStateOf(com.overclocked.launcher.ui.components.bluetoothConnected(context)) }
+    var dnd by remember { mutableStateOf(com.overclocked.launcher.ui.components.isDndOn(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val snap = withContext(Dispatchers.IO) {
+                listOf(
+                    runCatching { com.overclocked.launcher.ui.components.batteryPercent(context) }.getOrDefault(-1),
+                ) to Triple(
+                    runCatching { com.overclocked.launcher.ui.components.wifiSignalInfo(context) }.getOrNull(),
+                    runCatching { com.overclocked.launcher.ui.components.bluetoothConnected(context) }.getOrDefault(false),
+                    runCatching { com.overclocked.launcher.ui.components.isDndOn(context) }.getOrDefault(false),
+                )
+            }
+            battery = snap.first[0]
+            wifi = snap.second.first
+            bluetooth = snap.second.second
+            dnd = snap.second.third
+            delay(3_000)
+        }
+    }
+    var now by remember { mutableStateOf(java.time.LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(com.overclocked.launcher.ui.components.millisToNextMinute(System.currentTimeMillis()))
+            now = java.time.LocalTime.now()
+        }
+    }
+    val shape = RoundedCornerShape(999.dp)
+    Column(
+        modifier
+            .padding(vertical = 10.dp, horizontal = DualBottomStatusRailGap)
+            .width(DualBottomStatusRailWidth - DualBottomStatusRailGap * 2)
+            .fillMaxHeight()
+            .clip(shape)
+            .background(Color(0xCC16151B))
+            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+            .padding(vertical = 14.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Vertical clock: hour over minute, then AM / PM.
+        val h12 = ((now.hour + 11) % 12) + 1
+        Text(String.format(java.util.Locale.US, "%d", h12), style = mono(15f, 700, NvInk), maxLines = 1)
+        Text(String.format(java.util.Locale.US, "%02d", now.minute), style = mono(15f, 700, NvInk), maxLines = 1)
+        Text(if (now.hour < 12) "AM" else "PM", style = mono(8.5f, 700, NvMuted, spacingEm = 0.1f), maxLines = 1)
+        Box(Modifier.width(18.dp).height(1.dp).background(NvLine))
+        if (battery >= 0) {
+            com.overclocked.launcher.ui.components.BatteryGlyph(percent = battery)
+            Text("$battery%", style = mono(9.5f, 700, NvInk), maxLines = 1)
+        }
+        Box(Modifier.width(18.dp).height(1.dp).background(NvLine))
+        com.overclocked.launcher.ui.components.WifiGlyph(
+            connected = wifi != null,
+            signalLevel = wifi?.level,
+            standardLabel = wifi?.standardLabel,
+        )
+        com.overclocked.launcher.ui.components.BluetoothGlyph(connected = bluetooth)
+        if (dnd) com.overclocked.launcher.ui.components.DndGlyph()
+    }
+}
+
+/**
+ * Bottom-screen frame: the content, and when the status bar lives on the bottom screen,
+ * the slim vertical status rail down the right edge. The content reserves the rail's
+ * width, so nothing overlaps or clips beside it.
+ */
+@Composable
+fun DualBottomFrame(content: @Composable () -> Unit) {
+    val rail = dualStatusBarOnBottom()
+    Row(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxHeight()) { content() }
+        if (rail) {
+            DualBottomStatusBar(Modifier.fillMaxHeight())
+        }
     }
 }
 

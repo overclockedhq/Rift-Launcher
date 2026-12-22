@@ -229,6 +229,7 @@ private class RiftBottomPresentation(
             setContent {
                 CompositionLocalProvider(LocalAccentColor provides accent()) {
                   DualOrientedContent {
+                  DualBottomFrame {
                   Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                   DualFocusFrame(isBottom = true) {
                     if (swapped()) {
@@ -247,8 +248,6 @@ private class RiftBottomPresentation(
                         DualBottomScreen()
                     }
                   }
-                  if (dualStatusBarOnBottom()) {
-                      DualBottomStatusBar(androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopEnd))
                   }
                   }
                   }

@@ -59,20 +59,22 @@ fun DualSimOverlay(modifier: Modifier = Modifier) {
     val stageOnBottom = swapped
     val stageVisible = showBottom == stageOnBottom
     Box(modifier.fillMaxSize().background(Color(0xFF121116))) {
-        if (showBottom) DualBottomScreen() else DualTopScreen()
+        if (showBottom) DualBottomFrame { DualBottomScreen() } else DualTopScreen()
         if (stageVisible) {
             DualStageToast(Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
         }
-        if (showBottom && dualStatusBarOnBottom()) {
-            DualBottomStatusBar(Modifier.align(Alignment.TopEnd).padding(top = 40.dp))
-        }
+        val railOnRight = showBottom && dualStatusBarOnBottom()
         SimControls(
             showBottom = showBottom,
             swapped = swapped,
             accent = accent,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp),
+            modifier = if (railOnRight) Modifier.align(Alignment.TopStart).padding(top = 14.dp, start = 16.dp)
+            else Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 16.dp),
         )
-        SimHint(Modifier.align(Alignment.TopEnd).padding(top = 50.dp, end = 18.dp))
+        SimHint(
+            if (railOnRight) Modifier.align(Alignment.TopStart).padding(top = 50.dp, start = 18.dp)
+            else Modifier.align(Alignment.TopEnd).padding(top = 50.dp, end = 18.dp)
+        )
     }
 }
 
