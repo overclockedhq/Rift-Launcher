@@ -88,8 +88,13 @@ fun isDpadKey(key: String) = key == "D-pad" || key == "D-padLR" || key == "D-pad
 @Composable
 fun ButtonGlyph(key: String, xboxColor: Color?, size: Dp = 18.dp, fontSp: Float = 9.5f) {
     val type = LocalControllerType.current
+    val theme = com.overclocked.launcher.ui.theme.LocalRiftTheme.current
     if (isDpadKey(key)) { DpadGlyph(key, size); return }
     if (!isFace(key)) { KeyCap(controllerKeyLabel(key, type) ?: key, size, fontSp); return }
+    if (theme.id != com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+        ThemedFaceGlyph(key, theme, size, fontSp)
+        return
+    }
     when (type) {
         ControllerType.XBOX_360 -> Box(
             Modifier.size(size).background(xboxColor ?: Color(0xFF3A3942), CircleShape),
@@ -103,6 +108,50 @@ fun ButtonGlyph(key: String, xboxColor: Color?, size: Dp = 18.dp, fontSp: Float 
             Modifier.size(size).background(PsChip, CircleShape).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
             contentAlignment = Alignment.Center
         ) { PsSymbol(key, Modifier.size(size * 0.56f)) }
+    }
+}
+
+@Composable
+private fun ThemedFaceGlyph(
+    key: String,
+    theme: com.overclocked.launcher.data.RiftThemePack,
+    size: Dp,
+    fontSp: Float,
+) {
+    val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
+    val label = controllerKeyLabel(key, LocalControllerType.current) ?: key
+    when (theme.slots.glyphs) {
+        com.overclocked.launcher.data.ThemeGlyphStyle.GLASS_CIRCLES -> Box(
+            Modifier.size(size).background(Color.White.copy(alpha = 0.10f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, Color(theme.ink))) }
+        com.overclocked.launcher.data.ThemeGlyphStyle.CHAMFER_TAGS -> Box(
+            Modifier.size(size).background(Color(theme.surface), RoundedCornerShape(2.dp))
+                .border(1.dp, Color(theme.accent2), RoundedCornerShape(2.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, accent)) }
+        com.overclocked.launcher.data.ThemeGlyphStyle.PIXEL_BADGES -> Box(
+            Modifier.size(size).background(Color(theme.surfaceHi))
+                .border(2.dp, Color(theme.line)),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, Color(0xFFFFD23F))) }
+        com.overclocked.launcher.data.ThemeGlyphStyle.AQUA_ORBS -> Box(
+            Modifier.size(size).background(
+                androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White, Color(0xFF38E4FF), Color(0xFF0A4A7A))),
+                CircleShape,
+            ),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, Color(0xFF04203A))) }
+        com.overclocked.launcher.data.ThemeGlyphStyle.RECESSED_CAPS -> Box(
+            Modifier.size(size).background(Color(0xFF2A2D31), RoundedCornerShape(3.dp)),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, Color(theme.accent2))) }
+        com.overclocked.launcher.data.ThemeGlyphStyle.PRINT_STAMPS -> Box(
+            Modifier.size(size).background(Color(0xFFFBF8F2), CircleShape)
+                .border(2.dp, Color(0xFF141311), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, Color(0xFF141311))) }
     }
 }
 

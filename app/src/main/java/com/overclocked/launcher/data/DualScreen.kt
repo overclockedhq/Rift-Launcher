@@ -160,9 +160,10 @@ sealed interface DualScene {
         val boxArtPath: String?,
     ) : DualScene
     /**
-     * Dual-screen Achievements browse: the library progress overview and sort options
-     * on the library side, the selected game's achievements list on the other side.
-     * Swap screens exchanges the two halves.
+     * Dual-screen Achievements browse: the default Achievements library stays on the
+     * main screen (wallpaper, tabs, status, dock). The other screen lists the focused
+     * game's achievements. Swap screens can move the library to the bottom display;
+     * the main screen still keeps the default chrome and navigation.
      */
     data class AchievementsLibrary(
         val selected: Achievements?,
@@ -173,16 +174,16 @@ sealed interface DualScene {
     /** The Milestone Map on top, reward / chase / tier list on the bottom. */
     data class MilestonesScene(val states: List<Milestones.State>) : DualScene
     /**
-     * Milestones tab list view on dual screen: the scrollable single-screen Milestones
-     * list (stats, sort, games, tiers) stays on the main screen, the Milestone Map fills
-     * the secondary screen and follows the focused game / milestone. Swap screens
-     * exchanges the two halves.
+     * Dual-screen Milestones browse: the default Milestones library stays on the
+     * main screen (wallpaper, tabs, status, dock). The other screen lists the focused
+     * game's milestones. Swap screens can move the library to the bottom display;
+     * the main screen still keeps the default chrome and navigation.
      */
     data class MilestonesListScene(
         val states: List<Milestones.State>,
-        /** Focused / picked game title, shown on the map header. */
+        /** Focused / picked game title, shown on the companion list header. */
         val gameTitle: String? = null,
-        /** Focused / picked milestone id, highlighted on the map. */
+        /** Focused / picked milestone id, highlighted on the companion list. */
         val highlightId: String? = null,
     ) : DualScene
     /** One game's milestones on dual screen: hero pre-screen on main, that game's milestones on secondary. */
@@ -276,6 +277,15 @@ fun DualScene.isNewViewScene(): Boolean = when (this) {
     is DualScene.PlaylistBinder, is DualScene.ShelfShiftDetail -> true
     else -> false
 }
+
+/**
+ * True when the simulated top view should leave the real launcher UI visible.
+ * Achievements and Milestones library scenes keep the default top chrome so
+ * Games / Milestones / Achievements stay reachable.
+ */
+fun DualScene.keepsLiveTopUi(): Boolean =
+    this == DualScene.Idle || isNewViewScene() ||
+        this is DualScene.AchievementsLibrary || this is DualScene.MilestonesListScene
 
 /** Shared state between the top (main) display and the bottom Presentation. */
 object DualScreenBus {

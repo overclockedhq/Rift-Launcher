@@ -18,16 +18,33 @@ import androidx.compose.ui.unit.dp
 
 /** Overclocked house palette (matches overclockedhq.com). */
 object OverclockedColors {
-    val Background = Color(0xFF121116)
-    val Card = Color(0xFF1C1B21)
-    val CardElevated = Color(0xFF24232B)
+    var Background = Color(0xFF121116)
+    var Card = Color(0xFF1C1B21)
+    var CardElevated = Color(0xFF24232B)
     /** Default accent — the user can change it in Settings → Colors. */
     val Pink = Color(0xFFC258A0)
-    val TextPrimary = Color(0xFFF2F0F5)
-    val TextMuted = Color(0xFF9A98A6)
+    var TextPrimary = Color(0xFFF2F0F5)
+    var TextMuted = Color(0xFF9A98A6)
     val Ok = Color(0xFF57C785)
     val Warn = Color(0xFFE8C15A)
     val Bad = Color(0xFFE05C5C)
+
+    /** Rift Glass keeps the current default look. Other packs restyle the house palette. */
+    fun applyPack(pack: com.overclocked.launcher.data.RiftThemePack) {
+        if (pack.isGlass || pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+            Background = Color(0xFF121116)
+            Card = Color(0xFF1C1B21)
+            CardElevated = Color(0xFF24232B)
+            TextPrimary = Color(0xFFF2F0F5)
+            TextMuted = Color(0xFF9A98A6)
+        } else {
+            Background = Color(pack.bg)
+            Card = Color(pack.surface)
+            CardElevated = Color(pack.surfaceHi)
+            TextPrimary = Color(pack.ink)
+            TextMuted = Color(pack.muted)
+        }
+    }
 }
 
 /**
@@ -73,10 +90,28 @@ fun tileCardColor(): Color =
  * v0.3.0 glass tile: the redesign's rgba(22,21,27,.78) over the wallpaper.
  * Tile transparency still scales it (1.0 = this glass, 0 = see-through).
  */
-val GlassTile = Color(0xC716151B)
+val GlassTile: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xC716151B)
+        else Color(pack.surface)
+    }
 
 /** v0.3.0 hairline tile border, rgba(255,255,255,.08). */
-val TileBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF))
+val TileBorder: androidx.compose.foundation.BorderStroke
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+            androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF))
+        } else {
+            androidx.compose.foundation.BorderStroke(
+                if (pack.slots.corners == com.overclocked.launcher.data.ThemeCornerStyle.PIXEL ||
+                    pack.slots.corners == com.overclocked.launcher.data.ThemeCornerStyle.INK_SQUARE
+                ) 2.dp else 1.dp,
+                Color(pack.line),
+            )
+        }
+    }
 
 /**
  * Home refresh glass frame (Dec 19, 2026): the shared widget
@@ -100,15 +135,21 @@ val HomeGlassBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1CF
 
 /** Glass gradient top stop at the tile-transparency setting. */
 @Composable
-fun homeGlassTopColor(): Color =
-    if (LocalReduceEffects.current || LocalSolidTiles.current) HomeGlassTop.copy(alpha = 1f)
-    else HomeGlassTop.copy(alpha = HomeGlassTop.alpha * LocalTileAlpha.current)
+fun homeGlassTopColor(): Color {
+    val pack = LocalRiftTheme.current
+    val base = if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) HomeGlassTop else Color(pack.surfaceHi)
+    return if (LocalReduceEffects.current || LocalSolidTiles.current) base.copy(alpha = 1f)
+    else base.copy(alpha = base.alpha * LocalTileAlpha.current)
+}
 
 /** Glass gradient bottom stop at the tile-transparency setting. */
 @Composable
-fun homeGlassBottomColor(): Color =
-    if (LocalReduceEffects.current || LocalSolidTiles.current) HomeGlassBottom.copy(alpha = 1f)
-    else HomeGlassBottom.copy(alpha = HomeGlassBottom.alpha * LocalTileAlpha.current)
+fun homeGlassBottomColor(): Color {
+    val pack = LocalRiftTheme.current
+    val base = if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) HomeGlassBottom else Color(pack.surface)
+    return if (LocalReduceEffects.current || LocalSolidTiles.current) base.copy(alpha = 1f)
+    else base.copy(alpha = base.alpha * LocalTileAlpha.current)
+}
 
 /**
  * The glass fill: the mockup's 160° gradient (mostly downward,
@@ -177,17 +218,32 @@ fun Color.readableOn(): Color =
     if (luminance() > 0.6f) Color(0xFF121116) else Color.White
 
 /** The launcher color scheme for a given accent color. */
-fun overclockedColorScheme(accent: Color): ColorScheme = darkColorScheme(
-    primary = accent,
-    onPrimary = accent.readableOn(),
-    background = OverclockedColors.Background,
-    onBackground = OverclockedColors.TextPrimary,
-    surface = OverclockedColors.Card,
-    onSurface = OverclockedColors.TextPrimary,
-    surfaceVariant = OverclockedColors.CardElevated,
-    onSurfaceVariant = OverclockedColors.TextMuted,
-    secondary = accent.darker()
-)
+fun overclockedColorScheme(accent: Color): ColorScheme {
+    val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+    return if (pack.light) {
+        androidx.compose.material3.lightColorScheme(
+            primary = accent,
+            onPrimary = accent.readableOn(),
+            background = OverclockedColors.Background,
+            onBackground = OverclockedColors.TextPrimary,
+            surface = OverclockedColors.Card,
+            onSurface = OverclockedColors.TextPrimary,
+            surfaceVariant = OverclockedColors.CardElevated,
+            onSurfaceVariant = OverclockedColors.TextMuted,
+            secondary = accent.darker(),
+        )
+    } else darkColorScheme(
+        primary = accent,
+        onPrimary = accent.readableOn(),
+        background = OverclockedColors.Background,
+        onBackground = OverclockedColors.TextPrimary,
+        surface = OverclockedColors.Card,
+        onSurface = OverclockedColors.TextPrimary,
+        surfaceVariant = OverclockedColors.CardElevated,
+        onSurfaceVariant = OverclockedColors.TextMuted,
+        secondary = accent.darker()
+    )
+}
 
 /**
  * Font system C (Dec 2026): Space Grotesk for display/headline/title,

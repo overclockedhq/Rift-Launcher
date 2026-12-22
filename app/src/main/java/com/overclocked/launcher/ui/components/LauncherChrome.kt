@@ -617,9 +617,11 @@ fun PillButton(
 @Composable
 fun SettingsBackground(modifier: Modifier = Modifier) {
     val accent = LocalAccentColor.current
+    val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+    val base = if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF0E0D12) else Color(pack.bg)
     Box(
         modifier
-            .background(Color(0xFF0E0D12))
+            .background(base)
             .background(
                 androidx.compose.ui.graphics.Brush.radialGradient(
                     listOf(accent.copy(alpha = 0.20f), Color.Transparent),
