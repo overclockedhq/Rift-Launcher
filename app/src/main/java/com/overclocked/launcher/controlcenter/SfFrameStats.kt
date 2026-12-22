@@ -38,7 +38,7 @@ object SfFrameStats {
         if (!line.startsWith("RequestedLayerState{")) return line
         var inner = line.removePrefix("RequestedLayerState{")
         if (inner.endsWith("}")) inner = inner.dropLast(1)
-        for (marker in listOf(" parentId=", " zOrder=", " layerStack=", " bufferId=", " flags=")) {
+        for (marker in listOf(" parentId=", " z=", " zOrder=", " layerStack=", " bufferId=", " flags=")) {
             val cut = inner.indexOf(marker)
             if (cut >= 0) inner = inner.substring(0, cut)
         }
@@ -51,12 +51,25 @@ object SfFrameStats {
      * `mFocusedApp` as a fallback. Null when neither is present.
      */
     fun parseFocusedPackage(windowDump: String): String? {
-        val focus = Regex("""mCurrentFocus=Window\{[0-9a-fA-F]+ u\d+ ([^}\s]+)""").find(windowDump)
-            ?: Regex("""mFocusedApp=ActivityRecord\{[0-9a-fA-F]+ u\d+ ([^}\s]+)""").find(windowDump)
-            ?: return null
-        val component = focus.groupValues[1]
-        return component.substringBefore('/').takeIf { it.contains('.') }
+        fun extract(pattern: Regex): String? {
+            val match = pattern.find(windowDump) ?: return null
+            return match.groupValues[1].substringBefore('/').takeIf { it.contains('.') }
+        }
+        return extract(Regex("""mCurrentFocus=Window\{[0-9a-fA-F]+ u\d+ ([^}\s]+)"""))
+            ?: extract(Regex("""mFocusedApp=ActivityRecord\{[0-9a-fA-F]+ u\d+ ([^}\s]+)"""))
     }
+
+    /** True when [pkg] is DroidDeck (com.droiddeck, com.droiddeck.launcher, etc.). */
+    fun isDroidDeckPackage(pkg: String?): Boolean =
+        pkg != null && pkg.contains("droiddeck", ignoreCase = true)
+
+    /**
+     * True for DroidDeck's Wayland/Vulkan compositor ASurfaceControl game layer
+     * (`droiddeck_wayland_game#<id>`). DroidDeck presents PC game frames on this
+     * child surface rather than its Activity window or a BLAST SurfaceView.
+     */
+    fun isDroidDeckGameLayer(layer: String): Boolean =
+        layer.startsWith("droiddeck_wayland_game#") || layer == "droiddeck_wayland_game"
 
     private val systemLayerHints = listOf(
         "StatusBar", "NavigationBar", "Wallpaper", "Splash Screen",
@@ -103,15 +116,35 @@ object SfFrameStats {
         }
         val out = mutableListOf<String>()
         fun addAll(list: List<String>) { list.forEach { if (it !in out) out += it } }
+        val isDroidDeck = isDroidDeckPackage(focusedPkg)
+        if (isDroidDeck) {
+            // DroidDeck's built-in Wayland/Vulkan compositor presents game frames on an
+            // ASurfaceControl child layer (droiddeck_wayland_game#<id>) that carries
+            // neither the package name, SurfaceView[, BLAST, nor '/'. Probe it first.
+            addAll(candidates.filter { isDroidDeckGameLayer(it) })
+        }
         if (focusedPkg != null) {
             val mine = candidates.filter { focusedPkg in it }
-            addAll(mine.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
+            if (isDroidDeck) {
+                // Android 14+ can prefix SurfaceView names with a hex hash
+                // (e.g. "3a8f479 SurfaceView[com.droiddeck.launcher/.SessionActivity](BLAST)#8188").
+                addAll(mine.filter {
+                    ("SurfaceView[" in it || "BLAST" in it) &&
+                        !it.startsWith("Background for ") && !it.startsWith("Bounds for ")
+                })
+            } else {
+                addAll(mine.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
+            }
             addAll(mine)
         }
         // Fallback (Droid Deck): its game surface can be a BLAST layer that does not
         // carry the focused package name, so probe BLAST layers too, not only SurfaceView[.
         addAll(candidates.filter { it.startsWith("SurfaceView[") || "BLAST" in it })
         addAll(candidates.filter { '/' in it })
+        if (focusedPkg == null) {
+            // Strictly additive fallback when focus detection returns null while DroidDeck runs.
+            addAll(candidates.filter { isDroidDeckGameLayer(it) })
+        }
         return out
     }
 

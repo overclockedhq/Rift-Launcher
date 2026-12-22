@@ -151,4 +151,44 @@ class SfFrameStatsTest {
         val game = SfFrameStats.candidateLayers(layers, "com.droiddeck.app", "com.overclocked.launcher")
         assertEquals("SurfaceView[com.droiddeck.app/com.droiddeck.app.MainActivity](BLAST)#35", game.first())
     }
+
+    @Test fun droidDeckWaylandGameLayerIsPrioritizedForDroidDeckOnly() {
+        val layers = SfFrameStats.parseLayerList(
+            """
+            StatusBar#12
+            com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity#8180
+            Background for -SurfaceView[com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity]#8187
+            3a8f479 SurfaceView[com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity](BLAST)#8188
+            droiddeck_wayland_black#8195
+            droiddeck_wayland_overlay#8196
+            RequestedLayerState{droiddeck_wayland_game#8197 parentId=8195 z=1}
+            SurfaceView[com.xenia.app/.Main](BLAST)#9001
+            """.trimIndent(),
+        )
+        val ddCandidates = SfFrameStats.candidateLayers(layers, "com.droiddeck.launcher", "com.overclocked.launcher")
+        assertEquals("droiddeck_wayland_game#8197", ddCandidates[0])
+        assertEquals("3a8f479 SurfaceView[com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity](BLAST)#8188", ddCandidates[1])
+        assertTrue(SfFrameStats.isSafeLayerName(ddCandidates[0]))
+        assertTrue(SfFrameStats.isSafeLayerName(ddCandidates[1]))
+
+        // Non-DroidDeck apps keep their exact existing candidate order and never pick droiddeck_wayland_game.
+        val otherCandidates = SfFrameStats.candidateLayers(layers, "com.xenia.app", "com.overclocked.launcher")
+        assertEquals("SurfaceView[com.xenia.app/.Main](BLAST)#9001", otherCandidates.first())
+        assertFalse("droiddeck_wayland_game#8197" in otherCandidates)
+    }
+
+    @Test fun parseFocusedPackageFallsBackToFocusedAppOnNonPackageWindow() {
+        val windowDump = """
+            mCurrentFocus=Window{1234abcd u0 RiftControlCenter}
+            mFocusedApp=ActivityRecord{5678efab u0 com.droiddeck.launcher/com.droiddeck.launcher.SessionActivity t42}
+        """.trimIndent()
+        assertEquals("com.droiddeck.launcher", SfFrameStats.parseFocusedPackage(windowDump))
+    }
+
+    @Test fun parseLayerListUnwrapsZFieldMarker() {
+        val layers = SfFrameStats.parseLayerList(
+            "RequestedLayerState{droiddeck_wayland_game#8197 z=1 layerStack=0}",
+        )
+        assertEquals(listOf("droiddeck_wayland_game#8197"), layers)
+    }
 }
