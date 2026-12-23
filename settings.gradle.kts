@@ -25,3 +25,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "overclocked-launcher"
 include(":app")
+include(":overlay-core")
+include(":overlay")

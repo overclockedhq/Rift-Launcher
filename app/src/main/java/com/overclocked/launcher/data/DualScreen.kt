@@ -456,7 +456,13 @@ object DualScreenBus {
      * Compact bottom Control Center paging. Set while that panel is on the
      * physical bottom screen; L1 / R1 call [compactControlPage] with -1 / +1.
      */
-    @Volatile var compactControlActive: Boolean = false
-    @Volatile var compactControlPage: ((Int) -> Unit)? = null
-    @Volatile var bottomControlKeys: ((android.view.KeyEvent) -> Boolean)? = null
+    var compactControlActive: Boolean
+        get() = com.overclocked.launcher.controlcenter.OverlayDualBus.compactControlActive
+        set(value) { com.overclocked.launcher.controlcenter.OverlayDualBus.compactControlActive = value }
+    var compactControlPage: ((Int) -> Unit)?
+        get() = com.overclocked.launcher.controlcenter.OverlayDualBus.compactControlPage
+        set(value) { com.overclocked.launcher.controlcenter.OverlayDualBus.compactControlPage = value }
+    var bottomControlKeys: ((android.view.KeyEvent) -> Boolean)?
+        get() = com.overclocked.launcher.controlcenter.OverlayDualBus.bottomControlKeys
+        set(value) { com.overclocked.launcher.controlcenter.OverlayDualBus.bottomControlKeys = value }
 }

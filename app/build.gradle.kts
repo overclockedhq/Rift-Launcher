@@ -129,6 +129,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":overlay-core"))
+
     val composeBom = platform("androidx.compose:compose-bom:2024.09.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
