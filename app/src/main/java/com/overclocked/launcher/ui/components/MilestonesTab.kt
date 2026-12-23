@@ -689,8 +689,8 @@ private fun MsOverallCard(
     val accent = LocalAccentColor.current
     Column(
         Modifier.fillMaxWidth()
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(TileBorder, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(TileBorder, com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .then(
                 if (onFocused != null) Modifier
                     .onFocusChanged { if (it.isFocused || it.hasFocus) onFocused() }
@@ -1085,8 +1085,8 @@ private fun MsGameDetail(
 
     Column(
         Modifier.fillMaxWidth()
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(1.dp, accent.copy(alpha = 0.45f), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .padding(20.dp),
     ) {
         // Header: title + meta left, back button right.
@@ -1506,9 +1506,9 @@ private fun MsMessageCard(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(TileBorder, RoundedCornerShape(18.dp))
+            .clip(com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(TileBorder, com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .focusOutline(18.dp)
             .focusable()
             .padding(horizontal = 18.dp, vertical = 16.dp)

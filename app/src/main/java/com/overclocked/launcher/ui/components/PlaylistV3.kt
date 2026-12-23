@@ -523,7 +523,7 @@ fun PlaylistRack(
         // the whole rack, so the info column, tab labels,
         // and hints hold contrast over any wallpaper. The
         // magazine/tabs composition sits on it unchanged.
-        val hazeShape = RoundedCornerShape(unit * 2.4f)
+        val hazeShape = com.overclocked.launcher.ui.theme.themeTileShape(unit * 2.4f)
         Box(
             Modifier
                 .fillMaxSize()
@@ -1629,7 +1629,7 @@ fun PlaylistBinder(
             // ShelfPanelBg surface, 1dp white .10 border —
             // so binder -> detail reads as the same panel
             // opening out. The flip crossfade rides on top.
-            val pageShape = RoundedCornerShape(unit * 2.4f)
+            val pageShape = com.overclocked.launcher.ui.theme.themeTileShape(unit * 2.4f)
             Column(
                 Modifier
                     .weight(1f)

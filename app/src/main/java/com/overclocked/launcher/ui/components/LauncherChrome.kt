@@ -275,17 +275,13 @@ fun LauncherDock(
             .background(
                 (if (com.overclocked.launcher.ui.theme.themeBaseId() == "glass") Color(0xFF121116) else Color(com.overclocked.launcher.data.RiftThemeLive.pack.surface))
                     .copy(alpha = 0.80f * opacity.coerceIn(0f, 1f)),
-                if (com.overclocked.launcher.ui.theme.themeBaseId() == "bit" || com.overclocked.launcher.ui.theme.themeBaseId() == "zine") RoundedCornerShape(0.dp)
-                else if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") RoundedCornerShape(2.dp)
-                else RoundedCornerShape(999.dp),
+                com.overclocked.launcher.ui.theme.themeDockShape(),
             )
             .border(
                 1.dp,
                 if (com.overclocked.launcher.ui.theme.themeBaseId() == "glass") GlassLine
                 else com.overclocked.launcher.ui.theme.themeBorderColor(),
-                if (com.overclocked.launcher.ui.theme.themeBaseId() == "bit" || com.overclocked.launcher.ui.theme.themeBaseId() == "zine") RoundedCornerShape(0.dp)
-                else if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") RoundedCornerShape(2.dp)
-                else RoundedCornerShape(999.dp),
+                com.overclocked.launcher.ui.theme.themeDockShape(),
             )
             .height(dockSize.barHeight)
             .padding(horizontal = 6.dp, vertical = 6.dp),
@@ -456,10 +452,11 @@ fun SegPill(
     focusProperties: (androidx.compose.ui.focus.FocusProperties.() -> Unit)? = null
 ) {
     val accent = LocalAccentColor.current
+    val pillShape = com.overclocked.launcher.ui.theme.themePillShape()
     Box(
         modifier
-            .then(if (selected) Modifier.glow(accent.copy(alpha = 0.42f), 12.dp, RoundedCornerShape(999.dp)) else Modifier)
-            .background(if (selected) accent else Color.Transparent, RoundedCornerShape(999.dp))
+            .then(if (selected) Modifier.glow(accent.copy(alpha = 0.42f), 12.dp, pillShape) else Modifier)
+            .background(if (selected) accent else Color.Transparent, pillShape)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .then(
                 if (focusProperties != null) {

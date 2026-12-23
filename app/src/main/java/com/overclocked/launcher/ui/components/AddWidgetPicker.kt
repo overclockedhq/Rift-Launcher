@@ -2834,13 +2834,15 @@ private fun MockWidgetCard(
     titleRight: String?,
     fs: Float,
     fillHeight: Boolean = false,
+    chamfer: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    val cardShape = if (chamfer) com.overclocked.launcher.ui.theme.ClusterTuneCardShape else RoundedCornerShape((fs * 1.8f).dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
-            .clip(RoundedCornerShape((fs * 1.8f).dp))
+            .clip(cardShape)
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -2849,7 +2851,7 @@ private fun MockWidgetCard(
                     )
                 )
             )
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape((fs * 1.8f).dp))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), cardShape)
             .padding(horizontal = (fs * 1.8f).dp, vertical = (fs * 1.6f).dp)
     ) {
         Row(
@@ -4164,7 +4166,7 @@ private fun ClusterTunePreview(
     val statusText = when (val status = ui?.status) {
         null -> "Performance profiles for this device"
         ClusterTune.Status.NotInstalled ->
-            "Device not supported — ClusterTune is not installed. Install it to enable drive modes."
+            "Device not supported. ClusterTune is not installed. Install it to enable drive modes."
         ClusterTune.Status.AccessPending ->
             "Waiting for ClusterTune approval. Answer its notification or dialog."
         ClusterTune.Status.AccessDenied ->
@@ -4187,7 +4189,7 @@ private fun ClusterTunePreview(
     val ready = ui?.status is ClusterTune.Status.Ready
     val attention = ui?.note ?: if (!ready) statusText else null
     val slim = rows <= 1
-    MockWidgetCard("Cluster Tune", null, fs, fillHeight) {
+    MockWidgetCard("Cluster Tune", null, fs, fillHeight, chamfer = true) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -4215,7 +4217,7 @@ private fun ClusterTunePreview(
             horizontalArrangement = Arrangement.spacedBy((fs * 0.7f).dp)
         ) {
             ClusterTune.DriveMode.entries.forEach { mode ->
-                PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f))
+                PreviewChip(mode.label, mode == currentMode, fs, Modifier.weight(1f), chamfer = true)
             }
         }
         if (!slim) {
@@ -5822,15 +5824,16 @@ private fun QuickTogglesPreview(
 }
 
 @Composable
-private fun PreviewChip(label: String, on: Boolean, fs: Float, modifier: Modifier) {
+private fun PreviewChip(label: String, on: Boolean, fs: Float, modifier: Modifier, chamfer: Boolean = false) {
+    val chipShape = if (chamfer) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(chipShape)
             .background(if (on) pickerAccent() else Color.White.copy(alpha = 0.05f))
             .border(
                 1.dp,
                 if (on) pickerAccent() else Color.White.copy(alpha = 0.08f),
-                RoundedCornerShape(999.dp)
+                chipShape
             )
             .padding(horizontal = (fs * 0.8f).dp, vertical = (fs * 0.7f).dp),
         contentAlignment = Alignment.Center

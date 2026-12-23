@@ -327,7 +327,7 @@ fun DriveModeCardBody(
         ?: if (!ready) {
             when (val s = ui.status) {
                 ClusterTune.Status.NotInstalled ->
-                    "Device not supported — ClusterTune is not installed. Install it to enable drive modes."
+                    "Device not supported. ClusterTune is not installed. Install it to enable drive modes."
                 ClusterTune.Status.AccessPending ->
                     "Waiting for ClusterTune approval. Answer its notification or dialog."
                 ClusterTune.Status.AccessDenied ->
@@ -347,11 +347,11 @@ fun DriveModeCardBody(
         }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
-        shape = RoundedCornerShape(16.dp),
+        shape = com.overclocked.launcher.ui.theme.ClusterTuneCardShape,
         modifier = Modifier
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(com.overclocked.launcher.ui.theme.ClusterTuneCardShape)
             .focusProperties { canFocus = cardIsPrimary && !editing }
             .then(
                 if (cardRequester != null) {
@@ -405,7 +405,7 @@ fun DriveModeCardBody(
                 ) {
                     ClusterTune.DriveMode.entries.forEachIndexed { index, mode ->
                         val selected = mode == ui.currentMode
-                        val tileShape = RoundedCornerShape(if (small) 11.dp else 13.dp)
+                        val tileShape = com.overclocked.launcher.ui.theme.ClusterTuneChipShape
                         val isPrimaryStop = ready && index == 0 && focusRequester == null
                         Box(
                             modifier = Modifier
@@ -539,11 +539,11 @@ fun DriveModePlaceholderCard(
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
-        shape = RoundedCornerShape(16.dp),
+        shape = com.overclocked.launcher.ui.theme.ClusterTuneCardShape,
         modifier = Modifier
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(com.overclocked.launcher.ui.theme.ClusterTuneCardShape)
             .focusProperties { canFocus = !editing }
             .then(
                 if (primaryFocusRequester != null) {
@@ -591,9 +591,9 @@ fun DriveModePlaceholderCard(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(44.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(Color.White.copy(alpha = 0.04f), RoundedCornerShape(13.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp)),
+                                .clip(com.overclocked.launcher.ui.theme.ClusterTuneChipShape)
+                                .background(Color.White.copy(alpha = 0.04f), com.overclocked.launcher.ui.theme.ClusterTuneChipShape)
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), com.overclocked.launcher.ui.theme.ClusterTuneChipShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(

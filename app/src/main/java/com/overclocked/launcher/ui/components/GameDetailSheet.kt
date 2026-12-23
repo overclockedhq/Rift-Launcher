@@ -397,9 +397,9 @@ fun GameDetailSheet(
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Drive mode", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
-                        DetailChip("Default", gameDriveMode == null) { onDriveModeSelected(null) }
+                        DetailChip("Default", gameDriveMode == null, chamfered = true) { onDriveModeSelected(null) }
                         ClusterTune.DriveMode.entries.forEach { mode ->
-                            DetailChip(mode.label, gameDriveMode == mode) { onDriveModeSelected(mode) }
+                            DetailChip(mode.label, gameDriveMode == mode, chamfered = true) { onDriveModeSelected(mode) }
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
@@ -526,13 +526,14 @@ private fun StatChip(label: String, value: String) {
 }
 
 @Composable
-private fun DetailChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DetailChip(label: String, selected: Boolean, chamfered: Boolean = false, onClick: () -> Unit) {
     val accent = LocalAccentColor.current
+    val chipShape = if (chamfered) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
-            .background(if (selected) accent else Color(0xB324232B), RoundedCornerShape(999.dp))
-            .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) accent else Color(0xB324232B), chipShape)
+            .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), chipShape)
+            .clip(chipShape)
             .focusOutline()
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
