@@ -20,7 +20,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.data.DualScene
-import com.overclocked.launcher.data.isNewViewScene
+import com.overclocked.launcher.data.keepsLiveTopUi
 import com.overclocked.launcher.data.DualScreenBus
 import com.overclocked.launcher.data.DualScreenPrefs
 import com.overclocked.launcher.ui.theme.LocalAccentColor
@@ -40,10 +40,10 @@ fun DualSimOverlay(modifier: Modifier = Modifier) {
     if (!sim) return
     val swapped by DualScreenPrefs.swapped.collectAsState()
     val accent = LocalAccentColor.current
-    if ((scene == DualScene.Idle || scene.isNewViewScene()) && !showBottom) {
-        // Idle top (Home, the Games tab, Settings, ...): the real launcher UI is the
-        // simulated top view, so leave it visible and only float the flip controls,
-        // so the preview can switch to the bottom view from any tab.
+    if (scene.keepsLiveTopUi() && !showBottom) {
+        // Idle top, new views, and Achievements / Milestones library: the real launcher
+        // UI is the simulated top view, so leave wallpaper, tabs, status, and dock
+        // visible and only float the flip controls.
         Box(modifier.fillMaxSize()) {
             SimControls(
                 showBottom = false,

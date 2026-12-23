@@ -264,12 +264,28 @@ private val RadioEqIcon: ImageVector = ImageVector.Builder(
     bar(3.2f, 9f, 6f); bar(7.6f, 5f, 14f); bar(12f, 10f, 4f); bar(16.4f, 3.5f, 17f); bar(20.2f, 8f, 8f)
 }.build()
 
+/** Palette icon for the Themes sidebar tab. */
+private val ThemesPaletteIcon: ImageVector = ImageVector.Builder(
+    name = "ThemesPalette", defaultWidth = 24.dp, defaultHeight = 24.dp,
+    viewportWidth = 24f, viewportHeight = 24f
+).apply {
+    addPath(
+        pathData = addPathNodes("M12,3c-4.4,0 -8,3.1 -8,7.2 0,2.6 1.6,4.8 4,5.8v1.5c0,1.4 1.1,2.5 2.5,2.5h1c0.8,0 1.5,-0.7 1.5,-1.5v-1.2c1.1,-0.2 2.2,-0.7 3.1,-1.4C19.4,14.3 20,12.4 20,10.2 20,6.1 16.4,3 12,3z"),
+        fill = SolidColor(Color.Black)
+    )
+    addPath(pathData = addPathNodes("M7.2,10.2m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0"), fill = SolidColor(Color.Black))
+    addPath(pathData = addPathNodes("M10.2,7.4m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0"), fill = SolidColor(Color.Black))
+    addPath(pathData = addPathNodes("M14.2,7.4m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0"), fill = SolidColor(Color.Black))
+    addPath(pathData = addPathNodes("M16.8,10.4m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0"), fill = SolidColor(Color.Black))
+}.build()
+
 private enum class SettingsPage(
     val title: String,
     val subtitle: String,
     val icon: ImageVector
 ) {
     APPEARANCE("Appearance", "How Rift looks — you, the theme, the home screen, and the library tiles.", Icons.Filled.Star),
+    THEMES("Themes", "Built-in looks, remixes, and shareable .rifttheme packs.", ThemesPaletteIcon),
     LIBRARY("Library", "Your games — where they live, how they launch, and how they get their art.", Icons.Filled.List),
     RADIO("Radio", "Home-screen music by Rios — the station, the tracks, and the download pack.", RadioEqIcon),
     DOWNLOADS("Downloads & updates", "Everything that checks GitHub, in one place — Rift itself, emulators, and GPU drivers.", Icons.Filled.ExitToApp),
@@ -280,6 +296,7 @@ private enum class SettingsPage(
 
 private fun settingsPageForName(name: String?): SettingsPage = when (name) {
     "APPEARANCE", "CUSTOMIZATION" -> SettingsPage.APPEARANCE
+    "THEMES", "THEME" -> SettingsPage.THEMES
     "LIBRARY", "GAMES", "ARTWORK" -> SettingsPage.LIBRARY
     "RADIO", "MUSIC" -> SettingsPage.RADIO
     "DOWNLOADS", "ABOUT" -> SettingsPage.DOWNLOADS
@@ -339,6 +356,8 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("games_widget", SettingsPage.APPEARANCE, "Library look", name = "Games widget", description = "How the home Games widget shows your library", keywords = "covers box art hero collage"),
     SettingEntry("clock_format", SettingsPage.APPEARANCE, "Status bar", name = "Clock format", description = "12-hour or 24-hour clock"),
     SettingEntry("battery_display", SettingsPage.APPEARANCE, "Status bar", name = "Battery display", description = "How the battery shows in the status bar", keywords = "percent icon"),
+    SettingEntry("theme_browse", SettingsPage.THEMES, "Library", name = "Theme library", description = "Built-in themes, remixes, import and export", keywords = "theme pack rifttheme remix"),
+    SettingEntry("theme_test_blade", SettingsPage.THEMES, "Testing", name = "Test Blade notification", description = "Sample Blade in the selected theme style", keywords = "blade toast test theme"),
     SettingEntry("radio_enabled", SettingsPage.RADIO, "Playback", name = "Rift Radio", description = "Home-screen music by Rios, while you cruise the library", keywords = "radio music songs play"),
     SettingEntry("radio_mix", SettingsPage.RADIO, "Playback", name = "Mix", description = "Quieter instrumental bed under the home screen", keywords = "radio bed full mix"),
     SettingEntry("radio_volume", SettingsPage.RADIO, "Playback", name = "Volume", description = "Radio only — games keep their own volume", keywords = "radio volume loud"),
@@ -584,6 +603,7 @@ fun SettingsScreen(
     onRestoreEntryConsumed: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
+    val activeTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
     // Position memory: Settings unmounts when a sub-screen (Platforms,
     // Artwork) opens, so the page, expanded sections and scroll spots
     // below are rememberSaveable — Back lands exactly where Chris left,
@@ -769,6 +789,7 @@ fun SettingsScreen(
     val radioStateForRail by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
     fun statusLineFor(tab: SettingsPage): String = when (tab) {
         SettingsPage.APPEARANCE -> "$accentName accent · $homeLayoutShort"
+        SettingsPage.THEMES -> activeTheme.name
         SettingsPage.LIBRARY -> if (foldersLinked) "Folders linked" else "No folders linked"
         SettingsPage.RADIO -> when (val rs = radioStateForRail) {
             is com.overclocked.launcher.data.RiftRadio.State.Off -> {
@@ -934,6 +955,7 @@ fun SettingsScreen(
                     page = tab
                     selectedEntryId = when (tab) {
                         SettingsPage.APPEARANCE -> "accent_color"
+                        SettingsPage.THEMES -> "theme_browse"
                         SettingsPage.RADIO -> "radio_enabled"
                         SettingsPage.OVERLAYS -> "toasts_over_apps"
                         else -> SETTING_ENTRIES.firstOrNull { it.page == tab }?.id ?: selectedEntryId
@@ -1642,6 +1664,10 @@ private fun SettingsTabPane(
     onEntryFocusLanded: (String) -> Unit = {},
     entryContent: @Composable (SettingEntry, Boolean) -> Unit
 ) {
+    if (page == SettingsPage.THEMES) {
+        ThemesSettingsPage()
+        return
+    }
     Text(page.title, style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
     Text(page.subtitle, style = com.overclocked.launcher.controlcenter.sans(12f, 600, SettingsFaint), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     if (page == SettingsPage.OVERLAYS) {

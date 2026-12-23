@@ -71,12 +71,36 @@ import kotlinx.coroutines.withContext
 // 0.6.0 dual screen, part 2: the bottom screen is never blank.
 // Font system C: Space Grotesk titles (riftTitle), Plus Jakarta Sans body (sans), JetBrains Mono numbers / labels (mono).
 
-private val XBg = Color(0xFF121116)
-private val XCard = Color(0xFF1C1B21)
-private val XLine = Color(0xFF2E2C38)
-private val XInk = Color(0xFFF4F2F7)
-private val XMuted = Color(0xFFA7A3B5)
-private val XFaint = Color(0xFF6E6A80)
+private val XBg: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF121116) else Color(pack.bg)
+    }
+private val XCard: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF1C1B21) else Color(pack.surface)
+    }
+private val XLine: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF2E2C38) else Color(pack.line)
+    }
+private val XInk: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFFF4F2F7) else Color(pack.ink)
+    }
+private val XMuted: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFFA7A3B5) else Color(pack.muted)
+    }
+private val XFaint: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF6E6A80) else Color(pack.faint)
+    }
 
 /** Idle bottom: the hover hero while browsing games, else the chosen bottom screen. */
 @Composable

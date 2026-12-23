@@ -54,12 +54,36 @@ import com.overclocked.launcher.ui.components.msTierColor
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 
-private val DsBg = Color(0xFF121116)
-private val DsCard = Color(0xFF1C1B21)
-private val DsLine = Color(0xFF2E2C38)
-private val DsInk = Color(0xFFF4F2F7)
-private val DsMuted = Color(0xFFA7A3B5)
-private val DsFaint = Color(0xFF6E6A80)
+private val DsBg: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF121116) else Color(pack.bg)
+    }
+private val DsCard: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF1C1B21) else Color(pack.surface)
+    }
+private val DsLine: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF2E2C38) else Color(pack.line)
+    }
+private val DsInk: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFFF4F2F7) else Color(pack.ink)
+    }
+private val DsMuted: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFFA7A3B5) else Color(pack.muted)
+    }
+private val DsFaint: Color
+    get() {
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF6E6A80) else Color(pack.faint)
+    }
 private val DsGold = Color(0xFFE8B84B)
 
 /** The six map stops, one per engine tier (The Finisher is the sixth tier). */
@@ -235,6 +259,7 @@ private fun Stat(value: String, label: String) {
 fun DualBottomScreen() {
     val scene by DualScreenBus.scene.collectAsState()
     val swapped by com.overclocked.launcher.data.DualScreenPrefs.swapped.collectAsState()
+    com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
     DualSceneContent(scene, stage = swapped)
 }
 
@@ -257,12 +282,10 @@ private fun DualSceneContent(scene: DualScene, stage: Boolean) {
         return
     }
     if (scene is DualScene.MilestonesListScene) {
-        // Map on the lists side (bottom by default); Swap screens puts the mirrored
-        // Milestones list on the stage side (bottom) and the map on the top screen.
+        // Companion side lists the focused game's milestones. Swap screens puts the
+        // mirrored Milestones library on the stage side (bottom).
         if (stage) DualMilestonesListMirror()
-        else Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
-            MilestoneMap(scene.states, Modifier.fillMaxSize(), highlightId = scene.highlightId, gameTitle = scene.gameTitle)
-        }
+        else DualMilestonesCompanion(scene)
         return
     }
     if (scene.isNewViewScene()) {
@@ -307,7 +330,7 @@ private fun DualListsScreen() {
         when (val s = scene) {
             is DualScene.Achievements -> AchievementsBottom(s.progress)
             is DualScene.MilestonesScene -> MilestonesBottom(s.states)
-            is DualScene.MilestonesListScene -> MilestoneMap(s.states, Modifier.fillMaxSize())
+            is DualScene.MilestonesListScene -> GameMilestonesList(s.states)
             is DualScene.MilestoneGame -> GameMilestonesList(s.states)
             DualScene.Idle -> IdleBottom()
             else -> DualNewViewPanel(s)
@@ -471,14 +494,35 @@ private fun GameMilestonesList(states: List<Milestones.State>) {
     }
 }
 
+/** Companion side of dual-screen Milestones: the focused game's milestone list. */
+@Composable
+private fun DualMilestonesCompanion(scene: DualScene.MilestonesListScene) {
+    Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
+        Column(Modifier.fillMaxSize()) {
+            if (scene.gameTitle != null) {
+                Text("MILESTONES", style = mono(11f, 700, LocalAccentColor.current, spacingEm = 0.12f))
+                Text(scene.gameTitle, style = riftTitle(22f, 700, DsInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(12.dp))
+            } else {
+                Text("Focus a game to see its milestones", style = sans(14f, 500, DsMuted))
+                Spacer(Modifier.height(12.dp))
+            }
+            GameMilestonesList(scene.states)
+        }
+    }
+}
+
 /** Swap screens: the lists side drawn over the top (main) display. */
 @Composable
 fun DualListsOnTop(modifier: Modifier = Modifier) {
     Box(modifier) {
         val scene by DualScreenBus.scene.collectAsState()
         val lib = scene as? DualScene.AchievementsLibrary
+        val ms = scene as? DualScene.MilestonesListScene
         if (lib != null) {
             DualAchievementsCompanion(lib)
+        } else if (ms != null) {
+            DualMilestonesCompanion(ms)
         } else {
             DualListsScreen()
         }

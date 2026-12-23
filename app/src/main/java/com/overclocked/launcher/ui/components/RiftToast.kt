@@ -312,6 +312,10 @@ private fun BladeToast(
     val textAlpha = ((p - 0.615f) / 0.423f).coerceIn(0f, 1f)
     val hintAlpha = ((p - 0.723f) / 0.423f).coerceIn(0f, 1f)
 
+    val themePack = com.overclocked.launcher.data.RiftThemeLive.pack
+    val toastShape = if (themePack.slots.blade == com.overclocked.launcher.data.ThemeBladeStyle.PARALLELOGRAM) BladeShape
+        else themedBladeShape(themePack)
+
     val displayBody = event.points?.let { pts ->
         if (event.body.isBlank()) "+$pts Rift points" else "${event.body} · +$pts Rift points"
     } ?: event.body
@@ -352,8 +356,8 @@ private fun BladeToast(
                     translate(-pivotX, -pivotY)
                 }) { contentScope.drawContent() }
             }
-            .shadow(18.dp, BladeShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
-            .clip(BladeShape)
+            .shadow(18.dp, toastShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.55f), spotColor = Color.Black.copy(alpha = 0.55f))
+            .clip(toastShape)
             .background(
                 Brush.linearGradient(
                     colorStops = arrayOf(
@@ -364,7 +368,7 @@ private fun BladeToast(
                     start = Offset(0f, 0f),
                     end = Offset(900f, 160f),
                 ),
-                BladeShape,
+                toastShape,
             )
             .then(
                 if (interactive) {

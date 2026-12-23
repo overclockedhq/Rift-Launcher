@@ -369,11 +369,11 @@ fun AchievementsTab(
         }
         val detail = matched.firstOrNull { it.first.id == detailId }
 
-        // Dual screen Achievements: the library progress overview and sort options stay
-        // on the top screen; the selected game's achievements list goes to the bottom
-        // screen. A game picked with A wins, else the focused cover card. Swap screens
-        // exchanges the halves: the list moves to the top screen and the library
-        // overview is mirrored onto the bottom screen.
+        // Dual screen Achievements: the default library (progress, sort, covers) stays
+        // on the main screen with the usual chrome. The focused game's achievements
+        // list goes to the other screen. Hover / focus follows the game under the
+        // cursor. Swap screens exchanges the halves: the list moves into this content
+        // area and the library overview is mirrored onto the bottom screen.
         if (dualActive && !dualMirror) {
             val bus = com.overclocked.launcher.data.DualScreenBus
             val pickedId by bus.achSelectedId.collectAsState()

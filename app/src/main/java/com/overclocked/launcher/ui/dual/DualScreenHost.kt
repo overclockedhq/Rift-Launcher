@@ -236,7 +236,10 @@ private class RiftBottomPresentation(
             setViewTreeViewModelStoreOwner(owner)
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
-                CompositionLocalProvider(LocalAccentColor provides accent()) {
+                CompositionLocalProvider(
+                    LocalAccentColor provides accent(),
+                    com.overclocked.launcher.ui.theme.LocalRiftTheme provides com.overclocked.launcher.data.RiftThemeStore.active.value,
+                ) {
                   DualOrientedContent {
                   DualBottomFrame {
                   Box(androidx.compose.ui.Modifier.fillMaxSize()) {

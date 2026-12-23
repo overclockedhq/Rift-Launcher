@@ -109,7 +109,14 @@ private class FocusOutlineNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        if (focused && currentValueOf(LocalFocusOutlineReady)) drawFocusOutline(color, style, thicknessDp)
+        if (focused && currentValueOf(LocalFocusOutlineReady)) {
+            val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+            if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+                drawFocusOutline(color, style, thicknessDp)
+            } else {
+                drawThemedFocus(pack, color, thicknessDp, 16.dp.toPx())
+            }
+        }
     }
 }
 
@@ -154,7 +161,14 @@ fun Modifier.focusOutline(cornerRadius: androidx.compose.ui.unit.Dp = 16.dp): Mo
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()
-            if (focused && ready) drawFocusOutline(color, style, thicknessDp, cornerRadius.toPx())
+            if (focused && ready) {
+                val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+                if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+                    drawFocusOutline(color, style, thicknessDp, cornerRadius.toPx())
+                } else {
+                    drawThemedFocus(pack, color, thicknessDp, cornerRadius.toPx())
+                }
+            }
         }
 }
 
@@ -252,6 +266,98 @@ private fun DrawScope.drawOutlineShape(
                 strokeWidth = stroke,
                 cap = androidx.compose.ui.graphics.StrokeCap.Round
             )
+        }
+    }
+}
+
+/** Theme focus cursors. Rift Glass keeps the existing outline path above. */
+internal fun DrawScope.drawThemedFocus(
+    pack: com.overclocked.launcher.data.RiftThemePack,
+    accent: Color,
+    thicknessDp: Float,
+    cornerRadiusPx: Float,
+) {
+    val stroke = thicknessDp.dp.toPx()
+    val inset = stroke / 2f
+    when (pack.slots.focus) {
+        com.overclocked.launcher.data.ThemeFocusCursor.CORAL_GLOW -> {
+            drawRoundRect(
+                accent.copy(alpha = 0.28f),
+                topLeft = Offset(0f, 0f),
+                size = Size(size.width, size.height),
+                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                style = Stroke(width = stroke + 4.dp.toPx()),
+            )
+            drawRoundRect(
+                accent,
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - stroke, size.height - stroke),
+                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                style = Stroke(width = stroke),
+            )
+        }
+        com.overclocked.launcher.data.ThemeFocusCursor.NEON_RETICLE -> {
+            val arm = min(22.dp.toPx(), size.minDimension * 0.28f)
+            val neon = Color(pack.accent2)
+            drawLine(neon, Offset(inset, inset + arm), Offset(inset, inset), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(inset, inset), Offset(inset + arm, inset), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(size.width - inset - arm, inset), Offset(size.width - inset, inset), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(size.width - inset, inset), Offset(size.width - inset, inset + arm), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(inset, size.height - inset - arm), Offset(inset, size.height - inset), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(inset, size.height - inset), Offset(inset + arm, size.height - inset), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(size.width - inset - arm, size.height - inset), Offset(size.width - inset, size.height - inset), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+            drawLine(neon, Offset(size.width - inset, size.height - inset), Offset(size.width - inset, size.height - inset - arm), stroke, cap = androidx.compose.ui.graphics.StrokeCap.Square)
+        }
+        com.overclocked.launcher.data.ThemeFocusCursor.PIXEL_ARROW -> {
+            drawRect(Color(0xFFFFD23F), topLeft = Offset(0f, size.height - 6.dp.toPx()), size = Size(size.width, 6.dp.toPx()))
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(8.dp.toPx(), size.height / 2f - 8.dp.toPx())
+                lineTo(18.dp.toPx(), size.height / 2f)
+                lineTo(8.dp.toPx(), size.height / 2f + 8.dp.toPx())
+                close()
+            }
+            drawPath(path, Color(0xFFFFD23F))
+        }
+        com.overclocked.launcher.data.ThemeFocusCursor.AQUA_GLOW -> {
+            drawRoundRect(
+                Color(0xFF38E4FF).copy(alpha = 0.55f),
+                topLeft = Offset(-2f, -2f),
+                size = Size(size.width + 4f, size.height + 4f),
+                cornerRadius = CornerRadius(cornerRadiusPx + 4f, cornerRadiusPx + 4f),
+                style = Stroke(width = stroke + 3.dp.toPx()),
+            )
+            drawRoundRect(
+                Color(0xFFE8F7FF),
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - stroke, size.height - stroke),
+                cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                style = Stroke(width = stroke),
+            )
+        }
+        com.overclocked.launcher.data.ThemeFocusCursor.RECESSED_KEY -> {
+            drawRoundRect(
+                Color.Black.copy(alpha = 0.45f),
+                topLeft = Offset(2.dp.toPx(), 3.dp.toPx()),
+                size = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx()),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+            )
+            drawRoundRect(
+                Color(0xFFFF5A1F),
+                topLeft = Offset(inset, inset),
+                size = Size(size.width - stroke, size.height - stroke),
+                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
+                style = Stroke(width = stroke),
+            )
+        }
+        com.overclocked.launcher.data.ThemeFocusCursor.HIGHLIGHTER -> {
+            drawRect(accent.copy(alpha = 0.35f), topLeft = Offset(0f, size.height * 0.62f), size = Size(size.width, size.height * 0.38f))
+            drawRect(
+                Color(0xFF141311),
+                topLeft = Offset(0f, 0f),
+                size = Size(size.width, size.height),
+                style = Stroke(width = 2.dp.toPx()),
+            )
+            drawRect(Color(0xFF1D4ED8), topLeft = Offset(0f, 0f), size = Size(6.dp.toPx(), size.height))
         }
     }
 }

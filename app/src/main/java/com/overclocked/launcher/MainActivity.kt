@@ -693,6 +693,7 @@ fun LauncherApp(
         // B62: RetroAchievements — loads the stored username (if any)
         // into the sign-in state; never touches the network.
         com.overclocked.launcher.data.RetroAchievements.init(context)
+        com.overclocked.launcher.data.RiftThemeStore.init(context)
     }
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }
@@ -5406,6 +5407,8 @@ fun LauncherApp(
         fontScale = baseDensity.fontScale * uiScale
     )
     val accent = Color(accentArgb)
+    val riftTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
+    androidx.compose.runtime.SideEffect { com.overclocked.launcher.data.applyLiveTokens(riftTheme) }
 
     // v0.2.1, item 23: the dock is a TRUE overlay now — it hovers
     // over the content and no longer reserves its height. Every
@@ -5477,6 +5480,7 @@ fun LauncherApp(
         LocalDensity provides scaledDensity,
         com.overclocked.launcher.ui.components.LocalHomeCellDp provides rootHomeCellDp,
         LocalAccentColor provides accent,
+        com.overclocked.launcher.ui.theme.LocalRiftTheme provides riftTheme,
         com.overclocked.launcher.ui.components.LocalAppArtwork provides appArtwork,
         com.overclocked.launcher.ui.theme.LocalReduceEffects provides reduceEffects,
         com.overclocked.launcher.ui.theme.LocalSolidTiles provides solidTiles,
@@ -5799,6 +5803,7 @@ fun LauncherApp(
                 // Every other screen keeps the default dark background.
                 if (screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS) {
                     HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize())
+                    com.overclocked.launcher.ui.theme.ThemeBackdropLayer(Modifier.fillMaxSize())
                 } else {
                     // v0.3.1: Settings and its pages (Artwork, Platforms) get a plain
                     // dark base washed with the chosen accent, not the home wallpaper.
