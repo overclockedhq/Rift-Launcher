@@ -52,6 +52,7 @@ import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.TileBorder
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -348,6 +349,7 @@ fun UpdatesSettingsRows(
     var downloading by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf<Float?>(null) }
     var errorKind by remember { mutableStateOf<AppUpdate.UpdateErrorKind?>(null) }
+    var testingScreen by remember { mutableStateOf(false) }
     val notificationsDenied = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     fun checkNow() {
@@ -391,6 +393,22 @@ fun UpdatesSettingsRows(
             }
         }
     }
+    fun testUpdateScreen() {
+        if (testingScreen) return
+        testingScreen = true
+        scope.launch {
+            val result = runCatching {
+                AppUpdate.checkForUpdate(context, repository, manual = true)
+            }.getOrNull()
+            val prefs = repository.updatePrefs.first()
+            val tag = result?.latestTag
+                ?: prefs.lastSeenTag
+                ?: ("v" + BuildConfig.VERSION_NAME)
+            val code = result?.latestVersionCode ?: prefs.lastSeenVersionCode
+            testingScreen = false
+            onUpdateAvailable(tag, code)
+        }
+    }
     LaunchedEffect(autoDownload, state.lastCheckedAt, state.available) {
         if (!autoDownload) return@LaunchedEffect
         if (state.lastCheckedAt == 0L) { checkNow(); return@LaunchedEffect }
@@ -420,6 +438,16 @@ fun UpdatesSettingsRows(
         }
     }
     when (entryId) {
+        "rift_test_update_screen" -> row(
+            "Test update screen",
+            "Opens the update-available screen with the latest GitHub release, even if you are already current",
+            onClick = { testUpdateScreen() }
+        ) {
+            Text(
+                if (testingScreen) "Opening…" else "Open",
+                style = sans(12.5f, 700, OverclockedColors.TextMuted)
+            )
+        }
         "rift_auto_update" -> row("Check for updates automatically", "On launch, on wake, and daily in the background") {
             Box(
                 Modifier.width(50.dp).height(29.dp).clip(RoundedCornerShape(999.dp)).background(if (state.autoCheckEnabled) accent else Color(0xFF2B2A33), RoundedCornerShape(999.dp))

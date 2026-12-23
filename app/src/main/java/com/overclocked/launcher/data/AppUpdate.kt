@@ -75,6 +75,8 @@ object AppUpdate {
     private const val NOTIFICATION_ID = 4102
     private const val UPDATE_DIR = "updates"
     private const val WORK_NAME = "rift-daily-update-check"
+    /** Full notes for the summary + expand screen; GitHub bodies with image URLs run long. */
+    private const val NOTES_CACHE_CHARS = 48_000
 
     /**
      * Minimum gap between automatic network checks, whatever the
@@ -116,6 +118,8 @@ object AppUpdate {
         val cachedApkSize: Long = 0L,
         /** 0.5.7: last good release-notes body (capped), so the prompt's what's-new survives a rate-limited check. */
         val cachedNotesBody: String? = null,
+        /** GitHub published_at of the last good release, for the update screen subtitle. */
+        val cachedPublishedAt: String? = null,
         /** 0.5.7: tag the user last dismissed the prompt for (tag-first dismissal; versionCode kept for pre-0.5.7 records). */
         val promptDismissedTag: String? = null
     )
@@ -242,6 +246,7 @@ object AppUpdate {
     private data class GhRelease(
         val tag_name: String = "",
         val body: String? = null,
+        val published_at: String = "",
         val assets: List<GhAsset> = emptyList()
     )
 
@@ -296,7 +301,8 @@ object AppUpdate {
                     apkUrl = release.apkUrl,
                     apkName = release.apkName,
                     apkSize = release.apkSize,
-                    notesBody = parsed.body?.take(8000),
+                    notesBody = parsed.body?.take(NOTES_CACHE_CHARS),
+                    publishedAt = parsed.published_at.takeIf { it.isNotBlank() },
                 )
                 return FetchOutcome.Found(release)
             }
@@ -356,6 +362,7 @@ object AppUpdate {
             apkName = release.apkName,
             apkSize = 0L,
             notesBody = null,
+            publishedAt = null,
         )
         return FetchOutcome.Found(release)
     }
@@ -424,6 +431,7 @@ object AppUpdate {
                 notes = repository.updatePrefs.first().cachedNotesBody
             }
             val notesBody = notes ?: return@withContext null
+
             try {
                 val lines = notesBody.lines()
                     .map { line ->
@@ -441,6 +449,24 @@ object AppUpdate {
                 Log.w(TAG, "Release notes excerpt failed: ${e.message}")
                 null
             }
+        }
+
+    /**
+     * Full cached GitHub release notes for the update screen.
+     * Uses the last good body when present; otherwise spends one
+     * check so a later expand can render the real changelog.
+     */
+    suspend fun fetchReleaseNotesBody(
+        context: Context,
+        repository: LauncherRepository,
+    ): String? =
+        withContext(Dispatchers.IO) {
+            var notes = repository.updatePrefs.first().cachedNotesBody
+            if (notes.isNullOrBlank()) {
+                fetchLatest(context, repository, manual = false)
+                notes = repository.updatePrefs.first().cachedNotesBody
+            }
+            notes
         }
 
     /**
