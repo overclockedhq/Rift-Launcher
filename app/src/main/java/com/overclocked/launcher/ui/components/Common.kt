@@ -135,9 +135,23 @@ fun Kicker(text: String, color: Color? = null) {
  */
 @Composable
 fun WidgetTitle(text: String, color: Color = Color(0xFFB9B4C2)) {
+    val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+    val base = com.overclocked.launcher.ui.theme.themeBaseId(pack)
+    val label = com.overclocked.launcher.ui.theme.themeKicker(pack, text)
+    val ink = when (base) {
+        "zine" -> Color(pack.ink)
+        "bit" -> Color(0xFFFFF7DC)
+        "cyber" -> Color(pack.accent2)
+        "field" -> Color(pack.accent2)
+        else -> color
+    }
     Text(
-        text = text.uppercase(),
-        style = com.overclocked.launcher.controlcenter.mono(10.5f, 700, color, 0.2f),
+        text = if (base == "zine") label else label.uppercase(),
+        style = if (base == "zine") {
+            com.overclocked.launcher.controlcenter.sans(13f, 800, ink)
+        } else {
+            com.overclocked.launcher.controlcenter.mono(10.5f, 700, ink, 0.2f)
+        },
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )

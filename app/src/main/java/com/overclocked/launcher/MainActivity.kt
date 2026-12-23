@@ -694,9 +694,11 @@ fun LauncherApp(
         // into the sign-in state; never touches the network.
         com.overclocked.launcher.data.RetroAchievements.init(context)
         com.overclocked.launcher.data.RiftThemeStore.init(context)
+        com.overclocked.launcher.data.ThemeLayoutStore.init(context)
     }
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }
+    androidx.compose.runtime.SideEffect { com.overclocked.launcher.data.ThemeLayoutStore.repository = repository }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Rift Resume (0.6.0 track): shared resume UI state — the
@@ -5408,6 +5410,8 @@ fun LauncherApp(
     )
     val accent = Color(accentArgb)
     val riftTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
+    val themeLayoutModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
+    val themeFullLayout = com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(riftTheme)
     androidx.compose.runtime.SideEffect { com.overclocked.launcher.data.applyLiveTokens(riftTheme) }
 
     // v0.2.1, item 23: the dock is a TRUE overlay now — it hovers
@@ -6121,7 +6125,46 @@ fun LauncherApp(
                                     homeViewportWidthDp = maxWidth.value
                                     homeViewportHeightDp = maxHeight.value
                                 }
-                                HomePagesHost(
+                                if (themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")) {
+                                    com.overclocked.launcher.ui.screens.CyberdeckHome(
+                                        games = visibleGames,
+                                        playtime = playtime,
+                                        gameArtwork = gameArtwork,
+                                        jumpBackInGame = jumpBackInGame,
+                                        jumpBackInRanked = jumpBackInRanked,
+                                        batteryPercent = com.overclocked.launcher.ui.components.batteryPercent(context),
+                                        onLaunchGame = ::launchGame,
+                                        onOpenGameDetails = { game ->
+                                            homeDetailRequest = game
+                                            screen = Screen.LIBRARY
+                                        },
+                                        onOpenGames = { screen = Screen.LIBRARY },
+                                        onOpenConsoles = { screen = Screen.LIBRARY },
+                                        onOpenApps = { screen = Screen.APPS },
+                                        onOpenSettings = { screen = Screen.SETTINGS },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else if (themeFullLayout && (riftTheme.baseId == "aero" || riftTheme.id == "aero")) {
+                                    com.overclocked.launcher.ui.screens.AeroXmbHome(
+                                        games = visibleGames,
+                                        playtime = playtime,
+                                        gameArtwork = gameArtwork,
+                                        jumpBackInGame = jumpBackInGame,
+                                        jumpBackInRanked = jumpBackInRanked,
+                                        batteryPercent = com.overclocked.launcher.ui.components.batteryPercent(context),
+                                        clockText = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("h:mm a")),
+                                        onLaunchGame = ::launchGame,
+                                        onOpenGameDetails = { game ->
+                                            homeDetailRequest = game
+                                            screen = Screen.LIBRARY
+                                        },
+                                        onOpenGames = { screen = Screen.LIBRARY },
+                                        onOpenConsoles = { screen = Screen.LIBRARY },
+                                        onOpenApps = { screen = Screen.APPS },
+                                        onOpenSettings = { screen = Screen.SETTINGS },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else HomePagesHost(
                                     mode = homeLayoutMode,
                                     pages = homePages,
                                     currentPage = currentHomePage,

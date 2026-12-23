@@ -106,13 +106,17 @@ private val XFaint: Color
 @Composable
 fun DualIdleSecondary() {
     val hover by DualScreenBus.hover.collectAsState()
+    val coverDetail by DualScreenBus.coverFlowDetail.collectAsState()
     val focusBottom by DualScreenBus.focusBottom.collectAsState()
     val mode by DualScreenPrefs.bottomMode.collectAsState()
     val context = LocalContext.current
     LaunchedEffect(Unit) { DualScreenPrefs.init(context) }
     val h = hover
+    val cover = coverDetail
     Box(Modifier.fillMaxSize().background(XBg)) {
-        if (h != null && !focusBottom && mode != DualBottomMode.HOME) {
+        if (cover != null && !focusBottom) {
+            DualCoverFlowDetail(cover, Modifier.fillMaxSize())
+        } else if (h != null && !focusBottom && mode != DualBottomMode.HOME) {
             Column(Modifier.fillMaxSize()) {
                 DualHeroView(h, Modifier.weight(1f).fillMaxWidth())
                 Spacer(Modifier.height(12.dp))
