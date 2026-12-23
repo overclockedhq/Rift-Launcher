@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.overclocked.launcher.clustertune.ClusterTune
+import com.overclocked.launcher.ui.theme.cyberGlitchSafe
 import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
@@ -1065,10 +1066,12 @@ private fun CoverFlowBox(
 /** The front of the box: the full box art, fitted, on a dark card. */
 @Composable
 private fun CoverFace(art: ImageBitmap?, title: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = com.overclocked.launcher.ui.theme.themeTileShape(6.dp)
+    val cyber = com.overclocked.launcher.ui.theme.themeBaseId() == "cyber"
     Box(
         modifier
             .clip(shape)
+            .then(if (cyber) Modifier.cyberGlitchSafe() else Modifier)
             .background(Color(0xFF16151B))
             .border(1.dp, Color.White.copy(alpha = 0.10f), shape),
         contentAlignment = Alignment.Center
@@ -2160,11 +2163,14 @@ private fun <T> PerfChipRow(
 ) {
     val accent = LocalAccentColor.current
     val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
+    val driveChips = label.contains("Drive", ignoreCase = true)
+    val chipShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
+    val rowShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneCardShape else RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xFF14141C).copy(alpha = 0.62f), RoundedCornerShape(12.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
+            .background(Color(0xFF14141C).copy(alpha = 0.62f), rowShape)
+            .border(1.dp, Color.White.copy(alpha = 0.11f), rowShape)
             .padding(horizontal = 13.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2188,10 +2194,10 @@ private fun <T> PerfChipRow(
                             val s = if (focused) 1.06f else 1f
                             scaleX = s; scaleY = s
                         }
-                        .then(if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), 10.dp, RoundedCornerShape(999.dp)) else Modifier)
+                        .then(if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), 10.dp, chipShape) else Modifier)
                         .background(
                             if (isSelected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
-                            RoundedCornerShape(999.dp)
+                            chipShape
                         )
                         .border(
                             1.dp,
@@ -2200,9 +2206,9 @@ private fun <T> PerfChipRow(
                                 isSelected -> accent.copy(alpha = 0.85f)
                                 else -> Color.White.copy(alpha = 0.16f)
                             },
-                            RoundedCornerShape(999.dp)
+                            chipShape
                         )
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(chipShape)
                         .onFocusChanged { focused = it.isFocused }
                         .focusOutline()
                         .clickable { onSelect(value) }

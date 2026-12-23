@@ -638,10 +638,12 @@ internal fun SegLg(
     failed: Boolean,
     accent: Color,
     disabledValues: Set<Int> = emptySet(),
+    chamfer: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
+    val segShape = if (chamfer) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else Pill
     Row(
-        Modifier.fillMaxWidth().background(Cc.SegBg, Pill).border(1.dp, if (failed) Cc.Bad else Cc.Line, Pill).padding(4.dp),
+        Modifier.fillMaxWidth().background(Cc.SegBg, segShape).border(1.dp, if (failed) Cc.Bad else Cc.Line, segShape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         options.forEach { (v, label) ->
@@ -649,8 +651,8 @@ internal fun SegLg(
             val on = v == selected && !disabled
             Box(
                 Modifier.weight(1f)
-                    .then(if (on) Modifier.glow(accent.copy(alpha = 0.4f), 16.dp, Pill) else Modifier)
-                    .background(if (on) accent else Color.Transparent, Pill)
+                    .then(if (on) Modifier.glow(accent.copy(alpha = 0.4f), 16.dp, segShape) else Modifier)
+                    .background(if (on) accent else Color.Transparent, segShape)
                     .then(if (disabled) Modifier else Modifier.ccClick { onSelect(v) })
                     .padding(horizontal = 6.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
@@ -1007,15 +1009,15 @@ private fun ClusterSection(ui: CcUi, a: CcActions, edit: Boolean) {
     }
     Box(Modifier.padding(bottom = if (edit) 12.dp else 14.dp)) {
         Editable(edit, ui.accent, minus = { a.removeSection(CcSection.CLUSTER) }, a = a, section = CcSection.CLUSTER, highlighted = ui.editHighlight == "CLUSTER", picked = ui.pickedSection == CcSection.CLUSTER) {
-            PrimeCard("ClusterTune", "Per-cluster caps", CcIcons.Bolt, ui.accent, if (c.failed) "Didn't stick" else note) {
+            PrimeCard("ClusterTune", "Per-cluster caps", CcIcons.Bolt, ui.accent, if (c.failed) "Didn't stick" else note, chamfer = true) {
                 when (c.phase) {
                     ClusterPhase.READY -> {
-                        SegLg(CLUSTER_LABELS, c.mode, c.failed, ui.accent) { a.clusterMode(it) }
+                        SegLg(CLUSTER_LABELS, c.mode, c.failed, ui.accent, chamfer = true) { a.clusterMode(it) }
                         if (!edit) ClusterLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
                     }
                     ClusterPhase.CHECKING -> Text("Reading ClusterTune.", style = sans(13f, 600, Cc.Muted))
                     ClusterPhase.NOT_INSTALLED -> {
-                        Text("Device not supported — ClusterTune is not installed.", style = sans(13f, 600, Cc.Muted))
+                        Text("Device not supported. ClusterTune is not installed.", style = sans(13f, 600, Cc.Muted))
                         ClusterLink("Get ClusterTune", ui.accent) { a.getClusterTune() }
                     }
                     ClusterPhase.PENDING -> {
@@ -1892,10 +1894,11 @@ private fun HeaderStatus(ui: CcUi, accent: Color) {
 
 /** Mockup "prime" card: a titled block with icon, subtitle and the existing controls inside. */
 @Composable
-internal fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, trailing: String?, content: @Composable () -> Unit) {
+internal fun PrimeCard(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, accent: Color, trailing: String?, chamfer: Boolean = false, content: @Composable () -> Unit) {
+    val cardShape = if (chamfer) com.overclocked.launcher.ui.theme.ClusterTuneCardShape else RoundedCornerShape(18.dp)
     Column(
-        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-            .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(18.dp)).padding(14.dp),
+        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), cardShape)
+            .border(1.dp, accent.copy(alpha = 0.30f), cardShape).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

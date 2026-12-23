@@ -2084,11 +2084,14 @@ internal fun <T> ShelfChipRow(
     val accent = LocalAccentColor.current
     val coral2 = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
     val u = unit.value
+    val driveChips = label.contains("Drive", ignoreCase = true) || label.contains("profile", ignoreCase = true)
+    val chipShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
+    val rowShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneCardShape else RoundedCornerShape(unit * 1.2f)
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xFF1A1A22).copy(alpha = 0.70f), RoundedCornerShape(unit * 1.2f))
-            .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(unit * 1.2f))
+            .background(Color(0xFF1A1A22).copy(alpha = 0.70f), rowShape)
+            .border(1.dp, Color.White.copy(alpha = 0.11f), rowShape)
             .padding(horizontal = unit * 1.3f, vertical = unit * 0.9f),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2113,12 +2116,12 @@ internal fun <T> ShelfChipRow(
                             scaleX = s; scaleY = s
                         }
                         .then(
-                            if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), unit * 1f, RoundedCornerShape(999.dp))
+                            if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), unit * 1f, chipShape)
                             else Modifier
                         )
                         .background(
                             if (isSelected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
-                            RoundedCornerShape(999.dp)
+                            chipShape
                         )
                         .border(
                             1.dp,
@@ -2127,9 +2130,9 @@ internal fun <T> ShelfChipRow(
                                 isSelected -> accent
                                 else -> Color.White.copy(alpha = 0.16f)
                             },
-                            RoundedCornerShape(999.dp)
+                            chipShape
                         )
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(chipShape)
                         .onFocusChanged { focused = it.isFocused }
                         .focusOutline()
                         .clickable { onSelect(value) }

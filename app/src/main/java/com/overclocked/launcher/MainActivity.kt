@@ -88,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -662,7 +663,7 @@ private data class ArtworkFitTarget(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun LauncherApp(
     homeResetRequests: MutableStateFlow<Int>,
@@ -1398,6 +1399,11 @@ fun LauncherApp(
     // action routes here — switch to the library and open
     // that game's detail (LibraryScreen consumes the request).
     var homeDetailRequest by remember { mutableStateOf<GameEntry?>(null) }
+    var fullLayoutPane by remember { mutableStateOf(com.overclocked.launcher.ui.screens.FullLayoutPane.HOME) }
+    var fullLayoutConsole by remember { mutableStateOf<GameSystem?>(null) }
+    var fullLayoutOverlay by remember { mutableStateOf(false) }
+    var fullLayoutSawModal by remember { mutableStateOf(false) }
+    var fullLayoutSettingsDeep by remember { mutableStateOf(false) }
     var screen by remember { mutableStateOf(Screen.HOME) }
     var scanning by remember { mutableStateOf(false) }
     // The saved ROM folder exists but its storage (SD card) is not
@@ -1751,6 +1757,10 @@ fun LauncherApp(
         RiftEditFocus.log("pages write goHome->0")
         currentHomePage = 0
         screen = Screen.HOME
+        fullLayoutPane = com.overclocked.launcher.ui.screens.FullLayoutPane.HOME
+        fullLayoutOverlay = false
+        fullLayoutConsole = null
+        fullLayoutSettingsDeep = false
         emulatorPickerGame = null
         statDetail = null
         quickSettingsOpen = false
@@ -2032,6 +2042,13 @@ fun LauncherApp(
     // owns focus — dock interceptors stand down so they cannot
     // steal focus out of a trapped layer.
     var libraryModalOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(libraryModalOpen, fullLayoutOverlay) {
+        if (fullLayoutOverlay && libraryModalOpen) fullLayoutSawModal = true
+        if (fullLayoutOverlay && fullLayoutSawModal && !libraryModalOpen && homeDetailRequest == null && fullLayoutConsole == null) {
+            fullLayoutOverlay = false
+            fullLayoutSawModal = false
+        }
+    }
     var appsContentHasFocus by remember { mutableStateOf(false) }
     var settingsContentHasFocus by remember { mutableStateOf(false) }
     var restoreDockFocusHome by remember { mutableStateOf(false) }
@@ -2147,7 +2164,17 @@ fun LauncherApp(
     // artworkBrowserTarget is a key so closing the artwork
     // browser re-seeds focus (its in-window overlay displaced
     // the focus node underneath — Bug 17 exit restore).
-    LaunchedEffect(screen, quickSettingsOpen, addWidgetPickerOpen, setupOpen, dockVisible, artworkBrowserTarget) {
+    val riftTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
+    val themeLayoutModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
+    val themeFullLayout = com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(riftTheme)
+    val fullLayoutShell = themeFullLayout &&
+        (riftTheme.baseId == "cyber" || riftTheme.id == "cyber" || riftTheme.baseId == "aero" || riftTheme.id == "aero") &&
+        !fullLayoutOverlay && homeDetailRequest == null && fullLayoutConsole == null && !libraryModalOpen &&
+        !(screen == Screen.SETTINGS && fullLayoutSettingsDeep) &&
+        (screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS)
+    androidx.compose.runtime.SideEffect { com.overclocked.launcher.data.applyLiveTokens(riftTheme) }
+    LaunchedEffect(screen, quickSettingsOpen, addWidgetPickerOpen, setupOpen, dockVisible, artworkBrowserTarget, fullLayoutShell) {
+        if (fullLayoutShell) return@LaunchedEffect
         if (screen != prevScreen) {
             if (screen == Screen.SETTINGS && (prevScreen == Screen.ARTWORK || prevScreen == Screen.PLATFORMS)) {
                 settingsReturnFromSubScreen = true
@@ -5409,11 +5436,6 @@ fun LauncherApp(
         fontScale = baseDensity.fontScale * uiScale
     )
     val accent = Color(accentArgb)
-    val riftTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
-    val themeLayoutModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
-    val themeFullLayout = com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(riftTheme)
-    androidx.compose.runtime.SideEffect { com.overclocked.launcher.data.applyLiveTokens(riftTheme) }
-
     // v0.2.1, item 23: the dock is a TRUE overlay now — it hovers
     // over the content and no longer reserves its height. Every
     // screen still receives this as bottomClearance (the parameter
@@ -5509,9 +5531,13 @@ fun LauncherApp(
             BackHandler(enabled = homeEditing) { exitHomeEdit() }
             // Back from any other screen returns Home; back on Home stays put (launcher).
             BackHandler(enabled = !homeEditing && screen != Screen.HOME) {
-                when (screen) {
-                    Screen.ARTWORK -> screen = artworkReturnTo
-                    Screen.PLATFORMS -> screen = platformsReturnTo
+                when {
+                    fullLayoutSettingsDeep -> {
+                        fullLayoutSettingsDeep = false
+                        screen = Screen.SETTINGS
+                    }
+                    screen == Screen.ARTWORK -> screen = artworkReturnTo
+                    screen == Screen.PLATFORMS -> screen = platformsReturnTo
                     else -> goHome()
                 }
             }
@@ -5834,22 +5860,9 @@ fun LauncherApp(
                 // holder keeps each screen's saveable state alive across
                 // swaps so Back returns to the tab you came from.
                 val screenStateHolder = rememberSaveableStateHolder()
-                AnimatedContent(
-                    targetState = screen,
-                    transitionSpec = {
-                        val forward = targetState.ordinal > initialState.ordinal
-                        val enter = slideInHorizontally(
-                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                            initialOffsetX = { if (forward) it / 3 else -it / 3 }
-                        ) + fadeIn(animationSpec = tween(250))
-                        val exit = slideOutHorizontally(
-                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                            targetOffsetX = { if (forward) -it / 3 else it / 3 }
-                        ) + fadeOut(animationSpec = tween(200))
-                        enter togetherWith exit
-                    },
-                    label = "tab-switch"
-                ) { targetScreen ->
+
+    @Composable
+    fun LauncherTabScreens(targetScreen: Screen) {
                     screenStateHolder.SaveableStateProvider(targetScreen) {
                     when (targetScreen) {
                         // Tile transparency (v0.1.7, item 9): the tile
@@ -6125,45 +6138,9 @@ fun LauncherApp(
                                     homeViewportWidthDp = maxWidth.value
                                     homeViewportHeightDp = maxHeight.value
                                 }
-                                if (themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")) {
-                                    com.overclocked.launcher.ui.screens.CyberdeckHome(
-                                        games = visibleGames,
-                                        playtime = playtime,
-                                        gameArtwork = gameArtwork,
-                                        jumpBackInGame = jumpBackInGame,
-                                        jumpBackInRanked = jumpBackInRanked,
-                                        batteryPercent = com.overclocked.launcher.ui.components.batteryPercent(context),
-                                        onLaunchGame = ::launchGame,
-                                        onOpenGameDetails = { game ->
-                                            homeDetailRequest = game
-                                            screen = Screen.LIBRARY
-                                        },
-                                        onOpenGames = { screen = Screen.LIBRARY },
-                                        onOpenConsoles = { screen = Screen.LIBRARY },
-                                        onOpenApps = { screen = Screen.APPS },
-                                        onOpenSettings = { screen = Screen.SETTINGS },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else if (themeFullLayout && (riftTheme.baseId == "aero" || riftTheme.id == "aero")) {
-                                    com.overclocked.launcher.ui.screens.AeroXmbHome(
-                                        games = visibleGames,
-                                        playtime = playtime,
-                                        gameArtwork = gameArtwork,
-                                        jumpBackInGame = jumpBackInGame,
-                                        jumpBackInRanked = jumpBackInRanked,
-                                        batteryPercent = com.overclocked.launcher.ui.components.batteryPercent(context),
-                                        clockText = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("h:mm a")),
-                                        onLaunchGame = ::launchGame,
-                                        onOpenGameDetails = { game ->
-                                            homeDetailRequest = game
-                                            screen = Screen.LIBRARY
-                                        },
-                                        onOpenGames = { screen = Screen.LIBRARY },
-                                        onOpenConsoles = { screen = Screen.LIBRARY },
-                                        onOpenApps = { screen = Screen.APPS },
-                                        onOpenSettings = { screen = Screen.SETTINGS },
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                                if (themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber" || riftTheme.baseId == "aero" || riftTheme.id == "aero")) {
+                                    // The full layout shell is drawn above the tabs.
+                                    Box(Modifier.fillMaxSize())
                                 } else HomePagesHost(
                                     mode = homeLayoutMode,
                                     pages = homePages,
@@ -6192,7 +6169,7 @@ fun LauncherApp(
                                 )
                             }
                         }
-                        Screen.LIBRARY -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
+                        Screen.LIBRARY -> if (fullLayoutShell) Box(Modifier.fillMaxSize()) else CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
                             // Bug 3/17: library content focus group
                             // (entry seeding + dock Up-rescue target).
                             Box(
@@ -6249,6 +6226,8 @@ fun LauncherApp(
                             onLaunchGame = ::launchGame,
                             externalDetailGame = homeDetailRequest,
                             onExternalDetailConsumed = { homeDetailRequest = null },
+                            externalConsole = fullLayoutConsole,
+                            onExternalConsoleConsumed = { fullLayoutConsole = null },
                             onChangeEmulator = { game -> emulatorPickerGame = game },
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
                                 scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
@@ -6409,7 +6388,7 @@ fun LauncherApp(
                         // is no sheet to dismiss any more.
                         // Layout A tile backs follow the tile
                         // transparency setting, like Home/Library.
-                        Screen.APPS -> CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
+                        Screen.APPS -> if (fullLayoutShell) Box(Modifier.fillMaxSize()) else CompositionLocalProvider(LocalTileAlpha provides tileOpacity) {
                             // Bug 17: apps content focus group.
                             Box(
                                 modifier = Modifier
@@ -6471,7 +6450,7 @@ fun LauncherApp(
                             },
                             bottomClearance = dockClearance
                         ) } }
-                        Screen.SETTINGS -> Box(
+                        Screen.SETTINGS -> if (fullLayoutShell) Box(Modifier.fillMaxSize()) else Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusRequester(settingsContentFocusRequester)
@@ -6803,211 +6782,10 @@ fun LauncherApp(
                         )
                     }
                     }
-                }
+    }
 
-                // Floating dock — a compact content-width pill overlaid on
-                // the screens, aligned left / center / right from Settings.
-                // Order (v0.1.5, item 2): exactly four items — Home /
-                // Games / Apps / Settings. The pinned-app slot from v0.1.4
-                // is gone, and Apps is a plain item with no accent circle.
-                // Auto-hide (item 1): slides away after the idle time and
-                // reappears on interaction or tab change.
-                // Dock auto-hide (v0.1.6, Cocoon-style): when the timer
-                // fires the dock slides down and disappears, leaving just
-                // a thin strip at the very bottom — part of the launcher,
-                // not the system gesture bar. Moving down to the strip
-                // (tap, hover, or stick-down focus onto it) pops the dock
-                // back up with a smooth slide. v0.2.0, item 23: the
-                // dock is a true overlay now — content scrolls
-                // underneath it and the bottom clearance is a
-                // constant 8dp, so hiding the dock reveals no extra
-                // space and the layout never shifts.
-                AnimatedVisibility(
-                    // Bug 6: the dock steps aside while editing —
-                    // the edit bar overlays its zone, and B/Done
-                    // (exitHomeEdit) brings the dock back.
-                    visible = dockVisible && !homeEditing,
-                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
-                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                    modifier = Modifier.align(
-                        when (dockPosition) {
-                            DockPosition.LEFT -> Alignment.BottomStart
-                            DockPosition.CENTER -> Alignment.BottomCenter
-                            DockPosition.RIGHT -> Alignment.BottomEnd
-                        }
-                    )
-                ) {
-                    com.overclocked.launcher.ui.components.LauncherDock(
-                        selectedTab = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 },
-                        dockSize = dockSize,
-                        opacity = dockOpacity,
-                        showLabels = dockShowLabels,
-                        homeFocusRequester = homeFocusRequester,
-                        modifier = Modifier.onFocusChanged {
-                            dockHasFocus = it.hasFocus
-                            if (it.hasFocus) focusedHomeItem = null // v0.2.3, bug 48
-                        },
-                        onHome = { goHome() },
-                        onApps = { screen = Screen.APPS },
-                        onGames = { screen = Screen.LIBRARY },
-                        onSettings = { screen = Screen.SETTINGS }
-                    )
-                }
-                AnimatedVisibility(
-                    // Bug 6: no dock strip during editing either —
-                    // the edit bar owns the bottom zone.
-                    visible = !dockVisible && dockAutoHide != DockAutoHide.OFF && !homeEditing,
-                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
-                    exit = fadeOut(),
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .padding(bottom = 4.dp)
-                            .size(width = 120.dp, height = 6.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (stripFocused) LocalAccentColor.current
-                                else OverclockedColors.Card.copy(alpha = dockOpacity)
-                            )
-                            .clickable { pokeDock() }
-                            .focusOutline()
-                            // The strip is the last focus stop (v0.1.7,
-                            // item 6): reaching it by stick-down restores
-                            // the dock. It flashes the accent while
-                            // focused, as the dock slides back up.
-                            .focusRequester(stripFocusRequester)
-                            .onFocusChanged { state ->
-                                stripFocused = state.isFocused
-                                if (state.isFocused) {
-                                    // v0.1.8, items 1 & 3: the strip can
-                                    // gain focus by plain traversal as
-                                    // well as via the DPAD_DOWN
-                                    // interceptor below — and in the
-                                    // plain-traversal path the
-                                    // interceptor's flag was never set,
-                                    // so when the dock slid back up
-                                    // focus stayed on the exiting strip
-                                    // and died with it: stick-up then
-                                    // had no origin at all, and the
-                                    // home screen was stuck on the dock
-                                    // (on Games the Down search fails,
-                                    // so the interceptor path ran and
-                                    // focus landed on a dock item).
-                                    // Setting the flag here routes focus
-                                    // onto the Home dock item in both
-                                    // paths, so the dock pops up the
-                                    // moment focus lands on the strip
-                                    // and focus always has somewhere
-                                    // to go back up from.
-                                    restoreDockFocusHome = true
-                                    pokeDock()
-                                }
-                            }
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        if (event.type == PointerEventType.Enter) pokeDock()
-                                    }
-                                }
-                            }
-                    )
-                }
-
-                // Fixed top bar (v0.1.11): the status bar (battery % /
-                // Wi-Fi / time) is PINNED at the top and NEVER slides
-                // with the tab switch — the tab content slides
-                // underneath it. v0.2.0, item 14: the "Hello, [name]"
-                // greeting is back IN this bar (left side, Home only —
-                // on Games/Apps the bar is status items only, as the
-                // mockup shows); it used to live in the scrolling
-                // home content below the bar. The bar shows the
-                // status only, right-aligned. It renders
-                // on Home, Games and Apps, and NOT at all on
-                // Settings / Artwork / Platforms (the hazed-out bar
-                // there was unnecessary and glitchy). The fade in /
-                // out is the only animation — the bar never slides.
-                // The bar is never a focus stop (StatusBarContent
-                // has no focus node) and the launcher stays
-                // true-fullscreen (no Android status bar). The
-                // translucent bar keeps the text readable over tiles
-                // scrolling behind it.
-                // Dual screen: the status bar lives on exactly one physical screen (Settings > System > Displays > Status bar).
-                val dualStatusActive = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value
-                val dualStatusBottom = com.overclocked.launcher.data.DualScreenPrefs.statusBarOnBottom.collectAsState().value
-                val dualSimShowing = com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value
-                // Single-screen preview covers this window: hide the bar only when the simulated bottom view is showing and the bar belongs there.
-                val dualHideTopStatus = dualStatusActive && dualStatusBottom &&
-                    (!dualSimShowing || com.overclocked.launcher.data.DualScreenPrefs.previewBottom.collectAsState().value)
-                AnimatedVisibility(
-                    visible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS,
-                    enter = fadeIn(animationSpec = tween(200)),
-                    exit = fadeOut(animationSpec = tween(200)),
-                    modifier = Modifier.align(Alignment.TopCenter)
-                ) {
-                    com.overclocked.launcher.ui.components.LauncherTopBar(
-                        greeting = if (screen == Screen.HOME) run {
-                            val hour = java.time.LocalTime.now().hour
-                            val part = when {
-                                hour < 12 -> "Good morning"
-                                hour < 18 -> "Good afternoon"
-                                else -> "Good evening"
-                            }
-                            if (userName.isBlank()) part else "$part, $userName"
-                        } else null,
-                        // R2 Bug 8 (Dec 20): the date rides
-                        // inline after the greeting name; the
-                        // "Home · Page x of y" subline is gone
-                        // (page dots carry position).
-                        greetingSubline = if (screen == Screen.HOME) {
-                            java.time.LocalDate.now().format(
-                                java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d")
-                            )
-                        } else null,
-                        use24Hour = clock24Hour,
-                        batteryDisplay = batteryDisplay,
-                        onLongPressGreeting = { addWidgetPickerOpen = true },
-                        // R3 hotfix (Dec 20, R3-4): on the
-                        // library (no detail takeover) the
-                        // bar's scrim would dim the tab
-                        // pills that now share its band —
-                        // the library draws its own scrim
-                        // under the pills instead. Detail
-                        // takeovers keep the bar scrim.
-                        scrim = screen != Screen.SETTINGS &&
-                            !(screen == Screen.LIBRARY && !libraryCoverDetailOpen),
-                        // B65: the Games Library title lives in the
-                        // top bar now (left slot, where the greeting
-                        // sits on Home) — the status pill keeps the
-                        // right side, nothing overlaps it.
-                        // 0.5.6 library polish (mockup B): the
-                        // title + subtitle follow the active
-                        // library tab with real counts; the old
-                        // "Tap a console" hint moved to the
-                        // Consoles heading inside the Games view.
-                        // System Note 13 (Dec 19): the "Game Library ·
-                        // N games · N consoles" header is removed from
-                        // the Games pages (Console / Cover Flow /
-                        // Playlist) — unused space; people know they
-                        // are in their library. Milestones and
-                        // Achievements keep their titles.
-                        // R2 Bug 10 (Dec 20): the Games /
-                        // Milestones / Achievements pills now
-                        // sit in this bar's left slot (level
-                        // with the status pill), so the bar
-                        // title is gone on every library tab —
-                        // it only repeated the selected pill.
-                        title = null,
-                        subtitle = null,
-                        showStatusPill = !dualHideTopStatus,
-                        // Dec 19: the detail is its own screen —
-                        // the "Game Library" title fades out while
-                        // it is open; the status pill stays.
-                        titleVisible = !libraryCoverDetailOpen,
-                    )
-                }
-
+    @Composable
+    fun androidx.compose.foundation.layout.BoxScope.LauncherThemedOverlays() {
                 // Rift Radio sheet (0.6.0 track): opened from the
                 // status-pill segment or Settings → Rift Radio.
                 val radioSheetOpen by com.overclocked.launcher.data.RiftRadio.sheetOpen.collectAsState()
@@ -7020,7 +6798,7 @@ fun LauncherApp(
                 // accent control center grip on the panel edge (only when the
                 // system-wide edge handle is off, so there is never two).
                 val tabIndex = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 }
-                if (tabIndex >= 0 && dockPosition != DockPosition.CENTER && !homeEditing) {
+                if (tabIndex >= 0 && dockPosition != DockPosition.CENTER && !homeEditing && !themeFullLayout) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = dockVisible,
                         enter = fadeIn(),
@@ -7573,16 +7351,230 @@ fun LauncherApp(
                         onDismiss = { fitEditorTarget = null }
                     )
                 }
+    }
+
+
+                AnimatedContent(
+                    targetState = screen,
+                    transitionSpec = {
+                        val forward = targetState.ordinal > initialState.ordinal
+                        val enter = slideInHorizontally(
+                            animationSpec = tween(300, easing = FastOutSlowInEasing),
+                            initialOffsetX = { if (forward) it / 3 else -it / 3 }
+                        ) + fadeIn(animationSpec = tween(250))
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(300, easing = FastOutSlowInEasing),
+                            targetOffsetX = { if (forward) -it / 3 else it / 3 }
+                        ) + fadeOut(animationSpec = tween(200))
+                        enter togetherWith exit
+                    },
+                    label = "tab-switch"
+                ) { targetScreen ->
+                    LauncherTabScreens(targetScreen)
+                }
+
+                // Floating dock — a compact content-width pill overlaid on
+                // the screens, aligned left / center / right from Settings.
+                // Order (v0.1.5, item 2): exactly four items — Home /
+                // Games / Apps / Settings. The pinned-app slot from v0.1.4
+                // is gone, and Apps is a plain item with no accent circle.
+                // Auto-hide (item 1): slides away after the idle time and
+                // reappears on interaction or tab change.
+                // Dock auto-hide (v0.1.6, Cocoon-style): when the timer
+                // fires the dock slides down and disappears, leaving just
+                // a thin strip at the very bottom — part of the launcher,
+                // not the system gesture bar. Moving down to the strip
+                // (tap, hover, or stick-down focus onto it) pops the dock
+                // back up with a smooth slide. v0.2.0, item 23: the
+                // dock is a true overlay now — content scrolls
+                // underneath it and the bottom clearance is a
+                // constant 8dp, so hiding the dock reveals no extra
+                // space and the layout never shifts.
+                AnimatedVisibility(
+                    // Bug 6: the dock steps aside while editing —
+                    // the edit bar overlays its zone, and B/Done
+                    // (exitHomeEdit) brings the dock back.
+                    visible = dockVisible && !homeEditing && !themeFullLayout,
+                    enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                    exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                    modifier = Modifier.align(
+                        when (dockPosition) {
+                            DockPosition.LEFT -> Alignment.BottomStart
+                            DockPosition.CENTER -> Alignment.BottomCenter
+                            DockPosition.RIGHT -> Alignment.BottomEnd
+                        }
+                    )
+                ) {
+                    com.overclocked.launcher.ui.components.LauncherDock(
+                        selectedTab = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 },
+                        dockSize = dockSize,
+                        opacity = dockOpacity,
+                        showLabels = dockShowLabels,
+                        homeFocusRequester = homeFocusRequester,
+                        modifier = Modifier.onFocusChanged {
+                            dockHasFocus = it.hasFocus
+                            if (it.hasFocus) focusedHomeItem = null // v0.2.3, bug 48
+                        },
+                        onHome = { goHome() },
+                        onApps = { screen = Screen.APPS },
+                        onGames = { screen = Screen.LIBRARY },
+                        onSettings = { screen = Screen.SETTINGS }
+                    )
+                }
+                AnimatedVisibility(
+                    // Bug 6: no dock strip during editing either —
+                    // the edit bar owns the bottom zone.
+                    visible = !dockVisible && dockAutoHide != DockAutoHide.OFF && !homeEditing && !themeFullLayout,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 4.dp)
+                            .size(width = 120.dp, height = 6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (stripFocused) LocalAccentColor.current
+                                else OverclockedColors.Card.copy(alpha = dockOpacity)
+                            )
+                            .clickable { pokeDock() }
+                            .focusOutline()
+                            // The strip is the last focus stop (v0.1.7,
+                            // item 6): reaching it by stick-down restores
+                            // the dock. It flashes the accent while
+                            // focused, as the dock slides back up.
+                            .focusRequester(stripFocusRequester)
+                            .onFocusChanged { state ->
+                                stripFocused = state.isFocused
+                                if (state.isFocused) {
+                                    // v0.1.8, items 1 & 3: the strip can
+                                    // gain focus by plain traversal as
+                                    // well as via the DPAD_DOWN
+                                    // interceptor below — and in the
+                                    // plain-traversal path the
+                                    // interceptor's flag was never set,
+                                    // so when the dock slid back up
+                                    // focus stayed on the exiting strip
+                                    // and died with it: stick-up then
+                                    // had no origin at all, and the
+                                    // home screen was stuck on the dock
+                                    // (on Games the Down search fails,
+                                    // so the interceptor path ran and
+                                    // focus landed on a dock item).
+                                    // Setting the flag here routes focus
+                                    // onto the Home dock item in both
+                                    // paths, so the dock pops up the
+                                    // moment focus lands on the strip
+                                    // and focus always has somewhere
+                                    // to go back up from.
+                                    restoreDockFocusHome = true
+                                    pokeDock()
+                                }
+                            }
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (event.type == PointerEventType.Enter) pokeDock()
+                                    }
+                                }
+                            }
+                    )
+                }
+
+                // Fixed top bar (v0.1.11): the status bar (battery % /
+                // Wi-Fi / time) is PINNED at the top and NEVER slides
+                // with the tab switch — the tab content slides
+                // underneath it. v0.2.0, item 14: the "Hello, [name]"
+                // greeting is back IN this bar (left side, Home only —
+                // on Games/Apps the bar is status items only, as the
+                // mockup shows); it used to live in the scrolling
+                // home content below the bar. The bar shows the
+                // status only, right-aligned. It renders
+                // on Home, Games and Apps, and NOT at all on
+                // Settings / Artwork / Platforms (the hazed-out bar
+                // there was unnecessary and glitchy). The fade in /
+                // out is the only animation — the bar never slides.
+                // The bar is never a focus stop (StatusBarContent
+                // has no focus node) and the launcher stays
+                // true-fullscreen (no Android status bar). The
+                // translucent bar keeps the text readable over tiles
+                // scrolling behind it.
+                // Dual screen: the status bar lives on exactly one physical screen (Settings > System > Displays > Status bar).
+                val dualStatusActive = com.overclocked.launcher.data.DualScreenBus.active.collectAsState().value
+                val dualStatusBottom = com.overclocked.launcher.data.DualScreenPrefs.statusBarOnBottom.collectAsState().value
+                val dualSimShowing = com.overclocked.launcher.data.DualScreenBus.simulating.collectAsState().value
+                // Single-screen preview covers this window: hide the bar only when the simulated bottom view is showing and the bar belongs there.
+                val dualHideTopStatus = dualStatusActive && dualStatusBottom &&
+                    (!dualSimShowing || com.overclocked.launcher.data.DualScreenPrefs.previewBottom.collectAsState().value)
+                DrawLauncherChrome(
+                    dualHideTopStatus = dualHideTopStatus,
+                    theme = riftTheme,
+                    fullLayout = themeFullLayout,
+                    showShell = fullLayoutShell,
+                    pane = when (screen) {
+                        Screen.LIBRARY -> if (fullLayoutPane == com.overclocked.launcher.ui.screens.FullLayoutPane.CONSOLES) fullLayoutPane else com.overclocked.launcher.ui.screens.FullLayoutPane.GAMES
+                        Screen.APPS -> com.overclocked.launcher.ui.screens.FullLayoutPane.APPS
+                        Screen.SETTINGS -> com.overclocked.launcher.ui.screens.FullLayoutPane.SETTINGS
+                        else -> fullLayoutPane
+                    },
+                    games = visibleGames,
+                    playtime = playtime,
+                    gameArtwork = gameArtwork,
+                    jumpBackInGame = jumpBackInGame,
+                    jumpBackInRanked = jumpBackInRanked,
+                    favoriteCount = favoriteGameIds.size,
+                    clock24Hour = clock24Hour,
+                    apps = installedApps,
+                    userName = userName,
+                    homeScreen = screen == Screen.HOME,
+                    libraryScreen = screen == Screen.LIBRARY,
+                    settingsScreen = screen == Screen.SETTINGS,
+                    coverDetailOpen = libraryCoverDetailOpen,
+                    batteryDisplay = batteryDisplay,
+                    chromeVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS,
+                    onPane = { pane ->
+                        fullLayoutPane = pane
+                        screen = when (pane) {
+                            com.overclocked.launcher.ui.screens.FullLayoutPane.HOME -> Screen.HOME
+                            com.overclocked.launcher.ui.screens.FullLayoutPane.GAMES,
+                            com.overclocked.launcher.ui.screens.FullLayoutPane.CONSOLES -> Screen.LIBRARY
+                            com.overclocked.launcher.ui.screens.FullLayoutPane.APPS -> Screen.APPS
+                            com.overclocked.launcher.ui.screens.FullLayoutPane.SETTINGS -> Screen.SETTINGS
+                        }
+                    },
+                    onLaunchGame = ::launchGame,
+                    onOpenGameDetails = { game ->
+                        homeDetailRequest = game
+                        fullLayoutOverlay = true
+                        screen = Screen.LIBRARY
+                    },
+                    onOpenConsole = { system ->
+                        fullLayoutConsole = system
+                        fullLayoutOverlay = true
+                        screen = Screen.LIBRARY
+                    },
+                    onLaunchApp = { app -> launchPackage(app.packageName) },
+                    onOpenSettingsSection = {
+                        fullLayoutSettingsDeep = true
+                        screen = Screen.SETTINGS
+                    },
+                    onOpenQuickSettings = {
+                        context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java))
+                    },
+                    onLongPressGreeting = { addWidgetPickerOpen = true },
+                )
+
+                LauncherThemedOverlays()
             }
 
-            // Rift Resume: the Through the Tear overlay (dim,
-            // jagged opening, flaring cracks, bloom). Sibling
-            // of the camera-scaled surface above, in the same
-            // local coordinates, so its camera math is applied
-            // exactly once. Draws only while a dive is active
-            // and swallows touches for its ~700 ms.
             ResumeDiveOverlay(resumeUi)
             }
+
+
+    @Composable
+    fun LauncherAfterBoxOverlays() {
 
             // Add-widgets picker (v0.1.3, item 3): the way back for
             // anything removed from the home screen. Opened from the
@@ -8273,10 +8265,77 @@ fun LauncherApp(
                     onDismiss = { emulatorPickerGame = null }
                 )
             }
+    }
+
+            LauncherAfterBoxOverlays()
         }
     }
+
 }
 
+
+@Composable
+private fun DrawLauncherChrome(
+    dualHideTopStatus: Boolean,
+    theme: com.overclocked.launcher.data.RiftThemePack,
+    fullLayout: Boolean,
+    showShell: Boolean,
+    pane: com.overclocked.launcher.ui.screens.FullLayoutPane,
+    games: List<GameEntry>,
+    playtime: Map<String, PlaytimeEntry>,
+    gameArtwork: Map<String, String>,
+    jumpBackInGame: GameEntry?,
+    jumpBackInRanked: List<GameEntry>,
+    favoriteCount: Int,
+    clock24Hour: Boolean,
+    apps: List<InstalledApp>,
+    userName: String,
+    homeScreen: Boolean,
+    libraryScreen: Boolean,
+    settingsScreen: Boolean,
+    coverDetailOpen: Boolean,
+    batteryDisplay: BatteryDisplayMode,
+    chromeVisible: Boolean,
+    onPane: (com.overclocked.launcher.ui.screens.FullLayoutPane) -> Unit,
+    onLaunchGame: (GameEntry) -> Unit,
+    onOpenGameDetails: (GameEntry) -> Unit,
+    onOpenConsole: (GameSystem) -> Unit,
+    onLaunchApp: (InstalledApp) -> Unit,
+    onOpenSettingsSection: () -> Unit,
+    onOpenQuickSettings: () -> Unit,
+    onLongPressGreeting: () -> Unit,
+) {
+    com.overclocked.launcher.ui.screens.LauncherV2Chrome(
+        theme = theme,
+        fullLayout = fullLayout,
+        showShell = showShell,
+        pane = pane,
+        games = games,
+        playtime = playtime,
+        gameArtwork = gameArtwork,
+        jumpBackInGame = jumpBackInGame,
+        jumpBackInRanked = jumpBackInRanked,
+        favoriteCount = favoriteCount,
+        clock24Hour = clock24Hour,
+        apps = apps,
+        userName = userName,
+        homeScreen = homeScreen,
+        libraryScreen = libraryScreen,
+        settingsScreen = settingsScreen,
+        coverDetailOpen = coverDetailOpen,
+        batteryDisplay = batteryDisplay,
+        dualHideTopStatus = dualHideTopStatus,
+        chromeVisible = chromeVisible,
+        onPane = onPane,
+        onLaunchGame = onLaunchGame,
+        onOpenGameDetails = onOpenGameDetails,
+        onOpenConsole = onOpenConsole,
+        onLaunchApp = onLaunchApp,
+        onOpenSettingsSection = onOpenSettingsSection,
+        onOpenQuickSettings = onOpenQuickSettings,
+        onLongPressGreeting = onLongPressGreeting,
+    )
+}
 
 /**
  * Fix round (Dec 19, 2026, Notes 4/12): the game X panel —

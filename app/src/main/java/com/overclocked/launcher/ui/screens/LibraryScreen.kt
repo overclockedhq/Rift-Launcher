@@ -139,6 +139,7 @@ import com.overclocked.launcher.ui.components.OptionsMenuSheet
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.cyberGlitchSafe
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.tileCardColor
 import com.overclocked.launcher.ui.theme.OverclockedTypography
@@ -342,6 +343,8 @@ fun LibraryScreen(
     // details action) to open this game's detail on arrival.
     externalDetailGame: GameEntry? = null,
     onExternalDetailConsumed: () -> Unit = {},
+    externalConsole: GameSystem? = null,
+    onExternalConsoleConsumed: () -> Unit = {},
     onChangeEmulator: (GameEntry) -> Unit,
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
     onConsoleDriveModeSelected: (GameSystem, ClusterTune.DriveMode?) -> Unit = { _, _ -> },
@@ -557,6 +560,13 @@ fun LibraryScreen(
         if (externalDetailGame != null) {
             detailGame = externalDetailGame
             onExternalDetailConsumed()
+        }
+    }
+    LaunchedEffect(externalConsole) {
+        if (externalConsole != null) {
+            overlaySystem = externalConsole
+            lastOpenedSystem = externalConsole
+            onExternalConsoleConsumed()
         }
     }
     var detailContextLabel by remember { mutableStateOf("") }
@@ -871,20 +881,7 @@ fun LibraryScreen(
                 }
                 .focusGroup()
         ) {
-        val themePack by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
-        val themeModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
-        val aeroFull = themeModes.let { com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(themePack) } &&
-            com.overclocked.launcher.ui.theme.themeBaseId(themePack) == "aero"
-        if (aeroFull && subTab == LibrarySubTab.GAMES && !playlistsView && games.isNotEmpty() && !coverFlowActive) {
-            AeroXmbLibrary(
-                games = games.sortedBy { it.title.lowercase() },
-                playtime = playtime,
-                gameArtwork = gameArtwork,
-                onLaunchGame = onLaunchGame,
-                onOpenGameDetails = { detailGame = it },
-                modifier = Modifier.fillMaxSize().padding(top = 96.dp, bottom = bottomClearance),
-            )
-        } else if (coverFlowActive) {
+        if (coverFlowActive) {
             com.overclocked.launcher.ui.components.CoverFlowLibrary(
                 games = coverFlowGames,
                 gameArtwork = gameArtwork,
@@ -1223,13 +1220,15 @@ fun LibraryScreen(
                             consoleFocusRequesters.getOrPut(system.name) { androidx.compose.ui.focus.FocusRequester() }
                         }
                         Card(
+                            shape = com.overclocked.launcher.ui.theme.themeTileShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 // A wide tile stays the same height as
                                 // a 1-column tile: the aspect follows
                                 // the span.
                                 .aspectRatio(span.toFloat())
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(com.overclocked.launcher.ui.theme.themeTileShape(12.dp))
+                                .then(if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") Modifier.cyberGlitchSafe() else Modifier)
                                 .focusRequester(tileFocusRequester)
                                 // v0.4.0 (31): Y on a highlighted folder opens the same menu as press and hold.
                                 .onPreviewKeyEvent { e ->
@@ -2971,10 +2970,12 @@ private fun CoverFlowGames(
                             }
                     ) {
                         Card(
+                            shape = com.overclocked.launcher.ui.theme.themeTileShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(0.67f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(com.overclocked.launcher.ui.theme.themeTileShape(12.dp))
+                                .then(if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") Modifier.cyberGlitchSafe() else Modifier)
                                 .focusRequester(focusRequesterFor(game.id))
                                 .onPreviewKeyEvent { e ->
                                     if (e.key != androidx.compose.ui.input.key.Key.ButtonY || ySuspended) return@onPreviewKeyEvent false
@@ -3157,10 +3158,12 @@ private fun ConsoleGameGridTile(
         onDispose { com.overclocked.launcher.data.DualScreenBus.clearHover(game.id) }
     }
     Card(
+        shape = com.overclocked.launcher.ui.theme.themeTileShape(12.dp),
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(aspectRatio)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(com.overclocked.launcher.ui.theme.themeTileShape(12.dp))
+            .then(if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") Modifier.cyberGlitchSafe() else Modifier)
             .registerResumeTile(resumeKey)
             .onPreviewKeyEvent { e ->
                 if (e.key != androidx.compose.ui.input.key.Key.ButtonY || ySuspended) return@onPreviewKeyEvent false
@@ -3367,16 +3370,18 @@ private fun DriveModeChip(
     /** B68: optional small leading icon (driver chips: download arrow, green check when downloaded). */
     leadingIcon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     leadingIconTint: Color = OverclockedColors.TextPrimary,
+    chamfered: Boolean = false,
     onClick: () -> Unit
 ) {
     // v0.3.0: the redesign's chip: glass pill, solid accent + glow when on.
     val accent = LocalAccentColor.current
+    val chipShape = if (chamfered) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
     Box(
         modifier = Modifier
-            .then(if (selected) Modifier.glow(accent.copy(alpha = 0.42f), 12.dp, RoundedCornerShape(999.dp)) else Modifier)
-            .background(if (selected) accent else Color(0xB324232B), RoundedCornerShape(999.dp))
-            .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
-            .clip(RoundedCornerShape(999.dp))
+            .then(if (selected) Modifier.glow(accent.copy(alpha = 0.42f), 12.dp, chipShape) else Modifier)
+            .background(if (selected) accent else Color(0xB324232B), chipShape)
+            .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.08f), chipShape)
+            .clip(chipShape)
             .focusOutline()
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
@@ -3619,6 +3624,7 @@ internal fun EmulatorPickerContent(
                 DriveModeChip(
                     label = "Default",
                     selected = pickedMode == null,
+                    chamfered = true,
                     onClick = {
                         pickedMode = null
                         onDriveModeChosen(null)
@@ -3628,6 +3634,7 @@ internal fun EmulatorPickerContent(
                     DriveModeChip(
                         label = mode.label,
                         selected = pickedMode == mode,
+                        chamfered = true,
                         onClick = {
                             pickedMode = mode
                             onDriveModeChosen(mode)

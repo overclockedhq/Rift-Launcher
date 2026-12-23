@@ -582,8 +582,8 @@ fun AchievementsTab(
                 unmatched.forEach { game ->
                     Row(
                         Modifier.fillMaxWidth()
-                            .background(tileCardColor(), RoundedCornerShape(16.dp))
-                            .border(1.dp, AchLine, RoundedCornerShape(16.dp))
+                            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(16.dp))
+                            .border(1.dp, AchLine, com.overclocked.launcher.ui.theme.themeTileShape(16.dp))
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -681,9 +681,9 @@ private fun achLastLabel(
 private fun AchMessageCard(first: String, second: String, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(1.dp, AchLine, RoundedCornerShape(18.dp))
+            .clip(com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(1.dp, AchLine, com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .focusOutline(18.dp)
             .focusable()
             .padding(horizontal = 18.dp, vertical = 16.dp),
@@ -706,8 +706,8 @@ private fun AchOverallCard(sets: List<RetroAchievements.RaGameProgress>) {
 
     Column(
         Modifier.fillMaxWidth()
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(1.dp, AchLine, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(1.dp, AchLine, com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .padding(horizontal = 18.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -984,8 +984,8 @@ private fun AchGameCard(
     val percent = achPercent(progress)
     Column(
         modifier
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(1.dp, AchLine, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(1.dp, AchLine, com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .ccClick(18.dp, onClick = onOpen),
     ) {
         AchCover(
@@ -1100,8 +1100,8 @@ private fun AchGameDetail(
     // Mockup .detail-hero
     Row(
         Modifier.fillMaxWidth()
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
-            .border(1.dp, AchLine, RoundedCornerShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
+            .border(1.dp, AchLine, com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .padding(20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1271,7 +1271,7 @@ private fun AchInspector(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .background(tileCardColor(), RoundedCornerShape(18.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .background(
                 Brush.linearGradient(
                     listOf(
@@ -1279,9 +1279,9 @@ private fun AchInspector(
                         AchLav.copy(alpha = 0.08f),
                     )
                 ),
-                RoundedCornerShape(18.dp),
+                com.overclocked.launcher.ui.theme.themeTileShape(18.dp),
             )
-            .border(1.dp, AchPinkBright.copy(alpha = 0.4f), RoundedCornerShape(18.dp))
+            .border(1.dp, AchPinkBright.copy(alpha = 0.4f), com.overclocked.launcher.ui.theme.themeTileShape(18.dp))
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1339,11 +1339,11 @@ private fun AchTile(
 ) {
     Column(
         modifier
-            .background(tileCardColor(), RoundedCornerShape(16.dp))
+            .background(tileCardColor(), com.overclocked.launcher.ui.theme.themeTileShape(16.dp))
             .border(
                 if (selected) 2.dp else 1.dp,
                 if (selected) AchPinkBright else AchLine,
-                RoundedCornerShape(16.dp),
+                com.overclocked.launcher.ui.theme.themeTileShape(16.dp),
             )
             .onFocusChanged { if (it.isFocused) onSelect() }
             .ccClick(16.dp, onClick = onSelect)
