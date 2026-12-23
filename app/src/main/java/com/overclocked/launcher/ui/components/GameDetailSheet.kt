@@ -411,6 +411,8 @@ fun GameDetailSheet(
                         }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
+                    GameOverlayProfileRow(game.id)
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Beaten + playlists.
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -594,4 +596,35 @@ fun MilestoneRow(state: Milestones.State, modifier: Modifier = Modifier) {
             )
         }
     }
+}
+
+@Composable
+private fun GameOverlayProfileRow(gameId: String) {
+    val context = LocalContext.current
+    var profile by remember(gameId) {
+        mutableStateOf(com.overclocked.launcher.data.GameSessionProfiles.profile(context, gameId))
+    }
+    Kicker("GAME OVERLAY")
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        DetailChip("Follow current", profile?.overlayOn == null) {
+            com.overclocked.launcher.data.GameSessionProfiles.set(context, gameId, null)
+            profile = null
+        }
+        DetailChip("Overlay on", profile?.overlayOn == true) {
+            val next = com.overclocked.launcher.data.GameOverlayProfile(overlayOn = true, overlayMetrics = profile?.overlayMetrics)
+            com.overclocked.launcher.data.GameSessionProfiles.set(context, gameId, next)
+            profile = next
+        }
+        DetailChip("Overlay off", profile?.overlayOn == false) {
+            val next = com.overclocked.launcher.data.GameOverlayProfile(overlayOn = false, overlayMetrics = profile?.overlayMetrics)
+            com.overclocked.launcher.data.GameSessionProfiles.set(context, gameId, next)
+            profile = next
+        }
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    Text(
+        "Drive mode and fan mode stay in Performance profile above. Overlay choices apply when this game launches and restore when you return.",
+        style = sans(11.5f, 600, OverclockedColors.TextMuted),
+    )
 }

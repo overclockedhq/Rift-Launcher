@@ -424,6 +424,8 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("resume_diagnostics", SettingsPage.SYSTEM, "Device access", name = "Resume diagnostics", description = "Last Jump Back In events: liveness reads, fold decisions, bring-forward results", keywords = "resume diagnostics debug log liveness"),
     SettingEntry("permissions_setup", SettingsPage.SYSTEM, "Data & setup", name = "Permissions & setup", description = "Re-run the setup wizard", keywords = "open wizard"),
     SettingEntry("data_folder", SettingsPage.SYSTEM, "Data & setup", name = "Launcher data folder", description = "Where scraped images and files live", keywords = "internal storage folder"),
+    SettingEntry("share_setup", SettingsPage.THEMES, "Library", name = "Share setup", description = "Export or import theme, home layout, widgets, and overlay tiles as one file", keywords = "setup share import export rifttheme"),
+    SettingEntry("backup_restore", SettingsPage.SYSTEM, "Data & setup", name = "Backup and restore", description = "Save Rift settings, layouts, playlists, milestones, themes, and per-game profiles. Login tokens stay out.", keywords = "backup restore"),
     SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift 0.5.7", description = "Version & info · update checks live in Downloads & updates", keywords = "about version")
 ).filter { com.overclocked.launcher.data.DualScreenPrefs.DUAL_SCREEN_SHIPPED || !it.id.startsWith("dual_screen") }
 
@@ -3822,6 +3824,8 @@ private fun SettingsEntryContent(
                 }
             }
         }
+        "share_setup" -> ShareSetupRow()
+        "backup_restore" -> BackupRestoreRow()
         "dual_screen_bottom" -> {
             val mode by com.overclocked.launcher.data.DualScreenPrefs.bottomMode.collectAsState()
             androidx.compose.runtime.LaunchedEffect(Unit) { com.overclocked.launcher.data.DualScreenPrefs.init(context) }
@@ -6847,4 +6851,100 @@ private fun MetadataSourceDialog(
         shape = RoundedCornerShape(22.dp),
         tonalElevation = 0.dp
     )
+}
+
+@Composable
+private fun ShareSetupRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<com.overclocked.launcher.data.RiftSetupPreview?>(null) }
+    var pendingUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = com.overclocked.launcher.data.RiftSetupShare.export(context, uri)
+            status = if (ok) "Setup exported." else "Could not export that setup."
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        pendingUri = uri
+        preview = com.overclocked.launcher.data.RiftSetupShare.preview(context, uri)
+        if (preview == null) status = "That file is not a Rift setup."
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("Export setup", modifier = Modifier.clickable {
+                exportLauncher.launch("rift-setup.riftsetup")
+            }.padding(vertical = 6.dp), color = LocalAccentColor.current, style = OverclockedTypography.labelLarge)
+            Text("Import setup", modifier = Modifier.clickable {
+                importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }.padding(vertical = 6.dp), color = LocalAccentColor.current, style = OverclockedTypography.labelLarge)
+            status?.let { Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted) }
+            preview?.let { p ->
+                Text(
+                    "Replace the current look with ${p.themeName}, ${p.widgetCount} widgets, ${p.overlayTiles} overlay tiles, layout ${p.homeLayoutMode}? Playlists, library, and logins stay as they are.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted,
+                )
+                Text("Confirm import", modifier = Modifier.clickable {
+                    val uri = pendingUri ?: return@clickable
+                    scope.launch {
+                        val ok = com.overclocked.launcher.data.RiftSetupShare.importConfirmed(context, uri)
+                        status = if (ok) "Setup imported." else "Could not import that setup."
+                        preview = null
+                        pendingUri = null
+                    }
+                }.padding(vertical = 6.dp), color = LocalAccentColor.current, style = OverclockedTypography.labelLarge)
+                Text("Cancel", modifier = Modifier.clickable { preview = null; pendingUri = null }.padding(vertical = 6.dp), color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+            }
+    }
+}
+
+@Composable
+private fun BackupRestoreRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var peek by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = com.overclocked.launcher.data.RiftBackup.export(context, uri)
+            status = if (ok) "Backup saved. Discord and Steam logins were left out." else "Could not save that backup."
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        pendingUri = uri
+        peek = com.overclocked.launcher.data.RiftBackup.peek(context, uri)
+        if (peek == null) status = "That file is not a Rift backup."
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("Save backup", modifier = Modifier.clickable {
+                exportLauncher.launch("rift-backup.riftbackup")
+            }.padding(vertical = 6.dp), color = LocalAccentColor.current, style = OverclockedTypography.labelLarge)
+            Text("Restore backup", modifier = Modifier.clickable {
+                importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+            }.padding(vertical = 6.dp), color = LocalAccentColor.current, style = OverclockedTypography.labelLarge)
+            status?.let { Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted) }
+            peek?.let { label ->
+                Text(
+                    "$label. Restore replaces current settings, layouts, playlists, milestones, themes, and per-game profiles. You will need to sign in to Discord and Steam again.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted,
+                )
+                Text("Confirm restore", modifier = Modifier.clickable {
+                    val uri = pendingUri ?: return@clickable
+                    scope.launch {
+                        val ok = com.overclocked.launcher.data.RiftBackup.restore(context, uri)
+                        status = if (ok) "Backup restored. Sign in to Discord and Steam again." else "Could not restore that backup."
+                        peek = null
+                        pendingUri = null
+                    }
+                }.padding(vertical = 6.dp), color = LocalAccentColor.current, style = OverclockedTypography.labelLarge)
+                Text("Cancel", modifier = Modifier.clickable { peek = null; pendingUri = null }.padding(vertical = 6.dp), color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+            }
+    }
 }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -318,5 +319,16 @@ class CcRepository(private val context: Context) {
             val cur = p[key]?.let { runCatching { json.decodeFromString(CcConfig.serializer(), it) }.getOrNull() } ?: CcConfig()
             p[key] = json.encodeToString(CcConfig.serializer(), block(cur))
         }
+    }
+
+    /** Overlay tile and metrics snapshot for shareable setups and backups. */
+    suspend fun exportJson(): String {
+        val cur = context.ccDataStore.data.first()[key]
+        return cur ?: json.encodeToString(CcConfig.serializer(), CcConfig())
+    }
+
+    suspend fun importJson(raw: String) {
+        val parsed = runCatching { json.decodeFromString(CcConfig.serializer(), raw) }.getOrNull() ?: return
+        context.ccDataStore.edit { p -> p[key] = json.encodeToString(CcConfig.serializer(), parsed) }
     }
 }

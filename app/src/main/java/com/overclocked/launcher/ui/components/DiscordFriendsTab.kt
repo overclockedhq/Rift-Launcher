@@ -26,14 +26,18 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -53,7 +57,10 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DiscordActivity
+import com.overclocked.launcher.data.DiscordCallPhase
+import com.overclocked.launcher.data.DiscordCalls
 import com.overclocked.launcher.data.DiscordFriend
+import com.overclocked.launcher.data.DiscordInvites
 import com.overclocked.launcher.data.DiscordLinkState
 import com.overclocked.launcher.data.DiscordMessage
 import com.overclocked.launcher.data.DiscordStatus
@@ -143,6 +150,32 @@ fun DiscordFriendsTab(
     // on that row's requester (a direct requestFocus at Back-press
     // time would hit a row that isn't attached yet).
     var pendingFocusUserId by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val callState by DiscordCalls.state.collectAsState()
+    val inviteNotice by DiscordInvites.incoming.collectAsState()
+    val inviteStatus by DiscordInvites.status.collectAsState()
+    var pendingCallFriend by remember { mutableStateOf<DiscordFriend?>(null) }
+    var pendingAnswer by remember { mutableStateOf(false) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val friend = pendingCallFriend
+        pendingCallFriend = null
+        if (!granted) return@rememberLauncherForActivityResult
+        if (pendingAnswer) {
+            pendingAnswer = false
+            DiscordCalls.answer(context)
+        } else if (friend != null) {
+            DiscordCalls.startCall(context, friend)
+        }
+    }
+    fun requestMicThen(answer: Boolean, friend: DiscordFriend?) {
+        if (DiscordCalls.hasMicPermission(context)) {
+            if (answer) DiscordCalls.answer(context) else if (friend != null) DiscordCalls.startCall(context, friend)
+        } else {
+            pendingAnswer = answer
+            pendingCallFriend = friend
+            micLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
     // B63: focus retry — the first row's onPlaced (below) is the
     // fast path, but it can fire BEFORE the dialog window attaches:
     // on a fresh panel open straight to Discord with cached friends,
@@ -211,6 +244,18 @@ fun DiscordFriendsTab(
                 ResetLink { resetArmed = true }
             }
             is DiscordLinkState.Linked -> {
+                DiscordCallAndInviteBars(
+                    callState = callState,
+                    inviteTitle = inviteNotice?.title,
+                    inviteNote = inviteNotice?.note,
+                    inviteStatus = inviteStatus,
+                    onAnswer = { requestMicThen(answer = true, friend = null) },
+                    onDecline = { DiscordCalls.decline() },
+                    onHangUp = { DiscordCalls.hangUp() },
+                    onMute = { DiscordCalls.toggleMute() },
+                    onAcceptInvite = { DiscordInvites.acceptIncoming(context) },
+                    onDismissInvite = { DiscordInvites.dismissIncoming() },
+                )
                 // B59: an open DM thread replaces the friends list
                 // in the panel (no separate screen). Back — the
                 // thread's ‹ Back, or B / Back at the panel level
@@ -381,9 +426,12 @@ fun DiscordFriendsTab(
                 YMenuRow(
                     label = "Call",
                     icon = Icons.Filled.Call,
-                    badge = "SOON",
-                    onClick = {},
-                    enabled = false,
+                    onClick = { requestMicThen(answer = false, friend = friend) },
+                ),
+                YMenuRow(
+                    label = "Invite to game",
+                    icon = Icons.AutoMirrored.Filled.Send,
+                    onClick = { DiscordInvites.inviteFriend(friend) },
                 ),
             ),
             onDismiss = {
@@ -396,6 +444,74 @@ fun DiscordFriendsTab(
                 menuReturnFocus = null
             },
         )
+    }
+}
+
+@Composable
+private fun DiscordCallAndInviteBars(
+    callState: com.overclocked.launcher.data.DiscordCallState,
+    inviteTitle: String?,
+    inviteNote: String?,
+    inviteStatus: String?,
+    onAnswer: () -> Unit,
+    onDecline: () -> Unit,
+    onHangUp: () -> Unit,
+    onMute: () -> Unit,
+    onAcceptInvite: () -> Unit,
+    onDismissInvite: () -> Unit,
+) {
+    if (callState.phase != DiscordCallPhase.IDLE && callState.phase != DiscordCallPhase.ENDED) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                .border(1.dp, Cc.Bad.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Text(callState.friendName ?: "Discord call", style = sans(15f, 800))
+            Text(
+                callState.message ?: callState.sdkStatus,
+                style = sans(12.5f, 600, Cc.Muted),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (callState.phase) {
+                    DiscordCallPhase.RINGING_IN -> {
+                        AccentButton("Answer", onClick = onAnswer)
+                        Text("Decline", style = sans(13f, 800, Cc.Muted), modifier = Modifier.ccClick(8.dp, onClick = onDecline).padding(8.dp))
+                    }
+                    DiscordCallPhase.FAILED -> {
+                        Text("Dismiss", style = sans(13f, 800, Cc.Bad), modifier = Modifier.ccClick(8.dp, onClick = onDecline).padding(8.dp))
+                    }
+                    else -> {
+                        AccentButton(if (callState.muted) "Unmute" else "Mute", onClick = onMute)
+                        Text("End call", style = sans(13f, 800, Cc.Bad), modifier = Modifier.ccClick(8.dp, onClick = onHangUp).padding(8.dp))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+    if (inviteTitle != null) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+                .padding(12.dp)
+        ) {
+            Text("Game invite: $inviteTitle", style = sans(15f, 800))
+            if (!inviteNote.isNullOrBlank()) {
+                Text(inviteNote, style = sans(12.5f, 600, Cc.Muted))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AccentButton("Accept", onClick = onAcceptInvite)
+                Text("Dismiss", style = sans(13f, 800, Cc.Muted), modifier = Modifier.ccClick(8.dp, onClick = onDismissInvite).padding(8.dp))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    } else if (!inviteStatus.isNullOrBlank()) {
+        Text(inviteStatus, style = sans(12.5f, 600, Cc.Muted))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
