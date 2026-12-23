@@ -272,8 +272,21 @@ fun LauncherDock(
         modifier = modifier
             .padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             .glow(Color.Black.copy(alpha = 0.35f), 18.dp, RoundedCornerShape(999.dp))
-            .background(Color(0xFF121116).copy(alpha = 0.80f * opacity.coerceIn(0f, 1f)), RoundedCornerShape(999.dp))
-            .border(1.dp, GlassLine, RoundedCornerShape(999.dp))
+            .background(
+                (if (com.overclocked.launcher.ui.theme.themeBaseId() == "glass") Color(0xFF121116) else Color(com.overclocked.launcher.data.RiftThemeLive.pack.surface))
+                    .copy(alpha = 0.80f * opacity.coerceIn(0f, 1f)),
+                if (com.overclocked.launcher.ui.theme.themeBaseId() == "bit" || com.overclocked.launcher.ui.theme.themeBaseId() == "zine") RoundedCornerShape(0.dp)
+                else if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") RoundedCornerShape(2.dp)
+                else RoundedCornerShape(999.dp),
+            )
+            .border(
+                1.dp,
+                if (com.overclocked.launcher.ui.theme.themeBaseId() == "glass") GlassLine
+                else com.overclocked.launcher.ui.theme.themeBorderColor(),
+                if (com.overclocked.launcher.ui.theme.themeBaseId() == "bit" || com.overclocked.launcher.ui.theme.themeBaseId() == "zine") RoundedCornerShape(0.dp)
+                else if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") RoundedCornerShape(2.dp)
+                else RoundedCornerShape(999.dp),
+            )
             .height(dockSize.barHeight)
             .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -2788,6 +2788,24 @@ class LauncherRepository(private val context: Context) {
         context.launcherDataStore.edit { it[homeWidgetsKey] = json.encodeToString(quantized) }
     }
 
+    /** Snapshot of the live home arrangement, used when switching theme layouts. */
+    suspend fun captureHomeLayout(): Triple<String, String, String> {
+        val prefs = context.launcherDataStore.data.first()
+        return Triple(
+            prefs[homeWidgetsKey] ?: "[]",
+            prefs[homePagesKey] ?: "",
+            prefs[homeLayoutModeKey] ?: HomeLayoutMode.SCROLL_DOWN.name,
+        )
+    }
+
+    suspend fun restoreHomeLayout(widgetsJson: String, pagesJson: String, layoutMode: String) {
+        context.launcherDataStore.edit { prefs ->
+            prefs[homeWidgetsKey] = widgetsJson
+            if (pagesJson.isNotBlank()) prefs[homePagesKey] = pagesJson
+            prefs[homeLayoutModeKey] = layoutMode
+        }
+    }
+
     /**
      * Make a home layout safe to persist, whatever produced it (the
      * placement preview, a template, an older build): every tile's

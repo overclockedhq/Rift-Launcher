@@ -149,7 +149,16 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
+import androidx.compose.foundation.BorderStroke
 import com.overclocked.launcher.ui.theme.HomeGlassBorder
+import com.overclocked.launcher.ui.theme.LocalRiftTheme
+import com.overclocked.launcher.ui.theme.themeBaseId
+import com.overclocked.launcher.ui.theme.themeBorderColor
+import com.overclocked.launcher.ui.theme.themeBorderWidth
+import com.overclocked.launcher.ui.theme.themeDetailsLabel
+import com.overclocked.launcher.ui.theme.themeJumpKicker
+import com.overclocked.launcher.ui.theme.themePlayLabel
+import com.overclocked.launcher.ui.theme.themeWidgetShape
 import com.overclocked.launcher.ui.theme.HomeWidgetRadius
 import com.overclocked.launcher.ui.theme.homeGlassBackground
 import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
@@ -2802,8 +2811,15 @@ private fun EditableWidgetFrame(
 }
 
 
-/** Home refresh glass frame shape: 16dp corners on every home card. */
-private val HomeWidgetShape = RoundedCornerShape(20.dp)
+/** Home refresh glass frame shape: 16dp corners on every home card. Theme packs restyle this. */
+private val HomeWidgetShape: androidx.compose.ui.graphics.Shape
+    get() = when (themeBaseId()) {
+        "cyber" -> com.overclocked.launcher.ui.theme.ChamferShape(10.dp)
+        "bit", "zine" -> RoundedCornerShape(0.dp)
+        "aero" -> RoundedCornerShape(18.dp)
+        "field" -> RoundedCornerShape(4.dp)
+        else -> RoundedCornerShape(20.dp)
+    }
 
 /**
  * The shared home-widget glass frame (home refresh, Dec 19,
@@ -2918,11 +2934,12 @@ private fun HomeWidgetCard(
                 ),
             shape = HomeWidgetShape,
             colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = HomeGlassBorder,
+            border = if (themeBaseId() == "glass") HomeGlassBorder
+            else BorderStroke(themeBorderWidth(), themeBorderColor()),
         ) {
             Box(Modifier.fillMaxSize().homeGlassBackground()) {
                 content()
-                if (artVariant) {
+                if (artVariant && themeBaseId() == "glass") {
                     Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
                 }
             }
@@ -3195,7 +3212,7 @@ private fun JumpBackInHeroCard(
                                         Box(Modifier.size(7.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF5FD08A)))
                                         Spacer(Modifier.width(6.dp))
                                     }
-                                    Text(if (resumeRunning) "JUMP BACK IN · RUNNING" else "JUMP BACK IN", style = mono(9.5f, 700, Color(0xFFB9B4C2), 0.2f), maxLines = 1)
+                                    Text(if (resumeRunning) themeJumpKicker(LocalRiftTheme.current) + " · RUNNING" else themeJumpKicker(LocalRiftTheme.current), style = mono(9.5f, 700, Color(0xFFB9B4C2), 0.2f), maxLines = 1)
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(game.title, style = com.overclocked.launcher.controlcenter.riftTitle(if (compactHero) 17f else if (tileH < 220f) 20f else 24f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -3228,11 +3245,11 @@ private fun JumpBackInHeroCard(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(com.overclocked.launcher.controlcenter.CcIcons.Play, null, tint = accent.readableOn(), modifier = Modifier.size(13.dp))
                                             Spacer(Modifier.width(5.dp))
-                                            Text(if (resumeRunning) "Resume" else "Play", style = sans(12.5f, 800, accent.readableOn()), maxLines = 1)
+                                            Text(themePlayLabel(LocalRiftTheme.current, resumeRunning), style = sans(12.5f, 800, accent.readableOn()), maxLines = 1)
                                         }
                                     }
                                     if (!compactHero) {
-                                        HomePlainChip("Game details", onClick = { if (!editing) onOpenGameDetails(game) }, onLongClick = onPickUp, onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) })
+                                        HomePlainChip(themeDetailsLabel(LocalRiftTheme.current), onClick = { if (!editing) onOpenGameDetails(game) }, onLongClick = onPickUp, onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) })
                                         HomePlainChip("X · Options")
                                     }
                                 }
@@ -3615,8 +3632,16 @@ private fun ClockWidgetCard(
                 horizontalAlignment = if (small) Alignment.CenterHorizontally else Alignment.Start,
             ) {
                 if (!small) {
+                    val clockPack = LocalRiftTheme.current
+                    val clockBase = themeBaseId(clockPack)
                     Text(
-                        dayText.uppercase(),
+                        when (clockBase) {
+                            "cyber" -> "// SYS_CLOCK"
+                            "bit" -> "CLOCK"
+                            "field" -> "CLOCK"
+                            "zine" -> "Clock"
+                            else -> dayText.uppercase()
+                        },
                         style = mono(
                             (dateSize * 0.82f).coerceAtLeast(9.5f), 700,
                             OverclockedColors.TextMuted, 0.2f
@@ -3626,10 +3651,17 @@ private fun ClockWidgetCard(
                     Spacer(Modifier.height(4.dp))
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
+                    val clockPack = LocalRiftTheme.current
+                    val clockInk = when (themeBaseId(clockPack)) {
+                        "bit" -> Color(0xFFFFD23F)
+                        "field" -> Color(0xFFFF5A1F)
+                        "cyber" -> Color(clockPack.ink)
+                        else -> OverclockedColors.TextPrimary
+                    }
                     Text(
                         timeText,
                         style = com.overclocked.launcher.controlcenter.riftTitle(
-                            timeSize, 800, OverclockedColors.TextPrimary
+                            timeSize, 800, clockInk
                         ),
                         maxLines = 1
                     )
@@ -6107,6 +6139,8 @@ private fun BatteryForecastWidgetCard(
                     compact = size.heightDp < 105f,
                     color = if (charging) WidgetGreen else Color(0xFFB9B4C2)
                 )
+                Spacer(modifier = Modifier.height(6.dp))
+                ThemeBatteryMeter(level = level, modifier = Modifier.fillMaxWidth().height(14.dp))
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     "$level%",
@@ -9703,6 +9737,66 @@ private fun FreeThisWeekWidgetCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeBatteryMeter(level: Int, modifier: Modifier = Modifier) {
+    val pack = LocalRiftTheme.current
+    val base = themeBaseId(pack)
+    if (base == "glass" || base == "aero") return
+    val accent = LocalAccentColor.current
+    Canvas(modifier) {
+        when (base) {
+            "bit" -> {
+                val hearts = 5
+                val filled = ((level / 100f) * hearts).toInt().coerceIn(0, hearts)
+                val w = size.width / hearts
+                for (i in 0 until hearts) {
+                    drawRect(
+                        if (i < filled) Color(0xFFFF4D4D) else Color(0xFF3A4278),
+                        topLeft = androidx.compose.ui.geometry.Offset(i * w + 4f, 2f),
+                        size = androidx.compose.ui.geometry.Size(w - 8f, size.height - 4f),
+                    )
+                }
+            }
+            "cyber" -> {
+                val cells = 8
+                val filled = ((level / 100f) * cells).toInt().coerceIn(0, cells)
+                val w = size.width / cells
+                for (i in 0 until cells) {
+                    drawRect(
+                        if (i < filled) Color(0xFFFFE14A) else Color(0xFF1E1A3C),
+                        topLeft = androidx.compose.ui.geometry.Offset(i * w + 2f, 1f),
+                        size = androidx.compose.ui.geometry.Size(w - 4f, size.height - 2f),
+                    )
+                }
+            }
+            "field" -> {
+                drawArc(
+                    Color.White.copy(alpha = 0.12f),
+                    180f, 180f, false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6.dp.toPx()),
+                )
+                drawArc(
+                    Color(0xFFFF5A1F),
+                    180f, 180f * (level / 100f), false,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6.dp.toPx()),
+                )
+            }
+            "zine" -> {
+                drawRect(Color(0xFF141311), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
+                drawRect(
+                    Color(0xFFE05C5C),
+                    topLeft = androidx.compose.ui.geometry.Offset(3f, 3f),
+                    size = androidx.compose.ui.geometry.Size((size.width - 6f) * (level / 100f), size.height - 6f),
+                )
+            }
+            else -> {
+                drawRect(accent.copy(alpha = 0.25f))
+                drawRect(accent, size = androidx.compose.ui.geometry.Size(size.width * (level / 100f), size.height))
             }
         }
     }

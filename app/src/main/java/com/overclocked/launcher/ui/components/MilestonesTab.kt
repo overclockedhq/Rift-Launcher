@@ -390,6 +390,7 @@ fun MilestonesTab(
                 bus.setMilestonesList(null)
                 bus.setMsFocusGame(null)
                 bus.setMsFocusMilestone(null)
+                bus.setMsSummaryFocused(false)
             }
         }
         androidx.compose.runtime.LaunchedEffect(sort) { bus.setMsSort(sort.name) }
@@ -412,6 +413,7 @@ fun MilestonesTab(
 
     val msMilestoneFocused: ((String) -> Unit)? = if (dualActive) {
         { id ->
+            com.overclocked.launcher.data.DualScreenBus.setMsSummaryFocused(true)
             com.overclocked.launcher.data.DualScreenBus.setMsFocusMilestone(id)
             com.overclocked.launcher.data.DualScreenBus.setMsFocusGame(null)
         }
@@ -478,6 +480,13 @@ fun MilestonesTab(
             raSyncing = raSyncing,
             raSyncedCount = raSyncedCount,
             raSyncTotal = raSyncTotal,
+            onFocused = if (dualActive) {
+                {
+                    com.overclocked.launcher.data.DualScreenBus.setMsSummaryFocused(true)
+                    com.overclocked.launcher.data.DualScreenBus.setMsFocusGame(null)
+                    com.overclocked.launcher.data.DualScreenBus.setMsFocusMilestone(null)
+                }
+            } else null,
         )
         Spacer(Modifier.height(20.dp))
 
@@ -550,6 +559,7 @@ fun MilestonesTab(
                                     },
                                     onFocused = if (dualActive) {
                                         {
+                                            com.overclocked.launcher.data.DualScreenBus.setMsSummaryFocused(false)
                                             com.overclocked.launcher.data.DualScreenBus.setMsFocusGame(summary.game.id)
                                             com.overclocked.launcher.data.DualScreenBus.setMsFocusMilestone(null)
                                         }
@@ -674,12 +684,20 @@ private fun MsOverallCard(
     raSyncing: Boolean,
     raSyncedCount: Int,
     raSyncTotal: Int,
+    onFocused: (() -> Unit)? = null,
 ) {
     val accent = LocalAccentColor.current
     Column(
         Modifier.fillMaxWidth()
             .background(tileCardColor(), RoundedCornerShape(18.dp))
             .border(TileBorder, RoundedCornerShape(18.dp))
+            .then(
+                if (onFocused != null) Modifier
+                    .onFocusChanged { if (it.isFocused || it.hasFocus) onFocused() }
+                    .focusable()
+                    .focusOutline(18.dp)
+                else Modifier
+            )
             .padding(horizontal = 22.dp, vertical = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -973,8 +991,8 @@ private fun MsGameCard(
                 RoundedCornerShape(16.dp),
             )
             .then(if (selected) Modifier.border(2.dp, LocalAccentColor.current, RoundedCornerShape(16.dp)) else Modifier)
+            .then(if (onFocused != null) Modifier.onFocusChanged { if (it.isFocused || it.hasFocus) onFocused() } else Modifier)
             .ccClick(16.dp, onClick = onOpen)
-            .then(if (onFocused != null) Modifier.onFocusChanged { if (it.isFocused) onFocused() } else Modifier)
             .padding(10.dp),
     ) {
         MsCover(

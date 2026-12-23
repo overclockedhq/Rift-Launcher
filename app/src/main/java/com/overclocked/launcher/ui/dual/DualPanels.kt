@@ -330,7 +330,7 @@ private fun DualListsScreen() {
         when (val s = scene) {
             is DualScene.Achievements -> AchievementsBottom(s.progress)
             is DualScene.MilestonesScene -> MilestonesBottom(s.states)
-            is DualScene.MilestonesListScene -> GameMilestonesList(s.states)
+            is DualScene.MilestonesListScene -> DualMilestonesCompanion(s)
             is DualScene.MilestoneGame -> GameMilestonesList(s.states)
             DualScene.Idle -> IdleBottom()
             else -> DualNewViewPanel(s)
@@ -494,20 +494,24 @@ private fun GameMilestonesList(states: List<Milestones.State>) {
     }
 }
 
-/** Companion side of dual-screen Milestones: the focused game's milestone list. */
+/** Companion side of dual-screen Milestones: map on the summary bar, game list on a focused game. */
 @Composable
 private fun DualMilestonesCompanion(scene: DualScene.MilestonesListScene) {
+    val focusGameId by DualScreenBus.msFocusGameId.collectAsState()
+    val summaryFocused by DualScreenBus.msSummaryFocused.collectAsState()
+    val inputs by DualScreenBus.milestonesList.collectAsState()
+    val showGame = focusGameId != null && !summaryFocused
     Box(Modifier.fillMaxSize().background(DsBg).padding(20.dp)) {
-        Column(Modifier.fillMaxSize()) {
-            if (scene.gameTitle != null) {
+        if (!showGame) {
+            val mapStates = inputs?.milestoneStates ?: scene.states
+            MilestoneMap(mapStates, Modifier.fillMaxSize(), highlightId = scene.highlightId)
+        } else {
+            Column(Modifier.fillMaxSize()) {
                 Text("MILESTONES", style = mono(11f, 700, LocalAccentColor.current, spacingEm = 0.12f))
-                Text(scene.gameTitle, style = riftTitle(22f, 700, DsInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(scene.gameTitle ?: "", style = riftTitle(22f, 700, DsInk), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(12.dp))
-            } else {
-                Text("Focus a game to see its milestones", style = sans(14f, 500, DsMuted))
-                Spacer(Modifier.height(12.dp))
+                GameMilestonesList(scene.states)
             }
-            GameMilestonesList(scene.states)
         }
     }
 }

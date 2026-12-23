@@ -169,15 +169,51 @@ fun Modifier.homeGlassBackground(): Modifier {
                 end = androidx.compose.ui.geometry.Offset(size.width * 0.36f, size.height),
             )
         )
-        // Top highlight: a hairline of light along the top edge,
-        // inset past the corner radius so it reads as a sheen,
-        // not a second border.
-        val inset = HomeWidgetRadius.toPx() * 0.7f
-        drawRect(
-            color = Color.White.copy(alpha = 0.14f),
-            topLeft = androidx.compose.ui.geometry.Offset(inset, 0f),
-            size = androidx.compose.ui.geometry.Size(size.width - inset * 2f, 1.5f),
-        )
+        val pack = com.overclocked.launcher.data.RiftThemeLive.pack
+        val base = themeBaseId(pack)
+        if (base == "glass") {
+            val inset = HomeWidgetRadius.toPx() * 0.7f
+            drawRect(
+                color = Color.White.copy(alpha = 0.14f),
+                topLeft = androidx.compose.ui.geometry.Offset(inset, 0f),
+                size = androidx.compose.ui.geometry.Size(size.width - inset * 2f, 1.5f),
+            )
+        } else if (base == "cyber") {
+            var y = 0f
+            while (y < size.height) {
+                drawLine(Color.Black.copy(alpha = 0.16f), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1f)
+                y += 4f
+            }
+            val neon = Color(pack.accent2)
+            val arm = 12.dp.toPx()
+            drawLine(neon, androidx.compose.ui.geometry.Offset(0f, arm), androidx.compose.ui.geometry.Offset(0f, 0f), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(arm, 0f), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(size.width - arm, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(size.width, 0f), androidx.compose.ui.geometry.Offset(size.width, arm), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(0f, size.height - arm), androidx.compose.ui.geometry.Offset(0f, size.height), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(arm, size.height), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(size.width - arm, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 2.dp.toPx())
+            drawLine(neon, androidx.compose.ui.geometry.Offset(size.width, size.height - arm), androidx.compose.ui.geometry.Offset(size.width, size.height), 2.dp.toPx())
+        } else if (base == "bit") {
+            var y = 0f
+            while (y < size.height) {
+                drawLine(Color.Black.copy(alpha = 0.18f), androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 2f)
+                y += 5f
+            }
+        } else if (base == "aero") {
+            drawRect(
+                brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.28f), Color.Transparent),
+                ),
+                size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.42f),
+            )
+        } else if (base == "zine") {
+            drawRect(
+                color = Color(0xFF141311).copy(alpha = 0.18f),
+                topLeft = androidx.compose.ui.geometry.Offset(4.dp.toPx(), 5.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(size.width, size.height),
+            )
+        }
     }
 }
 

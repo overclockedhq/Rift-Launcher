@@ -267,6 +267,7 @@ private const val COVERFLOW_LAYOUT_DEBUG = false
 fun CoverFlowLibrary(
     games: List<GameEntry>,
     gameArtwork: Map<String, String>,
+    gameHeroArtwork: Map<String, String> = emptyMap(),
     gameMetadata: Map<String, GameMetadata>,
     /** B76: a spine the user picked in Browse artwork wins over the scraped one. */
     gameSpineArtwork: Map<String, String> = emptyMap(),
@@ -400,28 +401,59 @@ fun CoverFlowLibrary(
     // Dual screen: Cover Flow scrolling publishes the centered game as the hover hero,
     // so the bottom screen shows that game's details instead of the Control Center.
     val dualCoverActive by com.overclocked.launcher.data.DualScreenBus.active.collectAsState()
-    LaunchedEffect(dualCoverActive, target, games, selected) {
+    LaunchedEffect(dualCoverActive, target, games, selected, gameMetadata, beatenGameIds, playlists) {
         if (!dualCoverActive) return@LaunchedEffect
         val idx = (selected ?: target).coerceIn(0, games.lastIndex)
         val g = games.getOrNull(idx) ?: return@LaunchedEffect
         val pt = playtime["game:" + g.id]
-        com.overclocked.launcher.data.DualScreenBus.hover(
+        val bus = com.overclocked.launcher.data.DualScreenBus
+        bus.hover(
             com.overclocked.launcher.data.DualHero(
                 id = g.id,
                 title = g.title,
                 platform = g.system.label,
-                heroArtPath = null,
+                heroArtPath = gameHeroArtwork[g.id],
                 boxArtPath = gameArtwork[g.id],
                 logoArtPath = null,
                 playtimeMinutes = pt?.totalMinutes ?: 0,
                 lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
             )
         )
+        bus.coverFlowLaunch = { id -> games.firstOrNull { it.id == id }?.let(onLaunchGame) }
+        bus.coverFlowFavorite = { id -> games.firstOrNull { it.id == id }?.let(onToggleFavorite) }
+        bus.coverFlowBeaten = { id -> games.firstOrNull { it.id == id }?.let(onToggleBeaten) }
+        bus.coverFlowPlaylist = { id ->
+            val game = games.firstOrNull { it.id == id }
+            if (game != null) {
+                val first = playlists.firstOrNull()
+                if (first != null) onAddToPlaylist(first.id, game) else onCreatePlaylist("Cover Flow", game)
+            }
+        }
+        bus.coverFlowEmulator = { id -> games.firstOrNull { it.id == id }?.let(onChangeEmulator) }
+        bus.coverFlowFetchMetadata = { id -> games.firstOrNull { it.id == id }?.let(onFetchMetadata) }
+        bus.setCoverFlowDetail(
+            com.overclocked.launcher.data.DualScreenBus.CoverFlowDetail(
+                game = g,
+                emulatorLabel = emulatorLabelFor(g),
+                favorite = isFavorite(g),
+                beaten = g.id in beatenGameIds,
+                playtimeMinutes = pt?.totalMinutes ?: 0,
+                lastPlayedEpochMs = pt?.lastPlayedEpochMs ?: 0,
+                heroArtPath = gameHeroArtwork[g.id],
+                boxArtPath = gameArtwork[g.id],
+                metadata = gameMetadata[g.id],
+                playtimeEntry = pt,
+                playlists = playlists,
+            )
+        )
     }
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             val bus = com.overclocked.launcher.data.DualScreenBus
-            if (bus.active.value) bus.clearHover()
+            if (bus.active.value) {
+                bus.clearHover()
+                bus.setCoverFlowDetail(null)
+            }
         }
     }
     val currentSelected by rememberUpdatedState(selected)

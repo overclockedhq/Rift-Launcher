@@ -871,10 +871,24 @@ fun LibraryScreen(
                 }
                 .focusGroup()
         ) {
-        if (coverFlowActive) {
+        val themePack by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
+        val themeModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
+        val aeroFull = themeModes.let { com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(themePack) } &&
+            com.overclocked.launcher.ui.theme.themeBaseId(themePack) == "aero"
+        if (aeroFull && subTab == LibrarySubTab.GAMES && !playlistsView && games.isNotEmpty() && !coverFlowActive) {
+            AeroXmbLibrary(
+                games = games.sortedBy { it.title.lowercase() },
+                playtime = playtime,
+                gameArtwork = gameArtwork,
+                onLaunchGame = onLaunchGame,
+                onOpenGameDetails = { detailGame = it },
+                modifier = Modifier.fillMaxSize().padding(top = 96.dp, bottom = bottomClearance),
+            )
+        } else if (coverFlowActive) {
             com.overclocked.launcher.ui.components.CoverFlowLibrary(
                 games = coverFlowGames,
                 gameArtwork = gameArtwork,
+                gameHeroArtwork = gameHeroArtwork,
                 gameMetadata = gameMetadata,
                 gameSpineArtwork = gameSpineArtwork,
                 emulatorLabelFor = ::emulatorLabelFor,

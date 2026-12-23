@@ -27,7 +27,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -69,6 +71,9 @@ fun ThemesSettingsPage() {
     val accent = LocalAccentColor.current
     val active by RiftThemeStore.active.collectAsState()
     val remixes by RiftThemeStore.remixes.collectAsState()
+    val layoutModes by com.overclocked.launcher.data.ThemeLayoutStore.modes.collectAsState()
+    val scope = rememberCoroutineScope()
+    androidx.compose.runtime.LaunchedEffect(Unit) { com.overclocked.launcher.data.ThemeLayoutStore.init(context) }
     var pane by remember { mutableStateOf(ThemesPane.BROWSE) }
     var focused by remember { mutableStateOf(active) }
     var builderBase by remember { mutableStateOf(active) }
@@ -92,6 +97,7 @@ fun ThemesSettingsPage() {
             base = builderBase,
             onBack = { pane = ThemesPane.BROWSE },
             onSaved = { saved ->
+                scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.switchTo(context, saved) }
                 focused = saved
                 pane = ThemesPane.BROWSE
             },
@@ -106,6 +112,23 @@ fun ThemesSettingsPage() {
                     CurrentThemeCard(active)
 
                     Text("BUILT-IN THEMES", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    Text("Widget-only keeps your Rift Glass layout. Cyberpunk and Y2K Aero can also turn on a full layout.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                    LayoutModeRow(
+                        themeId = "cyber",
+                        title = "Cyberpunk layout",
+                        widgetLabel = "Option A: widget-only",
+                        fullLabel = "Option B: cyberdeck",
+                        mode = layoutModes["cyber"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
+                        onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "cyber", mode) } },
+                    )
+                    LayoutModeRow(
+                        themeId = "aero",
+                        title = "Y2K Aero layout",
+                        widgetLabel = "Widget-only",
+                        fullLabel = "Cross media bar",
+                        mode = layoutModes["aero"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
+                        onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "aero", mode) } },
+                    )
                     BuiltInThemes.all.chunked(3).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { pack ->
@@ -115,7 +138,7 @@ fun ThemesSettingsPage() {
                                     modifier = Modifier.weight(1f),
                                     onFocus = { focused = pack },
                                     onApply = {
-                                        RiftThemeStore.apply(context, pack)
+                                        scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.switchTo(context, pack) }
                                         focused = pack
                                     },
                                 )
@@ -133,7 +156,7 @@ fun ThemesSettingsPage() {
                                 modifier = Modifier.weight(1f),
                                 onFocus = { focused = pack },
                                 onApply = {
-                                    RiftThemeStore.apply(context, pack)
+                                    scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.switchTo(context, pack) }
                                     focused = pack
                                 },
                             )
@@ -155,7 +178,7 @@ fun ThemesSettingsPage() {
                                     modifier = Modifier.weight(1f),
                                     onFocus = { focused = pack },
                                     onApply = {
-                                        RiftThemeStore.apply(context, pack)
+                                        scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.switchTo(context, pack) }
                                         focused = pack
                                     },
                                 )
@@ -325,7 +348,12 @@ private fun LivePreviewPane(pack: RiftThemePack, accent: Color, modifier: Modifi
         Text(pack.name, style = sans(16f, 800, OverclockedColors.TextPrimary))
         Text(pack.subtitle, style = sans(12.5f, 500, OverclockedColors.TextMuted))
         Spacer(Modifier.height(8.dp))
-        PreviewFact("Layout preset", pack.slots.layout.label)
+        PreviewFact(
+            "Layout preset",
+            if (com.overclocked.launcher.data.ThemeLayoutStore.layoutMode(pack) == com.overclocked.launcher.data.ThemeLayoutMode.FULL)
+                pack.slots.layout.label
+            else "Widget-only, Glass grid",
+        )
         PreviewFact("Navigation", pack.slots.nav.label)
         PreviewFact("Focus cursor", pack.slots.focus.label)
         PreviewFact("Button glyphs", pack.slots.glyphs.label)
@@ -542,6 +570,49 @@ private fun CommunityThemesPane(onBack: () -> Unit) {
             }
         }
         BuilderBtn("Back", OverclockedColors.Card, onBack)
+    }
+}
+
+@Composable
+private fun LayoutModeRow(
+    themeId: String,
+    title: String,
+    widgetLabel: String,
+    fullLabel: String,
+    mode: com.overclocked.launcher.data.ThemeLayoutMode,
+    onMode: (com.overclocked.launcher.data.ThemeLayoutMode) -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    Column(
+        Modifier.fillMaxWidth()
+            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .padding(12.dp),
+    ) {
+        Text(title, style = sans(13.5f, 800, OverclockedColors.TextPrimary))
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LayoutChip(widgetLabel, mode == com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY, accent) {
+                onMode(com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY)
+            }
+            LayoutChip(fullLabel, mode == com.overclocked.launcher.data.ThemeLayoutMode.FULL, accent) {
+                onMode(com.overclocked.launcher.data.ThemeLayoutMode.FULL)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LayoutChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) accent else OverclockedColors.CardElevated, RoundedCornerShape(999.dp))
+            .focusOutline(999.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(label, style = sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary))
     }
 }
 

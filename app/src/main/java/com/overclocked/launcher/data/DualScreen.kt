@@ -384,6 +384,34 @@ object DualScreenBus {
     /** Milestone tile focused on the dual-screen Milestones list; highlighted on the map. */
     val msFocusMilestoneId: StateFlow<String?> = _msFocusMilestoneId.asStateFlow()
     fun setMsFocusMilestone(id: String?) { _msFocusMilestoneId.value = id }
+    private val _msSummaryFocused = MutableStateFlow(false)
+    /** True while the Milestones summary bar holds focus; the other screen shows the map. */
+    val msSummaryFocused: StateFlow<Boolean> = _msSummaryFocused.asStateFlow()
+    fun setMsSummaryFocused(on: Boolean) { _msSummaryFocused.value = on }
+
+    /** Cover Flow dual-screen companion: compact game detail for the focused cover. */
+    data class CoverFlowDetail(
+        val game: com.overclocked.launcher.data.GameEntry,
+        val emulatorLabel: String,
+        val favorite: Boolean,
+        val beaten: Boolean,
+        val playtimeMinutes: Int,
+        val lastPlayedEpochMs: Long,
+        val heroArtPath: String?,
+        val boxArtPath: String?,
+        val metadata: com.overclocked.launcher.data.GameMetadata?,
+        val playtimeEntry: com.overclocked.launcher.data.PlaytimeEntry?,
+        val playlists: List<com.overclocked.launcher.data.Playlist>,
+    )
+    private val _coverFlowDetail = MutableStateFlow<CoverFlowDetail?>(null)
+    val coverFlowDetail: StateFlow<CoverFlowDetail?> = _coverFlowDetail.asStateFlow()
+    fun setCoverFlowDetail(detail: CoverFlowDetail?) { _coverFlowDetail.value = detail }
+    @Volatile var coverFlowLaunch: ((String) -> Unit)? = null
+    @Volatile var coverFlowFavorite: ((String) -> Unit)? = null
+    @Volatile var coverFlowBeaten: ((String) -> Unit)? = null
+    @Volatile var coverFlowPlaylist: ((String) -> Unit)? = null
+    @Volatile var coverFlowEmulator: ((String) -> Unit)? = null
+    @Volatile var coverFlowFetchMetadata: ((String) -> Unit)? = null
 
     private val _hover = MutableStateFlow<DualHero?>(null)
     /** Hover hero: the focused game while browsing Games, Home or Achievements. */
