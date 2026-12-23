@@ -384,6 +384,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("emumovies", SettingsPage.LIBRARY, "Artwork & metadata", "metadata_sources", "EmuMovies", "Gameplay videos and manuals. Member account", "api key"),
     SettingEntry("rift_auto_update", SettingsPage.DOWNLOADS, "Rift", name = "Check for updates automatically", description = "On launch, on wake, and daily in the background", keywords = "rift update auto"),
     SettingEntry("rift_check_now", SettingsPage.DOWNLOADS, "Rift", name = "Check for updates", description = "Installing is still up to you", keywords = "rift update check now download"),
+    SettingEntry("rift_test_update_screen", SettingsPage.DOWNLOADS, "Rift", name = "Test update screen", description = "Preview the update-available screen with the latest GitHub release", keywords = "rift update test preview screen"),
     SettingEntry("update_alerts", SettingsPage.DOWNLOADS, "Emulator & driver alerts", name = "Update alerts", description = "Toast when an emulator or GPU driver publishes a new release", keywords = "github toast"),
     SettingEntry("daily_check_time", SettingsPage.DOWNLOADS, "Emulator & driver alerts", name = "Daily check time", description = "When the background check runs, device-local", keywords = "automatic custom schedule"),
     SettingEntry("emulators", SettingsPage.DOWNLOADS, "Get more", name = "Emulators", description = "Every emulator Rift can launch into, from its official source", keywords = "browse download apk"),
@@ -3715,7 +3716,7 @@ private fun SettingsEntryContent(
         "mobygames" -> row({ onMetadataDialogSourceChange("moby") }) { SettingsPill(if (metadataCreds.hasMobyGames) "Set" else "Optional", warn = !metadataCreds.hasMobyGames) }
         "igdb" -> row({ onMetadataDialogSourceChange("igdb") }) { SettingsPill(if (metadataCreds.hasIgdb) "Set" else "Optional", warn = !metadataCreds.hasIgdb) }
         "emumovies" -> row({ onMetadataDialogSourceChange("emu") }) { SettingsPill(if (metadataCreds.hasEmuMovies) "Set" else "Optional", warn = !metadataCreds.hasEmuMovies) }
-        "rift_auto_update", "rift_check_now" -> {
+        "rift_auto_update", "rift_check_now", "rift_test_update_screen" -> {
             if (repository != null) {
                 com.overclocked.launcher.ui.components.UpdatesSettingsRows(
                     entryId = entry.id,

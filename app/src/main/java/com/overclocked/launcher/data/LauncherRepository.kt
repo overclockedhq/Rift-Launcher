@@ -353,6 +353,7 @@ class LauncherRepository(private val context: Context) {
     private val updateCachedApkNameKey = stringPreferencesKey("update_cached_apk_name")
     private val updateCachedApkSizeKey = longPreferencesKey("update_cached_apk_size")
     private val updateCachedNotesBodyKey = stringPreferencesKey("update_cached_notes_body")
+    private val updateCachedPublishedAtKey = stringPreferencesKey("update_cached_published_at")
     private val updatePromptDismissedTagKey = stringPreferencesKey("update_prompt_dismissed_tag")
     private val notificationPermissionAskedKey = booleanPreferencesKey("notification_permission_asked")
     private val riftFolderPromptShownKey = booleanPreferencesKey("rift_folder_prompt_shown")
@@ -946,6 +947,7 @@ class LauncherRepository(private val context: Context) {
             cachedApkName = prefs[updateCachedApkNameKey],
             cachedApkSize = prefs[updateCachedApkSizeKey] ?: 0L,
             cachedNotesBody = prefs[updateCachedNotesBodyKey],
+            cachedPublishedAt = prefs[updateCachedPublishedAtKey],
             promptDismissedTag = prefs[updatePromptDismissedTagKey]
         )
     }
@@ -1016,6 +1018,7 @@ class LauncherRepository(private val context: Context) {
         apkName: String,
         apkSize: Long,
         notesBody: String?,
+        publishedAt: String? = null,
     ) {
         context.launcherDataStore.edit { prefs ->
             if (etag != null) prefs[updateLastEtagKey] = etag
@@ -1025,6 +1028,8 @@ class LauncherRepository(private val context: Context) {
             prefs[updateCachedApkSizeKey] = apkSize
             if (notesBody != null) prefs[updateCachedNotesBodyKey] = notesBody
             else if (urlChanged) prefs.remove(updateCachedNotesBodyKey)
+            if (publishedAt != null) prefs[updateCachedPublishedAtKey] = publishedAt
+            else if (urlChanged) prefs.remove(updateCachedPublishedAtKey)
         }
     }
 
