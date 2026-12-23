@@ -2731,6 +2731,9 @@ fun LauncherApp(
                         }
                     }
                     refreshClusterTune()
+                    scope.launch { com.overclocked.launcher.data.GameSessionProfiles.restoreOnReturn(context) }
+                    com.overclocked.launcher.data.DiscordInvites.onReturnedToLauncher()
+                    com.overclocked.launcher.services.DiscordBottomScreenService.stop(context)
                     // 0.5.6 item 4: an emulator session just ended —
                     // re-pull RetroAchievements for that game (the
                     // emulator is what talks to RA, so exit is when
@@ -4151,6 +4154,9 @@ fun LauncherApp(
         // Both are put back when the launcher returns.
         val driveMode = gameDriveModes[game.id] ?: consoleDriveModes[game.system.name]
         val fanMode = gameFanModes[game.id]
+        com.overclocked.launcher.data.DiscordInvites.onGameLaunched(game, game.system.label)
+        scope.launch { com.overclocked.launcher.data.GameSessionProfiles.applyOnLaunch(context, game.id) }
+        com.overclocked.launcher.services.DiscordBottomScreenService.start(context)
         if (driveMode != null || fanMode != null) {
             val before = ctMode
             scope.launch {
@@ -4684,6 +4690,14 @@ fun LauncherApp(
         if (tryResumeGame(game)) return
         applyLaunchProfile(game)
         launchGameCold(game)
+    }
+    androidx.compose.runtime.SideEffect {
+        com.overclocked.launcher.data.DiscordInvites.launchGame = { id ->
+            val game = scannedGames.firstOrNull { it.id == id || it.id.startsWith(id) }
+            if (game != null) launchGame(game) else {
+                android.widget.Toast.makeText(context, "That invited game is not in this library.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
 

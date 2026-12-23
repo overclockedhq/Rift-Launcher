@@ -129,6 +129,7 @@ fun DualIdleSecondary() {
                         DualBottomMode.CONTROL -> DualControlPanelEmbed()
                         DualBottomMode.APPS -> DualAppsGrid()
                         DualBottomMode.HOME -> DualHomeShelf()
+                        DualBottomMode.DISCORD -> DualDiscordPanel()
                     }
                 }
                 // Compact Control Center fills the bottom screen; the quick rail stays

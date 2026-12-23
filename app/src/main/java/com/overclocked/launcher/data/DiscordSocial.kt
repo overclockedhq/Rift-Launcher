@@ -372,6 +372,10 @@ object DiscordSocial {
         get() = isSdkLinked &&
             sdkScopes?.split(" ")?.contains("sdk.social_layer") == true
 
+    /** Voice, lobbies, and activity invites use the same communication scopes as DMs. */
+    val isCommsReady: Boolean
+        get() = isMessagingReady
+
     /** The scopes the stored SDK session was granted, if any. */
     @Volatile
     private var sdkScopes: String? = null
@@ -1421,6 +1425,7 @@ object DiscordSocial {
             val fields = parseIncomingFields(raw) ?: continue
             if (fields.disclosure) continue
             if (fields.authorId == selfId) continue
+            if (DiscordCalls.consumeIncomingCallDm(fields.authorId, fields.content)) continue
             // Open thread: the message belongs here.
             if (openFriend != null && fields.recipientId == openFriend.userId) {
                 parseDmMessage(raw, openFriend)?.let { appendDmMessage(it) }
@@ -1875,5 +1880,84 @@ object DiscordSocial {
 
         /** Tears the native client down (unlink / app shutdown). */
         external fun nativeShutdown()
+
+        external fun nativeCreateOrJoinLobby(secret: String): String
+        external fun nativeStartCall(lobbyId: String): String
+        external fun nativeEndCall(): String
+        external fun nativeSetCallMuted(muted: Boolean): Boolean
+        external fun nativePollCallState(): String
+        external fun nativeSetJoinableActivity(
+            details: String,
+            state: String,
+            partyId: String,
+            joinSecret: String,
+            partySize: Int,
+            partyMax: Int,
+        )
+        external fun nativeSendActivityInvite(userId: String, content: String): String
+        external fun nativePollInvites(): Array<String>
+        external fun nativePollJoinSecrets(): Array<String>
+    }
+
+    internal fun nativeReadyForComms(): Boolean =
+        nativeInitialized && runCatching { DiscordNative.nativeIsReady() }.getOrDefault(false)
+
+    internal fun createOrJoinLobby(secret: String): String? {
+        if (!nativeInitialized) return null
+        return runCatching { DiscordNative.nativeCreateOrJoinLobby(secret) }.getOrNull()
+    }
+
+    internal fun startCall(lobbyId: String): String? {
+        if (!nativeInitialized) return null
+        return runCatching { DiscordNative.nativeStartCall(lobbyId) }.getOrNull()
+    }
+
+    internal fun endCall(): String? {
+        if (!nativeInitialized) return null
+        return runCatching { DiscordNative.nativeEndCall() }.getOrNull()
+    }
+
+    internal fun setCallMuted(muted: Boolean): Boolean {
+        if (!nativeInitialized) return false
+        return runCatching { DiscordNative.nativeSetCallMuted(muted) }.getOrDefault(false)
+    }
+
+    internal fun pollCallState(): String? {
+        if (!nativeInitialized) return null
+        return runCatching { DiscordNative.nativePollCallState() }.getOrNull()
+    }
+
+    internal fun setJoinableActivity(
+        details: String,
+        state: String,
+        partyId: String,
+        joinSecret: String,
+        partySize: Int,
+        partyMax: Int,
+    ) {
+        if (!nativeInitialized) return
+        runCatching {
+            DiscordNative.nativeSetJoinableActivity(details, state, partyId, joinSecret, partySize, partyMax)
+        }
+    }
+
+    internal fun sendActivityInvite(userId: String, content: String): String? {
+        if (!nativeInitialized) return null
+        return runCatching { DiscordNative.nativeSendActivityInvite(userId, content) }.getOrNull()
+    }
+
+    internal fun pollInvites(): Array<String> {
+        if (!nativeInitialized) return emptyArray()
+        return runCatching { DiscordNative.nativePollInvites() }.getOrDefault(emptyArray())
+    }
+
+    internal fun pollJoinSecrets(): Array<String> {
+        if (!nativeInitialized) return emptyArray()
+        return runCatching { DiscordNative.nativePollJoinSecrets() }.getOrDefault(emptyArray())
+    }
+
+    internal fun sendRawDm(recipientId: String, content: String): String? {
+        if (!nativeInitialized) return null
+        return runCatching { DiscordNative.nativeSendMessage(recipientId, content) }.getOrNull()
     }
 }

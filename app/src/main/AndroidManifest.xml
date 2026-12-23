@@ -250,6 +250,15 @@
             </intent-filter>
         </receiver>
 
+        <service
+            android:name=".services.DiscordBottomScreenService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows Discord chat and calls on the bottom screen while a game is in front" />
+        </service>
+
         <!-- v0.4.2: serves the downloaded update APK to the system
              installer (FileProvider — no world-readable files). -->
         <provider
