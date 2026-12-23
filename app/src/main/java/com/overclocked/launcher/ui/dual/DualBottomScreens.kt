@@ -287,9 +287,7 @@ fun DualControlPanelEmbed() {
         DualScreenBus.bottomControlKeys = { event -> handleBottomControlCenterKey(controller, event) }
         onDispose { DualScreenBus.bottomControlKeys = null }
     }
-    androidx.compose.runtime.CompositionLocalProvider(
-        com.overclocked.launcher.ui.components.LocalControllerType provides controller.controllerType
-    ) {
+    com.overclocked.launcher.controlcenter.OverlayRuntime.host().ProvideChrome(controller.controllerType) {
         // Compact two-page layout: this embed is only composed on the physical
         // bottom display (or the simulated bottom view). Swap screens never
         // moves DualBottomScreen off that display, so the compact panel stays

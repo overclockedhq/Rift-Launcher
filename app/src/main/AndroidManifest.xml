@@ -96,6 +96,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
+        android:name=".RiftApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -248,63 +249,6 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
-
-        <!-- v0.2.4: control center panel (translucent, docked to the panel side). -->
-        <activity
-            android:name=".controlcenter.ControlCenterActivity"
-            android:exported="false"
-            android:theme="@style/Theme.OverclockedLauncher.ControlCenter"
-            android:launchMode="singleInstance"
-            android:taskAffinity="com.overclocked.launcher.controlcenter"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation" />
-
-        <!-- v0.4.2: floating metrics overlay (MangoHud-style pill over any
-             app). specialUse: there is no narrower foreground-service
-             type for a system overlay window. -->
-        <service
-            android:name=".controlcenter.MetricsOverlayService"
-            android:foregroundServiceType="specialUse"
-            android:exported="false">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Shows live device metrics and notification toasts over other apps" />
-        </service>
-
-        <service
-            android:name=".controlcenter.EdgeHandleService"
-            android:foregroundServiceType="specialUse"
-            android:exported="false">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Shows the control center edge handle over other apps" />
-        </service>
-
-        <!-- v0.4.0 (31): Screen record tile (MediaProjection). -->
-        <activity
-            android:name=".controlcenter.ScreenRecordActivity"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:excludeFromRecents="true"
-            android:exported="false" />
-        <service
-            android:name=".controlcenter.ScreenRecordService"
-            android:foregroundServiceType="mediaProjection"
-            android:exported="false" />
-
-        <service
-            android:name=".controlcenter.ScreenshotService"
-            android:label="@string/cc_screenshot_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/cc_screenshot_service" />
-        </service>
 
         <!-- v0.4.2: serves the downloaded update APK to the system
              installer (FileProvider — no world-readable files). -->

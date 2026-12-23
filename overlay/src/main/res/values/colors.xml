@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_background">#121116</color>
+    <color name="launcher_card">#1C1B21</color>
+    <color name="launcher_pink">#C258A0</color>
+    <color name="ic_launcher_background">#0D0C11</color>
+</resources>
