@@ -129,6 +129,7 @@ import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
+import com.overclocked.launcher.data.HOME_GRID_LEGACY_ROW_DP
 import com.overclocked.launcher.data.effectiveForCell
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.cellRows
@@ -2135,6 +2136,7 @@ private fun EditableWidgetFrame(
     // too. Focus follows the tile through the whole
     // session (frame claim on drop/cancel).
     var resizeMode by remember { mutableStateOf(false) }
+    var touchResizing by remember { mutableStateOf(false) }
     var resizeStartSize by remember { mutableStateOf(widget.size) }
     val resizeStartEffective = resizeStartSize.effectiveForCell(
         with(density) { cellWidthPx.toDp().value }
@@ -2181,6 +2183,19 @@ private fun EditableWidgetFrame(
     // (spanCols/gridRows) reads the encoding size above.
     val cellDp = with(density) { cellWidthPx.toDp().value }
     val effectiveSize = size.effectiveForCell(cellDp)
+    // Touch resize follows the finger continuously. Controller
+    // resize still steps whole cells, so it keeps the snapped
+    // footprint below.
+    val liveWidthPx = if (touchResizing) {
+        size.widthFraction * HOME_GRID_COLUMNS * cellWidthPx
+    } else {
+        size.spanCols() * cellWidthPx
+    }
+    val liveHeightDp = if (touchResizing) {
+        (size.heightDp / HOME_GRID_LEGACY_ROW_DP) * cellDp
+    } else {
+        effectiveSize.heightDp
+    }
     // Big PR: controller move-in-place. While picked up, D-pad /
     // stick directions step a provisional cell; the tile rides to
     // it visually (same translation the touch drag uses) but
@@ -2323,13 +2338,16 @@ private fun EditableWidgetFrame(
     // (span * avail/6 == fraction * avail) and correct on the
     // wider continuous canvas, where a fraction of the canvas
     // would inflate every tile.
-    val width = with(density) { (size.spanCols() * cellWidthPx).toDp() }
+    val width = with(density) { liveWidthPx.toDp() }
     Box(
         modifier = Modifier
             // Absolute grid position (v0.1.10, item 4): the tile
             // sits at its grid cell, never packed into a list.
             .offset { IntOffset((originXPx + gridLeftPx).roundToInt(), originYPx.roundToInt()) }
             .width(width)
+            .then(
+                if (touchResizing) Modifier.height(liveHeightDp.dp) else Modifier
+            )
             .graphicsLayer {
                 translationX = dragOffsetX
                 // v0.1.12: auto-scroll compensation — the tile stays
@@ -2693,8 +2711,8 @@ private fun EditableWidgetFrame(
                     .offset {
                         IntOffset(ghostOffsetX.roundToInt(), ghostOffsetY.roundToInt())
                     }
-                    .width(with(density) { (size.spanCols() * cellWidthPx).toDp() })
-                    .height(effectiveSize.heightDp.dp)
+                    .width(with(density) { liveWidthPx.toDp() })
+                    .height(liveHeightDp.dp)
                     .padding(4.dp)
                     .drawBehind {
                         drawRoundRect(
@@ -2752,8 +2770,10 @@ private fun EditableWidgetFrame(
                     // the drag started from (R2 Bug 12).
                     if (dragSize == null) resizeStartSize = widget.size
                     dragSize = it
+                    touchResizing = true
                 },
                 onResizeEnd = {
+                    touchResizing = false
                     dragSize = null
                     onResize(it)
                     // R2 Bug 5: focus follows the resized

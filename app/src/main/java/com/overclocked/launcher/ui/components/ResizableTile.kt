@@ -19,10 +19,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.HOME_GRID_COLUMNS
+import com.overclocked.launcher.data.HOME_GRID_LEGACY_ROW_DP
 import com.overclocked.launcher.data.MIN_GRID_TILE_SIZE
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.boxQuantized
@@ -64,6 +67,13 @@ import kotlin.math.roundToInt
  * they must never be above the grid floor — [effectiveMin] enforces
  * that here so a one-way-only minimum cannot sneak back in (item 13).
  *
+ * Touch resize now tracks the finger continuously and snaps to
+ * whole boxes only on release. Drag deltas are measured in the
+ * parent tile's coordinates, not the handle's local coordinates.
+ * The handle sits on the moving corner, so local deltas reversed
+ * every time the tile grew or shrank and the size bounced between
+ * neighboring boxes.
+ *
  * - [size] is the tile's current size; [availableWidth] is the width
  *   the tile's fraction is measured against (home column, stats row,
  *   or pinned-row viewport), so a horizontal drag maps to a width
@@ -72,7 +82,8 @@ import kotlin.math.roundToInt
  *   the finger; [onResizeEnd] fires once when the drag finishes (or
  *   is cancelled) — that is when the new size is persisted. The two
  *   are split so a drag does not hammer DataStore on every pixel.
- *   The size passed to both is already box-snapped.
+ *   Live sizes follow the finger; the size passed to [onResizeEnd]
+ *   is box-snapped.
  *
  * The handle's own drag wins over the tile body's move-drag: it is
  * the innermost pointer handler on the corner, so a drag starting on
@@ -99,6 +110,10 @@ fun ResizeHandle(
     val latestLive by rememberUpdatedState(onResizeLive)
     val latestEnd by rememberUpdatedState(onResizeEnd)
     val latestAvailableWidth by rememberUpdatedState(availableWidth)
+    // Parent-tile coordinates stay put while the corner handle
+    // moves with the live size. A holder avoids recomposing on
+    // every layout pass.
+    val handleCoordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
     // R2 Bug 12: instant grab feedback — the grip lights
     // accent the moment a finger lands (or the controller
     // grabs), with no touch-slop dead zone before the
@@ -119,16 +134,15 @@ fun ResizeHandle(
     Box(
         modifier = modifier
             .size(56.dp)
+            .onGloballyPositioned { handleCoordinates[0] = it }
             .pointerInput(Unit) {
                 // Square grid (Note 16): boxes are 1/HOME_GRID_COLUMNS
                 // of the available width in BOTH axes — the row
                 // height is the cell width ([homeCellDp]), so the
-                // vertical drag accumulates in rendered dp and snaps
-                // to whole square rows. `rawWidthPx` / `rawHeightDp`
-                // accumulate the unsnapped finger position so
-                // sub-box movement is not lost between drag events;
-                // `current` is the box-snapped size (storage
-                // encoding) actually shown and persisted.
+                // vertical drag is measured in rendered dp.
+                // `rawWidthPx` / `rawHeightDp` are the unsnapped
+                // finger size. Live updates follow that size;
+                // `current` is box-snapped only when the drag ends.
                 var rawWidthPx = 0f
                 var rawHeightDp = 0f
                 var current = latestSize.boxQuantized()
@@ -145,6 +159,37 @@ fun ResizeHandle(
                     rawHeightDp = latestSize.gridRows() * cellDp
                     current = latestSize.boxQuantized()
                 }
+                fun dragPoint(local: Offset): Offset {
+                    val handle = handleCoordinates[0]
+                    if (handle == null || !handle.isAttached) return local
+                    val parent = handle.parentLayoutCoordinates
+                    return if (parent != null && parent.isAttached) {
+                        parent.localPositionOf(handle, local)
+                    } else {
+                        handle.localToRoot(local)
+                    }
+                }
+                fun liveSize(availPx: Float, cellDp: Float): TileSize {
+                    val widthFraction = (rawWidthPx / availPx).coerceIn(
+                        minCols / HOME_GRID_COLUMNS.toFloat(),
+                        maxCols / HOME_GRID_COLUMNS.toFloat()
+                    )
+                    val rows = (rawHeightDp / cellDp).coerceIn(
+                        minRows.toFloat(),
+                        maxRows.toFloat()
+                    )
+                    return TileSize(
+                        widthFraction = widthFraction,
+                        heightDp = rows * HOME_GRID_LEGACY_ROW_DP
+                    )
+                }
+                fun snappedSize(cellPx: Float, cellDp: Float): TileSize =
+                    tileSizeForCells(
+                        spanCols = (rawWidthPx / cellPx).roundToInt()
+                            .coerceIn(minCols, maxCols),
+                        spanRows = (rawHeightDp / cellDp).roundToInt()
+                            .coerceIn(minRows, maxRows)
+                    )
                 resetRaw()
                 // R2 Bug 12: no touch slop. detectDragGestures
                 // waited out the slop before the first drag
@@ -161,7 +206,9 @@ fun ResizeHandle(
                         resetRaw()
                         touchGrabbed = true
                         down.consume()
-                        var lastPos = down.position
+                        val startPoint = dragPoint(down.position)
+                        val startWidthPx = rawWidthPx
+                        val startHeightDp = rawHeightDp
                         var released = false
                         while (!released) {
                             val ev = awaitPointerEvent(
@@ -178,32 +225,33 @@ fun ResizeHandle(
                                 released = true
                                 break
                             }
-                            val dragAmount = change.position - lastPos
-                            lastPos = change.position
-                            if (dragAmount.x != 0f || dragAmount.y != 0f) {
+                            val point = dragPoint(change.position)
+                            val dx = point.x - startPoint.x
+                            val dyDp = with(density) { (point.y - startPoint.y).toDp().value }
+                            if (dx != 0f || dyDp != 0f) {
                                 change.consume()
                                 val availPx = with(density) { latestAvailableWidth.toPx() }
                                     .coerceAtLeast(1f)
                                 val cellPx = availPx / HOME_GRID_COLUMNS
                                 val cellDp = homeCellDp(latestAvailableWidth.value)
-                                // Accumulate the free (unsnapped)
-                                // size in rendered units, then
-                                // snap to whole square boxes.
-                                rawWidthPx = (rawWidthPx + dragAmount.x)
+                                // Size is start size plus total finger
+                                // travel in the parent tile, so a
+                                // moving corner cannot feed back into
+                                // the next delta.
+                                rawWidthPx = (startWidthPx + dx)
                                     .coerceIn(minCols * cellPx, maxCols * cellPx)
-                                rawHeightDp = (rawHeightDp + with(density) { dragAmount.y.toDp().value })
+                                rawHeightDp = (startHeightDp + dyDp)
                                     .coerceIn(minRows * cellDp, maxRows * cellDp)
-                                current = tileSizeForCells(
-                                    spanCols = (rawWidthPx / cellPx).roundToInt()
-                                        .coerceIn(minCols, maxCols),
-                                    spanRows = (rawHeightDp / cellDp).roundToInt()
-                                        .coerceIn(minRows, maxRows)
-                                )
+                                current = liveSize(availPx, cellDp)
                                 latestLive(current)
                             }
                         }
                         touchGrabbed = false
-                        // Already box-snapped live — just persist it.
+                        val availPx = with(density) { latestAvailableWidth.toPx() }
+                            .coerceAtLeast(1f)
+                        val cellPx = availPx / HOME_GRID_COLUMNS
+                        val cellDp = homeCellDp(latestAvailableWidth.value)
+                        current = snappedSize(cellPx, cellDp)
                         latestLive(current)
                         latestEnd(current)
                     }
