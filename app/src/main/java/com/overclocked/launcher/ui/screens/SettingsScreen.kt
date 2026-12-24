@@ -90,6 +90,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
@@ -194,6 +195,7 @@ import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.LocalStatusPillAnchor
 import com.overclocked.launcher.ui.components.PillButton
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
+import com.overclocked.launcher.ui.theme.ChamferShape
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
@@ -972,16 +974,16 @@ fun SettingsScreen(
         restoreGamesAppsFocus = true
     }
 
+    val hostedSkin = when {
+        cyberdeckHosted -> HostedSettingsSkin.Cyber
+        y2kHosted -> HostedSettingsSkin.Y2k
+        else -> HostedSettingsSkin.None
+    }
+    CompositionLocalProvider(LocalHostedSettingsSkin provides hostedSkin) {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                when {
-                    cyberdeckHosted -> Color(0xFF07060F)
-                    y2kHosted -> Color(0xFF08162E)
-                    else -> OverclockedColors.Background
-                }
-            )
+            .background(hostedSkin.pageBackground())
             .then(
                 if (cyberdeckHosted || y2kHosted) Modifier
                 else Modifier.background(
@@ -1477,6 +1479,7 @@ fun SettingsScreen(
         tileOpacityDialogOpen = tileOpacityDialogOpen,
         onTileOpacityDialogOpenChange = { tileOpacityDialogOpen = it }
     )
+    }
 }
 
 // ---- Concept A+ settings pages ----
@@ -1523,6 +1526,7 @@ private val SettingsStrongLine = Color.White.copy(alpha = 0.13f)
 @Composable
 private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, onClear: () -> Unit) {
     val accent = LocalAccentColor.current
+    val skin = hostedSettingsSkin()
     val density = LocalDensity.current
     val pillAnchor = LocalStatusPillAnchor.current
     var focused by remember { mutableStateOf(false) }
@@ -1614,31 +1618,31 @@ private fun SettingsSearchBar(query: String, onQueryChange: (String) -> Unit, on
                 value = query,
                 onValueChange = onQueryChange,
                 singleLine = true,
-                placeholder = { Text("Search every setting…", style = com.overclocked.launcher.controlcenter.sans(16f, 500, SettingsFaint)) },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(20.dp)) },
+                placeholder = { Text("Search every setting", style = skin.bodyStyle(16f, 500, skin.textFaint())) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = skin.textMuted(), modifier = Modifier.size(20.dp)) },
                 trailingIcon = if (query.isNotEmpty()) {
                     {
                         Text(
                             "Clear",
-                            style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary),
+                            style = skin.bodyStyle(11.5f, 800, skin.textPrimary()),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(SettingsElevated2, RoundedCornerShape(999.dp))
+                                .clip(skin.controlShape())
+                                .background(skin.elevated(), skin.controlShape())
                                 .focusOutline()
                                 .clickable { onClear() }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 } else null,
-                textStyle = com.overclocked.launcher.controlcenter.sans(16f, 500, OverclockedColors.TextPrimary),
+                textStyle = skin.bodyStyle(16f, 500, skin.textPrimary()),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = OverclockedColors.Card,
-                    unfocusedContainerColor = OverclockedColors.Card,
-                    focusedBorderColor = accent,
-                    unfocusedBorderColor = SettingsStrongLine,
+                    focusedContainerColor = skin.cardColor(),
+                    unfocusedContainerColor = skin.cardColor(),
+                    focusedBorderColor = if (skin == HostedSettingsSkin.Cyber) Color(0xFF00F0FF) else accent,
+                    unfocusedBorderColor = skin.hairline(),
                     cursorColor = accent
                 ),
-                shape = RoundedCornerShape(999.dp),
+                shape = skin.searchShape(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(fieldFocus)
@@ -1761,8 +1765,13 @@ private fun SettingsTabPane(
         ThemesSettingsPage()
         return
     }
-    Text(settingsPageTitle(page), style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
-    Text(settingsPageSubtitle(page), style = com.overclocked.launcher.controlcenter.sans(12f, 600, SettingsFaint), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+    val skin = hostedSettingsSkin()
+    val pageTitle = when (skin) {
+        HostedSettingsSkin.Cyber -> "tty1 · ${settingsPageTitle(page).lowercase()}"
+        else -> settingsPageTitle(page)
+    }
+    Text(pageTitle, style = skin.titleStyle(19f))
+    Text(settingsPageSubtitle(page), style = skin.bodyStyle(12f, 600, skin.textFaint()), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     if (page == SettingsPage.OVERLAYS) {
         // Real beta notice retained above the Control center group.
         // The entry renderer draws it in the Control center group.
@@ -1830,18 +1839,19 @@ private fun SettingsSearchResults(
     onRowPositioned: (String, Float) -> Unit,
     entryContent: @Composable (SettingEntry, Boolean) -> Unit
 ) {
+    val skin = hostedSettingsSkin()
     Text(
         if (results.size == 1) "1 setting" else "${results.size} settings",
-        style = com.overclocked.launcher.controlcenter.sans(18f, 800, OverclockedColors.TextPrimary)
+        style = skin.titleStyle(18f)
     )
     Text(
-        "for “$query” — tap a result to jump to it",
-        style = com.overclocked.launcher.controlcenter.sans(12f, 600, SettingsFaint),
+        "for “$query”. Tap a result to jump to it",
+        style = skin.bodyStyle(12f, 600, skin.textFaint()),
         modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)
     )
     if (results.isEmpty()) {
-        Text("Nothing in Rift settings matches “$query”.", style = com.overclocked.launcher.controlcenter.sans(14f, 700, OverclockedColors.TextPrimary), modifier = Modifier.padding(top = 18.dp))
-        Text("Try “toast”, “transparency”, “api key”, “dock” or “panel”.", style = com.overclocked.launcher.controlcenter.sans(12.5f, 600, OverclockedColors.TextMuted), modifier = Modifier.padding(top = 6.dp))
+        Text("Nothing in Rift settings matches “$query”.", style = skin.bodyStyle(14f, 700, skin.textPrimary()), modifier = Modifier.padding(top = 18.dp))
+        Text("Try “toast”, “transparency”, “api key”, “dock” or “panel”.", style = skin.bodyStyle(12.5f, 600, skin.textMuted()), modifier = Modifier.padding(top = 6.dp))
         return
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalSearchTokens provides tokens) {
@@ -1854,9 +1864,9 @@ private fun SettingsSearchResults(
         ) {
             Icon(tab.icon, contentDescription = null, tint = LocalAccentColor.current, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
-            Text(tab.title, style = com.overclocked.launcher.controlcenter.sans(13.5f, 800, OverclockedColors.TextPrimary))
+            Text(tab.title, style = hostedSettingsSkin().bodyStyle(13.5f, 800, hostedSettingsSkin().textPrimary()))
             Spacer(Modifier.width(8.dp))
-            Text(tabResults.size.toString(), style = com.overclocked.launcher.controlcenter.mono(10f, 700, SettingsFaint))
+            Text(tabResults.size.toString(), style = com.overclocked.launcher.controlcenter.mono(10f, 700, hostedSettingsSkin().textFaint()))
         }
         SettingsGroupCard {
             tabResults.forEachIndexed { index, entry ->
@@ -1877,9 +1887,11 @@ private fun SettingsSearchResults(
 
 @Composable
 private fun SettingsGroupHead(text: String) {
+    val skin = hostedSettingsSkin()
+    val label = if (skin == HostedSettingsSkin.Cyber) "// ${text.uppercase()}" else text.uppercase()
     Text(
-        text.uppercase(),
-        style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, LocalAccentColor.current),
+        label,
+        style = skin.groupHeadStyle(LocalAccentColor.current),
         modifier = Modifier.padding(start = 2.dp, top = 15.dp, bottom = 7.dp)
     )
 }
@@ -1895,19 +1907,21 @@ private fun CustomizationSubhead(text: String) {
 
 @Composable
 internal fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    val skin = hostedSettingsSkin()
+    val shape = skin.cardShape()
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(OverclockedColors.Card, RoundedCornerShape(16.dp))
-            .border(1.dp, SettingsHairline, RoundedCornerShape(16.dp)),
+            .clip(shape)
+            .background(skin.cardColor(), shape)
+            .border(1.dp, skin.cardBorder(), shape),
         content = content
     )
 }
 
 @Composable
 internal fun SettingsHairline() {
-    Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsHairline))
+    Box(Modifier.fillMaxWidth().height(1.dp).background(hostedSettingsSkin().hairline()))
 }
 
 private fun highlightedText(text: String, tokens: List<String>, accent: Color): AnnotatedString {
@@ -1956,27 +1970,36 @@ private fun SettingsRowShell(
     trailing: @Composable RowScope.() -> Unit
 ) {
     val accent = LocalAccentColor.current
+    val skin = hostedSettingsSkin()
     val entryFocusRequester = if (!child) LocalSettingsEntryFocusRequester.current else null
     val rowTakesFocus = enabled && onClick != null
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        flash || selected || focused -> accent.copy(alpha = 0.16f)
-        child -> Color.Black.copy(alpha = 0.22f)
+        flash || selected || focused -> skin.selectedRowFill(accent)
+        child -> skin.elevated().copy(alpha = 0.45f)
         else -> Color.Transparent
     }
+    val titleColor = when {
+        !enabled -> skin.textMuted()
+        skin == HostedSettingsSkin.Y2k && (selected || focused) -> Color(0xFF04203A)
+        else -> skin.textPrimary()
+    }
+    val descColor = if (skin == HostedSettingsSkin.Y2k && (selected || focused)) Color(0xFF04203A) else skin.textMuted()
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = if (child) 50.dp else 53.dp)
+            .then(if (skin == HostedSettingsSkin.Y2k) Modifier.clip(skin.rowShape()) else Modifier)
             .background(bg)
-            .then(if (flash) Modifier.border(1.5.dp, accent) else Modifier)
+            .then(if (flash) Modifier.border(1.5.dp, accent, if (skin == HostedSettingsSkin.Cyber) ChamferShape(0.dp) else skin.rowShape()) else Modifier)
+            .then(if (skin == HostedSettingsSkin.Cyber && (selected || focused)) Modifier.border(1.dp, Color(0xFF00F0FF)) else Modifier)
             .onGloballyPositioned { onRowPositioned(entry.id, it.positionInRoot().y) }
             .onFocusChanged { focused = it.hasFocus; if (it.hasFocus) onSelectEntry(entry.id) }
             .then(
                 if (rowTakesFocus) {
                     Modifier
                         .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
-                        .focusOutline()
+                        .focusOutline(skin.rowFocusRadius())
                         .clickable { onSelectEntry(entry.id); onClick!!() }
                 } else Modifier
             )
@@ -1984,18 +2007,18 @@ private fun SettingsRowShell(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selected || focused) {
-            Box(Modifier.width(3.dp).height(34.dp).background(accent))
+            Box(Modifier.width(3.dp).height(34.dp).background(if (skin == HostedSettingsSkin.Cyber) Color(0xFFFFE14A) else accent))
             Spacer(Modifier.width(11.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
                 highlightedText(entry.name, tokens, accent),
-                style = com.overclocked.launcher.controlcenter.sans(if (child) 12.5f else 13.5f, if (child) 600 else 700, if (enabled) OverclockedColors.TextPrimary else OverclockedColors.TextMuted)
+                style = skin.bodyStyle(if (child) 12.5f else 13.5f, if (child) 600 else 700, titleColor)
             )
             if (entry.description.isNotEmpty()) {
                 Text(
                     highlightedText(entry.description, tokens, accent),
-                    style = com.overclocked.launcher.controlcenter.sans(11.5f, 500, OverclockedColors.TextMuted)
+                    style = skin.bodyStyle(11.5f, 500, descColor)
                 )
             }
         }
@@ -2010,50 +2033,62 @@ private fun SettingsRowShell(
 
 @Composable
 private fun SettingsValueTrailing(value: String) {
+    val skin = hostedSettingsSkin()
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(value, style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted), maxLines = 1)
+        Text(value, style = skin.bodyStyle(12.5f, 700, skin.textMuted()), maxLines = 1)
         Spacer(Modifier.width(4.dp))
-        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(15.dp))
+        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = skin.textMuted(), modifier = Modifier.size(15.dp))
     }
 }
 
 @Composable
 internal fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val accent = LocalAccentColor.current
+    val skin = hostedSettingsSkin()
+    val shape = skin.controlShape()
     val entryRequester = LocalSettingsEntryFocusRequester.current
     Box(
         Modifier
             .width(50.dp)
             .height(29.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (checked) accent else SettingsElevated2, RoundedCornerShape(999.dp))
+            .clip(shape)
+            .background(skin.toggleTrack(checked, accent), shape)
+            .then(if (skin == HostedSettingsSkin.Cyber) Modifier.border(1.dp, Color(0x6600F0FF), shape) else Modifier)
             .then(if (entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
             .focusOutline()
             .clickable { onCheckedChange(!checked) }
             .padding(3.dp),
         contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        Box(Modifier.size(23.dp).background(if (checked) Color.White else Color(0xFF8B8996), CircleShape))
+        Box(
+            Modifier.size(23.dp).background(
+                if (checked) Color.White else Color(0xFF8B8996),
+                if (skin == HostedSettingsSkin.Cyber) ChamferShape(4.dp) else CircleShape,
+            )
+        )
     }
 }
 
 @Composable
 internal fun SettingsSegmented(options: List<String>, selected: String, onSelect: (String) -> Unit) {
     val accent = LocalAccentColor.current
+    val skin = hostedSettingsSkin()
+    val shape = skin.controlShape()
     val entryRequester = LocalSettingsEntryFocusRequester.current
     Row(
         Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(OverclockedColors.Background, RoundedCornerShape(999.dp))
-            .border(1.dp, SettingsHairline, RoundedCornerShape(999.dp))
+            .clip(shape)
+            .background(skin.pageBackground(), shape)
+            .border(1.dp, skin.hairline(), shape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         options.forEachIndexed { index, option ->
             val on = option == selected
+            val chip = if (skin == HostedSettingsSkin.Cyber) ChamferShape(4.dp) else RoundedCornerShape(999.dp)
             Text(
                 option,
-                style = com.overclocked.launcher.controlcenter.sans(11.5f, 700, if (on) Color.White else OverclockedColors.TextMuted),
+                style = skin.bodyStyle(11.5f, 700, if (on) Color.White else skin.textMuted()),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -2063,8 +2098,8 @@ internal fun SettingsSegmented(options: List<String>, selected: String, onSelect
                     // starving its row label (Dec 16 strip fix).
                     .weight(1f, fill = false)
                     .heightIn(min = 30.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (on) accent else Color.Transparent, RoundedCornerShape(999.dp))
+                    .clip(chip)
+                    .background(if (on) (if (skin == HostedSettingsSkin.Y2k) Color(0xFF38E4FF) else accent) else Color.Transparent, chip)
                     .then(if (index == 0 && entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
                     .focusOutline()
                     .clickable { onSelect(option) }
@@ -2087,13 +2122,22 @@ private fun SettingsDropdown(value: String, options: List<String>, onSelect: (St
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(value, style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted), maxLines = 1)
+            val skin = hostedSettingsSkin()
+            Text(value, style = skin.bodyStyle(12.5f, 700, skin.textMuted()), maxLines = 1)
             Spacer(Modifier.width(4.dp))
-            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(15.dp))
+            Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = skin.textMuted(), modifier = Modifier.size(15.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        val skin = hostedSettingsSkin()
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.background(skin.cardColor()),
+        ) {
             options.forEach { option ->
-                DropdownMenuItem(text = { Text(option) }, onClick = { open = false; onSelect(option) })
+                DropdownMenuItem(
+                    text = { Text(option, style = skin.bodyStyle(13f, 700, skin.textPrimary())) },
+                    onClick = { open = false; onSelect(option) },
+                )
             }
         }
     }
@@ -2433,10 +2477,12 @@ internal fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, w
                 },
             contentAlignment = Alignment.CenterStart
         ) {
-            Box(Modifier.fillMaxWidth().height(6.dp).background(SettingsElevated2, RoundedCornerShape(99.dp)))
-            Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(accent, RoundedCornerShape(99.dp)))
+            val skin = hostedSettingsSkin()
+            val track = if (skin == HostedSettingsSkin.Cyber) ChamferShape(2.dp) else RoundedCornerShape(99.dp)
+            Box(Modifier.fillMaxWidth().height(6.dp).background(skin.elevated(), track))
+            Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(if (skin == HostedSettingsSkin.Y2k) Color(0xFF38E4FF) else accent, track))
             Box(Modifier.fillMaxWidth(fraction.coerceIn(0.08f, 1f)), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.size(16.dp).background(Color.White, CircleShape))
+                Box(Modifier.size(16.dp).background(Color.White, if (skin == HostedSettingsSkin.Cyber) ChamferShape(3.dp) else CircleShape))
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -2476,15 +2522,16 @@ private fun SettingsSwatches(accentArgb: Int, onAccentChanged: (Int) -> Unit, on
 
 @Composable
 internal fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
+    val skin = hostedSettingsSkin()
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (value != null) {
-            Text(value, style = com.overclocked.launcher.controlcenter.sans(12.5f, 700, OverclockedColors.TextMuted), maxLines = 1)
+            Text(value, style = skin.bodyStyle(12.5f, 700, skin.textMuted()), maxLines = 1)
             Spacer(Modifier.width(4.dp))
         }
         Icon(
             if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
             contentDescription = null,
-            tint = OverclockedColors.TextMuted,
+            tint = skin.textMuted(),
             modifier = Modifier.size(18.dp)
         )
     }
@@ -4043,7 +4090,8 @@ private fun SettingsEntryContent(
 
 @Composable
 private fun SettingsFoldChildren(childIds: List<String>, content: @Composable (String) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f))) {
+    val skin = hostedSettingsSkin()
+    Column(Modifier.fillMaxWidth().background(if (skin == HostedSettingsSkin.None) Color.Black.copy(alpha = 0.22f) else skin.elevated().copy(alpha = 0.35f))) {
         childIds.forEachIndexed { index, childId ->
             if (index > 0) SettingsHairline()
             content(childId)
