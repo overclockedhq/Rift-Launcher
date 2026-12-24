@@ -50,6 +50,7 @@ import com.overclocked.launcher.data.SteamApi.SteamFriendsResult
 import com.overclocked.launcher.data.SteamAuth
 import com.overclocked.launcher.data.SteamChat
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.themedOverlayCard
 
 /**
  * Steam tab for the L2 social panel (B47+).
@@ -325,11 +326,9 @@ private fun SteamFriendRow(
     unreadCount: Int = 0,
     onOpenChat: (SteamApi.SteamFriend) -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), shape)
-            .border(1.dp, Cc.Line, shape)
+            .themedOverlayCard(14.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .ccClick(14.dp) { onOpenChat(friend) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

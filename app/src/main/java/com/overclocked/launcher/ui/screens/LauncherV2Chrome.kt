@@ -113,8 +113,14 @@ fun LauncherV2Chrome(
     onOpenSettingsSection: () -> Unit,
     onOpenQuickSettings: () -> Unit,
     onLongPressGreeting: () -> Unit,
+    settingsHost: (@androidx.compose.runtime.Composable (String) -> Unit)? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val chromeInsets = com.overclocked.launcher.ui.theme.themeChromeInsets(
+        pack = theme,
+        showStatus = !dualHideTopStatus,
+        fullLayout = fullLayout,
+    )
     Box(Modifier.fillMaxSize()) {
     if (showShell) {
         CompactFullLayout(
@@ -136,7 +142,12 @@ fun LauncherV2Chrome(
             onLaunchApp = onLaunchApp,
             onOpenSettingsSection = { onOpenSettingsSection() },
             onOpenQuickSettings = onOpenQuickSettings,
-            modifier = Modifier.fillMaxSize(),
+            settingsHost = settingsHost,
+            modifier = Modifier.fillMaxSize().padding(
+                start = chromeInsets.start,
+                end = chromeInsets.end,
+                bottom = chromeInsets.bottom,
+            ),
         )
     }
     val greeting = if (homeScreen) {
@@ -166,22 +177,25 @@ fun LauncherV2Chrome(
         fullLayout = fullLayout,
         modifier = Modifier.align(Alignment.TopCenter),
     )
-    val overlayBase = themeBaseId(theme)
-    if (chromeVisible && !fullLayout && (overlayBase == "aero" || overlayBase == "bit" || overlayBase == "cyber")) {
+    val overlayNav = theme.slots.nav
+    val showRightSidebar = chromeVisible && !dualHideTopStatus && com.overclocked.launcher.ui.theme.themeUsesRightSidebar(theme)
+    val showBottomStatus = chromeVisible && !fullLayout && !dualHideTopStatus && com.overclocked.launcher.ui.theme.themeUsesBottomStatus(theme)
+    if (showRightSidebar || showBottomStatus) {
         ThemeStatusOverlay(
             use24Hour = clock24Hour,
             batteryPercent = batteryPercent(context),
             showStatus = !dualHideTopStatus,
-            fullLayout = fullLayout,
+            fullLayout = fullLayout && !showRightSidebar,
+            nav = overlayNav,
             modifier = Modifier.align(
-                when (overlayBase) {
-                    "aero" -> Alignment.BottomStart
-                    "cyber" -> Alignment.CenterEnd
+                when {
+                    showRightSidebar -> Alignment.CenterEnd
+                    overlayNav == com.overclocked.launcher.data.ThemeNavStyle.ICON_RIBBON -> Alignment.BottomStart
                     else -> Alignment.BottomCenter
                 }
             ).padding(
-                start = if (overlayBase == "aero") 16.dp else 0.dp,
-                bottom = if (overlayBase == "aero") 18.dp else 0.dp,
+                start = if (overlayNav == com.overclocked.launcher.data.ThemeNavStyle.ICON_RIBBON) 16.dp else 0.dp,
+                bottom = if (!showRightSidebar) 18.dp else 0.dp,
             ),
         )
     }

@@ -14,10 +14,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.riftTitle
@@ -91,12 +95,12 @@ fun ThemeStatusOverlay(
     showStatus: Boolean,
     fullLayout: Boolean,
     modifier: Modifier = Modifier,
+    nav: com.overclocked.launcher.data.ThemeNavStyle = com.overclocked.launcher.ui.theme.LocalRiftTheme.current.slots.nav,
 ) {
     if (!showStatus || fullLayout) return
-    val base = themeBaseId()
     val clock = clockText(use24Hour)
-    when (base) {
-        "aero" -> {
+    when (nav) {
+        com.overclocked.launcher.data.ThemeNavStyle.ICON_RIBBON -> {
             Row(
                 modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -108,9 +112,17 @@ fun ThemeStatusOverlay(
             ) {
                 Text(clock, style = sans(13f, 800, Color.White))
                 Text("$batteryPercent%", style = sans(12f, 700, Color(0xFFB9D4EA)))
+                val context = LocalContext.current
+                val radioOn = context.getSharedPreferences("rift_y2k", android.content.Context.MODE_PRIVATE)
+                    .getBoolean("status_radio", false)
+                if (radioOn) {
+                    val radioState by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+                    val line = com.overclocked.launcher.data.RadioText.pillLine(radioState).ifBlank { "Rift Radio" }
+                    Text(line, style = sans(11f, 700, Color(0xFFB9D4EA)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(160.dp))
+                }
             }
         }
-        "bit" -> {
+        com.overclocked.launcher.data.ThemeNavStyle.CABINET_TABS -> {
             Row(
                 modifier.fillMaxWidth()
                     .background(Color(0xFF12081F))
@@ -128,22 +140,22 @@ fun ThemeStatusOverlay(
                 Text("CREDIT 01", style = mono(10f, 800, Color(0xFFFFE14A)))
             }
         }
-        "cyber" -> {
+        com.overclocked.launcher.data.ThemeNavStyle.LEFT_TELEMETRY -> {
             Column(
                 modifier
-                    .width(28.dp)
+                    .width(com.overclocked.launcher.ui.theme.ThemeRightSidebarWidth)
                     .fillMaxHeight()
                     .background(Color(0xEE07060F))
                     .border(1.dp, Color(0x6600F0FF))
-                    .padding(vertical = 10.dp),
+                    .padding(vertical = 10.dp, horizontal = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(clock.take(2), style = mono(9f, 800, Color(0xFF00F0FF)))
-                Text(clock.takeLast(2), style = mono(9f, 800, Color(0xFF00F0FF)))
-                Text("$batteryPercent", style = mono(9f, 800, Color(0xFFFFE14A)))
+                Text(clock, style = mono(8f, 800, Color(0xFF00F0FF)))
+                Text("$batteryPercent%", style = mono(9f, 800, Color(0xFFFFE14A)))
             }
         }
+        else -> {}
     }
 }
 

@@ -55,6 +55,7 @@ import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.SteamApi
 import com.overclocked.launcher.data.SteamChat
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.themedOverlayCard
 import com.overclocked.launcher.ui.theme.tileCardColor
 
 /**
@@ -210,11 +211,10 @@ private fun SteamChatMessageRow(msg: SteamChat.SteamChatMessage, accent: Color) 
     ) {
         Column(
             Modifier.fillMaxWidth(0.82f)
-                .background(
-                    if (own) accent.copy(alpha = 0.85f) else tileCardColor(),
-                    RoundedCornerShape(12.dp),
+                .then(
+                    if (own) Modifier.themedOverlayCard(12.dp, accent.copy(alpha = 0.85f), Cc.Line)
+                    else Modifier.themedOverlayCard(12.dp, tileCardColor(), Cc.Line)
                 )
-                .border(1.dp, Cc.Line, RoundedCornerShape(12.dp))
                 .ccClick(12.dp, onClick = {})
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
@@ -247,8 +247,7 @@ private fun SteamChatSendBox(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.weight(1f)
-                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                .border(1.dp, Cc.Line, RoundedCornerShape(12.dp))
+                .themedOverlayCard(12.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             BasicTextField(

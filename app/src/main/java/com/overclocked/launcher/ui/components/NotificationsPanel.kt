@@ -78,6 +78,9 @@ import com.overclocked.launcher.controlcenter.glow
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
+import com.overclocked.launcher.ui.theme.LocalOverlayChrome
+import com.overclocked.launcher.ui.theme.rememberOverlayChrome
+import com.overclocked.launcher.ui.theme.themedOverlayCard
 import com.overclocked.launcher.services.LauncherNotificationListener
 import com.overclocked.launcher.services.PostedNotification
 import com.overclocked.launcher.services.ScrapeProgressCenter
@@ -239,7 +242,8 @@ fun NotificationsPanel(
     var panelBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val settled by remember { androidx.compose.runtime.derivedStateOf { anim.value >= 0.999f } }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val panelRadiusPx = with(density) { 28.dp.toPx() }
+    val overlay = rememberOverlayChrome()
+    val panelRadiusPx = with(density) { (if (overlay.themed) overlay.morphRadius else 28.dp).toPx() }
 
     /** The clip rect at progress t, in the panel's local px. */
     fun morphRect(t: Float, w: Float, h: Float): Pair<androidx.compose.ui.geometry.Rect, Float> {
@@ -274,7 +278,8 @@ fun NotificationsPanel(
         ),
     ) {
     androidx.compose.runtime.CompositionLocalProvider(
-        com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled
+        com.overclocked.launcher.ui.theme.LocalFocusOutlineReady provides settled,
+        LocalOverlayChrome provides overlay,
     ) {
     // B65: the key handler lives on this root Box, not the panel
     // container. Preview key events travel root -> focused node, so
@@ -312,7 +317,7 @@ fun NotificationsPanel(
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = anim.value }
-            .background(Color(0x80080710))
+            .background(if (overlay.themed) overlay.scrim else Color(0x80080710))
             .pointerInput(Unit) { detectTapGestures { onClose() } }
     )
     var containerBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -337,7 +342,8 @@ fun NotificationsPanel(
                 .drawBehind {
                     val t = anim.value
                     val (r, rad) = morphRect(t, size.width, size.height)
-                    drawGlowRoundRect(r, rad, accent.copy(alpha = androidx.compose.ui.util.lerp(0.32f, 0.18f, t)), androidx.compose.ui.util.lerp(14.dp.toPx(), 40.dp.toPx(), t))
+                    val glowColor = if (overlay.themed) overlay.themeAccent else accent
+                    drawGlowRoundRect(r, rad, glowColor.copy(alpha = androidx.compose.ui.util.lerp(0.32f, 0.18f, t)), androidx.compose.ui.util.lerp(14.dp.toPx(), 40.dp.toPx(), t))
                 }
                 .graphicsLayer {
                     val (r, rad) = morphRect(anim.value, size.width, size.height)
@@ -351,11 +357,14 @@ fun NotificationsPanel(
                     val t = anim.value
                     val (r, rad) = morphRect(t, size.width, size.height)
                     val cr = androidx.compose.ui.geometry.CornerRadius(rad)
-                    drawRoundRect(androidx.compose.ui.graphics.lerp(GlassFill, Color(0xCC121116), t), r.topLeft, r.size, cr)
-                    drawRect(Brush.radialGradient(listOf(accent.copy(alpha = 0.20f * t), Color.Transparent), Offset(0f, 0f), size.width * 0.9f))
+                    val fill = if (overlay.themed) overlay.panelFill else androidx.compose.ui.graphics.lerp(GlassFill, Color(0xCC121116), t)
+                    val wash = if (overlay.themed) overlay.themeAccent else accent
+                    val stroke = if (overlay.themed) overlay.border else accent.copy(alpha = androidx.compose.ui.util.lerp(0.55f, 0.38f, t))
+                    drawRoundRect(fill, r.topLeft, r.size, cr)
+                    drawRect(Brush.radialGradient(listOf(wash.copy(alpha = 0.20f * t), Color.Transparent), Offset(0f, 0f), size.width * 0.9f))
                     drawRoundRect(
-                        accent.copy(alpha = androidx.compose.ui.util.lerp(0.55f, 0.38f, t)), r.topLeft, r.size, cr,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+                        stroke, r.topLeft, r.size, cr,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke((if (overlay.themed) overlay.borderWidth else 1.dp).toPx())
                     )
                 }
                 // B65: tap absorber only — NOT the theme clickable
@@ -384,9 +393,13 @@ fun NotificationsPanel(
                         alpha = a; translationY = (1f - a) * 14.dp.toPx()
                     }
                 ) {
-                    Text("Notifications", style = riftTitle(22f, 800, Cc.Ink, 1.1f))
+                    Text(
+                        if (overlay.themed) overlay.notesTitle else "Notifications",
+                        style = if (overlay.themed && overlay.monoTitles) mono(20f, 800, overlay.ink)
+                        else riftTitle(22f, 800, if (overlay.themed) overlay.ink else Cc.Ink, 1.1f),
+                    )
                     Spacer(Modifier.height(2.dp))
-                    Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(11.5f, 600, Cc.Muted))
+                    Text("Opened with ${controllerKeyName("R2", LocalControllerType.current)}. Press ${controllerKeyName("R2", LocalControllerType.current)} or ${controllerKeyName("B", LocalControllerType.current)} to close.", style = sans(11.5f, 600, if (overlay.themed) overlay.muted else Cc.Muted))
                 }
                 // B63: the status pill is gone from this header (see
                 // the note at the bottom of the dialog) — the title
@@ -419,7 +432,7 @@ fun NotificationsPanel(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Kicker("${notes.size} active", accent, modifier = Modifier.weight(1f))
                     Text(
-                        "Clear all", style = sans(12.5f, 700, accent),
+                        if (overlay.themed) overlay.notesFooterClear else "Clear all", style = sans(12.5f, 700, if (overlay.themed) overlay.themeAccent else accent),
                         modifier = Modifier.padding(bottom = 8.dp).ccClick(8.dp) { LauncherNotificationListener.clearAllNotifications() }.padding(4.dp),
                     )
                 }
@@ -615,8 +628,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGlowRoundRect(
 private fun GrantCard(accent: Color, modifier: Modifier, onGrant: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Warn.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Color.Black.copy(alpha = 0.28f), Cc.Warn.copy(alpha = 0.4f))
             .padding(16.dp)
     ) {
         Text("Notification access", style = sans(15f, 800))
@@ -646,12 +658,10 @@ private fun UpdateAlertRow(
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sh = RoundedCornerShape(14.dp)
     val kindColor = if (alert.kind == "driver") Color(0xFFC258A0) else Color(0xFF4CC9E8)
     Row(
         modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), sh)
-            .border(1.dp, kindColor.copy(alpha = 0.45f), sh)
+            .themedOverlayCard(14.dp, Cc.Card2.copy(alpha = 0.55f), kindColor.copy(alpha = 0.45f))
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
@@ -687,11 +697,9 @@ private fun UpdateAlertRow(
 
 @Composable
 private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
-    val sh = RoundedCornerShape(14.dp)
     Row(
         modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), sh)
-            .border(1.dp, Cc.Line, sh)
+            .themedOverlayCard(14.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
@@ -743,7 +751,6 @@ private fun appLabel(context: Context, pkg: String): String = runCatching {
  */
 @Composable
 private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, modifier: Modifier, onOpen: () -> Unit) {
-    val sh = RoundedCornerShape(14.dp)
     val barColor = when {
         item.running -> accent
         item.finishedOk -> Cc.Ok
@@ -751,8 +758,7 @@ private fun ScrapeProgressRow(item: ScrapeProgressCenter.Item, accent: Color, mo
     }
     Column(
         modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), sh)
-            .border(1.dp, accent.copy(alpha = 0.45f), sh)
+            .themedOverlayCard(14.dp, Cc.Card2.copy(alpha = 0.55f), accent.copy(alpha = 0.45f))
             .onPreviewKeyEvent { e ->
                 if (e.type == KeyEventType.KeyDown &&
                     (e.key == Key.ButtonA || e.key == Key.Enter || e.key == Key.NumPadEnter || e.key == Key.DirectionCenter)
@@ -813,7 +819,6 @@ private fun DownloadRow(
     onOpenDownloads: () -> Unit,
     onCancelOrDismiss: () -> Unit,
 ) {
-    val sh = RoundedCornerShape(14.dp)
     val downloading = task.status == DownloadManager.Status.DOWNLOADING
     val queued = task.status == DownloadManager.Status.QUEUED
     val done = task.status == DownloadManager.Status.DONE
@@ -831,8 +836,7 @@ private fun DownloadRow(
     }
     Column(
         modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), sh)
-            .border(1.dp, barColor.copy(alpha = 0.45f), sh)
+            .themedOverlayCard(14.dp, Cc.Card2.copy(alpha = 0.55f), barColor.copy(alpha = 0.45f))
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {

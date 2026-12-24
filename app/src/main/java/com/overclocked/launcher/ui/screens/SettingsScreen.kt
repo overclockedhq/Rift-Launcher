@@ -295,15 +295,31 @@ private enum class SettingsPage(
 }
 
 private fun settingsPageForName(name: String?): SettingsPage = when (name) {
-    "APPEARANCE", "CUSTOMIZATION" -> SettingsPage.APPEARANCE
+    "APPEARANCE", "CUSTOMIZATION", "DISPLAY", "SOUND" -> SettingsPage.APPEARANCE
     "THEMES", "THEME" -> SettingsPage.THEMES
     "LIBRARY", "GAMES", "ARTWORK" -> SettingsPage.LIBRARY
     "RADIO", "MUSIC" -> SettingsPage.RADIO
-    "DOWNLOADS", "ABOUT" -> SettingsPage.DOWNLOADS
-    "OVERLAYS", "CONTROLS", "CONTROL_PANEL" -> SettingsPage.OVERLAYS
+    "DOWNLOADS", "ABOUT", "PAYLOADS" -> SettingsPage.DOWNLOADS
+    "OVERLAYS", "CONTROLS", "CONTROL_PANEL", "CONTROL" -> SettingsPage.OVERLAYS
     "ACCOUNTS", "SOCIAL" -> SettingsPage.ACCOUNTS
-    "SYSTEM", "DATA" -> SettingsPage.SYSTEM
+    "SYSTEM", "DATA", "ABOUT_RIFT" -> SettingsPage.SYSTEM
     else -> SettingsPage.APPEARANCE
+}
+
+private fun settingsPageTitle(page: SettingsPage): String {
+    val base = com.overclocked.launcher.ui.theme.themeBaseId()
+    return when {
+        base == "cyber" && page == SettingsPage.DOWNLOADS -> "Payloads"
+        base == "aero" && page == SettingsPage.DOWNLOADS -> "Downloads"
+        else -> page.title
+    }
+}
+
+private fun settingsPageSubtitle(page: SettingsPage): String {
+    val cyber = com.overclocked.launcher.ui.theme.themeBaseId() == "cyber"
+    return if (cyber && page == SettingsPage.DOWNLOADS) {
+        "Emulators and GPU drivers from the same Rift download sources."
+    } else page.subtitle
 }
 
 private data class SettingEntry(
@@ -611,7 +627,11 @@ fun SettingsScreen(
     onUpdateAvailable: (tag: String, versionCode: Int?) -> Unit = { _, _ -> },
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     restoreEntryOnReturn: Boolean = false,
-    onRestoreEntryConsumed: () -> Unit = {}
+    onRestoreEntryConsumed: () -> Unit = {},
+    /** Cyberdeck hosts this screen in the theme center pane and hides the regular rail. */
+    cyberdeckHosted: Boolean = false,
+    /** Y2K hosts this screen in a themed submenu and hides the regular rail. */
+    y2kHosted: Boolean = false,
 ) {
     val accent = LocalAccentColor.current
     val activeTheme by com.overclocked.launcher.data.RiftThemeStore.active.collectAsState()
@@ -692,8 +712,8 @@ fun SettingsScreen(
     }
     // v0.4.2 (updates): the notification deep link re-targets About
     // even when Settings is already open on another page.
-    LaunchedEffect(pageRequestCount) {
-        if (pageRequestCount > 0) {
+    LaunchedEffect(pageRequestCount, requestedPage, cyberdeckHosted, y2kHosted) {
+        if (pageRequestCount > 0 || cyberdeckHosted || y2kHosted) {
             requestedPage?.let { name ->
                 page = settingsPageForName(name)
             }
@@ -884,7 +904,16 @@ fun SettingsScreen(
     val currentSelectedEntryId by rememberUpdatedState(selectedEntryId)
     val currentRestoreEntryOnReturn by rememberUpdatedState(restoreEntryOnReturn)
     val currentSearching by rememberUpdatedState(searching)
+    val currentCyberdeckHosted by rememberUpdatedState(cyberdeckHosted || y2kHosted)
     val claimEntry: () -> Boolean = {
+        fun focusHostedPage(): Boolean {
+            val targetId = SETTING_ENTRIES.firstOrNull { it.page == currentPage && it.parentFoldId == null }?.id
+                ?: return false
+            return runCatching {
+                entryFocusRequesters.getOrPut(targetId) { FocusRequester() }.requestFocus()
+                true
+            }.getOrDefault(false)
+        }
         if (currentRestoreEntryOnReturn) {
             val targetId = SETTING_ENTRIES.firstOrNull { it.id == currentSelectedEntryId }
                 ?.let { it.parentFoldId ?: it.id }
@@ -898,14 +927,16 @@ fun SettingsScreen(
                 ok
             } else {
                 onRestoreEntryConsumed()
-                runCatching {
+                if (currentCyberdeckHosted) focusHostedPage()
+                else runCatching {
                     railTabFocusRequesters.getOrPut(currentPage.name) { FocusRequester() }.requestFocus()
                     true
                 }.getOrDefault(false)
             }
         } else {
             if (currentSearching) searchQuery = ""
-            runCatching {
+            if (currentCyberdeckHosted) focusHostedPage()
+            else runCatching {
                 railTabFocusRequesters.getOrPut(currentPage.name) { FocusRequester() }.requestFocus()
                 true
             }.getOrDefault(false)
@@ -938,10 +969,19 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(OverclockedColors.Background)
             .background(
-                Brush.horizontalGradient(
-                    listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.10f), Color.Transparent)
+                when {
+                    cyberdeckHosted -> Color(0xFF07060F)
+                    y2kHosted -> Color(0xFF08162E)
+                    else -> OverclockedColors.Background
+                }
+            )
+            .then(
+                if (cyberdeckHosted || y2kHosted) Modifier
+                else Modifier.background(
+                    Brush.horizontalGradient(
+                        listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.10f), Color.Transparent)
+                    )
                 )
             )
     ) {
@@ -951,7 +991,7 @@ fun SettingsScreen(
             onClear = { searchQuery = "" }
         )
         Row(Modifier.fillMaxSize()) {
-            SettingsRail(
+            if (!cyberdeckHosted && !y2kHosted) SettingsRail(
                 bottomClearance = bottomClearance,
                 page = page,
                 searching = searching,
@@ -1624,7 +1664,7 @@ private fun SettingsRail(
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            tab.title,
+                            settingsPageTitle(tab),
                             style = com.overclocked.launcher.controlcenter.sans(13f, 700, if (selected) OverclockedColors.TextPrimary else OverclockedColors.TextMuted),
                             maxLines = 1
                         )
@@ -1679,8 +1719,8 @@ private fun SettingsTabPane(
         ThemesSettingsPage()
         return
     }
-    Text(page.title, style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
-    Text(page.subtitle, style = com.overclocked.launcher.controlcenter.sans(12f, 600, SettingsFaint), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+    Text(settingsPageTitle(page), style = com.overclocked.launcher.controlcenter.sans(19f, 800, OverclockedColors.TextPrimary))
+    Text(settingsPageSubtitle(page), style = com.overclocked.launcher.controlcenter.sans(12f, 600, SettingsFaint), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     if (page == SettingsPage.OVERLAYS) {
         // Real beta notice retained above the Control center group.
         // The entry renderer draws it in the Control center group.
@@ -2999,7 +3039,7 @@ private fun SettingsPreviewPane(
                 "focus_outline" -> "The focused tile with your ring — ${(focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "follows accent").lowercase()} · ${focusOutlineStyle.label.lowercase()}, thickness ${focusOutlineThickness.roundToInt()}."
                 "ui_size" -> "Tiles, labels, and dock at ${uiDisplayPercent(uiScale)}% — the preview scales as you move it."
                 "lock_screen_widgets" -> "The lock screen as it will wake up — flip a switch and watch it change."
-                else -> selectedEntry.description.ifEmpty { "Part of ${page.title}." }
+                else -> selectedEntry.description.ifEmpty { "Part of ${settingsPageTitle(page)}." }
             },
             style = com.overclocked.launcher.controlcenter.sans(12f, 500, OverclockedColors.TextMuted)
         )
@@ -5316,12 +5356,12 @@ private fun SidebarItem(page: SettingsPage, selected: Boolean, badgeCount: Int =
         Spacer(modifier = Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                page.title,
+                settingsPageTitle(page),
                 style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
                 maxLines = 1
             )
             Text(
-                page.subtitle,
+                settingsPageSubtitle(page),
                 style = com.overclocked.launcher.controlcenter.sans(10.5f, 600, OverclockedColors.TextMuted),
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis

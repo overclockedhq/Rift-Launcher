@@ -64,6 +64,7 @@ import com.overclocked.launcher.data.DiscordInvites
 import com.overclocked.launcher.data.DiscordLinkState
 import com.overclocked.launcher.data.DiscordMessage
 import com.overclocked.launcher.data.DiscordStatus
+import com.overclocked.launcher.ui.theme.themedOverlayCard
 import com.overclocked.launcher.ui.theme.tileCardColor
 
 /**
@@ -463,8 +464,7 @@ private fun DiscordCallAndInviteBars(
     if (callState.phase != DiscordCallPhase.IDLE && callState.phase != DiscordCallPhase.ENDED) {
         Column(
             Modifier.fillMaxWidth()
-                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                .border(1.dp, Cc.Bad.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Bad.copy(alpha = 0.45f))
                 .padding(12.dp)
         ) {
             Text(callState.friendName ?: "Discord call", style = sans(15f, 800))
@@ -494,8 +494,7 @@ private fun DiscordCallAndInviteBars(
     if (inviteTitle != null) {
         Column(
             Modifier.fillMaxWidth()
-                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-                .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+                .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
                 .padding(12.dp)
         ) {
             Text("Game invite: $inviteTitle", style = sans(15f, 800))
@@ -520,8 +519,7 @@ private fun DiscordCallAndInviteBars(
 private fun SetupStepsCard(onOpenSetupGuide: () -> Unit, focusModifier: Modifier = Modifier) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
         Text("Discord isn't set up yet", style = riftTitle(16f, 800))
@@ -551,8 +549,7 @@ private fun SetupStepsCard(onOpenSetupGuide: () -> Unit, focusModifier: Modifier
 private fun LinkCard(onLinkDiscord: () -> Unit, focusModifier: Modifier = Modifier) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
         Text("Link your Discord account", style = riftTitle(16f, 800))
@@ -592,8 +589,7 @@ private fun ResetConfirmCard(
 ) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Bad.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Bad.copy(alpha = 0.5f))
             .padding(16.dp)
     ) {
         Text("Clear saved Discord data?", style = sans(15f, 800))
@@ -618,8 +614,7 @@ private fun ResetConfirmCard(
 private fun OwnPresenceCard(activity: DiscordActivity) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Bad.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Bad.copy(alpha = 0.35f))
             .padding(16.dp)
     ) {
         Kicker("PLAYING ON RIFT", Cc.Bad)
@@ -659,14 +654,12 @@ private fun FriendRow(
     modifier: Modifier = Modifier,
     onOpenMenu: () -> Unit = {},
 ) {
-    val sh = RoundedCornerShape(14.dp)
     Row(
         modifier.fillMaxWidth()
             // B62: friend rows follow the tile transparency setting
             // (tileCardColor — the same background the home tiles
             // use, at the same slider position).
-            .background(tileCardColor(), sh)
-            .border(1.dp, Cc.Line, sh)
+            .themedOverlayCard(14.dp, tileCardColor(), Cc.Line)
             .ccClick(14.dp, onClick = onOpenMenu)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -831,8 +824,7 @@ private fun DmThread(
 private fun SdkRequiredCard(onResetDiscord: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
         Text("Messaging needs the SDK link", style = sans(15f, 800))
@@ -857,8 +849,7 @@ private fun SdkRequiredCard(onResetDiscord: () -> Unit) {
 private fun RelinkRequiredCard(onRelinkDiscord: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
-            .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+            .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
         Text("Re-link Discord to message", style = sans(15f, 800))
@@ -892,15 +883,10 @@ private fun DmMessageRow(msg: DiscordMessage) {
     ) {
         Column(
             Modifier.fillMaxWidth(0.82f)
-                .background(
-                    // B62: the other person's bubbles use the same tile
-                    // background as the friend rows (tileCardColor —
-                    // follows the tile transparency setting); own
-                    // bubbles stay accent, they are not tiles.
-                    if (own) Cc.Bad.copy(alpha = 0.85f) else tileCardColor(),
-                    RoundedCornerShape(12.dp),
+                .then(
+                    if (own) Modifier.themedOverlayCard(12.dp, Cc.Bad.copy(alpha = 0.85f), Cc.Line)
+                    else Modifier.themedOverlayCard(12.dp, tileCardColor(), Cc.Line)
                 )
-                .border(1.dp, Cc.Line, RoundedCornerShape(12.dp))
                 .ccClick(12.dp, onClick = {})
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
@@ -942,8 +928,7 @@ private fun DmSendBox(
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.weight(1f)
-                .background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                .border(1.dp, Cc.Line, RoundedCornerShape(12.dp))
+                .themedOverlayCard(12.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             BasicTextField(
