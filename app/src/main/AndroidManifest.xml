@@ -91,6 +91,9 @@
         <package android:name="emu.x360.mobile" />
         <package android:name="app.gamenative" />
         <package android:name="com.xiaoji.egggame" />
+        <!-- Discord Social SDK looks up the Discord app to deep-link
+             account authorization instead of the website. -->
+        <package android:name="com.discord" />
     </queries>
 
     <uses-permission android:name="android.permission.VIBRATE" />
