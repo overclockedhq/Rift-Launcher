@@ -46,6 +46,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 
@@ -58,6 +59,10 @@ import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.clickable
+import com.overclocked.launcher.ui.theme.focusOutline
+import com.overclocked.launcher.ui.theme.readableOn
+import androidx.compose.foundation.border
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -101,6 +106,21 @@ fun GameDetailScreen(
     onSaveMetadata: (GameMetadata) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") {
+        CyberGameDetailScreen(
+            game = game,
+            metadata = metadata,
+            emulatorLabel = emulatorLabel,
+            playtime = playtime,
+            artworkPath = artworkPath,
+            heroArtworkPath = heroArtworkPath,
+            onPlay = onPlay,
+            onFetchMetadata = onFetchMetadata,
+            onSaveMetadata = onSaveMetadata,
+            onDismiss = onDismiss,
+        )
+        return
+    }
     val accent = LocalAccentColor.current
     val context = LocalContext.current
     val art = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
@@ -503,6 +523,418 @@ fun GameDetailScreen(
                 editOpen = false
             },
             onDismiss = { editOpen = false }
+        )
+    }
+}
+
+/**
+ * Cyberpunk full details. Same facts and actions as [GameDetailScreen],
+ * restyled as a cyberdeck panel. Default Rift details stay unchanged
+ * when Cyberpunk is not active.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun CyberGameDetailScreen(
+    game: GameEntry,
+    metadata: GameMetadata?,
+    emulatorLabel: String,
+    playtime: PlaytimeEntry?,
+    artworkPath: String?,
+    heroArtworkPath: String?,
+    onPlay: () -> Unit,
+    onFetchMetadata: () -> Unit,
+    onSaveMetadata: (GameMetadata) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artworkPath, maxDim = 768)
+    val heroArt = rememberArtworkBitmap(context, heroArtworkPath, maxDim = 1024)
+    val displayArt = art ?: heroArt
+    var editOpen by remember { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
+    val scrollScope = androidx.compose.runtime.rememberCoroutineScope()
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val scrollStep = with(androidx.compose.ui.platform.LocalDensity.current) { 120.dp.toPx() }
+    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var raResult by remember { mutableStateOf<RetroAchievements.ResolveResult?>(null) }
+    LaunchedEffect(game.id) {
+        raResult = RetroAchievements.ResolveResult.Loading
+        raResult = RetroAchievements.resolveGame(context, game)
+    }
+    val chamfer = com.overclocked.launcher.ui.theme.ChamferShape(10.dp)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val dialogView = androidx.compose.ui.platform.LocalView.current
+        var detailHasFocus by remember { mutableStateOf(false) }
+        val detailHasFocusState = androidx.compose.runtime.rememberUpdatedState(detailHasFocus)
+        val editOpenState = androidx.compose.runtime.rememberUpdatedState(editOpen)
+        androidx.compose.runtime.SideEffect {
+            val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            if (window != null) {
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    android.view.WindowManager.LayoutParams.MATCH_PARENT
+                )
+            }
+        }
+        LaunchedEffect(game.id) {
+            repeat(20) {
+                if (detailHasFocusState.value) return@LaunchedEffect
+                runCatching {
+                    if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                    playFocus.requestFocus()
+                }
+                kotlinx.coroutines.delay(60)
+            }
+        }
+        LaunchedEffect(detailHasFocus, editOpen) {
+            if (!detailHasFocus && !editOpen) {
+                kotlinx.coroutines.delay(140)
+                if (!detailHasFocusState.value && !editOpenState.value) {
+                    runCatching {
+                        if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                        playFocus.requestFocus()
+                    }
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    exit = { androidx.compose.ui.focus.FocusRequester.Cancel }
+                    enter = { playFocus }
+                }
+                .focusGroup()
+                .onFocusChanged { detailHasFocus = it.hasFocus }
+                .onPreviewKeyEvent { e ->
+                    val down = e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                    val key = e.key
+                    if (down && !detailHasFocusState.value && (
+                        key == androidx.compose.ui.input.key.Key.DirectionDown ||
+                        key == androidx.compose.ui.input.key.Key.DirectionUp ||
+                        key == androidx.compose.ui.input.key.Key.DirectionLeft ||
+                        key == androidx.compose.ui.input.key.Key.DirectionRight
+                    )) {
+                        runCatching {
+                            if (dialogView.isInTouchMode) dialogView.requestFocusFromTouch()
+                            playFocus.requestFocus()
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+                    if (key == androidx.compose.ui.input.key.Key.DirectionDown || key == androidx.compose.ui.input.key.Key.DirectionUp) {
+                        val forward = key == androidx.compose.ui.input.key.Key.DirectionDown
+                        val canScroll = if (forward) scrollState.canScrollForward else scrollState.canScrollBackward
+                        val moved = down && focusManager.moveFocus(
+                            if (forward) androidx.compose.ui.focus.FocusDirection.Down
+                            else androidx.compose.ui.focus.FocusDirection.Up
+                        )
+                        if (moved) true
+                        else if (canScroll) {
+                            if (down) scrollScope.launch {
+                                scrollState.animateScrollBy(if (forward) scrollStep else -scrollStep)
+                            }
+                            true
+                        } else false
+                    } else false
+                }
+                .background(androidx.compose.ui.graphics.Color(0xFF07060F))
+        ) {
+            Column(Modifier.fillMaxSize().padding(16.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("RIFT//DECK", style = com.overclocked.launcher.controlcenter.mono(13f, 800, accent))
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "inspect --game  # ${game.title.uppercase()}",
+                        style = com.overclocked.launcher.controlcenter.mono(12f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.weight(0.40f).fillMaxHeight()
+                            .clip(chamfer)
+                            .border(1.dp, androidx.compose.ui.graphics.Color(0x6600F0FF), chamfer)
+                            .background(androidx.compose.ui.graphics.Color(0xEE121026))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("// BOX_FEED", style = com.overclocked.launcher.controlcenter.mono(10f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(chamfer)
+                                .background(androidx.compose.ui.graphics.Color(0xFF1A2744))
+                        ) {
+                            if (displayArt != null) {
+                                ArtworkImage(
+                                    bitmap = displayArt,
+                                    fit = com.overclocked.launcher.data.ArtworkFit(
+                                        com.overclocked.launcher.data.ArtworkFitMode.FIT
+                                    ),
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        val videoUrl = metadata?.videoUrl
+                        when {
+                            videoUrl == null -> {
+                                Text(
+                                    "No video yet. Add a ScreenScraper or EmuMovies login in Settings, Artwork and SteamGridDB, Metadata sources to fetch gameplay video.",
+                                    style = sans(12.5f, 500, OverclockedColors.TextMuted, lineHeight = 1.5f)
+                                )
+                            }
+                            videoUrl.contains("youtube.com") || videoUrl.contains("youtu.be") -> {
+                                CyberDetailBtn("WATCH TRAILER", accent, true) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(videoUrl)))
+                                    }
+                                }
+                            }
+                            else -> {
+                                Text("GAMEPLAY VIDEO", style = com.overclocked.launcher.controlcenter.mono(10f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)))
+                                GamePreviewVideo(
+                                    url = videoUrl,
+                                    gameId = game.id,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(16f / 9f)
+                                        .clip(chamfer)
+                                        .background(androidx.compose.ui.graphics.Color.Black)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(0.60f)
+                            .fillMaxHeight()
+                            .clip(chamfer)
+                            .border(1.dp, androidx.compose.ui.graphics.Color(0x6600F0FF), chamfer)
+                            .background(androidx.compose.ui.graphics.Color(0xEE121026))
+                            .padding(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(scrollState)
+                        ) {
+                            Text("// GAME_DETAILS", style = com.overclocked.launcher.controlcenter.mono(10f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)))
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                game.title.uppercase(),
+                                style = riftTitle(26f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (game.id.startsWith("app:")) "Android app"
+                                else "${game.system.label} via $emulatorLabel",
+                                style = sans(13f, 600, OverclockedColors.TextMuted)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            if (metadata?.description != null) {
+                                Text(
+                                    metadata.description,
+                                    style = sans(13.5f, 500, OverclockedColors.TextPrimary, lineHeight = 1.55f),
+                                )
+                            } else if (metadata?.hasAnything == true) {
+                                Text(
+                                    "No description yet for this game.",
+                                    style = sans(13.5f, 500, OverclockedColors.TextMuted)
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "No metadata yet.",
+                                        style = sans(13.5f, 500, OverclockedColors.TextMuted),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    CyberDetailBtn("FETCH METADATA", accent, false, onClick = onFetchMetadata)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            val facts = buildList {
+                                metadata?.releaseDate?.let { add("Released" to it) }
+                                    ?: metadata?.releaseYear?.let { add("Released" to "$it") }
+                                metadata?.developer?.let { add("Developer" to it) }
+                                metadata?.publisher?.let { add("Publisher" to it) }
+                                metadata?.displayGenres?.takeIf { it.isNotEmpty() }?.let {
+                                    add("Genres" to it.joinToString(", "))
+                                }
+                                metadata?.players?.let { add("Players" to it) }
+                                metadata?.rating?.let { rating ->
+                                    val source = metadata.ratingSource?.let { " $it" } ?: ""
+                                    add("Rating" to "%.1f / 10$source".format(rating))
+                                }
+                                if ((playtime?.totalMinutes ?: 0) > 0) {
+                                    add("Played" to formatPlaytime(playtime!!.totalMinutes))
+                                    add("Sessions" to "${playtime.sessions}")
+                                }
+                            }
+                            facts.chunked(2).take(4).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    pair.forEach { (label, value) ->
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                label.uppercase(),
+                                                style = com.overclocked.launcher.controlcenter.mono(10f, 600, OverclockedColors.TextMuted, 0.12f),
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                value,
+                                                style = sans(13.5f, 700, OverclockedColors.TextPrimary),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                            val hltb = buildList {
+                                metadata?.hltbMainHours?.let { add("Main ~${it.toInt()}h") }
+                                metadata?.hltbExtraHours?.let { add("+Extras ~${it.toInt()}h") }
+                                metadata?.hltbCompletionistHours?.let { add("100% ~${it.toInt()}h") }
+                            }
+                            if (hltb.isNotEmpty() || metadata?.hltbReviewScore != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("HOWLONGTOBEAT", style = com.overclocked.launcher.controlcenter.mono(10f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)))
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    hltb.joinToString("  ") +
+                                        (metadata?.hltbReviewScore?.let { "  Score $it/100" } ?: ""),
+                                    style = sans(13f, 600, OverclockedColors.TextMuted)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text("RETROACHIEVEMENTS", style = com.overclocked.launcher.controlcenter.mono(10f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)))
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                when (val result = raResult) {
+                                    null, RetroAchievements.ResolveResult.Loading ->
+                                        "Checking RetroAchievements."
+                                    is RetroAchievements.ResolveResult.Ok ->
+                                        "${result.progress.title}: ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked, ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
+                                    RetroAchievements.ResolveResult.NotSignedIn ->
+                                        "Sign in to RetroAchievements in Settings, Accounts to see this game's set."
+                                    RetroAchievements.ResolveResult.NoSet ->
+                                        "No RetroAchievements set for this ROM."
+                                    RetroAchievements.ResolveResult.NotSupportedSystem ->
+                                        "This system has no RetroAchievements sets."
+                                    RetroAchievements.ResolveResult.NoFile ->
+                                        "No ROM file to match against RetroAchievements."
+                                    RetroAchievements.ResolveResult.HashFailed ->
+                                        "Could not read the ROM to match it."
+                                    RetroAchievements.ResolveResult.NetworkError ->
+                                        "Could not reach retroachievements.org."
+                                },
+                                style = sans(13f, 600, OverclockedColors.TextMuted)
+                            )
+                            val screenshots = metadata?.screenshots.orEmpty()
+                            if (screenshots.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text("SCREENSHOTS", style = com.overclocked.launcher.controlcenter.mono(10f, 700, androidx.compose.ui.graphics.Color(0xFF00F0FF)))
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(screenshots) { url ->
+                                        val shot = rememberRemoteBitmap(url)
+                                        if (shot != null) {
+                                            androidx.compose.foundation.Image(
+                                                bitmap = shot,
+                                                contentDescription = "Screenshot",
+                                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .width(128.dp)
+                                                    .aspectRatio(16f / 9f)
+                                                    .clip(chamfer)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (metadata?.sources?.isNotEmpty() == true) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    "Sources: ${metadata.sources.joinToString(", ")}",
+                                    style = sans(12f, 500, OverclockedColors.TextMuted)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CyberDetailBtn(
+                                "EXECUTE", accent, true,
+                                modifier = Modifier.focusRequester(playFocus),
+                                onClick = onPlay,
+                            )
+                            CyberDetailBtn("EDIT METADATA", accent, false) { editOpen = true }
+                            if (metadata?.manualUrl != null) {
+                                CyberDetailBtn("OPEN MANUAL", accent, false) {
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(metadata.manualUrl)))
+                                    }
+                                }
+                            }
+                            CyberDetailBtn("CLOSE", accent, false, onClick = onDismiss)
+                        }
+                        ModalHints(
+                            listOf(
+                                ControllerHint("A", "Select", MenuSheetColors.Green),
+                                ControllerHint("B", "Back", OverclockedColors.Bad)
+                            ),
+                            Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (editOpen) {
+        EditMetadataDialog(
+            metadata = metadata,
+            onSave = { edited ->
+                onSaveMetadata(edited)
+                editOpen = false
+            },
+            onDismiss = { editOpen = false }
+        )
+    }
+}
+
+@Composable
+private fun CyberDetailBtn(
+    label: String,
+    accent: androidx.compose.ui.graphics.Color,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val shape = com.overclocked.launcher.ui.theme.ChamferShape(6.dp)
+    Box(
+        modifier
+            .clip(shape)
+            .background(if (primary) accent else androidx.compose.ui.graphics.Color.Transparent)
+            .border(1.dp, accent.copy(alpha = 0.7f), shape)
+            .focusOutline(0.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(
+            label,
+            style = sans(12f, 800, if (primary) accent.readableOn() else androidx.compose.ui.graphics.Color(0xFF00F0FF))
         )
     }
 }

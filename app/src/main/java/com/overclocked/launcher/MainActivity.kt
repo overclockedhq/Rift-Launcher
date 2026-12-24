@@ -1419,6 +1419,7 @@ fun LauncherApp(
     var fullLayoutOverlay by remember { mutableStateOf(false) }
     var fullLayoutSawModal by remember { mutableStateOf(false) }
     var fullLayoutSettingsDeep by remember { mutableStateOf(false) }
+    var fullLayoutDetailGame by remember { mutableStateOf<GameEntry?>(null) }
     var screen by remember { mutableStateOf(Screen.HOME) }
     var scanning by remember { mutableStateOf(false) }
     // The saved ROM folder exists but its storage (SD card) is not
@@ -1776,6 +1777,7 @@ fun LauncherApp(
         fullLayoutOverlay = false
         fullLayoutConsole = null
         fullLayoutSettingsDeep = false
+        fullLayoutDetailGame = null
         emulatorPickerGame = null
         statDetail = null
         quickSettingsOpen = false
@@ -1926,6 +1928,33 @@ fun LauncherApp(
         statDetail = null
         quickSettingsOpen = false
         exitHomeEdit()
+        val cycleTheme = com.overclocked.launcher.data.RiftThemeStore.active.value
+        val cycleFullLayout = com.overclocked.launcher.data.ThemeLayoutStore.usesFullLayout(cycleTheme)
+        if (cycleFullLayout && (cycleTheme.baseId == "cyber" || cycleTheme.id == "cyber" || cycleTheme.baseId == "aero" || cycleTheme.id == "aero")) {
+            val aero = cycleTheme.baseId == "aero" || cycleTheme.id == "aero"
+            val panes = if (aero) com.overclocked.launcher.ui.screens.AERO_PANE_ORDER
+            else com.overclocked.launcher.ui.screens.FullLayoutPane.entries
+            val currentPane = when (screen) {
+                Screen.LIBRARY -> if (fullLayoutPane == com.overclocked.launcher.ui.screens.FullLayoutPane.CONSOLES) {
+                    fullLayoutPane
+                } else {
+                    com.overclocked.launcher.ui.screens.FullLayoutPane.GAMES
+                }
+                Screen.APPS -> com.overclocked.launcher.ui.screens.FullLayoutPane.APPS
+                Screen.SETTINGS -> com.overclocked.launcher.ui.screens.FullLayoutPane.SETTINGS
+                else -> fullLayoutPane
+            }
+            val nextPane = panes[(panes.indexOf(currentPane).coerceAtLeast(0) + direction).mod(panes.size)]
+            fullLayoutPane = nextPane
+            screen = when (nextPane) {
+                com.overclocked.launcher.ui.screens.FullLayoutPane.HOME -> Screen.HOME
+                com.overclocked.launcher.ui.screens.FullLayoutPane.GAMES,
+                com.overclocked.launcher.ui.screens.FullLayoutPane.CONSOLES -> Screen.LIBRARY
+                com.overclocked.launcher.ui.screens.FullLayoutPane.APPS -> Screen.APPS
+                com.overclocked.launcher.ui.screens.FullLayoutPane.SETTINGS -> Screen.SETTINGS
+            }
+            return
+        }
         val tabs = listOf(Screen.HOME, Screen.LIBRARY, Screen.APPS, Screen.SETTINGS)
         val current = tabs.indexOf(screen).takeIf { it >= 0 } ?: 0
         val next = (current + direction).mod(tabs.size)
@@ -7427,7 +7456,22 @@ fun LauncherApp(
                     },
                     label = "tab-switch"
                 ) { targetScreen ->
-                    LauncherTabScreens(targetScreen)
+                    val chromeInsets = com.overclocked.launcher.ui.theme.themeChromeInsets(
+                        pack = riftTheme,
+                        showStatus = true,
+                        fullLayout = themeFullLayout,
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = chromeInsets.start,
+                                end = if (fullLayoutShell) 0.dp else chromeInsets.end,
+                                bottom = if (fullLayoutShell) 0.dp else chromeInsets.bottom,
+                            )
+                    ) {
+                        LauncherTabScreens(targetScreen)
+                    }
                 }
 
                 // Floating dock — a compact content-width pill overlaid on
@@ -7603,25 +7647,293 @@ fun LauncherApp(
                     },
                     onLaunchGame = ::launchGame,
                     onOpenGameDetails = { game ->
-                        homeDetailRequest = game
-                        fullLayoutOverlay = true
-                        screen = Screen.LIBRARY
+                        val cyberFull = themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")
+                        if (cyberFull) {
+                            fullLayoutDetailGame = game
+                        } else {
+                            homeDetailRequest = game
+                            fullLayoutOverlay = true
+                            screen = Screen.LIBRARY
+                        }
                     },
                     onOpenConsole = { system ->
-                        fullLayoutConsole = system
-                        fullLayoutOverlay = true
-                        screen = Screen.LIBRARY
+                        val cyberFull = themeFullLayout && (riftTheme.baseId == "cyber" || riftTheme.id == "cyber")
+                        if (!cyberFull) {
+                            fullLayoutConsole = system
+                            fullLayoutOverlay = true
+                            screen = Screen.LIBRARY
+                        }
                     },
                     onLaunchApp = { app -> launchPackage(app.packageName) },
                     onOpenSettingsSection = {
-                        fullLayoutSettingsDeep = true
-                        screen = Screen.SETTINGS
+                        val themedFull = themeFullLayout && (
+                            riftTheme.baseId == "cyber" || riftTheme.id == "cyber" ||
+                                riftTheme.baseId == "aero" || riftTheme.id == "aero"
+                            )
+                        if (!themedFull) {
+                            fullLayoutSettingsDeep = true
+                            screen = Screen.SETTINGS
+                        }
                     },
                     onOpenQuickSettings = {
                         context.startActivity(android.content.Intent(context, com.overclocked.launcher.controlcenter.ControlCenterActivity::class.java))
                     },
                     onLongPressGreeting = { addWidgetPickerOpen = true },
+                    settingsHost = { page ->
+                        androidx.compose.runtime.key(page) {
+                            com.overclocked.launcher.ui.screens.SettingsScreen(
+                            onRegisterEntryClaim = { claim ->
+                                if (claim == null) screenEntryClaims.remove(Screen.SETTINGS)
+                                else screenEntryClaims[Screen.SETTINGS] = claim
+                            },
+                            restoreEntryOnReturn = settingsReturnFromSubScreen,
+                            onRestoreEntryConsumed = { settingsReturnFromSubScreen = false },
+                            // v0.1.12: no home-style picker — the
+                            // styles are widgets now.
+                            userName = userName,
+                            onUserNameChanged = { name -> scope.launch { repository.setUserName(name) } },
+                            uiScale = uiScale,
+                            onUiScaleChanged = { scale -> scope.launch { repository.setUiScale(scale) } },
+                            accentArgb = accentArgb,
+                            onAccentChanged = { argb -> scope.launch { repository.setAccentArgb(argb) } },
+                            dockSize = dockSize,
+                            onDockSizeSelected = { size -> scope.launch { repository.setDockSize(size) } },
+                            dockPosition = dockPosition,
+                            onDockPositionSelected = { position ->
+                                scope.launch { repository.setDockPosition(position) }
+                            },
+                            homeLayoutMode = homeLayoutMode,
+                            onHomeLayoutModeSelected = { mode ->
+                                scope.launch { repository.setHomeLayoutMode(mode) }
+                            },
+                            // v0.2.0, item 9: labels under the dock
+                            // icons, on every dock size.
+                            dockShowLabels = dockShowLabels,
+                            onDockShowLabelsChanged = { show ->
+                                scope.launch { repository.setDockShowLabels(show) }
+                            },
+                            // v0.2.0, item 8: battery display in the
+                            // status bar.
+                            batteryDisplay = batteryDisplay,
+                            onBatteryDisplaySelected = { mode ->
+                                scope.launch { repository.setBatteryDisplay(mode) }
+                            },
+                            dockAutoHide = dockAutoHide,
+                            onDockAutoHideSelected = { value ->
+                                scope.launch { repository.setDockAutoHide(value) }
+                            },
+                            clock24Hour = clock24Hour,
+                            onClock24HourChanged = { enabled ->
+                                scope.launch { repository.setClock24Hour(enabled) }
+                            },
+                            consoleDefaultEmulators = consoleDefaultEmulators,
+                            onConsoleDefaultEmulatorSelected = { system, emulator ->
+                                scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
+                            },
+                            consoleDriveModes = consoleDriveModes,
+                            onConsoleDriveModeSelected = { system, mode ->
+                                scope.launch { repository.setConsoleDriveMode(system, mode) }
+                            },
+                            consoleArtwork = consoleArtwork,
+                            onChangeConsoleArtwork = ::pickConsoleArtwork,
+                            onScrapeConsoleArtwork = ::scrapeConsole,
+                            onRemoveConsoleArtwork = { system ->
+                                scope.launch { repository.setConsoleArtwork(system, null) }
+                            },
+                            gridColumns = gamesGridColumns,
+                            onGridColumnsSelected = { columns ->
+                                scope.launch { repository.setGamesGridColumns(columns) }
+                            },
+                            consoleLabelPosition = consoleLabelPosition,
+                            onConsoleLabelPositionSelected = { position ->
+                                scope.launch { repository.setConsoleLabelPosition(position) }
+                            },
+                            showGameCounts = showGameCounts,
+                            onShowGameCountsChanged = { shown ->
+                                scope.launch { repository.setShowGameCounts(shown) }
+                            },
+                            homeBackground = homeBackground,
+                            lockBackground = lockBackground,
+                            onBuiltInBackgroundSelected = { bg ->
+                                scope.launch { repository.setBuiltInBackground(bg) }
+                            },
+                            onPickBackgroundImage = ::pickBackgroundImage,
+                            onRemoveCustomBackground = {
+                                scope.launch { repository.clearCustomBackgroundImage() }
+                            },
+                            onPickBackgroundGif = ::pickBackgroundGif,
+                            onRemoveBackgroundGif = {
+                                scope.launch { repository.clearBackgroundGif() }
+                            },
+                            onStockBackgroundSelected = { assetUri, target ->
+                                scope.launch { repository.setStockBackgroundGif(assetUri, target) }
+                            },
+                            quickSettingsToggles = quickSettingsToggles,
+                            onQuickSettingsTogglesChanged = { toggles ->
+                                scope.launch { repository.setQuickSettingsToggles(toggles) }
+                            },
+                            focusOutlineArgb = focusOutlineArgb,
+                            onFocusOutlineColorChanged = { argb ->
+                                scope.launch { repository.setFocusOutlineArgb(argb) }
+                            },
+                            installedApps = installedApps,
+                            appGameOverrides = appGameOverrides,
+                            onSetAppGame = { pkg, isGame ->
+                                scope.launch { repository.setAppGameOverride(pkg, isGame) }
+                            },
+                            gamesWidgetStyle = gamesWidgetStyle,
+                            onGamesWidgetStyleChanged = { st ->
+                                scope.launch { repository.setGamesWidgetStyle(st) }
+                            },
+                            focusOutlineStyle = focusOutlineStyle,
+                            onFocusOutlineStyleChanged = { style ->
+                                scope.launch { repository.setFocusOutlineStyle(style) }
+                            },
+                            focusOutlineThickness = focusOutlineThickness,
+                            onFocusOutlineThicknessChanged = { thickness ->
+                                scope.launch { repository.setFocusOutlineThickness(thickness) }
+                            },
+                            dataFolderUri = dataFolderUri,
+                            onDataFolderPicked = ::onDataFolderPicked,
+                            steamGridDbKey = steamGridDbKey,
+                            onSteamGridDbKeyChanged = ::onSteamGridDbKeyChanged,
+                            keyValid = steamGridDbKeyValid,
+                            onTestApiKey = ::testApiKey,
+                            // B72 (Wave 2): the six metadata sources'
+                            // optional logins/keys + metadata-only
+                            // scrape-all (no SteamGridDB key needed).
+                            metadataCreds = metadataCreds,
+                            onMetadataCredsChanged = { creds ->
+                                scope.launch { repository.setMetadataCredentials(creds) }
+                            },
+                            metadataScrapeStatus = metadataScrapeStatus,
+                            metadataScraping = metadataScraping,
+                            onScrapeAllMetadata = ::scrapeAllMetadata,
+                            // v0.4.5/B48: token login — the QR lives in
+                            // the L2 Steam tab and in the Settings Steam
+                            // row's own dialog; the tab/dialog report
+                            // the id + name, and sign-out clears the
+                            // encrypted tokens plus the saved id/name.
+                            steamId64 = steamId64,
+                            // v0.4.5: show the Steam persona name, never the raw id.
+                            steamDisplayName = steamDisplayName,
+                            onSteamSignedIn = { id ->
+                                scope.launch { repository.setSteamId64(id) }
+                            },
+                            onSteamSelfName = { name ->
+                                scope.launch { repository.setSteamDisplayName(name) }
+                            },
+                            onSteamSignOut = {
+                                com.overclocked.launcher.data.SteamAuth.clearTokens(context)
+                                scope.launch {
+                                    repository.setSteamId64("")
+                                    repository.setSteamDisplayName("")
+                                }
+                            },
+                            discordClientId = discordClientId,
+                            onDiscordClientIdChanged = ::onDiscordClientIdChanged,
+                            onOpenSetup = { setupOpen = true },
+                            onOpenArtwork = {
+                                artworkReturnTo = Screen.SETTINGS
+                                screen = Screen.ARTWORK
+                            },
+                            lockScreenEnabled = lockScreenEnabled,
+                            onLockScreenChanged = onLockScreenChanged,
+                            toastOverlayEnabled = toastOverlayEnabled,
+                            onToastOverlayChanged = onToastOverlayChanged,
+                            lockScreenWidgets = lockScreenWidgets,
+                            onLockScreenWidgetsChanged = { widgets ->
+                                scope.launch { repository.setLockScreenWidgets(widgets) }
+                            },
+                            overlayGranted = overlayGranted,
+                            notificationAccessGranted = notificationAccessGranted,
+                            onOpenOverlaySettings = {
+                                context.startActivity(
+                                    Permissions.overlayPermissionIntent(context)
+                                )
+                            },
+                            onOpenNotificationAccessSettings = {
+                                context.startActivity(Permissions.notificationAccessIntent())
+                            },
+                            onOpenPlatforms = {
+                                platformsReturnTo = Screen.SETTINGS
+                                screen = Screen.PLATFORMS
+                            },
+                            dockOpacity = dockOpacity,
+                            onDockOpacityChanged = { value ->
+                                scope.launch { repository.setDockOpacity(value) }
+                            },
+                            tileOpacity = tileOpacity,
+                            solidTiles = solidTiles,
+                            onSolidTilesChanged = { scope.launch { repository.setSolidTiles(it) } },
+                            reduceEffects = reduceEffects,
+                            onReduceEffectsChanged = { scope.launch { repository.setReduceEffects(it) } },
+                            showControllerHints = showControllerHints,
+                            onShowControllerHintsChanged = { scope.launch { repository.setShowControllerHints(it) } },
+                            onTileOpacityChanged = { value ->
+                                scope.launch { repository.setTileOpacity(value) }
+                            },
+                            romFolders = romFolders,
+                            parentRomFolder = parentRomFolder,
+                            parentMatchedSystems = parentMatchedSystems,
+                            games = visibleGames,
+                            controllerType = controllerType,
+                            onControllerTypeSelected = { type ->
+                                scope.launch { repository.setControllerType(type) }
+                            },
+                            onPickFolder = ::pickFolder,
+                            onUnlinkFolder = { system, uri ->
+                                scope.launch {
+                                    repository.removeRomFolder(system, uri)
+                                    doRescan()
+                                }
+                            },
+                            onPickParentFolder = { parentFolderPicker.launch(null) },
+                            droidDeckFolder = droidDeckFolder,
+                            droidDeckGameCount = importedPcGames.size,
+                            onPickDroidDeckFolder = { droidDeckFolderPicker.launch(null) },
+                            onUnlinkParentFolder = {
+                                scope.launch {
+                                    repository.removeParentRomFolder()
+                                    doRescan()
+                                }
+                            },
+                            onRescan = ::doRescan,
+                            scanning = scanning,
+                            bottomClearance = 0.dp,
+                            repository = repository,
+                            initialPage = page,
+                            requestedPage = page,
+                            pageRequestCount = 1,
+                            updateAutoDownload = updateAutoDownload,
+                            onUpdateAutoDownloadConsumed = { updateAutoDownload = false },
+                            onUpdateAvailable = { tag, versionCode ->
+                                updatePrompt = tag to versionCode
+                            }
+                        ,
+                            cyberdeckHosted = riftTheme.baseId == "cyber" || riftTheme.id == "cyber",
+                            y2kHosted = riftTheme.baseId == "aero" || riftTheme.id == "aero",
+                        )
+                        }
+                    },
                 )
+
+                fullLayoutDetailGame?.let { game ->
+                    com.overclocked.launcher.ui.components.GameDetailScreen(
+                        game = game,
+                        metadata = gameMetadata[game.id],
+                        emulatorLabel = emulatorForGame(game),
+                        playtime = playtime["game:${game.id}"],
+                        artworkPath = gameArtwork[game.id],
+                        heroArtworkPath = gameHeroArtwork[game.id],
+                        onPlay = { fullLayoutDetailGame = null; launchGame(game) },
+                        onFetchMetadata = { fetchMetadataFor(game, force = true) },
+                        onSaveMetadata = { metadata ->
+                            scope.launch { repository.setGameMetadata(game.id, metadata.copy(userEdited = true)) }
+                        },
+                        onDismiss = { fullLayoutDetailGame = null },
+                    )
+                }
 
                 LauncherThemedOverlays()
             }
@@ -8361,6 +8673,7 @@ private fun DrawLauncherChrome(
     onOpenSettingsSection: () -> Unit,
     onOpenQuickSettings: () -> Unit,
     onLongPressGreeting: () -> Unit,
+    settingsHost: (@androidx.compose.runtime.Composable (String) -> Unit)? = null,
 ) {
     com.overclocked.launcher.ui.screens.LauncherV2Chrome(
         theme = theme,
@@ -8391,6 +8704,7 @@ private fun DrawLauncherChrome(
         onOpenSettingsSection = onOpenSettingsSection,
         onOpenQuickSettings = onOpenQuickSettings,
         onLongPressGreeting = onLongPressGreeting,
+        settingsHost = settingsHost,
     )
 }
 

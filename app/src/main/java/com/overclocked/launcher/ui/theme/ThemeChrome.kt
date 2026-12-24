@@ -2,19 +2,9 @@ package com.overclocked.launcher.ui.theme
 
 import android.media.AudioManager
 import android.media.ToneGenerator
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -27,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.RiftThemeLive
 import com.overclocked.launcher.data.RiftThemePack
 import com.overclocked.launcher.data.ThemeCornerStyle
+import com.overclocked.launcher.data.ThemeNavStyle
 
 /** ClusterTune always uses the Cyberpunk games-list chamfer, styled per theme. */
 val ClusterTuneCardShape: Shape = ChamferShape(12.dp)
@@ -139,39 +130,14 @@ fun playGlitchBuzz() {
     }
 }
 
-/** Scanlines, RGB split bars, and flicker. Used on Cyberpunk box art and deck reshapes. */
-fun Modifier.cyberGlitchSafe(): Modifier = cyberGlitch(active = true, strong = false)
+/**
+ * The old Cyberpunk overlay drew a scanning tear line on top of menus
+ * about once a second. That overlay is gone. Static scanlines stay on
+ * the theme backdrop, behind the UI. Call sites can keep this modifier.
+ */
+fun Modifier.cyberGlitchSafe(): Modifier = this
 
-fun Modifier.cyberGlitch(active: Boolean = true, strong: Boolean = false): Modifier = composed {
-    if (!active) return@composed this
-    val pulse by rememberInfiniteTransition(label = "cyberGlitch").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(if (strong) 420 else 1400, easing = LinearEasing), RepeatMode.Restart),
-        label = "cyberGlitchPulse",
-    )
-    drawWithContent {
-        drawContent()
-        val h = size.height
-        val w = size.width
-        var y = 0f
-        while (y < h) {
-            drawLine(Color.Black.copy(alpha = if (strong) 0.28f else 0.16f), Offset(0f, y), Offset(w, y), 1.2f)
-            y += if (strong) 3f else 4.5f
-        }
-        val tearY = (pulse * h).coerceIn(0f, h - 3f)
-        val split = if (strong) 4.5f else 2f
-        drawRect(Color(0x88FF2BD6), Offset(split, tearY), Size(w, if (strong) 4f else 2.2f))
-        drawRect(Color(0x8800F0FF), Offset(-split, tearY + 2.5f), Size(w, if (strong) 3f else 1.8f))
-        drawRect(Color(0x55FFE14A), Offset(0f, tearY + 5f), Size(w, if (strong) 1.6f else 1f))
-        if (strong && pulse > 0.82f) {
-            drawRect(Color.White.copy(alpha = 0.10f), Offset.Zero, size)
-        }
-        if (strong && pulse < 0.08f) {
-            drawRect(Color.Black.copy(alpha = 0.18f), Offset.Zero, size)
-        }
-    }
-}
+fun Modifier.cyberGlitch(active: Boolean = true, strong: Boolean = false): Modifier = this
 
 class ChamferShape(private val cut: Dp) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
@@ -188,3 +154,39 @@ class ChamferShape(private val cut: Dp) : Shape {
         return Outline.Generic(path)
     }
 }
+
+/** Extra space reserved so non-stock status chrome does not cover content. */
+data class ThemeChromeInsets(
+    val start: Dp = 0.dp,
+    val end: Dp = 0.dp,
+    val top: Dp = 0.dp,
+    val bottom: Dp = 0.dp,
+)
+
+val ThemeRightSidebarWidth = 36.dp
+val ThemeBottomStatusHeight = 44.dp
+
+/**
+ * Shared across themes, widget-only layouts, and remixes.
+ * Stock Rift keeps the top status bar. Any other placement
+ * (right sidebar, bottom strip) reports the edge it occupies.
+ */
+fun themeChromeInsets(
+    pack: RiftThemePack = RiftThemeLive.pack,
+    showStatus: Boolean = true,
+    fullLayout: Boolean = false,
+): ThemeChromeInsets {
+    if (!showStatus) return ThemeChromeInsets()
+    return when (pack.slots.nav) {
+        ThemeNavStyle.LEFT_TELEMETRY -> ThemeChromeInsets(end = ThemeRightSidebarWidth)
+        ThemeNavStyle.ICON_RIBBON, ThemeNavStyle.CABINET_TABS ->
+            if (fullLayout) ThemeChromeInsets() else ThemeChromeInsets(bottom = ThemeBottomStatusHeight)
+        else -> ThemeChromeInsets()
+    }
+}
+
+fun themeUsesRightSidebar(pack: RiftThemePack = RiftThemeLive.pack): Boolean =
+    pack.slots.nav == ThemeNavStyle.LEFT_TELEMETRY
+
+fun themeUsesBottomStatus(pack: RiftThemePack = RiftThemeLive.pack): Boolean =
+    pack.slots.nav == ThemeNavStyle.ICON_RIBBON || pack.slots.nav == ThemeNavStyle.CABINET_TABS

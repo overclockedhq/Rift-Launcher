@@ -55,9 +55,11 @@ import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.SteamChat
+import com.overclocked.launcher.ui.theme.LocalOverlayChrome
 import com.overclocked.launcher.ui.theme.LocalSolidTiles
 import com.overclocked.launcher.ui.theme.LocalTileAlpha
 import com.overclocked.launcher.ui.theme.clickable
+import com.overclocked.launcher.ui.theme.rememberOverlayChrome
 
 /**
  * v0.4.3: the L2 social panel — Steam + Discord friends, with Discord
@@ -148,7 +150,8 @@ fun SocialPanel(
     var containerFocused by remember { mutableStateOf(false) }
     /** The first-row requester of the tab currently showing. */
     fun activeFirstFocus(): FocusRequester = if (tab == SocialTab.STEAM) steamFirstFocus else discordFirstFocus
-    val shape = RoundedCornerShape(28.dp)
+    val overlay = rememberOverlayChrome()
+    val shape = if (overlay.themed) overlay.panelShape else RoundedCornerShape(28.dp)
 
     // v0.4.5: grow-open morph, same timing/easing as the Notifications
     // panel (360ms emphasized decelerate open, 280ms emphasized
@@ -187,7 +190,7 @@ fun SocialPanel(
         }
     }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val panelRadiusPx = with(density) { 28.dp.toPx() }
+    val panelRadiusPx = with(density) { (if (overlay.themed) overlay.morphRadius else 28.dp).toPx() }
     val seedW = with(density) { 200.dp.toPx() }
     val seedH = with(density) { 64.dp.toPx() }
     /** The clip rect at progress t, in the panel's local px. */
@@ -278,6 +281,7 @@ fun SocialPanel(
             dismissOnClickOutside = false,
         ),
     ) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalOverlayChrome provides overlay) {
     // B65: the key handler lives on this root Box, not the panel
     // container. Preview key events travel root -> focused node, so
     // B / L2 / L1 / R1 now work no matter which node inside the
@@ -332,7 +336,7 @@ fun SocialPanel(
         Box(
             Modifier.fillMaxSize()
                 .graphicsLayer { alpha = anim.value }
-                .background(Color(0x80080710))
+                .background(if (overlay.themed) overlay.scrim else Color(0x80080710))
                 .pointerInput(Unit) { detectTapGestures { onClose() } }
         )
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -360,8 +364,16 @@ fun SocialPanel(
                 // it. At 100% this is exactly the old solid panel;
                 // at 0% the home screen shows through (dimmed by the
                 // scrim), the same way home tiles go see-through.
-                .background(Cc.Bg.copy(alpha = if (LocalSolidTiles.current) 1f else LocalTileAlpha.current), shape)
-                .border(1.dp, accent.copy(alpha = 0.38f), shape)
+                .background(
+                    if (overlay.themed) overlay.panelFill
+                    else Cc.Bg.copy(alpha = if (LocalSolidTiles.current) 1f else LocalTileAlpha.current),
+                    shape,
+                )
+                .border(
+                    if (overlay.themed) overlay.borderWidth else 1.dp,
+                    if (overlay.themed) overlay.border else accent.copy(alpha = 0.38f),
+                    shape,
+                )
                 // B65: tap absorber only — NOT the theme clickable.
                 // That wrapper is focusable and draws the focus ring
                 // at the node's bounds, so whenever focus stranded
@@ -393,11 +405,15 @@ fun SocialPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Friends", style = riftTitle(26f, 800, Cc.Ink, 1.1f))
+                    Text(
+                        if (overlay.themed) overlay.friendsTitle else "Friends",
+                        style = if (overlay.themed && overlay.monoTitles) mono(22f, 800, overlay.ink)
+                        else riftTitle(26f, 800, if (overlay.themed) overlay.ink else Cc.Ink, 1.1f),
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "L2 or B to close · L1 / R1 to switch tabs",
-                        style = sans(12.5f, 600, Cc.Muted),
+                        if (overlay.themed) overlay.friendsHint else "L2 or B to close · L1 / R1 to switch tabs",
+                        style = sans(12.5f, 600, if (overlay.themed) overlay.muted else Cc.Muted),
                     )
                 }
                 // Logo tabs: Steam + Discord marks, not text labels.
@@ -503,11 +519,15 @@ fun SocialPanel(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
-                Text("L2 · Friends", style = mono(11f, 500, Cc.Faint))
+                Text(
+                    if (overlay.themed) overlay.friendsFooter else "L2 · Friends",
+                    style = mono(11f, 500, if (overlay.themed) overlay.muted else Cc.Faint),
+                )
             }
         }
     }
     }
+    } // CompositionLocalProvider
     } // Dialog
 }
 
@@ -520,14 +540,21 @@ private fun LogoTab(
     contentDescription: String,
     onClick: () -> Unit,
 ) {
+    val overlay = LocalOverlayChrome.current
+    val chip = if (overlay.themed) overlay.chipShape else RoundedCornerShape(14.dp)
     Box(
         Modifier
             .size(52.dp)
-            .background(if (selected) Cc.Card2 else Cc.SegBg, RoundedCornerShape(14.dp))
+            .background(
+                if (overlay.themed) overlay.rowFill else if (selected) Cc.Card2 else Cc.SegBg,
+                chip,
+            )
             .border(
-                1.dp,
-                if (selected) activeTint.copy(alpha = 0.65f) else Cc.Line,
-                RoundedCornerShape(14.dp),
+                if (overlay.themed) overlay.borderWidth else 1.dp,
+                if (overlay.themed) {
+                    if (selected) overlay.themeAccent.copy(alpha = 0.85f) else overlay.border
+                } else if (selected) activeTint.copy(alpha = 0.65f) else Cc.Line,
+                chip,
             )
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
