@@ -327,7 +327,7 @@ object UpdateAlerts {
      * is not GitHub and always runs. Per-request pacing and
      * rate-limit header recording live in [GitHubBudget.get].
      *
-     * Two cases fetch unconditionally (no If-None-Match):
+     * Three cases fetch unconditionally (no If-None-Match):
      * - [force] (the Downloads Refresh button): a manual refresh
      *   re-reads GitHub for real instead of re-confirming ETags.
      * - A driver with no stored live heads ([storedHeads] has no
@@ -339,6 +339,9 @@ object UpdateAlerts {
      *   captures the heads and refreshes the ETag; steady state
      *   resumes from there. Alert semantics are untouched — the
      *   currents diff against last-seen exactly as on a 200.
+     * - An emulator whose cached state has a build-stamp tag and
+     *   no release title yet: a 304 would never store the SemVer
+     *   Downloads needs to clear Xendroid+ after install.
      */
     private suspend fun pollCatalog(
         context: Context,
@@ -381,6 +384,7 @@ object UpdateAlerts {
 
             // Emulators: one stream each, latest stable release.
             // The same fetch picks the Downloads APK (0.5.7 merge).
+            val storedEmuStates = DownloadsHub.emulatorStates(context).first()
             for (entry in EmulatorCatalog.entries.filter { it.hasDirectDownload }) {
                 jobs += async(Dispatchers.IO) {
                     val repo = entry.githubRepo ?: entry.forgejoRepo ?: return@async
@@ -390,7 +394,19 @@ object UpdateAlerts {
                     } else {
                         "https://git.eden-emu.dev/api/v1/repos/$repo/releases?limit=10"
                     }
-                    val fetch = fetchReleases(context, url, repo, etags, unconditional = force, manual = manual)
+                    // Pre-releaseName caches 304 forever, so the
+                    // Xendroid+ SemVer in the release title would
+                    // never land. One unconditional fetch fills it.
+                    val stored = storedEmuStates[entry.id]
+                    val needsReleaseName = stored != null &&
+                        stored.apkUrl.isNotBlank() &&
+                        stored.releaseName.isBlank() &&
+                        !looksLikeAppVersion(stored.tag)
+                    val fetch = fetchReleases(
+                        context, url, repo, etags,
+                        unconditional = force || needsReleaseName,
+                        manual = manual
+                    )
                     synchronized(out) {
                         if (fetch.responded) sawResponse = true
                         fetch.rateLimitedResetAtMs?.let { rateLimitedResetAtMs = it }
@@ -423,6 +439,7 @@ object UpdateAlerts {
                                 fetchedAt = now,
                                 error = false,
                                 publishedAt = latest.published_at,
+                                releaseName = latest.name,
                             )
                         } else {
                             Log.w(TAG, "Latest ${entry.name} release ${latest.tag_name} has no usable APK asset")

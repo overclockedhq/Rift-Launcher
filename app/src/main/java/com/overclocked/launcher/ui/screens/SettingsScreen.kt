@@ -4039,7 +4039,9 @@ private fun DownloadsEntryContent(
     // so Downloads can tell "update available" from versions
     // instead of guessing. installedPkgs stays the existence set
     // the checkmarks already use.
-    var installedVersions by remember { mutableStateOf<Map<String, Pair<String?, Long>>>(emptyMap()) }
+    var installedVersions by remember {
+        mutableStateOf<Map<String, com.overclocked.launcher.data.InstalledEmulatorVersion>>(emptyMap())
+    }
     fun refreshInstalled() {
         val found = EmulatorCatalog.entries.flatMap {
             listOfNotNull(it.packageName, it.altPackageName)
@@ -4048,7 +4050,11 @@ private fun DownloadsEntryContent(
                 val info = context.packageManager.getPackageInfo(
                     pkg, PackageManager.PackageInfoFlags.of(0)
                 )
-                pkg to (info.versionName to info.lastUpdateTime)
+                pkg to com.overclocked.launcher.data.InstalledEmulatorVersion(
+                    versionName = info.versionName,
+                    versionCode = info.longVersionCode,
+                    lastUpdateTime = info.lastUpdateTime
+                )
             }.getOrNull()
         }.toMap()
         installedVersions = found
@@ -4131,21 +4137,19 @@ private fun DownloadsEntryContent(
     // Dec 15 (Chris): emulators with updates available sort to
     // the TOP, newest update first; the rest stay alphabetical.
     // "Update available" is version-based (installed version vs
-    // latest tag), with release-date and alert fallbacks for
-    // unparseable tags — never raw string inequality, and never
-    // on error/blank states. The catalog order is untouched;
+    // latest comparable release version), with versionCode,
+    // release-date, and alert fallbacks for stamp tags such as
+    // Xendroid+. Never raw string inequality, and never on
+    // error/blank states. The catalog order is untouched;
     // this is a display sort over the GPU-filtered list.
     fun emuHasUpdate(entry: EmulatorEntry): Boolean {
         val state = emuStates[entry.id] ?: return false
         if (!entry.hasDirectDownload || state.error || state.tag.isBlank()) return false
         val installed = listOfNotNull(entry.packageName, entry.altPackageName)
             .firstNotNullOfOrNull { installedVersions[it] } ?: return false
-        val cmp = com.overclocked.launcher.data.compareVersions(installed.first, state.tag)
-        return when {
-            cmp != null -> cmp < 0
-            com.overclocked.launcher.data.emulatorPublishedAtMs(state) > installed.second -> true
-            else -> alertByEmuId[entry.id]?.tag == state.tag
-        }
+        return com.overclocked.launcher.data.emulatorHasUpdate(
+            installed, state, alertByEmuId[entry.id]?.tag
+        )
     }
     val visibleEmus = EmulatorCatalog.entries
         .filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }

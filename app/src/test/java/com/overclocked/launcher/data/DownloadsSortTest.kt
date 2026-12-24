@@ -50,4 +50,38 @@ class DownloadsSortTest {
         assertEquals(0L, emulatorPublishedAtMs(state.copy(publishedAt = "not-a-date")))
         assertEquals(0L, emulatorPublishedAtMs(null))
     }
+
+    @Test
+    fun `xendroid plus tag is a build stamp, semver comes from the release title`() {
+        assertEquals(null, latestComparableVersion("XenDroid-v261-6e5400e6"))
+        assertEquals("0.5.6", latestComparableVersion("XenDroid-v261-6e5400e6", "Xendroid+ 0.5.6"))
+        assertEquals(261L, releaseBuildNumber("XenDroid-v261-6e5400e6"))
+        assertEquals("v1.2.3", latestComparableVersion("v1.2.3", "Whatever 9.9.9"))
+        assertTrue(looksLikeAppVersion("0.5.6"))
+        assertTrue(looksLikeAppVersion("v12"))
+        assertTrue(!looksLikeAppVersion("6e5400e6"))
+        assertTrue(!looksLikeAppVersion("XenDroid-v261-6e5400e6"))
+    }
+
+    @Test
+    fun `xendroid plus is current after installing the latest build`() {
+        val latest = EmulatorLiveState(
+            tag = "XenDroid-v261-6e5400e6",
+            apkUrl = "u", apkName = "a.apk", apkSize = 1L, fetchedAt = 0L,
+            publishedAt = "2026-12-15T23:57:42Z",
+            releaseName = "Xendroid+ 0.5.6"
+        )
+        val installedLatest = InstalledEmulatorVersion("0.5.6", 261L, 1_766_000_000_000L)
+        val installedOlder = InstalledEmulatorVersion("0.5.5", 256L, 1_765_000_000_000L)
+        assertTrue(!emulatorHasUpdate(installedLatest, latest))
+        assertTrue(emulatorHasUpdate(installedOlder, latest))
+        // Cached state from before releaseName was stored still
+        // clears via versionCode vs the build stamp.
+        val cached = latest.copy(releaseName = "")
+        assertTrue(!emulatorHasUpdate(installedLatest, cached))
+        assertTrue(emulatorHasUpdate(installedOlder, cached))
+        // The old tag-only compare treated the hash fragment as 6
+        // and kept 0.5.6 marked as outdated.
+        assertTrue(compareVersions("0.5.6", "XenDroid-v261-6e5400e6")!! < 0)
+    }
 }

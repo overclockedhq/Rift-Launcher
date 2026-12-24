@@ -124,6 +124,9 @@ import com.overclocked.launcher.data.BatterySample
 import com.overclocked.launcher.data.DownloadsHub
 import com.overclocked.launcher.data.EmulatorCatalog
 import com.overclocked.launcher.data.EmulatorLiveState
+import com.overclocked.launcher.data.InstalledEmulatorVersion
+import com.overclocked.launcher.data.emulatorHasUpdate
+import com.overclocked.launcher.data.latestComparableVersion
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.HomeWidget
 import com.overclocked.launcher.data.HomeWidgetType
@@ -5263,30 +5266,6 @@ private fun StorageVolumeRow(label: String, volume: VolumeStats, barColor: Color
     WidgetBar(fraction, barColor, heightDp = 7f)
 }
 
-/** Leading dotted-numeric version parts ("v1.8.1-beta" -> [1, 8, 1]), or null. */
-internal fun parseVersionParts(raw: String): List<Int>? {
-    val cleaned = raw.trim().removePrefix("v").removePrefix("V")
-    val match = Regex("^[0-9]+(\\.[0-9]+)*").find(cleaned) ?: return null
-    return match.value.split(".").mapNotNull { it.toIntOrNull() }.takeIf { it.isNotEmpty() }
-}
-
-/**
- * True only when both versions parse as dotted numbers and the
- * latest is strictly newer — anything unparseable is "unknown",
- * never claimed as an update.
- */
-internal fun isNewerVersion(latest: String, installed: String): Boolean {
-    val l = parseVersionParts(latest) ?: return false
-    val i = parseVersionParts(installed) ?: return false
-    val n = maxOf(l.size, i.size)
-    for (idx in 0 until n) {
-        val lv = l.getOrElse(idx) { 0 }
-        val iv = i.getOrElse(idx) { 0 }
-        if (lv != iv) return lv > iv
-    }
-    return false
-}
-
 internal data class EmulatorUpdate(val name: String, val tag: String)
 
 /**
@@ -5307,14 +5286,19 @@ internal fun emulatorUpdates(
         val installed = listOfNotNull(entry.packageName, entry.altPackageName)
             .firstNotNullOfOrNull { pkg ->
                 runCatching {
-                    pm.getPackageInfo(
+                    val info = pm.getPackageInfo(
                         pkg,
                         android.content.pm.PackageManager.PackageInfoFlags.of(0)
-                    ).versionName
+                    )
+                    InstalledEmulatorVersion(
+                        versionName = info.versionName,
+                        versionCode = info.longVersionCode,
+                        lastUpdateTime = info.lastUpdateTime
+                    )
                 }.getOrNull()
             } ?: return@mapNotNull null
-        if (isNewerVersion(state.tag, installed)) {
-            EmulatorUpdate(entry.name, state.tag)
+        if (emulatorHasUpdate(installed, state)) {
+            EmulatorUpdate(entry.name, latestComparableVersion(state.tag, state.releaseName) ?: state.tag)
         } else null
     }
 }
@@ -5365,13 +5349,18 @@ internal fun emulatorStatusRows(
         val installed = listOfNotNull(entry.packageName, entry.altPackageName)
             .firstNotNullOfOrNull { pkg ->
                 runCatching {
-                    pm.getPackageInfo(
+                    val info = pm.getPackageInfo(
                         pkg,
                         android.content.pm.PackageManager.PackageInfoFlags.of(0)
-                    ).versionName
+                    )
+                    InstalledEmulatorVersion(
+                        versionName = info.versionName,
+                        versionCode = info.longVersionCode,
+                        lastUpdateTime = info.lastUpdateTime
+                    )
                 }.getOrNull()
             } ?: return@mapNotNull null
-        val ready = isNewerVersion(state.tag, installed)
+        val ready = emulatorHasUpdate(installed, state)
         EmulatorStatusRow(
             name = entry.name,
             status = when {
