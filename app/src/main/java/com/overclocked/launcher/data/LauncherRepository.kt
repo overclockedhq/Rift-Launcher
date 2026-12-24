@@ -2575,12 +2575,19 @@ class LauncherRepository(private val context: Context) {
      */
     val libraryViewMode: Flow<GamesViewMode> =
         context.launcherDataStore.data.map { prefs ->
-            if (prefs[libraryViewModeKey] == GamesViewMode.COVER_FLOW.name) GamesViewMode.COVER_FLOW
-            else GamesViewMode.GRID
+            when (prefs[libraryViewModeKey]) {
+                GamesViewMode.COVER_FLOW.name -> GamesViewMode.COVER_FLOW
+                GamesViewMode.LIST.name -> GamesViewMode.LIST
+                else -> GamesViewMode.GRID
+            }
         }
 
     suspend fun setLibraryViewMode(mode: GamesViewMode) {
-        val stored = if (mode == GamesViewMode.COVER_FLOW) GamesViewMode.COVER_FLOW else GamesViewMode.GRID
+        val stored = when (mode) {
+            GamesViewMode.COVER_FLOW -> GamesViewMode.COVER_FLOW
+            GamesViewMode.LIST -> GamesViewMode.LIST
+            else -> GamesViewMode.GRID
+        }
         context.launcherDataStore.edit { it[libraryViewModeKey] = stored.name }
     }
 

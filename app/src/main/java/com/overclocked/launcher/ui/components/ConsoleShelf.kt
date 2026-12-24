@@ -325,14 +325,19 @@ private fun ConsoleArtColumn(
             // Hardware line art centred at 38% height, 72% wide.
             val lineArtW = colW * 0.72f
             val lineArtH = lineArtW / 1.6f
-            ConsoleLineArt(
+            PackIconImage(
                 system = system,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(top = (colH * 0.38f - lineArtH / 2f).coerceAtLeast(0.dp))
                     .width(lineArtW)
                     .height(lineArtH)
-            )
+            ) {
+                ConsoleLineArt(
+                    system = system,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         // Right-edge fade into the panel.
         Box(
@@ -893,7 +898,9 @@ private fun ConsoleShelfRow(
                 .background(Brush.linearGradient(listOf(fieldStart, fieldEnd)))
                 .padding(unit * 0.5f)
         ) {
-            ConsoleLineArt(system = system, modifier = Modifier.fillMaxSize())
+            PackIconImage(system = system, modifier = Modifier.fillMaxSize()) {
+                ConsoleLineArt(system = system, modifier = Modifier.fillMaxSize())
+            }
         }
         Spacer(Modifier.width(unit * 1.3f))
         Column(Modifier.weight(1f)) {

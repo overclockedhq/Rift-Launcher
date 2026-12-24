@@ -92,6 +92,7 @@ fun tileCardColor(): Color =
  */
 val GlassTile: Color
     get() {
+        com.overclocked.launcher.data.RiftCustomizationStore.current().tileArgb?.let { return Color(it) }
         val pack = com.overclocked.launcher.data.RiftThemeLive.pack
         return if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xC716151B)
         else Color(pack.surface)
@@ -291,7 +292,7 @@ fun overclockedColorScheme(accent: Color): ColorScheme {
 private val Base = Typography()
 private fun TextStyle.riftTitle() = copy(fontFamily = com.overclocked.launcher.controlcenter.RiftTitleFont)
 private fun TextStyle.riftBody() = copy(fontFamily = com.overclocked.launcher.controlcenter.RiftBodyFont)
-val OverclockedTypography = Typography(
+val OverclockedTypography: Typography get() = Typography(
     displayLarge = Base.displayLarge.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
     displayMedium = Base.displayMedium.riftTitle().copy(fontWeight = FontWeight.ExtraBold),
     displaySmall = Base.displaySmall.riftTitle().copy(fontWeight = FontWeight.ExtraBold),

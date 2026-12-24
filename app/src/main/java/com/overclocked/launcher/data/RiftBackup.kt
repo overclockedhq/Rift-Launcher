@@ -102,6 +102,7 @@ object RiftBackup {
             .putString("remixes", root.optString("themeRemixes", "[]"))
             .apply()
         RiftThemeStore.init(context)
+        RiftCustomizationStore.init(context)
         val overlay = root.optString("overlayConfig")
         if (overlay.isNotBlank()) CcRepository(context).importJson(overlay)
         DualScreenPrefs.init(context)

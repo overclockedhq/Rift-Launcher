@@ -349,6 +349,15 @@ class MainActivity : ComponentActivity() {
                 KeyEvent(event.downTime, event.eventTime, event.action, KeyEvent.KEYCODE_DPAD_CENTER, event.repeatCount, event.metaState)
             )
         }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                    com.overclocked.launcher.data.UiSounds.playFocus()
+                KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER ->
+                    com.overclocked.launcher.data.UiSounds.playSelect()
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -696,6 +705,12 @@ fun LauncherApp(
         com.overclocked.launcher.data.RetroAchievements.init(context)
         com.overclocked.launcher.data.RiftThemeStore.init(context)
         com.overclocked.launcher.data.ThemeLayoutStore.init(context)
+        com.overclocked.launcher.data.RiftCustomizationStore.init(context)
+    }
+    val customization by com.overclocked.launcher.data.RiftCustomizationStore.state.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(customization.revision, customization.titleFontPath, customization.bodyFontPath) {
+        com.overclocked.launcher.data.RiftCustomizationStore.applyFonts(context, customization)
+        com.overclocked.launcher.data.RiftCustomizationStore.applyColors(customization)
     }
     val scope = rememberCoroutineScope()
     val repository = remember { LauncherRepository(context.applicationContext) }
@@ -4683,6 +4698,7 @@ fun LauncherApp(
         // Rift Resume: taps during a dive are ignored (the dive
         // owns the next ~700 ms; Back/Home cancel it instead).
         if (resumeUi.diveActive) return
+        com.overclocked.launcher.data.UiSounds.playLaunch()
         // Rift Resume: a still-running session for THIS game
         // resumes through the tear instead of cold-launching.
         // A different game on the same emulator never matches
@@ -5503,9 +5519,11 @@ fun LauncherApp(
     // Focus outline (v0.1.8, item 2): the app-wide indication — an
     // outline in the chosen color (defaulting to the accent) in the
     // chosen style — so every clickable draws the same focus mark.
-    val focusIndication = remember(focusOutlineArgb, focusOutlineStyle, focusOutlineThickness) {
+    val customFocusArgb = customization.focusArgb
+    val resolvedFocusArgb = customFocusArgb ?: focusOutlineArgb ?: accentArgb
+    val focusIndication = remember(resolvedFocusArgb, focusOutlineStyle, focusOutlineThickness) {
         FocusOutlineIndication(
-            color = Color(focusOutlineArgb ?: accentArgb),
+            color = Color(resolvedFocusArgb),
             style = focusOutlineStyle,
             thicknessDp = focusOutlineThickness
         )
@@ -5530,7 +5548,7 @@ fun LauncherApp(
         // v0.1.11: the explicit focus outline (Modifier.focusOutline)
         // reads the same color / style directly, so it draws even if
         // the indication chain does not.
-        LocalFocusOutlineColor provides Color(focusOutlineArgb ?: accentArgb),
+        LocalFocusOutlineColor provides Color(resolvedFocusArgb),
         LocalFocusOutlineStyle provides focusOutlineStyle,
         LocalFocusOutlineThickness provides focusOutlineThickness,
         com.overclocked.launcher.ui.components.LocalGamesWidgetStyle provides gamesWidgetStyle,
@@ -7371,16 +7389,41 @@ fun LauncherApp(
                 AnimatedContent(
                     targetState = screen,
                     transitionSpec = {
-                        val forward = targetState.ordinal > initialState.ordinal
-                        val enter = slideInHorizontally(
-                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                            initialOffsetX = { if (forward) it / 3 else -it / 3 }
-                        ) + fadeIn(animationSpec = tween(250))
-                        val exit = slideOutHorizontally(
-                            animationSpec = tween(300, easing = FastOutSlowInEasing),
-                            targetOffsetX = { if (forward) -it / 3 else it / 3 }
-                        ) + fadeOut(animationSpec = tween(200))
-                        enter togetherWith exit
+                        val style = customization.transition
+                        val instant = reduceEffects || style == com.overclocked.launcher.data.TransitionStyle.INSTANT
+                        val enterMs = com.overclocked.launcher.data.RiftCustomizationStore.motionDurationMs(300, reduceEffects)
+                        val fadeMs = com.overclocked.launcher.data.RiftCustomizationStore.motionDurationMs(250, reduceEffects)
+                        if (instant || enterMs == 0) {
+                            fadeIn(animationSpec = tween(0)) togetherWith fadeOut(animationSpec = tween(0))
+                        } else {
+                            val forward = targetState.ordinal > initialState.ordinal
+                            when (style) {
+                                com.overclocked.launcher.data.TransitionStyle.FADE ->
+                                    fadeIn(animationSpec = tween(fadeMs)) togetherWith fadeOut(animationSpec = tween(fadeMs))
+                                com.overclocked.launcher.data.TransitionStyle.SLIDE -> {
+                                    val enter = slideInHorizontally(
+                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { if (forward) it / 3 else -it / 3 }
+                                    )
+                                    val exit = slideOutHorizontally(
+                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
+                                        targetOffsetX = { if (forward) -it / 3 else it / 3 }
+                                    )
+                                    enter togetherWith exit
+                                }
+                                else -> {
+                                    val enter = slideInHorizontally(
+                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
+                                        initialOffsetX = { if (forward) it / 3 else -it / 3 }
+                                    ) + fadeIn(animationSpec = tween(fadeMs))
+                                    val exit = slideOutHorizontally(
+                                        animationSpec = tween(enterMs, easing = FastOutSlowInEasing),
+                                        targetOffsetX = { if (forward) -it / 3 else it / 3 }
+                                    ) + fadeOut(animationSpec = tween(com.overclocked.launcher.data.RiftCustomizationStore.motionDurationMs(200, reduceEffects)))
+                                    enter togetherWith exit
+                                }
+                            }
+                        }
                     },
                     label = "tab-switch"
                 ) { targetScreen ->

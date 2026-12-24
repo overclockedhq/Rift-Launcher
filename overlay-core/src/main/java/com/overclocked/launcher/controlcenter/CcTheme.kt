@@ -78,7 +78,7 @@ val PlexMono = FontFamily(
  */
 
 /** Title role: screen/widget/game headings. */
-val RiftTitleFont = FontFamily(
+val DefaultRiftTitleFont = FontFamily(
     Font(R.font.space_grotesk_400, FontWeight.Normal),
     Font(R.font.space_grotesk_500, FontWeight.Medium),
     Font(R.font.space_grotesk_600, FontWeight.SemiBold),
@@ -86,13 +86,19 @@ val RiftTitleFont = FontFamily(
 )
 
 /** Button + body role: pill/chip labels, settings text, paragraphs. */
-val RiftBodyFont = FontFamily(
+val DefaultRiftBodyFont = FontFamily(
     Font(R.font.plus_jakarta_sans_400, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans_500, FontWeight.Medium),
     Font(R.font.plus_jakarta_sans_600, FontWeight.SemiBold),
     Font(R.font.plus_jakarta_sans_700, FontWeight.Bold),
     Font(R.font.plus_jakarta_sans_800, FontWeight.ExtraBold),
 )
+
+/** Live title family. Font system C until a custom title font is applied. */
+var RiftTitleFont: FontFamily = DefaultRiftTitleFont
+
+/** Live body family. Font system C until a custom body font is applied. */
+var RiftBodyFont: FontFamily = DefaultRiftBodyFont
 
 /** Mono role: stats, numbers, kickers, axis labels. */
 val RiftMonoFont = FontFamily(

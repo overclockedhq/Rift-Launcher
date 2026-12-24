@@ -91,7 +91,10 @@ fun ButtonGlyph(key: String, xboxColor: Color?, size: Dp = 18.dp, fontSp: Float 
     val theme = com.overclocked.launcher.ui.theme.LocalRiftTheme.current
     if (isDpadKey(key)) { DpadGlyph(key, size); return }
     if (!isFace(key)) { KeyCap(controllerKeyLabel(key, type) ?: key, size, fontSp); return }
-    if (theme.id != com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
+    val glyphOverride = com.overclocked.launcher.data.RiftCustomizationStore.current().glyphOverride
+    val useThemeGlyphs = glyphOverride != com.overclocked.launcher.data.GlyphOverride.FOLLOW_THEME ||
+        theme.id != com.overclocked.launcher.data.RiftThemePack.GLASS_ID
+    if (useThemeGlyphs) {
         ThemedFaceGlyph(key, theme, size, fontSp)
         return
     }
@@ -120,7 +123,7 @@ private fun ThemedFaceGlyph(
 ) {
     val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
     val label = controllerKeyLabel(key, LocalControllerType.current) ?: key
-    when (theme.slots.glyphs) {
+    when (com.overclocked.launcher.data.RiftCustomizationStore.resolvedGlyphs(theme)) {
         com.overclocked.launcher.data.ThemeGlyphStyle.GLASS_CIRCLES -> Box(
             Modifier.size(size).background(Color.White.copy(alpha = 0.10f), CircleShape)
                 .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
