@@ -71,8 +71,8 @@ fun focusLostItem(widgetId: String): FocusedHomeItem =
 
 /** One row of the Y menu: icon + label, optional button badge (Y / R1).
  * B59: [enabled] false renders the row dimmed and ignores taps —
- * for "coming soon" entries (the friend menu's Call row) that must
- * stay visible so the menu doesn't change shape later. [enabled]
+ * for entries that must stay visible so the menu doesn't change
+ * shape later. [enabled]
  * sits BEFORE [onClick] so existing call sites' trailing-lambda
  * syntax (`YMenuRow("Open", icon) { ... }`) still binds to onClick. */
 data class YMenuRow(
