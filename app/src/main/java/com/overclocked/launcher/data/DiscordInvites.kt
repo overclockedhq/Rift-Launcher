@@ -71,6 +71,40 @@ object DiscordInvites {
         _playing.value = null
     }
 
+    fun republishPlaying() {
+        val game = _playing.value ?: return
+        publishPresence(game, null)
+    }
+
+    fun consumeJoinSecret(secret: String) {
+        val parsed = decode(secret) ?: return
+        _incoming.value = DiscordInviteNotice(
+            senderId = "",
+            senderName = "Friend",
+            title = parsed.title,
+            joinable = parsed.joinable,
+            note = parsed.joinNote,
+            secret = secret,
+        )
+    }
+
+    fun consumeInvite(raw: String) {
+        val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return
+        val updated = obj["updated"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+        if (updated) return
+        val senderId = obj["senderId"]?.jsonPrimitive?.content.orEmpty()
+        val friend = DiscordSocial.friendById(senderId)
+        val playing = friend?.activityName ?: "a game"
+        _incoming.value = DiscordInviteNotice(
+            senderId = senderId,
+            senderName = friend?.username ?: "Friend",
+            title = playing,
+            joinable = false,
+            note = "Accept to open Rift. If the join secret is a Rift invite, Rift will say whether the session can be joined.",
+            secret = "",
+        )
+    }
+
     fun inviteFriend(friend: DiscordFriend) {
         val game = _playing.value
         if (game == null) {
@@ -196,33 +230,7 @@ object DiscordInvites {
         scope.launch {
             while (true) {
                 delay(1500)
-                DiscordSocial.pollJoinSecrets().forEach { secret ->
-                    val parsed = decode(secret)
-                    if (parsed != null) {
-                        _incoming.value = DiscordInviteNotice(
-                            senderId = "",
-                            senderName = "Friend",
-                            title = parsed.title,
-                            joinable = parsed.joinable,
-                            note = parsed.joinNote,
-                            secret = secret,
-                        )
-                    }
-                }
-                DiscordSocial.pollInvites().forEach { raw ->
-                    val obj = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@forEach
-                    val senderId = obj["senderId"]?.jsonPrimitive?.content.orEmpty()
-                    val friend = DiscordSocial.friendById(senderId)
-                    val playing = friend?.activityName ?: "a game"
-                    _incoming.value = DiscordInviteNotice(
-                        senderId = senderId,
-                        senderName = friend?.username ?: "Friend",
-                        title = playing,
-                        joinable = false,
-                        note = "Accept to open Rift. If the join secret is a Rift invite, Rift will say whether the session can be joined.",
-                        secret = "",
-                    )
-                }
+                DiscordSocial.drainActivityEvents()
             }
         }
     }
