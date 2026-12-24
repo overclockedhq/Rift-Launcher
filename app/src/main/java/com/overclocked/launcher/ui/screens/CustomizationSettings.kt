@@ -108,7 +108,7 @@ fun CustomizationFold(entryId: String) {
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when (entryId) {
             "custom_icon_pack" -> {
-                Text("Rift icons stay the default. A pack matches files to short system names such as PS2, GBA, and WII U. Missing icons fall back to Rift.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Rift icons stay the default. A pack matches files to short system names such as PS2, GBA, and WII U. Missing icons fall back to Rift.", style = hostedSettingsSkin().bodyStyle(12f, 500, hostedSettingsSkin().textMuted()))
                 ChoiceLine("Rift icons", state.iconPackId == RiftCustomizationStore.RIFT_ICONS) {
                     scope.launch { RiftCustomizationStore.setIconPack(context, RiftCustomizationStore.RIFT_ICONS) }
                 }
@@ -120,14 +120,14 @@ fun CustomizationFold(entryId: String) {
                 ActionLine("Import icon pack") {
                     iconImport.launch(arrayOf("application/zip", "image/*", "*/*"))
                 }
-                Text("Accepts PNG, WebP, JPG, SVG, and GIF. Import a zip named with those short system names, or a single image.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Accepts PNG, WebP, JPG, SVG, and GIF. Import a zip named with those short system names, or a single image.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
             }
             "custom_icon_community" -> {
-                Text("These packs live on the author's own page. Open the link, download the pack there, then import it. Rift does not host or download those files.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("These packs live on the author's own page. Open the link, download the pack there, then import it. Rift does not host or download those files.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                 RiftCustomizationStore.communityIconSources.forEach { source ->
                     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text(source.name, style = sans(13.5f, 700, OverclockedColors.TextPrimary))
-                        Text("${source.license}. ${source.note}", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                        Text(source.name, style = sans(13.5f, 700, hostedSettingsSkin().textPrimary()))
+                        Text("${source.license}. ${source.note}", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
                         Text(
                             source.url,
                             style = sans(12f, 700, accent),
@@ -141,7 +141,7 @@ fun CustomizationFold(entryId: String) {
                 }
             }
             "custom_sound_pack" -> {
-                Text("Rift is the default pack. Analog stick and D-pad play the focus move sound. RB and LB play the menu move sound. Toast sound stays on Overlays and panels. Off keeps silent navigation.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Rift is the default pack. Analog stick and D-pad play the focus move sound. RB and LB play the menu move sound. Toast sound stays on Overlays and panels. Off keeps silent navigation.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                 ChoiceLine("Off", state.soundPackId == BuiltInSoundPack.OFF.id) {
                     scope.launch { RiftCustomizationStore.setSoundPack(context, BuiltInSoundPack.OFF.id) }
                 }
@@ -161,13 +161,13 @@ fun CustomizationFold(entryId: String) {
                         scope.launch { RiftCustomizationStore.setSoundPack(context, pack.id) }
                     }
                 }
-                Text("Focus move sound volume", style = sans(13f, 700, OverclockedColors.TextPrimary))
-                Text("Analog stick and D-pad. This slider does not change menu move or the Discord call tone.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Focus move sound volume", style = sans(13f, 700, hostedSettingsSkin().textPrimary()))
+                Text("Analog stick and D-pad. This slider does not change menu move or the Discord call tone.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
                 SettingsSlider(focusMoveVolume, 0f, 1f, 0.05f, width = 170.dp) { v ->
                     scope.launch { SoundVolumes.setFocusMove(context, v) }
                 }
-                Text("Menu move sound volume", style = sans(13f, 700, OverclockedColors.TextPrimary))
-                Text("RB and LB. This slider does not change focus move or the Discord call tone.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Menu move sound volume", style = sans(13f, 700, hostedSettingsSkin().textPrimary()))
+                Text("RB and LB. This slider does not change focus move or the Discord call tone.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
                 SettingsSlider(menuMoveVolume, 0f, 1f, 0.05f, width = 170.dp) { v ->
                     scope.launch { SoundVolumes.setMenuMove(context, v) }
                 }
@@ -193,17 +193,17 @@ fun CustomizationFold(entryId: String) {
                 ActionLine("Preview focus, menu, select, launch") {
                     UiSounds.playFocus(); UiSounds.playMenuMove(); UiSounds.playSelect(); UiSounds.playLaunch()
                 }
-                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. A zip can use focus, menu, select, and launch file names.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. A zip can use focus, menu, select, and launch file names.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
             }
             "custom_call_sound" -> {
                 val imported = remember(callSoundRevision) { CallSound.importedFile(context) }
-                Text("Plays when a Discord call is incoming. The Rift Discord call sound is the default. Import your own file to replace it.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Plays when a Discord call is incoming. The Rift Discord call sound is the default. Import your own file to replace it.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                 Text(
                     if (imported != null) "Current: ${imported.name}" else "Current: Rift Discord call",
-                    style = sans(13f, 700, OverclockedColors.TextPrimary),
+                    style = sans(13f, 700, hostedSettingsSkin().textPrimary()),
                 )
-                Text("Discord call tone volume", style = sans(13f, 700, OverclockedColors.TextPrimary))
-                Text("This slider changes only the incoming call sound.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Discord call tone volume", style = sans(13f, 700, hostedSettingsSkin().textPrimary()))
+                Text("This slider changes only the incoming call sound.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
                 SettingsSlider(callVolume, 0f, 1f, 0.05f, width = 170.dp) { v ->
                     scope.launch { SoundVolumes.setCall(context, v) }
                 }
@@ -218,11 +218,11 @@ fun CustomizationFold(entryId: String) {
                         CallSound.clearImported(context)
                     }
                 }
-                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. The sound stops when the call is answered, declined, cancelled, or ends.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. The sound stops when the call is answered, declined, cancelled, or ends.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
             }
             "custom_fonts" -> {
-                Text("Font system C stays the default: Space Grotesk titles and Plus Jakarta Sans body. Uploaded fonts apply on their own, without changing the theme.", style = sans(12f, 500, OverclockedColors.TextMuted))
-                Text("Titles: ${state.titleFontPath?.substringAfterLast('/') ?: "Font system C"}", style = sans(13f, 700, OverclockedColors.TextPrimary))
+                Text("Font system C stays the default: Space Grotesk titles and Plus Jakarta Sans body. Uploaded fonts apply on their own, without changing the theme.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
+                Text("Titles: ${state.titleFontPath?.substringAfterLast('/') ?: "Font system C"}", style = sans(13f, 700, hostedSettingsSkin().textPrimary()))
                 ActionLine("Upload title font") {
                     pendingTitleFont = true
                     fontImport.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
@@ -230,7 +230,7 @@ fun CustomizationFold(entryId: String) {
                 ActionLine("Use Font system C titles") {
                     scope.launch { RiftCustomizationStore.clearFont(context, title = true) }
                 }
-                Text("Body: ${state.bodyFontPath?.substringAfterLast('/') ?: "Font system C"}", style = sans(13f, 700, OverclockedColors.TextPrimary))
+                Text("Body: ${state.bodyFontPath?.substringAfterLast('/') ?: "Font system C"}", style = sans(13f, 700, hostedSettingsSkin().textPrimary()))
                 ActionLine("Upload body font") {
                     pendingTitleFont = false
                     fontImport.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
@@ -238,17 +238,17 @@ fun CustomizationFold(entryId: String) {
                 ActionLine("Use Font system C body") {
                     scope.launch { RiftCustomizationStore.clearFont(context, title = false) }
                 }
-                Text("Accepts TTF and OTF.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Accepts TTF and OTF.", style = sans(11.5f, 500, hostedSettingsSkin().textMuted()))
             }
             "custom_colors" -> {
-                Text("Each color is independent of the theme. Accent color and focus outline stay on You and theme.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Each color is independent of the theme. Accent color and focus outline stay on You and theme.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                 ColorSlotEditor("Background", ColorSlot.BACKGROUND, state.backgroundArgb, 0xFF121116.toInt())
                 ColorSlotEditor("Tiles", ColorSlot.TILES, state.tileArgb, 0xFF1C1B21.toInt())
                 ColorSlotEditor("Text", ColorSlot.TEXT, state.textArgb, 0xFFF2F0F5.toInt())
                 ColorSlotEditor("Focus", ColorSlot.FOCUS, state.focusArgb, 0xFFE05C5C.toInt())
             }
             "custom_glyphs" -> {
-                Text("Follow theme keeps the pack's glyph style. Xbox, Nintendo, and PlayStation prompts stay on System.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Follow theme keeps the pack's glyph style. Xbox, Nintendo, and PlayStation prompts stay on System.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                 GlyphOverride.entries.forEach { option ->
                     ChoiceLine(option.label, state.glyphOverride == option) {
                         scope.launch { RiftCustomizationStore.setGlyphOverride(context, option) }
@@ -256,16 +256,16 @@ fun CustomizationFold(entryId: String) {
                 }
             }
             "custom_library_view" -> {
-                Text("Grid keeps today's Games console view. List shows every game in a row. Carousel uses Cover Flow.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Grid keeps today's Games console view. List shows every game in a row. Carousel uses Cover Flow.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
             }
             "custom_animation" -> {
-                Text("Rift default keeps today's motion. Reduce effects still wins and turns motion off.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Rift default keeps today's motion. Reduce effects still wins and turns motion off.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                 TransitionStyle.entries.forEach { option ->
                     ChoiceLine(option.label, state.transition == option) {
                         scope.launch { RiftCustomizationStore.setTransition(context, option) }
                     }
                 }
-                Text("Speed ${(state.animSpeed * 100).toInt()}%", style = sans(12.5f, 700, OverclockedColors.TextPrimary))
+                Text("Speed ${(state.animSpeed * 100).toInt()}%", style = sans(12.5f, 700, hostedSettingsSkin().textPrimary()))
                 SettingsSlider(state.animSpeed, 0.25f, 2.5f, 0.25f) { speed ->
                     scope.launch { RiftCustomizationStore.setAnimSpeed(context, speed) }
                 }
@@ -280,7 +280,7 @@ fun LibraryViewChoices(
     onMode: (GamesViewMode) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Grid keeps today's Games console view. List shows every game in a row. Carousel uses Cover Flow.", style = sans(12f, 500, OverclockedColors.TextMuted))
+        Text("Grid keeps today's Games console view. List shows every game in a row. Carousel uses Cover Flow.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
         ChoiceLine("Grid", mode == GamesViewMode.GRID) { onMode(GamesViewMode.GRID) }
         ChoiceLine("List", mode == GamesViewMode.LIST) { onMode(GamesViewMode.LIST) }
         ChoiceLine("Carousel", mode == GamesViewMode.COVER_FLOW) { onMode(GamesViewMode.COVER_FLOW) }
@@ -315,7 +315,7 @@ private fun ChoiceLine(label: String, selected: Boolean, onClick: () -> Unit) {
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, style = sans(13f, 700, if (selected) accent else OverclockedColors.TextPrimary))
+        Text(label, style = hostedSettingsSkin().bodyStyle(13f, 700, if (selected) accent else hostedSettingsSkin().textPrimary()))
         if (selected) Text("On", style = sans(12f, 700, accent))
     }
 }
@@ -325,7 +325,7 @@ private fun ActionLine(label: String, onClick: () -> Unit) {
     val accent = LocalAccentColor.current
     Text(
         label,
-        style = sans(13f, 700, accent),
+        style = hostedSettingsSkin().bodyStyle(13f, 700, accent),
         modifier = Modifier.fillMaxWidth().focusOutline().clickable(onClick = onClick).padding(vertical = 6.dp),
     )
 }

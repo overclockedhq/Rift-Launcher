@@ -15,17 +15,24 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -512,6 +519,7 @@ private fun DeckGamesPane(
                                     cyberArtPath(entry, artMode, gameArtwork, gameHeroArtwork),
                                     Modifier.fillMaxWidth().aspectRatio(artMode.aspect),
                                     logoPath = if (artMode == CyberArtMode.LOGO) gameLogoArtwork[entry.id] else null,
+                                    fill = artMode != CyberArtMode.BOX,
                                 )
                                 Text(entry.title.uppercase(), style = mono(10f, 800, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(entry.system.label, style = mono(9f, 600, Color(0xFF9AA3C7)))
@@ -532,6 +540,7 @@ private fun DeckGamesPane(
                         cyberArtPath(game, artMode, gameArtwork, gameHeroArtwork),
                         Modifier.fillMaxWidth().aspectRatio(artMode.aspect),
                         logoPath = if (artMode == CyberArtMode.LOGO) gameLogoArtwork[game.id] else null,
+                        fill = artMode != CyberArtMode.BOX,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(game.title.uppercase(), style = riftTitle(18f, 800, Color.White), maxLines = 2)
@@ -612,6 +621,7 @@ private fun DeckConsolesPane(
                                     cyberArtPath(entry, artMode, gameArtwork, gameHeroArtwork),
                                     Modifier.fillMaxWidth().aspectRatio(artMode.aspect),
                                     logoPath = if (artMode == CyberArtMode.LOGO) gameLogoArtwork[entry.id] else null,
+                                    fill = artMode != CyberArtMode.BOX,
                                 )
                                 Text(entry.title.uppercase(), style = mono(10f, 800, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 DeckBtn("DETAILS", Color.Transparent, Color(0xFF00F0FF)) { onOpenGameDetails(entry) }
@@ -645,13 +655,13 @@ private fun DeckConsolesPane(
                                         onOpenConsole(entry)
                                         playCyberdeckChirp()
                                     }
-                                    .focusOutline(0.dp)
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.SpaceBetween,
+                                    .focusOutline(0.dp),
                             ) {
-                                DeckConsoleIcon(entry, consoleArtwork[entry.name], Modifier.fillMaxWidth().height(64.dp))
-                                Text(entry.label.uppercase(), style = mono(10f, 800, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("SYS · $count FILES", style = mono(10f, 600, Color(0xFF9AA3C7)))
+                                DeckConsoleIcon(entry, consoleArtwork[entry.name], Modifier.fillMaxWidth().weight(1f))
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                                    Text(entry.label.uppercase(), style = mono(10f, 800, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("SYS · $count FILES", style = mono(10f, 600, Color(0xFF9AA3C7)))
+                                }
                             }
                         }
                         repeat(4 - chunk.size) { Spacer(Modifier.weight(1f)) }
@@ -663,7 +673,7 @@ private fun DeckConsolesPane(
             Text("//deck/shelf.${system?.name?.lowercase() ?: "none"}", style = mono(10f, 700, Color(0xFF00F0FF)))
             Spacer(Modifier.height(8.dp))
             if (system != null) {
-                DeckConsoleIcon(system, consoleArtwork[system.name], Modifier.fillMaxWidth().height(88.dp))
+                DeckConsoleIcon(system, consoleArtwork[system.name], Modifier.fillMaxWidth().height(120.dp))
                 Spacer(Modifier.height(8.dp))
                 Text(system.label.uppercase(), style = riftTitle(18f, 800, Color.White), maxLines = 2)
                 Text("${games.count { it.system == system }} files", style = mono(11f, 600, Color(0xFF9AA3C7)))
@@ -833,39 +843,26 @@ fun AeroXmbHome(
     settingsHost: (@Composable (String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    var zoneBar by remember { mutableStateOf(true) }
-    var openedAeroSettings by remember { mutableStateOf<String?>(null) }
     var cascadeIndex by remember { mutableIntStateOf(0) }
-    var categoriesExpanded by remember { mutableStateOf(false) }
-    var tabOpen by remember { mutableStateOf(false) }
+    var openedAeroSettings by remember { mutableStateOf<String?>(null) }
     var openedAeroConsole by remember { mutableStateOf<GameSystem?>(null) }
-    val listState = rememberLazyListState()
-    val categoryState = rememberLazyListState()
+    var openedAeroGame by remember { mutableStateOf<GameEntry?>(null) }
+    var submenuIndex by remember { mutableIntStateOf(0) }
+    val itemListState = rememberLazyListState()
+    val submenuListState = rememberLazyListState()
     val firstItemFocus = remember { FocusRequester() }
+    val submenuFocus = remember { FocusRequester() }
     val reduceEffects = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
     val repo = com.overclocked.launcher.data.ThemeLayoutStore.repository
     val consoleArtwork by (repo?.consoleArtwork ?: flowOf(emptyMap())).collectAsState(initial = emptyMap())
     val gameMetadata by (repo?.gameMetadata ?: flowOf(emptyMap())).collectAsState(initial = emptyMap())
-    var openedAeroGame by remember { mutableStateOf<GameEntry?>(null) }
     val aeroContext = LocalContext.current
-    var statusRadioTick by remember { mutableIntStateOf(0) }
-    val statusRadio = remember(statusRadioTick) {
-        aeroContext.getSharedPreferences("rift_y2k", android.content.Context.MODE_PRIVATE).getBoolean("status_radio", false)
+    var prefsTick by remember { mutableIntStateOf(0) }
+    val y2kPrefs = remember {
+        aeroContext.getSharedPreferences(Y2K_PREFS, android.content.Context.MODE_PRIVATE)
     }
-    LaunchedEffect(pane) {
-        cascadeIndex = 0
-        zoneBar = true
-        tabOpen = false
-        openedAeroConsole = null
-        openedAeroSettings = null
-        openedAeroGame = null
-        runCatching { categoryState.animateScrollToItem(AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)) }
-        tabOpen = true
-        runCatching { firstItemFocus.requestFocus() }
-    }
-    LaunchedEffect(cascadeIndex, pane) {
-        if (cascadeIndex >= 0) runCatching { listState.animateScrollToItem(cascadeIndex) }
-    }
+    val statusRadio = remember(prefsTick) { y2kPrefs.getBoolean(Y2K_STATUS_RADIO, false) }
+    val categoriesExpanded = remember(prefsTick) { y2kPrefs.getBoolean(Y2K_EXPANDED_CATEGORIES, true) }
 
     data class CascadeItem(
         val title: String,
@@ -903,340 +900,368 @@ fun AeroXmbHome(
             CascadeItem("Library", "Scan, emulators, artwork", settings = "LIBRARY"),
             CascadeItem("Downloads", "Emulators and GPU drivers", settings = "DOWNLOADS"),
             CascadeItem("System", "Storage, updates, about", settings = "SYSTEM"),
+            CascadeItem("Expanded categories", if (categoriesExpanded) "On" else "Off", action = "expand"),
+            CascadeItem("Status bar radio", if (statusRadio) "On" else "Off", action = "radio"),
         )
     }
     val selected = items.getOrNull(cascadeIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)))
-    val previewGame = selected?.game ?: jumpBackInGame
-    val heading = when (pane) {
-        FullLayoutPane.HOME -> "Home · widgets as a cascade"
-        FullLayoutPane.GAMES -> "Games · ${games.size} games · A to Z"
-        FullLayoutPane.CONSOLES -> "Consoles · ${consoles.size} systems"
-        FullLayoutPane.APPS -> "Apps · ${apps.size} installed"
-        FullLayoutPane.SETTINGS -> "Settings · sections"
+    val submenuOpen = openedAeroConsole != null || openedAeroSettings != null || openedAeroGame != null
+    val shelfGames = openedAeroConsole?.let { sys -> games.filter { it.system == sys }.sortedBy { it.title.lowercase() } }.orEmpty()
+
+    fun closeSubmenu() {
+        openedAeroConsole = null
+        openedAeroSettings = null
+        openedAeroGame = null
+        submenuIndex = 0
     }
 
     fun activateItem(item: CascadeItem) {
         when {
-            item.game != null -> onLaunchGame(item.game)
-            item.system != null -> openedAeroConsole = item.system
+            pane == FullLayoutPane.GAMES && item.game != null -> onLaunchGame(item.game)
+            item.game != null -> openedAeroGame = item.game
+            item.system != null -> {
+                openedAeroConsole = item.system
+                submenuIndex = 0
+            }
             item.app != null -> onLaunchApp(item.app)
-            item.settings != null -> openedAeroSettings = item.settings
+            item.settings != null -> {
+                openedAeroSettings = item.settings
+                onOpenSettingsSection(item.settings)
+            }
             item.action == "quick" -> onOpenQuickSettings()
             item.action == "favorites" -> onPane(FullLayoutPane.GAMES)
+            item.action == "expand" -> {
+                y2kPrefs.edit().putBoolean(Y2K_EXPANDED_CATEGORIES, !categoriesExpanded).apply()
+                prefsTick++
+            }
+            item.action == "radio" -> {
+                y2kPrefs.edit().putBoolean(Y2K_STATUS_RADIO, !statusRadio).apply()
+                prefsTick++
+            }
         }
     }
-    fun activate() {
-        selected?.let { activateItem(it) }
+
+    LaunchedEffect(pane) {
+        cascadeIndex = 0
+        closeSubmenu()
+        kotlinx.coroutines.delay(40)
+        runCatching { firstItemFocus.requestFocus() }
     }
+    LaunchedEffect(cascadeIndex, pane, items.size) {
+        if (items.isNotEmpty()) {
+            val index = cascadeIndex.coerceIn(0, items.lastIndex)
+            runCatching { itemListState.animateScrollToItem(index) }
+        }
+        if (pane == FullLayoutPane.GAMES) {
+            openedAeroGame = items.getOrNull(cascadeIndex)?.game
+        }
+    }
+    LaunchedEffect(submenuOpen) {
+        if (submenuOpen) {
+            kotlinx.coroutines.delay(40)
+            runCatching { submenuFocus.requestFocus() }
+        }
+    }
+    BackHandler(enabled = submenuOpen && pane != FullLayoutPane.GAMES) { closeSubmenu() }
 
     Box(
         modifier.fillMaxSize().background(
             Brush.verticalGradient(listOf(Color(0xFF0A2A58), Color(0xFF08162E), Color(0xFF06101F)))
         )
     ) {
-    Canvas(Modifier.fillMaxSize()) {
-        val wave = Path()
-        val mid = size.height * 0.62f
-        wave.moveTo(0f, mid)
-        var x = 0f
-        while (x <= size.width) {
-            val y = mid + kotlin.math.sin((x / size.width) * 6.2f) * 28f + kotlin.math.sin((x / size.width) * 13f) * 10f
-            wave.lineTo(x, y)
-            x += 12f
+        Canvas(Modifier.fillMaxSize()) {
+            val wave = Path()
+            val mid = size.height * 0.62f
+            wave.moveTo(0f, mid)
+            var x = 0f
+            while (x <= size.width) {
+                val y = mid + kotlin.math.sin((x / size.width) * 6.2f) * 28f + kotlin.math.sin((x / size.width) * 13f) * 10f
+                wave.lineTo(x, y)
+                x += 12f
+            }
+            drawPath(wave, Color(0x5538E4FF), style = Stroke(width = 2.2f))
+            val wave2 = Path()
+            wave2.moveTo(0f, mid + 36f)
+            x = 0f
+            while (x <= size.width) {
+                val y = mid + 36f + kotlin.math.sin((x / size.width) * 5.4f + 1.2f) * 22f
+                wave2.lineTo(x, y)
+                x += 12f
+            }
+            drawPath(wave2, Color(0x3338E4FF), style = Stroke(width = 1.6f))
         }
-        drawPath(wave, Color(0x5538E4FF), style = Stroke(width = 2.2f))
-        val wave2 = Path()
-        wave2.moveTo(0f, mid + 36f)
-        x = 0f
-        while (x <= size.width) {
-            val y = mid + 36f + kotlin.math.sin((x / size.width) * 5.4f + 1.2f) * 22f
-            wave2.lineTo(x, y)
-            x += 12f
-        }
-        drawPath(wave2, Color(0x3338E4FF), style = Stroke(width = 1.6f))
-    }
-    Column(
-        Modifier.fillMaxSize()
-            .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.ButtonL1 -> {
-                        val index = AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)
-                        val next = AERO_PANE_ORDER[(index - 1).mod(AERO_PANE_ORDER.size)]
-                        if (next != pane) onPane(next)
-                        true
-                    }
-                    Key.ButtonR1 -> {
-                        val index = AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)
-                        val next = AERO_PANE_ORDER[(index + 1).mod(AERO_PANE_ORDER.size)]
-                        if (next != pane) onPane(next)
-                        true
-                    }
-                    else -> false
-                }
-            }
-            .padding(18.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Rift Aero", style = sans(18f, 800, Color.White), modifier = Modifier.weight(1f))
-            Row(
-                Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x66304E78))
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-            Text("Wi-Fi", style = sans(11f, 700, Color(0xFFB9D4EA)))
-            Text("BT", style = sans(11f, 700, Color(0xFFB9D4EA)))
-            Text("$batteryPercent%", style = sans(12f, 700, Color.White))
-            Text(clockText, style = sans(12f, 700, Color.White))
-            if (statusRadio) {
-                val radioState by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
-                val line = com.overclocked.launcher.data.RadioText.pillLine(radioState).ifBlank { "Rift Radio" }
-                Text(line, style = sans(11f, 700, Color(0xFFB9D4EA)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(180.dp))
-            }
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            DeckBtn(if (categoriesExpanded) "Tuck categories" else "Expand categories", Color(0x66304E78), Color.White, chamfer = false) {
-                categoriesExpanded = !categoriesExpanded
-            }
-            LazyRow(
-                state = categoryState,
-                horizontalArrangement = Arrangement.spacedBy(if (categoriesExpanded) 18.dp else 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-            ) {
-                items(AERO_PANE_ORDER) { category ->
-                    val label = category.name.lowercase().replaceFirstChar { it.uppercase() }
-                    val drawable = when (category) {
-                        FullLayoutPane.HOME -> R.drawable.ic_dock_home
-                        FullLayoutPane.GAMES -> R.drawable.ic_dock_games
-                        FullLayoutPane.APPS -> R.drawable.ic_dock_apps
-                        FullLayoutPane.SETTINGS -> R.drawable.ic_dock_settings
-                        FullLayoutPane.CONSOLES -> null
-                    }
-                    AeroIcon(label, category, pane == category, zoneBar && pane == category, categoriesExpanded) {
-                        onPane(category); zoneBar = true
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        AnimatedVisibility(
-            visible = tabOpen,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            enter = if (reduceEffects) fadeIn(animationSpec = androidx.compose.animation.core.tween(0))
-            else slideInVertically(animationSpec = androidx.compose.animation.core.tween(280)) { -it / 3 } + expandVertically(animationSpec = androidx.compose.animation.core.tween(280)) + fadeIn(),
-            exit = if (reduceEffects) fadeOut(animationSpec = androidx.compose.animation.core.tween(0))
-            else slideOutVertically(animationSpec = androidx.compose.animation.core.tween(180)) { -it / 4 } + shrinkVertically() + fadeOut(),
-        ) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (pane == FullLayoutPane.CONSOLES) {
-                AeroConsoleCascade(
-                    consoles = consoles,
-                    games = games,
-                    gameArtwork = gameArtwork,
-                    consoleArtwork = consoleArtwork,
-                    opened = openedAeroConsole,
-                    onOpen = { openedAeroConsole = it },
-                    onLaunchGame = onLaunchGame,
-                    onOpenGameDetails = onOpenGameDetails,
-                    reduceEffects = reduceEffects,
-                    firstFocus = firstItemFocus,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            } else if (pane == FullLayoutPane.SETTINGS) {
-                AeroSettingsCascade(
-                    themeLabel = themeLabel,
-                    opened = openedAeroSettings,
-                    onOpen = { openedAeroSettings = it },
-                    settingsHost = settingsHost,
-                    reduceEffects = reduceEffects,
-                    firstFocus = firstItemFocus,
-                    onStatusRadioChanged = { statusRadioTick++ },
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            } else if (pane == FullLayoutPane.GAMES) {
-                AeroGamesList(
-                    games = games.sortedBy { it.title.lowercase() },
-                    selected = openedAeroGame,
-                    onSelect = { openedAeroGame = it },
-                    firstFocus = firstItemFocus,
-                    modifier = Modifier.width(280.dp).fillMaxHeight(),
-                )
-            } else if (pane == FullLayoutPane.APPS) {
-                AeroAppsGrid(
-                    apps = apps,
-                    onLaunchApp = onLaunchApp,
-                    onSelectApp = { app ->
-                        cascadeIndex = items.indexOfFirst { it.app?.packageName == app.packageName }.coerceAtLeast(0)
-                        zoneBar = false
-                    },
-                    firstFocus = firstItemFocus,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            } else if (pane == FullLayoutPane.HOME) {
-                AeroHomeGrid(
-                    games = games,
-                    gameArtwork = gameArtwork,
-                    jumpBackInGame = jumpBackInGame,
-                    jumpBackInRanked = jumpBackInRanked,
-                    favoriteCount = favoriteCount,
-                    onLaunchGame = onLaunchGame,
-                    onOpenGameDetails = onOpenGameDetails,
-                    onSelectGame = { game ->
-                        cascadeIndex = items.indexOfFirst { it.game?.id == game.id }.coerceAtLeast(0)
-                        zoneBar = false
-                    },
-                    firstFocus = firstItemFocus,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                item { Text(heading, style = sans(12f, 600, Color(0xFFB9D4EA))) }
-                itemsIndexed(items) { index, item ->
-                    val on = index == cascadeIndex && !zoneBar
-                    val current = index == cascadeIndex
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                when {
-                                    on -> Color(0xCC38E4FF)
-                                    current -> Color(0x8838E4FF)
-                                    else -> Color(0x66304E78)
-                                }
-                            )
-                            .border(
-                                if (on) 2.dp else 1.dp,
-                                if (on) Color.White else Color.White.copy(alpha = 0.18f),
-                                RoundedCornerShape(999.dp),
-                            )
-                            .clickable {
-                                cascadeIndex = index
-                                zoneBar = false
-                                activateItem(item)
-                            }
-                            .onFocusChanged {
-                                if (it.isFocused) {
-                                    cascadeIndex = index
-                                    zoneBar = false
-                                }
-                            }
-                            .focusOutline(999.dp)
-                            .onPreviewKeyEvent { event ->
-                                if (event.key != Key.ButtonY || item.game == null) return@onPreviewKeyEvent false
-                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
-                                    onOpenGameDetails(item.game)
-                                }
+        Column(
+            Modifier.fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    if (openedAeroSettings != null) {
+                        if (event.key == Key.ButtonL1 || event.key == Key.ButtonR1) {
+                            val index = AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)
+                            val step = if (event.key == Key.ButtonL1) -1 else 1
+                            val next = AERO_PANE_ORDER[(index + step).mod(AERO_PANE_ORDER.size)]
+                            if (next != pane) onPane(next)
+                            true
+                        } else false
+                    } else when (event.key) {
+                        Key.ButtonL1, Key.DirectionLeft -> {
+                            if (submenuOpen && pane != FullLayoutPane.GAMES && event.key == Key.DirectionLeft) {
+                                closeSubmenu()
                                 true
+                            } else if (event.key == Key.ButtonL1 || !submenuOpen) {
+                                val index = AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)
+                                val next = AERO_PANE_ORDER[(index - 1).mod(AERO_PANE_ORDER.size)]
+                                if (next != pane) onPane(next)
+                                true
+                            } else false
+                        }
+                        Key.ButtonR1, Key.DirectionRight -> {
+                            if (event.key == Key.DirectionRight && !submenuOpen) {
+                                selected?.let { activateItem(it) }
+                                true
+                            } else if (event.key == Key.ButtonR1) {
+                                val index = AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)
+                                val next = AERO_PANE_ORDER[(index + 1).mod(AERO_PANE_ORDER.size)]
+                                if (next != pane) onPane(next)
+                                true
+                            } else false
+                        }
+                        Key.DirectionUp, Key.DirectionDown -> false
+                        Key.ButtonA, Key.DirectionCenter, Key.Enter -> {
+                            if (pane == FullLayoutPane.GAMES) {
+                                selected?.game?.let(onLaunchGame)
+                                true
+                            } else if (submenuOpen && pane == FullLayoutPane.CONSOLES) {
+                                shelfGames.getOrNull(submenuIndex)?.let(onLaunchGame)
+                                true
+                            } else if (!submenuOpen) {
+                                selected?.let { activateItem(it) }
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                }
+                .padding(horizontal = 18.dp, vertical = 12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Rift Aero", style = sans(18f, 800, Color.White), modifier = Modifier.weight(1f))
+                Row(
+                    Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x66304E78))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Wi-Fi", style = sans(11f, 700, Color(0xFFB9D4EA)))
+                    Text("BT", style = sans(11f, 700, Color(0xFFB9D4EA)))
+                    Text("$batteryPercent%", style = sans(12f, 700, Color.White))
+                    Text(clockText, style = sans(12f, 700, Color.White))
+                    if (statusRadio) {
+                        val radioState by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+                        val line = com.overclocked.launcher.data.RadioText.pillLine(radioState).ifBlank { "Rift Radio" }
+                        Text(line, style = sans(11f, 700, Color(0xFFB9D4EA)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(180.dp))
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val crossY = maxHeight * 0.28f
+                val itemHeight = 54.dp
+                val barWidth = maxWidth
+                Column(Modifier.fillMaxSize()) {
+                    Spacer(Modifier.height((crossY - 36.dp).coerceAtLeast(0.dp)))
+                    AeroXmbCategoryBar(
+                        pane = pane,
+                        expanded = categoriesExpanded,
+                        reduceEffects = reduceEffects,
+                        onPane = onPane,
+                    )
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        val anchor = barWidth * 0.28f
+                        val columnX by animateDpAsState(
+                            targetValue = if (submenuOpen && pane != FullLayoutPane.GAMES) 12.dp else (anchor - 120.dp).coerceAtLeast(8.dp),
+                            animationSpec = tween(if (reduceEffects) 0 else 280),
+                            label = "xmbColumn",
+                        )
+                        Row(Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = itemListState,
+                                modifier = Modifier
+                                    .offset(x = columnX)
+                                    .width(240.dp)
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                itemsIndexed(items) { index, item ->
+                                    val on = index == cascadeIndex
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(itemHeight)
+                                            .then(if (index == 0) Modifier.focusRequester(firstItemFocus) else Modifier)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(if (on) Color(0xCC38E4FF) else Color.Transparent)
+                                            .clickable {
+                                                cascadeIndex = index
+                                                activateItem(item)
+                                            }
+                                            .onFocusChanged {
+                                                if (it.isFocused) cascadeIndex = index
+                                            }
+                                            .focusOutline(16.dp)
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.key != Key.ButtonY || item.game == null) return@onPreviewKeyEvent false
+                                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                                    onOpenGameDetails(item.game)
+                                                }
+                                                true
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        AeroItemIcon(item.game, item.system, item.app, item.title, gameArtwork, consoleArtwork, on)
+                                        Spacer(Modifier.width(8.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(item.title, style = sans(if (on) 15f else 13f, 800, if (on) Color(0xFF04203A) else Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (on) Text(item.meta, style = sans(11f, 600, Color(0xFF04203A)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
                             }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (on) {
-                            Text("▶", style = sans(12f, 800, Color(0xFF04203A)))
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        AeroItemIcon(item.game, item.system, item.app, item.title, gameArtwork, consoleArtwork, on || current)
-                        Spacer(Modifier.width(8.dp))
-                        Text(item.title, style = sans(14f, 800, if (on || current) Color(0xFF04203A) else Color.White), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.meta, style = sans(12f, 600, if (on || current) Color(0xFF04203A) else Color(0xFFB9D4EA)), maxLines = 1)
-                    }
-                }
-            }
-            }
-            if (pane == FullLayoutPane.GAMES) {
-                AeroY2kGameDetails(
-                    game = openedAeroGame ?: previewGame,
-                    metadata = (openedAeroGame ?: previewGame)?.let { gameMetadata[it.id] },
-                    artworkPath = (openedAeroGame ?: previewGame)?.let { gameArtwork[it.id] },
-                    onLaunchGame = onLaunchGame,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                )
-            } else if (pane != FullLayoutPane.CONSOLES && pane != FullLayoutPane.SETTINGS) Column(
-                Modifier.width(320.dp).fillMaxHeight()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color(0xCC0C2348))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
-                    .padding(14.dp),
-            ) {
-                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(0xFF12325C)), contentAlignment = Alignment.Center) {
-                    when {
-                        previewGame != null -> DeckArt(previewGame, gameArtwork[previewGame.id], Modifier.fillMaxSize())
-                        selected?.system != null -> DeckConsoleIcon(selected.system, consoleArtwork[selected.system.name], Modifier.fillMaxSize().padding(16.dp))
-                        selected?.app != null -> AppIconTile(selected.app.label, selected.app.icon, 96.dp, packageName = selected.app.packageName)
-                        else -> Text(pane.name.take(2), style = riftTitle(36f, 800, Color.White))
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    when (pane) {
-                        FullLayoutPane.HOME -> "JUMP BACK IN"
-                        FullLayoutPane.GAMES -> "SELECTED GAME"
-                        FullLayoutPane.CONSOLES -> "SELECTED CONSOLE"
-                        FullLayoutPane.APPS -> "SELECTED APP"
-                        FullLayoutPane.SETTINGS -> "SETTINGS · ${selected?.title?.uppercase() ?: ""}"
-                    },
-                    style = mono(10f, 700, Color(0xFFB9D4EA), spacingEm = 0.12f),
-                )
-                Text(selected?.title ?: previewGame?.title ?: "Nothing selected", style = riftTitle(22f, 800, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(selected?.meta ?: "", style = sans(12f, 600, Color(0xFFB9D4EA)))
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (previewGame != null && (pane == FullLayoutPane.HOME || pane == FullLayoutPane.GAMES)) {
-                        DeckBtn("Play", Color(0xFF38E4FF), Color(0xFF04203A), chamfer = false) { onLaunchGame(previewGame) }
-                        DeckBtn("Game details", Color.White.copy(alpha = 0.16f), Color.White, chamfer = false) { onOpenGameDetails(previewGame) }
-                    } else if (selected?.system != null) {
-                        DeckBtn("Open games", Color(0xFF38E4FF), Color(0xFF04203A), chamfer = false) { openedAeroConsole = selected.system }
-                    } else if (selected?.app != null) {
-                        DeckBtn("Open", Color(0xFF38E4FF), Color(0xFF04203A), chamfer = false) { onLaunchApp(selected.app) }
-                    } else if (selected?.settings != null) {
-                        DeckBtn("Open", Color(0xFF38E4FF), Color(0xFF04203A), chamfer = false) { openedAeroSettings = selected.settings }
-                    }
-                }
-                if (pane == FullLayoutPane.SETTINGS) {
-                    Spacer(Modifier.height(10.dp))
-                    listOf("Y2K Aero" to "Full layout", "Cyberpunk" to "Widget-only", "Rift Glass" to "Default", "8-Bit" to "Cartridge").forEach { (name, meta) ->
-                        Row(
-                            Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0x66304E78))
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(name, style = sans(13f, 800, Color.White), modifier = Modifier.weight(1f))
-                            Text(meta, style = sans(11f, 600, Color(0xFFB9D4EA)))
-                        }
-                    }
-                }
-                if (pane == FullLayoutPane.APPS) {
-                    Spacer(Modifier.height(10.dp))
-                    apps.take(8).chunked(4).forEach { rowApps ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            rowApps.forEach { app ->
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    AppIconTile(app.label, app.icon, 36.dp, packageName = app.packageName)
-                                    Text(app.label, style = sans(10f, 600, Color(0xFFB9D4EA)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            AnimatedVisibility(
+                                visible = submenuOpen,
+                                modifier = Modifier.weight(1f).fillMaxHeight().padding(start = 12.dp),
+                                enter = if (reduceEffects) fadeIn(tween(0)) else slideInHorizontally(tween(280)) { it / 3 } + fadeIn(),
+                                exit = if (reduceEffects) fadeOut(tween(0)) else slideOutHorizontally(tween(180)) { it / 4 } + fadeOut(),
+                            ) {
+                                when {
+                                    openedAeroSettings != null -> {
+                                        Column(
+                                            Modifier.fillMaxSize()
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(Color(0xCC0C2348))
+                                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                                                .padding(12.dp),
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    if (openedAeroSettings == "DOWNLOADS") "Downloads" else openedAeroSettings.orEmpty().lowercase().replaceFirstChar { it.uppercase() },
+                                                    style = riftTitle(18f, 800, Color.White),
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                DeckBtn("Back", Color.White.copy(alpha = 0.16f), Color.White, chamfer = false) { closeSubmenu() }
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            Box(Modifier.weight(1f).fillMaxWidth().focusRequester(submenuFocus)) {
+                                                if (settingsHost != null) settingsHost(openedAeroSettings!!)
+                                                else Text("Settings are unavailable.", style = sans(13f, 600, Color(0xFFB9D4EA)))
+                                            }
+                                        }
+                                    }
+                                    openedAeroConsole != null -> {
+                                        Column(
+                                            Modifier.fillMaxSize()
+                                                .clip(RoundedCornerShape(22.dp))
+                                                .background(Color(0xCC0C2348))
+                                                .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(22.dp))
+                                                .padding(12.dp),
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(openedAeroConsole?.label ?: "", style = riftTitle(18f, 800, Color.White), modifier = Modifier.weight(1f))
+                                                DeckBtn("Back", Color.White.copy(alpha = 0.16f), Color.White, chamfer = false) { closeSubmenu() }
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            LazyColumn(
+                                                state = submenuListState,
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                itemsIndexed(shelfGames) { index, game ->
+                                                    val on = index == submenuIndex
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .then(if (index == 0) Modifier.focusRequester(submenuFocus) else Modifier)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(if (on) Color(0xCC38E4FF) else Color(0x66304E78))
+                                                            .clickable {
+                                                                submenuIndex = index
+                                                                onLaunchGame(game)
+                                                            }
+                                                            .onFocusChanged { if (it.isFocused) submenuIndex = index }
+                                                            .focusOutline(14.dp)
+                                                            .onPreviewKeyEvent { event ->
+                                                                if (event.key != Key.ButtonY) return@onPreviewKeyEvent false
+                                                                if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                                                                    onOpenGameDetails(game)
+                                                                }
+                                                                true
+                                                            }
+                                                            .padding(8.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        DeckArt(game, gameArtwork[game.id], Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)))
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Text(game.title, style = sans(13f, 800, if (on) Color(0xFF04203A) else Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    openedAeroGame != null || pane == FullLayoutPane.GAMES -> {
+                                        val game = openedAeroGame ?: selected?.game
+                                        AeroY2kGameDetails(
+                                            game = game,
+                                            metadata = game?.let { gameMetadata[it.id] },
+                                            artworkPath = game?.let { gameArtwork[it.id] },
+                                            onLaunchGame = onLaunchGame,
+                                            modifier = Modifier.fillMaxSize().focusRequester(submenuFocus),
+                                        )
+                                    }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
                     }
                 }
             }
         }
-        }
-    }
     }
 }
+
+@Composable
+private fun AeroXmbCategoryBar(
+    pane: FullLayoutPane,
+    expanded: Boolean,
+    reduceEffects: Boolean,
+    onPane: (FullLayoutPane) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(if (expanded) 78.dp else 56.dp)) {
+        val itemWidth = if (expanded) 92.dp else 68.dp
+        val selectedIndex = AERO_PANE_ORDER.indexOf(pane).coerceAtLeast(0)
+        val anchor = maxWidth * 0.28f
+        val target = anchor - itemWidth * selectedIndex - itemWidth / 2
+        val offsetX by animateDpAsState(
+            targetValue = target,
+            animationSpec = tween(if (reduceEffects) 0 else 280),
+            label = "xmbBar",
+        )
+        Row(
+            Modifier.offset(x = offsetX).fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AERO_PANE_ORDER.forEach { category ->
+                val label = category.name.lowercase().replaceFirstChar { it.uppercase() }
+                Box(Modifier.width(itemWidth), contentAlignment = Alignment.Center) {
+                    AeroIcon(label, category, pane == category, pane == category, expanded || pane == category) {
+                        onPane(category)
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 @Composable
 fun AeroXmbLibrary(
@@ -1308,13 +1333,14 @@ private fun DeckBtn(label: String, fill: Color, ink: Color, chamfer: Boolean = t
 }
 
 @Composable
-private fun DeckArt(game: GameEntry, path: String?, modifier: Modifier, logoPath: String? = null) {
+private fun DeckArt(game: GameEntry, path: String?, modifier: Modifier, logoPath: String? = null, fill: Boolean = false) {
     val art = rememberArtworkBitmap(LocalContext.current, path, maxDim = 512)
     val logo = rememberArtworkBitmap(LocalContext.current, logoPath, maxDim = 384)
-    Box(modifier.background(Color(0xFF1A2744)), contentAlignment = Alignment.Center) {
+    val fitMode = if (fill) com.overclocked.launcher.data.ArtworkFitMode.FILL else com.overclocked.launcher.data.ArtworkFitMode.FIT
+    Box(modifier.clip(ChamferShape(0.dp)).background(Color(0xFF1A2744)), contentAlignment = Alignment.Center) {
         if (art != null) ArtworkImage(
             bitmap = art,
-            fit = com.overclocked.launcher.data.ArtworkFit(com.overclocked.launcher.data.ArtworkFitMode.FIT),
+            fit = com.overclocked.launcher.data.ArtworkFit(fitMode),
             modifier = Modifier.fillMaxSize(),
         )
         else Text(game.title.take(2).uppercase(), style = riftTitle(28f, 800, Color.White))
@@ -1324,7 +1350,7 @@ private fun DeckArt(game: GameEntry, path: String?, modifier: Modifier, logoPath
                 bitmap = logo,
                 contentDescription = game.title,
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(10.dp),
+                modifier = Modifier.fillMaxSize().then(if (fill) Modifier else Modifier.padding(10.dp)),
             )
         }
     }
@@ -1374,11 +1400,11 @@ private fun DeckConsoleIcon(system: GameSystem, artworkPath: String?, modifier: 
         if (art != null) {
             ArtworkImage(
                 bitmap = art,
-                fit = com.overclocked.launcher.data.ArtworkFit(com.overclocked.launcher.data.ArtworkFitMode.FIT),
+                fit = com.overclocked.launcher.data.ArtworkFit(com.overclocked.launcher.data.ArtworkFitMode.FILL),
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            PackIconImage(system = system, modifier = Modifier.fillMaxSize().padding(6.dp)) {
+            PackIconImage(system = system, modifier = Modifier.fillMaxSize()) {
                 Text(system.label.uppercase(), style = mono(11f, 800, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

@@ -106,13 +106,14 @@ fun ThemesSettingsPage() {
         ThemesPane.BROWSE -> {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Themes", style = sans(19f, 800, OverclockedColors.TextPrimary))
-                    Text("Pick a look for all of Rift, remix your own, or bring in a .rifttheme pack.", style = sans(12f, 600, OverclockedColors.TextMuted))
+                    val skin = hostedSettingsSkin()
+                    Text(if (skin == HostedSettingsSkin.Cyber) "tty1 · themes" else "Themes", style = skin.titleStyle(19f))
+                    Text("Pick a look for all of Rift, remix your own, or bring in a .rifttheme pack.", style = skin.bodyStyle(12f, 600, skin.textMuted()))
 
                     CurrentThemeCard(active)
 
                     Text("BUILT-IN THEMES", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
-                    Text("Widget-only keeps your Rift Glass layout. Cyberpunk and Y2K Aero can also turn on a full layout.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                    Text("Widget-only keeps your Rift Glass layout. Cyberpunk and Y2K Aero can also turn on a full layout.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                     LayoutModeRow(
                         themeId = "cyber",
                         title = "Cyberpunk layout",
@@ -129,6 +130,7 @@ fun ThemesSettingsPage() {
                         mode = layoutModes["aero"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
                         onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "aero", mode) } },
                     )
+                    Y2kExpandedCategoriesRow()
                     BuiltInThemes.all.chunked(3).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { pack ->
@@ -210,7 +212,7 @@ fun ThemesSettingsPage() {
                     ) { testBlade = true }
                     if (testBlade) {
                         ThemedBladeSample(pack = preview, modifier = Modifier.padding(top = 4.dp))
-                        Text("Test only. This sample uses the focused theme's Blade style.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                        Text("Test only. This sample uses the focused theme's Blade style.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                     }
                 }
                 LivePreviewPane(preview, accent, Modifier.weight(0.85f))
@@ -224,19 +226,19 @@ private fun CurrentThemeCard(pack: RiftThemePack) {
     val accent = LocalAccentColor.current
     Row(
         Modifier.fillMaxWidth()
-            .background(OverclockedColors.Card, RoundedCornerShape(16.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
+            .border(1.dp, hostedSettingsSkin().cardBorder(), hostedSettingsSkin().cardShape())
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MiniThemeArt(pack, Modifier.size(width = 92.dp, height = 58.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("CURRENT THEME", style = mono(10f, 700, OverclockedColors.TextMuted))
-            Text(pack.name, style = sans(18f, 800, OverclockedColors.TextPrimary))
+            Text("CURRENT THEME", style = mono(10f, 700, hostedSettingsSkin().textMuted()))
+            Text(pack.name, style = hostedSettingsSkin().titleStyle(18f))
             Text(
                 if (pack.builtIn) "${pack.subtitle} · Active accent follows your Coral or chosen color" else pack.subtitle,
-                style = sans(12.5f, 500, OverclockedColors.TextMuted),
+                style = hostedSettingsSkin().bodyStyle(12.5f, 500, hostedSettingsSkin().textMuted()),
             )
         }
         Box(Modifier.background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp)).padding(horizontal = 10.dp, vertical = 5.dp)) {
@@ -257,7 +259,7 @@ private fun ThemePreviewCard(
     Column(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
+            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
             .border(if (active) 2.dp else 1.dp, if (active) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
             .onFocusChanged { if (it.isFocused) onFocus() }
             .focusOutline(14.dp)
@@ -267,10 +269,10 @@ private fun ThemePreviewCard(
         MiniThemeArt(pack, Modifier.fillMaxWidth().height(72.dp))
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(pack.name, style = sans(13f, 800, OverclockedColors.TextPrimary), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(pack.name, style = sans(13f, 800, hostedSettingsSkin().textPrimary()), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (active) Text("ACTIVE", style = mono(9f, 800, accent))
         }
-        Text(pack.subtitle, style = sans(11.5f, 500, OverclockedColors.TextMuted), maxLines = 1)
+        Text(pack.subtitle, style = sans(11.5f, 500, hostedSettingsSkin().textMuted()), maxLines = 1)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 6.dp)) {
             listOf(pack.bg, pack.surface, pack.accent2, 0xFFE05C5C).forEach { c ->
                 Box(Modifier.size(8.dp).clip(CircleShape).background(Color(c)))
@@ -292,8 +294,8 @@ private fun NewRemixCard(modifier: Modifier, onClick: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("+", style = sans(28f, 700, OverclockedColors.TextPrimary))
-        Text("New remix", style = sans(13f, 700, OverclockedColors.TextMuted))
+        Text("+", style = sans(28f, 700, hostedSettingsSkin().textPrimary()))
+        Text("New remix", style = sans(13f, 700, hostedSettingsSkin().textMuted()))
     }
 }
 
@@ -302,14 +304,14 @@ private fun ShareAction(title: String, subtitle: String, modifier: Modifier, onC
     Column(
         modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
+            .border(1.dp, hostedSettingsSkin().cardBorder(), hostedSettingsSkin().cardShape())
             .focusOutline(14.dp)
             .clickable(onClick = onClick)
             .padding(12.dp),
     ) {
-        Text(title, style = sans(13.5f, 800, OverclockedColors.TextPrimary))
-        Text(subtitle, style = sans(12f, 500, OverclockedColors.TextMuted))
+        Text(title, style = sans(13.5f, 800, hostedSettingsSkin().textPrimary()))
+        Text(subtitle, style = sans(12f, 500, hostedSettingsSkin().textMuted()))
     }
 }
 
@@ -325,10 +327,10 @@ private fun CommunityPlaceholderCard(onOpen: () -> Unit) {
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Community themes", style = sans(14f, 800, OverclockedColors.TextPrimary), modifier = Modifier.weight(1f))
-            Text("COMING SOON", style = mono(10f, 800, OverclockedColors.TextMuted))
+            Text("Community themes", style = sans(14f, 800, hostedSettingsSkin().textPrimary()), modifier = Modifier.weight(1f))
+            Text("COMING SOON", style = mono(10f, 800, hostedSettingsSkin().textMuted()))
         }
-        Text("Browse themes shared by the community. Locked until this is turned on.", style = sans(12.5f, 500, OverclockedColors.TextMuted))
+        Text("Browse themes shared by the community. Locked until this is turned on.", style = sans(12.5f, 500, hostedSettingsSkin().textMuted()))
     }
 }
 
@@ -337,16 +339,16 @@ private fun LivePreviewPane(pack: RiftThemePack, accent: Color, modifier: Modifi
     Column(
         modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(OverclockedColors.Card, RoundedCornerShape(16.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
+            .border(1.dp, hostedSettingsSkin().cardBorder(), hostedSettingsSkin().cardShape())
             .padding(12.dp),
     ) {
         Text("LIVE PREVIEW", style = mono(10.5f, 800, accent))
         Spacer(Modifier.height(8.dp))
         MiniThemeArt(pack, Modifier.fillMaxWidth().height(150.dp), blade = true)
         Spacer(Modifier.height(10.dp))
-        Text(pack.name, style = sans(16f, 800, OverclockedColors.TextPrimary))
-        Text(pack.subtitle, style = sans(12.5f, 500, OverclockedColors.TextMuted))
+        Text(pack.name, style = sans(16f, 800, hostedSettingsSkin().textPrimary()))
+        Text(pack.subtitle, style = sans(12.5f, 500, hostedSettingsSkin().textMuted()))
         Spacer(Modifier.height(8.dp))
         PreviewFact(
             "Layout preset",
@@ -360,15 +362,15 @@ private fun LivePreviewPane(pack: RiftThemePack, accent: Color, modifier: Modifi
         PreviewFact("Blade style", pack.slots.blade.label)
         PreviewFact("UI sound pack", pack.slots.sound.label)
         Spacer(Modifier.height(8.dp))
-        Text("Move focus to a theme to preview it here. Press A to apply.", style = sans(12f, 500, OverclockedColors.TextMuted))
+        Text("Move focus to a theme to preview it here. Press A to apply.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
     }
 }
 
 @Composable
 private fun PreviewFact(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Text(label, style = sans(12f, 500, OverclockedColors.TextMuted), modifier = Modifier.weight(1f))
-        Text(value, style = sans(12f, 700, OverclockedColors.TextPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = sans(12f, 500, hostedSettingsSkin().textMuted()), modifier = Modifier.weight(1f))
+        Text(value, style = sans(12f, 700, hostedSettingsSkin().textPrimary()), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -449,23 +451,23 @@ private fun ThemeBuilderPane(base: RiftThemePack, onBack: () -> Unit, onSaved: (
 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Column(Modifier.weight(1.3f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Themes › Theme builder", style = sans(12f, 600, OverclockedColors.TextMuted))
-            Text("Remix: ${base.name}", style = sans(20f, 800, OverclockedColors.TextPrimary))
-            Text("Based on ${base.name} · unsaved changes", style = sans(12.5f, 500, OverclockedColors.TextMuted))
+            Text("Themes › Theme builder", style = sans(12f, 600, hostedSettingsSkin().textMuted()))
+            Text("Remix: ${base.name}", style = sans(20f, 800, hostedSettingsSkin().textPrimary()))
+            Text("Based on ${base.name} · unsaved changes", style = sans(12.5f, 500, hostedSettingsSkin().textMuted()))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BuilderBtn("Save", accent) { onSaved(RiftThemeStore.saveRemix(context, draft.copy(name = base.name + " Remix"), asNew = false)) }
-                BuilderBtn("Save as new", OverclockedColors.Card) { onSaved(RiftThemeStore.saveRemix(context, draft.copy(name = base.name + " Remix"), asNew = true)) }
-                BuilderBtn("Export", OverclockedColors.Card) { exportLauncher.launch("${draft.name.replace(" ", "-")}.rifttheme") }
-                BuilderBtn("Back", OverclockedColors.Card, onBack)
+                BuilderBtn("Save as new", hostedSettingsSkin().cardColor()) { onSaved(RiftThemeStore.saveRemix(context, draft.copy(name = base.name + " Remix"), asNew = true)) }
+                BuilderBtn("Export", hostedSettingsSkin().cardColor()) { exportLauncher.launch("${draft.name.replace(" ", "-")}.rifttheme") }
+                BuilderBtn("Back", hostedSettingsSkin().cardColor(), onBack)
             }
             Text("THEME SLOTS", style = mono(10.5f, 800, accent))
-            Text("LEFT / RIGHT TO CHANGE", style = mono(10f, 700, OverclockedColors.TextMuted))
+            Text("LEFT / RIGHT TO CHANGE", style = mono(10f, 700, hostedSettingsSkin().textMuted()))
             rows.forEachIndexed { index, (label, _) ->
                 val on = selected == index
                 Row(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(if (on) accent.copy(alpha = 0.16f) else OverclockedColors.Card, RoundedCornerShape(12.dp))
+                        .background(if (on) accent.copy(alpha = 0.16f) else hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
                         .border(if (on) 1.5.dp else 1.dp, if (on) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                         .onFocusChanged { if (it.isFocused) selected = index }
                         .focusOutline(12.dp)
@@ -473,7 +475,7 @@ private fun ThemeBuilderPane(base: RiftThemePack, onBack: () -> Unit, onSaved: (
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(label, style = sans(13.5f, 700, OverclockedColors.TextPrimary), modifier = Modifier.weight(1f))
+                    Text(label, style = sans(13.5f, 700, hostedSettingsSkin().textPrimary()), modifier = Modifier.weight(1f))
                     Text("<", style = sans(16f, 800, accent), modifier = Modifier.clickable { selected = index; cycle(-1) }.padding(horizontal = 8.dp))
                     Text(
                         when (index) {
@@ -488,12 +490,12 @@ private fun ThemeBuilderPane(base: RiftThemePack, onBack: () -> Unit, onSaved: (
                             8 -> slots.background.label
                             else -> slots.sound.label
                         },
-                        style = sans(12.5f, 600, OverclockedColors.TextMuted),
+                        style = sans(12.5f, 600, hostedSettingsSkin().textMuted()),
                     )
                     Text(">", style = sans(16f, 800, accent), modifier = Modifier.clickable { selected = index; cycle(1) }.padding(horizontal = 8.dp))
                 }
             }
-            BuilderBtn("Preview sound", OverclockedColors.Card) {
+            BuilderBtn("Preview sound", hostedSettingsSkin().cardColor()) {
                 runCatching {
                     val tone = when (slots.sound) {
                         ThemeSoundPack.GLASS_TAP -> ToneGenerator.TONE_PROP_BEEP
@@ -517,12 +519,12 @@ private fun BuilderBtn(label: String, fill: Color, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (fill == accent) accent else OverclockedColors.CardElevated, RoundedCornerShape(10.dp))
+            .background(if (fill == accent) accent else hostedSettingsSkin().elevated(), hostedSettingsSkin().controlShape())
             .focusOutline(10.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Text(label, style = sans(13f, 800, if (fill == accent) accent.readableOn() else OverclockedColors.TextPrimary))
+        Text(label, style = sans(13f, 800, if (fill == accent) accent.readableOn() else hostedSettingsSkin().textPrimary()))
     }
 }
 
@@ -530,26 +532,26 @@ private fun BuilderBtn(label: String, fill: Color, onClick: () -> Unit) {
 private fun CommunityThemesPane(onBack: () -> Unit) {
     val accent = LocalAccentColor.current
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Themes › Community themes", style = sans(12f, 600, OverclockedColors.TextMuted))
+        Text("Themes › Community themes", style = sans(12f, 600, hostedSettingsSkin().textMuted()))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Community themes", style = sans(20f, 800, OverclockedColors.TextPrimary), modifier = Modifier.weight(1f))
+            Text("Community themes", style = sans(20f, 800, hostedSettingsSkin().textPrimary()), modifier = Modifier.weight(1f))
             Text("COMING SOON", style = mono(11f, 800, accent))
         }
         Text(
             if (COMMUNITY_THEMES_ENABLED) "Community browsing is on."
             else "Preview of the community browser once it is turned on. Not available yet.",
-            style = sans(13f, 500, OverclockedColors.TextMuted),
+            style = sans(13f, 500, hostedSettingsSkin().textMuted()),
         )
         Box(
             Modifier.fillMaxWidth()
-                .background(OverclockedColors.Card, RoundedCornerShape(12.dp))
+                .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
                 .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                 .padding(12.dp),
-        ) { Text("Search community themes", style = sans(13f, 500, OverclockedColors.TextMuted)) }
+        ) { Text("Search community themes", style = sans(13f, 500, hostedSettingsSkin().textMuted())) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Featured", "Newest", "Popular").forEach { label ->
-                Box(Modifier.background(if (label == "Featured") accent else OverclockedColors.Card, RoundedCornerShape(999.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Text(label, style = sans(12.5f, 700, if (label == "Featured") accent.readableOn() else OverclockedColors.TextMuted))
+                Box(Modifier.background(if (label == "Featured") accent else hostedSettingsSkin().cardColor(), hostedSettingsSkin().controlShape()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Text(label, style = sans(12.5f, 700, if (label == "Featured") accent.readableOn() else hostedSettingsSkin().textMuted()))
                 }
             }
         }
@@ -558,18 +560,18 @@ private fun CommunityThemesPane(onBack: () -> Unit) {
                 row.forEach { name ->
                     Column(
                         Modifier.weight(1f).alpha(0.7f)
-                            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
+                            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
                             .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
                             .padding(10.dp),
                     ) {
-                        Box(Modifier.fillMaxWidth().height(64.dp).background(OverclockedColors.CardElevated, RoundedCornerShape(10.dp)))
-                        Text(name, style = sans(13f, 800, OverclockedColors.TextPrimary), modifier = Modifier.padding(top = 8.dp))
-                        Text("Install", style = sans(12f, 600, OverclockedColors.TextMuted))
+                        Box(Modifier.fillMaxWidth().height(64.dp).background(hostedSettingsSkin().elevated(), hostedSettingsSkin().cardShape()))
+                        Text(name, style = sans(13f, 800, hostedSettingsSkin().textPrimary()), modifier = Modifier.padding(top = 8.dp))
+                        Text("Install", style = sans(12f, 600, hostedSettingsSkin().textMuted()))
                     }
                 }
             }
         }
-        BuilderBtn("Back", OverclockedColors.Card, onBack)
+        BuilderBtn("Back", hostedSettingsSkin().cardColor(), onBack)
     }
 }
 
@@ -585,11 +587,11 @@ private fun LayoutModeRow(
     val accent = LocalAccentColor.current
     Column(
         Modifier.fillMaxWidth()
-            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
+            .border(1.dp, hostedSettingsSkin().cardBorder(), hostedSettingsSkin().cardShape())
             .padding(12.dp),
     ) {
-        Text(title, style = sans(13.5f, 800, OverclockedColors.TextPrimary))
+        Text(title, style = sans(13.5f, 800, hostedSettingsSkin().textPrimary()))
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LayoutChip(widgetLabel, mode == com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY, accent) {
@@ -603,16 +605,44 @@ private fun LayoutModeRow(
 }
 
 @Composable
+private fun Y2kExpandedCategoriesRow() {
+    val context = LocalContext.current
+    val skin = hostedSettingsSkin()
+    val prefs = remember { context.getSharedPreferences(Y2K_PREFS, android.content.Context.MODE_PRIVATE) }
+    var expanded by remember { mutableStateOf(prefs.getBoolean(Y2K_EXPANDED_CATEGORIES, true)) }
+    val shape = skin.cardShape()
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(shape)
+            .background(skin.cardColor(), shape)
+            .border(1.dp, skin.cardBorder(), shape)
+            .focusOutline()
+            .clickable {
+                expanded = !expanded
+                prefs.edit().putBoolean(Y2K_EXPANDED_CATEGORIES, expanded).apply()
+            }
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Expanded categories", style = skin.bodyStyle(13.5f, 800, skin.textPrimary()))
+            Text("Shows category names on the Y2K cross media bar. On by default.", style = skin.bodyStyle(12f, 500, skin.textMuted()))
+        }
+        Text(if (expanded) "On" else "Off", style = skin.bodyStyle(12.5f, 800, LocalAccentColor.current))
+    }
+}
+
+@Composable
 private fun LayoutChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) accent else OverclockedColors.CardElevated, RoundedCornerShape(999.dp))
+            .background(if (selected) accent else hostedSettingsSkin().elevated(), hostedSettingsSkin().controlShape())
             .focusOutline(999.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
     ) {
-        Text(label, style = sans(12f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary))
+        Text(label, style = sans(12f, 800, if (selected) accent.readableOn() else hostedSettingsSkin().textPrimary()))
     }
 }
 
