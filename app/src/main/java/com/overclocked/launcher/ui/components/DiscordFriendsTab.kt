@@ -830,7 +830,7 @@ private fun SdkRequiredCard(onResetDiscord: () -> Unit) {
         Text("Messaging needs the SDK link", style = sans(15f, 800))
         Spacer(Modifier.height(4.dp))
         Text(
-            "This account is linked with the lite sign-in, which can't send Discord messages. Reset Discord, then tap Link Discord again — the SDK link unlocks messaging.",
+            "This account is linked with the lite sign-in, which can't send Discord messages. Reset Discord, then tap Link Discord again. The SDK link unlocks messaging.",
             style = sans(13f, 600, Cc.Muted),
         )
         Spacer(Modifier.height(16.dp))

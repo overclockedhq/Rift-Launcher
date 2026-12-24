@@ -2,6 +2,8 @@
 //
 // Implements the existing DiscordNative surface (auth, friends, DMs,
 // Rich Presence) plus 0.6.0 voice, lobby, and activity-invite calls.
+// nativeInit matches the shipped B73 glue: log callback, status
+// callback, then Ready before the session is reported linked.
 // Gradle treats this file as the live glue when it contains
 // nativePollAuthState, and then builds libdiscord_social.so from source
 // against the Discord Social SDK prefab in discord_partner_sdk.aar.
@@ -11,6 +13,7 @@
 #define DISCORDPP_IMPLEMENTATION
 #include "discordpp.h"
 
+#include <android/log.h>
 #include <jni.h>
 #include <atomic>
 #include <chrono>
@@ -41,6 +44,8 @@ std::string g_tokenType;
 std::string g_scopes;
 int32_t g_expiresIn = 0;
 std::mutex g_authMutex;
+std::atomic<bool> g_clientReady{false};
+std::atomic<bool> g_awaitingReady{false};
 
 std::mutex g_msgMutex;
 std::vector<std::string> g_incoming;
@@ -144,6 +149,36 @@ std::string messageToJson(const discordpp::MessageHandle& msg) {
 }
 
 void bindClientCallbacks(discordpp::Client& client) {
+    // The shipped B73 glue registered log + status callbacks during
+    // nativeInit. Status::Ready is what makes GetCurrentUser and
+    // relationships safe; report "linked" only after that.
+    client.AddLogCallback([](std::string message, discordpp::LoggingSeverity severity) {
+        int prio = ANDROID_LOG_INFO;
+        if (severity == discordpp::LoggingSeverity::Error) prio = ANDROID_LOG_ERROR;
+        else if (severity == discordpp::LoggingSeverity::Warning) prio = ANDROID_LOG_WARN;
+        __android_log_print(prio, "DiscordSocial", "%s", message.c_str());
+    }, discordpp::LoggingSeverity::Warning);
+    client.SetStatusChangedCallback([](discordpp::Client::Status status,
+                                       discordpp::Client::Error error,
+                                       int32_t errorDetail) {
+        if (status == discordpp::Client::Status::Ready) {
+            g_clientReady = true;
+            if (g_awaitingReady.exchange(false)) setAuth("linked");
+            return;
+        }
+        if (g_awaitingReady.load() && error != discordpp::Client::Error::None) {
+            g_awaitingReady = false;
+            g_clientReady = false;
+            std::string message = discordpp::Client::ErrorToString(error);
+            if (errorDetail != 0) {
+                message += " (" + std::to_string(errorDetail) + ")";
+            }
+            setAuth("error", message.empty() ? "Discord connection failed." : message);
+        }
+        if (status == discordpp::Client::Status::Disconnected) {
+            g_clientReady = false;
+        }
+    });
     client.SetMessageCreatedCallback([](uint64_t messageId) {
         std::lock_guard<std::mutex> lock(g_clientMutex);
         if (!g_client) return;
@@ -200,9 +235,16 @@ void finishToken(discordpp::ClientResult result,
             setAuth("error", update.Error().empty() ? "Discord token update failed." : update.Error());
             return;
         }
+        // Stay in exchanging/restoring until Status::Ready. Reporting
+        // linked immediately made GetCurrentUser race the gateway.
+        g_clientReady = false;
+        g_awaitingReady = true;
+        setAuth(restoring ? "restoring" : "exchanging");
         client->Connect();
-        setAuth("linked");
-        (void)restoring;
+        if (client->GetStatus() == discordpp::Client::Status::Ready) {
+            g_clientReady = true;
+            if (g_awaitingReady.exchange(false)) setAuth("linked");
+        }
     });
 }
 
@@ -239,6 +281,8 @@ JNI_FN(nativeInit)(JNIEnv* env, jobject /*thiz*/, jstring clientId) {
     bindClientCallbacks(*client);
     g_client = std::move(client);
     startPump();
+    g_clientReady = false;
+    g_awaitingReady = false;
     setAuth("idle");
     return JNI_TRUE;
 }
@@ -253,7 +297,10 @@ JNI_FN(nativeBeginAuthorize)(JNIEnv* /*env*/, jobject /*thiz*/) {
     if (!client) return JNI_FALSE;
     {
         std::lock_guard<std::mutex> lock(g_authMutex);
-        if (g_authState == "waiting" || g_authState == "exchanging") return JNI_FALSE;
+        // The shipped glue treated a second authorize while one was
+        // already in flight as success, so Kotlin kept polling the
+        // SDK flow instead of falling through to another sign-in.
+        if (g_authState == "waiting" || g_authState == "exchanging") return JNI_TRUE;
     }
     setAuth("waiting");
     auto verifier = client->CreateAuthorizationCodeVerifier();
@@ -341,7 +388,9 @@ extern "C" JNIEXPORT jboolean JNICALL
 JNI_FN(nativeIsReady)(JNIEnv* /*env*/, jobject /*thiz*/) {
     std::lock_guard<std::mutex> lock(g_clientMutex);
     if (!g_client) return JNI_FALSE;
-    return g_client->GetStatus() == discordpp::Client::Status::Ready ? JNI_TRUE : JNI_FALSE;
+    return (g_clientReady.load() ||
+            g_client->GetStatus() == discordpp::Client::Status::Ready)
+        ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL
@@ -502,6 +551,8 @@ JNI_FN(nativeShutdown)(JNIEnv* /*env*/, jobject /*thiz*/) {
         g_client.reset();
     }
     stopPump();
+    g_clientReady = false;
+    g_awaitingReady = false;
     setAuth("idle");
 }
 

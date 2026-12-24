@@ -663,27 +663,30 @@ object DiscordSocial {
      * the setup steps instead. Returns true once the link flow
      * started.
      *
-     * v0.4.5/B54: the native SDK is the primary link when the .so
-     * loaded — Client::Authorize opens the browser itself and the
-     * SDK's AuthenticationActivity takes the
-     * discord-<appId>:/authorize/callback redirect. Without the
-     * native library, the lite PKCE flow ([beginLiteLink]) is the
-     * fallback. Either way the user only taps Link and approves —
-     * the app ID is baked in, so there is nothing to paste.
+     * v0.4.5/B54: the native SDK is the link path when the .so
+     * loaded. Client::Authorize opens the Discord app when it is
+     * installed and the SDK's AuthenticationActivity takes the
+     * discord-<appId>:/authorize/callback redirect. If the SDK
+     * cannot start, Link shows an error instead of completing a
+     * lite website sign-in, which has no presence or messaging.
      */
     fun beginLink(context: Context): Boolean {
         if (!isConfigured()) return false
-        // B58: SDK-first. The native authorize opens the browser
-        // itself and the SDK's AuthenticationActivity takes the
-        // discord-<appId>:/authorize/callback redirect; B56's V0
-        // fix loads libdiscord_partner_sdk.so from Java first, so
-        // the SDK's JNI_OnLoad runs and the client no longer
-        // aborts ~1 s after creation. beginSdkLink falls back to
-        // the lite PKCE flow when the native client can't start
-        // or authorize fails to launch, so Link never dead-ends.
-        // No native code runs before this tap (B55 lazy-init).
-        if (DiscordNative.nativeAvailable) return beginSdkLink(context)
-        return beginLiteLink(context)
+        // Re-bind the SDK Activity in case this tap is the first
+        // Discord use after a process start. Authorize needs it to
+        // deep-link into the Discord app.
+        (context as? android.app.Activity)?.let { activity ->
+            runCatching {
+                com.discord.socialsdk.DiscordSocialSdkInit.setEngineActivity(activity)
+            }
+        }
+        if (!DiscordNative.nativeAvailable) {
+            _linkState.value = DiscordLinkState.Error(
+                "Discord Social SDK could not start. Reset Discord, then tap Link Discord again."
+            )
+            return false
+        }
+        return beginSdkLink(context)
     }
 
     /**
@@ -695,13 +698,21 @@ object DiscordSocial {
     private fun beginSdkLink(context: Context): Boolean {
         ensureNativeClient()
         if (!nativeInitialized) {
-            Log.w(TAG, "SDK link requested but the native client did not start — falling back to lite")
-            return beginLiteLink(context)
+            Log.w(TAG, "SDK link requested but the native client did not start")
+            _linkState.value = DiscordLinkState.Error(
+                "Discord Social SDK could not start. Reset Discord, then tap Link Discord again."
+            )
+            return false
         }
         val started = runCatching { DiscordNative.nativeBeginAuthorize() }
             .onFailure { Log.w(TAG, "nativeBeginAuthorize failed: ${it.message}") }
             .getOrDefault(false)
-        if (!started) return beginLiteLink(context)
+        if (!started) {
+            _linkState.value = DiscordLinkState.Error(
+                "Discord authorization could not start. Reset Discord, then tap Link Discord again."
+            )
+            return false
+        }
         startAuthPoll(isRestore = false)
         return true
     }
@@ -761,10 +772,10 @@ object DiscordSocial {
                         val userId = self?.get("id")?.jsonPrimitive?.content
                         val username = self?.get("username")?.jsonPrimitive?.content
                         if (userId.isNullOrBlank() || username.isNullOrBlank()) {
-                            _linkState.value = DiscordLinkState.Error(
-                                "Discord linked, but your profile didn't load — try refreshing."
-                            )
-                            return@launch
+                            // Native now reports linked only after Ready,
+                            // but keep polling if the profile is still empty.
+                            kotlinx.coroutines.delay(500)
+                            continue
                         }
                         recordLinked(ctx, username, userId, viaSdk = true)
                         startPresenceWatcher()
