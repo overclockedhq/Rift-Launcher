@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +31,7 @@ import com.overclocked.launcher.controlcenter.LocalCcControllerType
 import com.overclocked.launcher.controlcenter.OverlayHost
 import com.overclocked.launcher.controlcenter.OverlayRadioState
 import com.overclocked.launcher.data.AppUpdate
+import com.overclocked.launcher.data.BatteryDisplayMode
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.LauncherRepository
 import com.overclocked.launcher.data.MilestoneTracker
@@ -195,8 +198,12 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
 
     @Composable
     override fun StatusBar(accent: Color, modifier: Modifier) {
+        val batteryDisplay by repo.batteryDisplay.collectAsState(
+            initial = BatteryDisplayMode.ICON_AND_PERCENT
+        )
         StatusBarContent(
             use24Hour = false,
+            batteryDisplay = batteryDisplay,
             modifier = modifier,
             batteryAccent = accent,
         )

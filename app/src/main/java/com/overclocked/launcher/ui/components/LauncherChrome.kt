@@ -97,8 +97,8 @@ val LocalStatusPillAnchor = androidx.compose.runtime.compositionLocalOf<StatusPi
 /**
  * The pinned status pill: Wi-Fi, Bluetooth, DND, battery and clock.
  * v0.3.4, item 1: follows the settings accent live (border, soft glow,
- * battery fill and the status dot), from the same accent source as the
- * control center.
+ * status dot), from the same accent source as the control center.
+ * The battery fill uses charge-level colors.
  */
 @Composable
 fun StatusPill(
