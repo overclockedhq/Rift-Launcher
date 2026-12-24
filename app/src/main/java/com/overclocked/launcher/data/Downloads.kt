@@ -465,7 +465,13 @@ data class EmulatorLiveState(
     val fetchedAt: Long,
     val error: Boolean = false,
     /** ISO-8601 publish time of [tag] (GhRelease.published_at); "" = unknown (pre-0.6.0 cache). */
-    val publishedAt: String = ""
+    val publishedAt: String = "",
+    /**
+     * GitHub release title (GhRelease.name). Xendroid+ tags are
+     * build stamps (`XenDroid-v261-6e5400e6`); the SemVer lives
+     * here (`Xendroid+ 0.5.6`). "" = unknown (older cache).
+     */
+    val releaseName: String = ""
 )
 
 /** Publish time of an emulator release as epoch ms; 0 = unknown. */
@@ -498,6 +504,83 @@ fun compareVersions(a: String?, b: String?): Int? {
         if (x != y) return x.compareTo(y)
     }
     return 0
+}
+
+/** Installed emulator identity used by the Downloads update check. */
+data class InstalledEmulatorVersion(
+    val versionName: String?,
+    val versionCode: Long,
+    val lastUpdateTime: Long,
+)
+
+/**
+ * True when [raw] is itself an app version (`v1.2.3`, `2128.0`,
+ * `v12`, `0.5.6`) rather than a build stamp or commit hash.
+ */
+fun looksLikeAppVersion(raw: String?): Boolean {
+    val cleaned = raw?.trim()?.removePrefix("v")?.removePrefix("V") ?: return false
+    if (cleaned.isEmpty() || !cleaned.first().isDigit()) return false
+    if (cleaned.all { it.isDigit() }) return true
+    return cleaned.any { it == '.' }
+}
+
+private val DOTTED_VERSION = Regex("""(?:^|[^0-9A-Za-z])v?(\d+(?:\.\d+)+)""")
+private val BUILD_STAMP_CODE = Regex("""(?i)(?:^|[^A-Za-z0-9])v(\d+)(?:-|$)""")
+
+/** First dotted version inside [raw] (`Xendroid+ 0.5.6` -> `0.5.6`). */
+fun dottedVersionIn(raw: String?): String? {
+    val text = raw?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    return DOTTED_VERSION.find(text)?.groupValues?.getOrNull(1)
+}
+
+/**
+ * Latest version string comparable to an installed versionName.
+ * Most GitHub tags already are the version. Xendroid+ tags are
+ * build stamps (`XenDroid-v261-6e5400e6`); the SemVer lives in
+ * the release title (`Xendroid+ 0.5.6`).
+ */
+fun latestComparableVersion(tag: String, releaseName: String = ""): String? {
+    if (looksLikeAppVersion(tag)) return tag.trim()
+    dottedVersionIn(releaseName)?.let { return it }
+    dottedVersionIn(tag)?.let { return it }
+    return null
+}
+
+/**
+ * Build number encoded in a stamp tag (`XenDroid-v261-sha` -> 261).
+ * Null when [tag] is already an app version.
+ */
+fun releaseBuildNumber(tag: String): Long? {
+    if (looksLikeAppVersion(tag)) return null
+    return BUILD_STAMP_CODE.find(tag.trim())?.groupValues?.getOrNull(1)?.toLongOrNull()
+}
+
+/**
+ * Whether Downloads should mark an installed emulator as needing
+ * an update. Version-name comparison is preferred; Xendroid+
+ * falls back to the build number in its tag versus versionCode
+ * so a freshly installed 0.5.6 (versionCode 261) is not left
+ * stuck on UPDATE. Date and alert evidence are last resorts.
+ */
+fun emulatorHasUpdate(
+    installed: InstalledEmulatorVersion,
+    state: EmulatorLiveState,
+    alertTag: String? = null,
+): Boolean {
+    if (state.error || state.tag.isBlank()) return false
+    val latest = latestComparableVersion(state.tag, state.releaseName)
+    if (looksLikeAppVersion(installed.versionName) && latest != null) {
+        val cmp = compareVersions(installed.versionName, latest)
+        if (cmp != null) return cmp < 0
+    }
+    val build = releaseBuildNumber(state.tag)
+    if (build != null && installed.versionCode > 0L) {
+        return installed.versionCode < build
+    }
+    val published = emulatorPublishedAtMs(state)
+    if (published > 0L) return published > installed.lastUpdateTime
+    return alertTag == state.tag
 }
 
 /**
@@ -1052,7 +1135,8 @@ object DownloadsHub {
                     apkSize = apk.size,
                     fetchedAt = now,
                     error = false,
-                    publishedAt = release.published_at
+                    publishedAt = release.published_at,
+                    releaseName = release.name
                 )
             }
             else -> {
