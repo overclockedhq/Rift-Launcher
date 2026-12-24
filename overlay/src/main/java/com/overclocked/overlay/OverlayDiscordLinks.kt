@@ -8,8 +8,11 @@ import android.net.Uri
 object OverlayDiscordLinks {
     fun openFriend(context: Context, userId: String) {
         val uris = listOf(
-            "discord://-/users/$userId",
+            "discord://app/channels/@me/user/$userId",
+            "discord://-/channels/@me/user/$userId",
             "https://discord.com/users/$userId",
+            "discord://app/users/$userId",
+            "discord://-/users/$userId",
         )
         for (uri in uris) {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {

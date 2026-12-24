@@ -1518,6 +1518,7 @@ object DiscordSocial {
             val authorId = obj["authorId"]?.jsonPrimitive?.content ?: return null
             val recipientId = obj["recipientId"]?.jsonPrimitive?.content ?: return null
             val content = obj["content"]?.jsonPrimitive?.content ?: return null
+            if (DiscordCalls.isCallSignalDm(content)) return null
             val timestamp = obj["timestamp"]?.jsonPrimitive?.content
                 ?.toLongOrNull() ?: 0L
             val sentFromGame = obj["sentFromGame"]?.jsonPrimitive?.content
@@ -1560,6 +1561,7 @@ object DiscordSocial {
         // onResume, so reading nativeAvailable here would load the
         // .so on the startup/foreground path.
         if (!nativeInitialized) return
+        if (DiscordCalls.holdsJoinPresence) return
         runCatching { DiscordNative.nativeSetActivity(details, state) }
             .onFailure { Log.w(TAG, "nativeSetActivity failed: ${it.message}") }
     }
@@ -1574,6 +1576,7 @@ object DiscordSocial {
         // on every foreground, so it must never touch native code
         // until the user has opened the Discord tab / linked.
         if (!nativeInitialized) return
+        if (DiscordCalls.holdsJoinPresence) return
         runCatching { DiscordNative.nativeClearActivity() }
             .onFailure { Log.w(TAG, "nativeClearActivity failed: ${it.message}") }
     }
@@ -1606,6 +1609,7 @@ object DiscordSocial {
             while (true) {
                 kotlinx.coroutines.delay(2_000)
                 pollIncoming()
+                drainActivityEvents()
             }
         }
     }
@@ -1906,15 +1910,12 @@ object DiscordSocial {
             joinSecret: String,
             partySize: Int,
             partyMax: Int,
-        )
+        ): String
         external fun nativeSendActivityInvite(userId: String, content: String): String
         external fun nativePollInvites(): Array<String>
         external fun nativePollJoinSecrets(): Array<String>
+        external fun nativeAcceptActivityInvite(messageId: String): String
     }
-
-    /** Access token for opening a Discord DM. Never log the value. */
-    internal fun accessTokenForAppLinks(context: Context): String? =
-        loadTokens(context)?.accessToken?.takeIf { it.isNotBlank() }
 
     internal fun nativeReadyForComms(): Boolean =
         nativeInitialized && runCatching { DiscordNative.nativeIsReady() }.getOrDefault(false)
@@ -1956,11 +1957,11 @@ object DiscordSocial {
         joinSecret: String,
         partySize: Int,
         partyMax: Int,
-    ) {
-        if (!nativeInitialized) return
-        runCatching {
+    ): String? {
+        if (!nativeInitialized) return null
+        return runCatching {
             DiscordNative.nativeSetJoinableActivity(details, state, partyId, joinSecret, partySize, partyMax)
-        }
+        }.getOrNull()
     }
 
     internal fun sendActivityInvite(userId: String, content: String): String? {
@@ -1978,8 +1979,27 @@ object DiscordSocial {
         return runCatching { DiscordNative.nativePollJoinSecrets() }.getOrDefault(emptyArray())
     }
 
-    internal fun sendRawDm(recipientId: String, content: String): String? {
+    internal fun acceptActivityInvite(messageId: String): String? {
         if (!nativeInitialized) return null
-        return runCatching { DiscordNative.nativeSendMessage(recipientId, content) }.getOrNull()
+        return runCatching { DiscordNative.nativeAcceptActivityInvite(messageId) }.getOrNull()
+    }
+
+    /**
+     * Drains Discord activity invites and join secrets once, then
+     * routes call invites to [DiscordCalls] and game invites to
+     * [DiscordInvites]. Both pollers used to swap the same native
+     * queues, which dropped events.
+     */
+    @Synchronized
+    internal fun drainActivityEvents() {
+        if (!nativeInitialized) return
+        pollJoinSecrets().forEach { secret ->
+            if (DiscordCalls.consumeJoinSecret(secret)) return@forEach
+            DiscordInvites.consumeJoinSecret(secret)
+        }
+        pollInvites().forEach { raw ->
+            if (DiscordCalls.consumeInvite(raw)) return@forEach
+            DiscordInvites.consumeInvite(raw)
+        }
     }
 }

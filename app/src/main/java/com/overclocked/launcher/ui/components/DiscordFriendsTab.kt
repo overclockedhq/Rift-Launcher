@@ -57,6 +57,7 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.data.DiscordActivity
+import com.overclocked.launcher.data.DiscordAppLinks
 import com.overclocked.launcher.data.DiscordCallPhase
 import com.overclocked.launcher.data.DiscordCalls
 import com.overclocked.launcher.data.DiscordFriend
@@ -157,6 +158,7 @@ fun DiscordFriendsTab(
     val inviteStatus by DiscordInvites.status.collectAsState()
     var pendingCallFriend by remember { mutableStateOf<DiscordFriend?>(null) }
     var pendingAnswer by remember { mutableStateOf(false) }
+    var callChoiceFriend by remember { mutableStateOf<DiscordFriend?>(null) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val friend = pendingCallFriend
         pendingCallFriend = null
@@ -175,6 +177,11 @@ fun DiscordFriendsTab(
             pendingAnswer = answer
             pendingCallFriend = friend
             micLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    fun callInDiscord(friend: DiscordFriend) {
+        if (!DiscordAppLinks.openFriendForCall(context, friend)) {
+            android.widget.Toast.makeText(context, "Couldn't open Discord", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
     // B63: focus retry — the first row's onPlaced (below) is the
@@ -282,6 +289,7 @@ fun DiscordFriendsTab(
                             onSend = onSendDmMessage,
                             onResetDiscord = { resetArmed = true },
                             onRelinkDiscord = onRelinkDiscord,
+                            onCall = { callChoiceFriend = threadFriend },
                         )
                     }
                 } else {
@@ -411,9 +419,9 @@ fun DiscordFriendsTab(
     // own stick-as-D-pad copy from StickNav) — first row
     // auto-focused, D-pad moves through the items, B / Back
     // dismisses and focus returns to the row it came from.
-    // Message opens the DM thread in the panel; Call joins the
-    // menu when voice ships — it is here now as a visible disabled
-    // "coming soon" entry so the menu doesn't change shape later.
+    // Message opens the DM thread in the panel. Calling offers
+    // Call on Rift for people using Rift, and Call in Discord for
+    // a normal Discord voice call.
     // material-icons-core has no Message icon; Send is the closest.
     menuFriend?.let { friend ->
         YContextMenu(
@@ -425,9 +433,14 @@ fun DiscordFriendsTab(
                     onClick = { onOpenDm(friend) },
                 ),
                 YMenuRow(
-                    label = "Call",
+                    label = "Call on Rift",
                     icon = Icons.Filled.Call,
                     onClick = { requestMicThen(answer = false, friend = friend) },
+                ),
+                YMenuRow(
+                    label = "Call in Discord",
+                    icon = Icons.Filled.Call,
+                    onClick = { callInDiscord(friend) },
                 ),
                 YMenuRow(
                     label = "Invite to game",
@@ -444,6 +457,24 @@ fun DiscordFriendsTab(
                 runCatching { menuReturnFocus?.requestFocus() }
                 menuReturnFocus = null
             },
+        )
+    }
+    callChoiceFriend?.let { friend ->
+        YContextMenu(
+            title = friend.username,
+            rows = listOf(
+                YMenuRow(
+                    label = "Call on Rift",
+                    icon = Icons.Filled.Call,
+                    onClick = { requestMicThen(answer = false, friend = friend) },
+                ),
+                YMenuRow(
+                    label = "Call in Discord",
+                    icon = Icons.Filled.Call,
+                    onClick = { callInDiscord(friend) },
+                ),
+            ),
+            onDismiss = { callChoiceFriend = null },
         )
     }
 }
@@ -720,6 +751,7 @@ private fun DmThread(
     onSend: (String) -> Unit,
     onResetDiscord: () -> Unit,
     onRelinkDiscord: () -> Unit = {},
+    onCall: () -> Unit = {},
 ) {
     val backFocus = remember { FocusRequester() }
     var focusPlaced by remember { mutableStateOf(false) }
@@ -751,6 +783,11 @@ private fun DmThread(
                 Text(friend.username, style = riftTitle(16f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(friend.status.label, style = sans(12.5f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Text(
+                "Call", style = sans(13f, 800, Cc.Bad),
+                modifier = Modifier.ccClick(8.dp, onClick = onCall).padding(4.dp),
+            )
+            Spacer(Modifier.width(8.dp))
             Kicker("DM", Cc.Bad)
         }
         Spacer(Modifier.height(12.dp))

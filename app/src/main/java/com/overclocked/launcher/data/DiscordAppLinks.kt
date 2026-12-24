@@ -4,92 +4,90 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
- * Opens the regular Discord Android app to a friend so a normal Discord
- * call can be started there. A Rift lobby call cannot be joined from the
- * Discord app, so this is the path for friends who are not on Rift.
+ * Opens the Discord app to a friend so a normal Discord voice call
+ * can be started there. The Social SDK cannot place a Discord DM
+ * call, and Rift lobby voice only works for people using Rift.
  *
- * DM channel ids are resolved with Discord's own Create DM API when the
- * linked token allows it. If that fails, the friend's profile is opened
- * instead. No token is logged.
+ * This never sends a DM. Discord's Android client builds its own
+ * "open this person's DM" intent as
+ * discord://app/channels/@me/user/<userId>. Official App Links use
+ * https://discord.com/users/<userId>. If Discord is missing, the
+ * same https profile URL opens in the browser.
  */
 object DiscordAppLinks {
     private const val TAG = "DiscordAppLinks"
-    private const val DISCORD_PACKAGE = "com.discord"
-    private val json = Json { ignoreUnknownKeys = true }
+    const val PACKAGE = "com.discord"
 
-    fun openFriend(context: Context, userId: String) {
+    private val snowflake = Regex("^[0-9]{5,22}$")
+
+    fun isInstalled(context: Context): Boolean =
+        context.packageManager.getLaunchIntentForPackage(PACKAGE) != null
+
+    /**
+     * Opens Discord to [friend] so the user can start a Discord call.
+     * Returns true when some destination actually launched.
+     */
+    fun openFriendForCall(context: Context, friend: DiscordFriend): Boolean {
+        val userId = friend.userId.trim()
         val app = context.applicationContext
-        val channelId = runCatching { dmChannelId(app, userId) }.getOrNull()
-        val uris = buildList {
-            if (!channelId.isNullOrBlank()) {
-                add("discord://-/channels/@me/$channelId")
-                add("https://discord.com/channels/@me/$channelId")
+        if (isInstalled(app)) {
+            if (snowflake.matches(userId)) {
+                for (uri in discordFriendUris(userId)) {
+                    if (startView(app, uri, PACKAGE)) return true
+                }
             }
-            add("discord://-/users/$userId")
-            add("https://discord.com/users/$userId")
+            val launch = app.packageManager.getLaunchIntentForPackage(PACKAGE)
+            if (launch != null && start(app, launch)) return true
         }
-        for (uri in uris) {
-            if (open(app, uri)) return
+        val web = if (snowflake.matches(userId)) {
+            "https://discord.com/users/$userId"
+        } else {
+            "https://discord.com/channels/@me"
         }
-        openDiscordApp(app)
+        return startView(app, web, packageName = null)
     }
 
-    fun openDiscordApp(context: Context) {
-        val launch = context.packageManager.getLaunchIntentForPackage(DISCORD_PACKAGE)
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(launch) }
-        }
+    /** Overlay Call in Discord: same destination as [openFriendForCall]. */
+    fun openFriend(context: Context, userId: String) {
+        val friend = DiscordSocial.friendById(userId) ?: DiscordFriend(
+            userId = userId,
+            username = "",
+            avatarUrl = null,
+            status = DiscordStatus.UNKNOWN,
+            activityName = null,
+            activityDetails = null,
+        )
+        openFriendForCall(context, friend)
     }
 
-    private fun open(context: Context, uri: String): Boolean {
+    private fun discordFriendUris(userId: String): List<String> = listOf(
+        // Discord Android RouteBuilders.selectDirectMessage: opens or
+        // creates the DM with this user, which is where Call lives.
+        "discord://app/channels/@me/user/$userId",
+        "discord://-/channels/@me/user/$userId",
+        // Official profile App Link. Discord's profile has Message
+        // and Call, so this still gets the user to that friend.
+        "https://discord.com/users/$userId",
+        "discord://app/users/$userId",
+        "discord://-/users/$userId",
+    )
+
+    private fun startView(context: Context, uri: String, packageName: String?): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            setPackage(DISCORD_PACKAGE)
+            if (packageName != null) setPackage(packageName)
         }
-        val resolved = intent.resolveActivity(context.packageManager) != null
-        if (!resolved) {
-            intent.setPackage(null)
-        }
+        return start(context, intent)
+    }
+
+    private fun start(context: Context, intent: Intent): Boolean {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             context.startActivity(intent)
             true
+        }.onFailure {
+            Log.w(TAG, "Could not open ${intent.data ?: intent.`package`}: ${it.message}")
         }.getOrDefault(false)
-    }
-
-    private fun dmChannelId(context: Context, userId: String): String? {
-        val token = DiscordSocial.accessTokenForAppLinks(context) ?: return null
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = URL("https://discord.com/api/users/@me/channels").openConnection() as HttpURLConnection
-            connection.requestMethod = "POST"
-            connection.doOutput = true
-            connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
-            connection.outputStream.use { out ->
-                out.write("""{"recipient_id":"$userId"}""".toByteArray())
-            }
-            if (connection.responseCode !in 200..299) {
-                Log.w(TAG, "Discord DM lookup ${connection.responseCode}")
-                return null
-            }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
-            json.parseToJsonElement(body).jsonObject["id"]?.jsonPrimitive?.content
-        } catch (t: Throwable) {
-            Log.w(TAG, "Discord DM lookup failed: ${t.message}")
-            null
-        } finally {
-            connection?.disconnect()
-        }
     }
 }

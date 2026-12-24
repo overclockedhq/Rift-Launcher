@@ -55,6 +55,7 @@ std::vector<std::string> g_incoming;
 std::mutex g_eventMutex;
 std::vector<std::string> g_inviteEvents;
 std::vector<std::string> g_joinSecrets;
+std::unordered_map<uint64_t, discordpp::ActivityInvite> g_storedInvites;
 std::string g_callStatus = "Disconnected";
 std::string g_callError;
 bool g_callMuted = false;
@@ -142,6 +143,27 @@ void stopPump() {
     if (g_pumpThread.joinable()) g_pumpThread.join();
 }
 
+std::string inviteToJson(const discordpp::ActivityInvite& invite, bool updated) {
+    return std::string("{\"senderId\":\"") + std::to_string(invite.SenderId()) +
+        "\",\"channelId\":\"" + std::to_string(invite.ChannelId()) +
+        "\",\"messageId\":\"" + std::to_string(invite.MessageId()) +
+        "\",\"type\":" + std::to_string(static_cast<int>(invite.Type())) +
+        ",\"applicationId\":\"" + std::to_string(invite.ApplicationId()) +
+        "\",\"parentApplicationId\":\"" + std::to_string(invite.ParentApplicationId()) +
+        "\",\"partyId\":\"" + jsonEscape(invite.PartyId()) +
+        "\",\"sessionId\":\"" + jsonEscape(invite.SessionId()) +
+        "\",\"valid\":" + (invite.IsValid() ? "true" : "false") +
+        ",\"updated\":" + (updated ? "true" : "false") + "}";
+}
+
+void storeInvite(const discordpp::ActivityInvite& invite, bool updated) {
+    {
+        std::lock_guard<std::mutex> lock(g_eventMutex);
+        g_storedInvites[invite.MessageId()] = invite;
+        g_inviteEvents.push_back(inviteToJson(invite, updated));
+    }
+}
+
 std::string messageToJson(const discordpp::MessageHandle& msg) {
     const bool disclosure = msg.DisclosureType().has_value();
     return std::string("{\"id\":\"") + std::to_string(msg.Id()) +
@@ -193,12 +215,10 @@ void bindClientCallbacks(discordpp::Client& client) {
         g_incoming.push_back(messageToJson(*handle));
     });
     client.SetActivityInviteCreatedCallback([](discordpp::ActivityInvite invite) {
-        std::string line = std::string("{\"senderId\":\"") + std::to_string(invite.SenderId()) +
-            "\",\"partyId\":\"" + jsonEscape(invite.PartyId()) +
-            "\",\"valid\":" + (invite.IsValid() ? "true" : "false") +
-            ",\"messageId\":\"" + std::to_string(invite.MessageId()) + "\"}";
-        std::lock_guard<std::mutex> q(g_eventMutex);
-        g_inviteEvents.push_back(std::move(line));
+        storeInvite(invite, false);
+    });
+    client.SetActivityInviteUpdatedCallback([](discordpp::ActivityInvite invite) {
+        storeInvite(invite, true);
     });
     client.SetActivityJoinCallback([](std::string joinSecret) {
         std::lock_guard<std::mutex> q(g_eventMutex);
@@ -555,6 +575,12 @@ JNI_FN(nativeShutdown)(JNIEnv* /*env*/, jobject /*thiz*/) {
         g_callLobbyId = 0;
         g_client.reset();
     }
+    {
+        std::lock_guard<std::mutex> q(g_eventMutex);
+        g_storedInvites.clear();
+        g_inviteEvents.clear();
+        g_joinSecrets.clear();
+    }
     stopPump();
     g_clientReady = false;
     g_awaitingReady = false;
@@ -789,7 +815,7 @@ JNI_FN(nativePollCallState)(JNIEnv* env, jobject /*thiz*/) {
     return env->NewStringUTF(json.c_str());
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jstring JNICALL
 JNI_FN(nativeSetJoinableActivity)(JNIEnv* env, jobject /*thiz*/,
                                   jstring details, jstring state,
                                   jstring partyId, jstring joinSecret,
@@ -798,8 +824,12 @@ JNI_FN(nativeSetJoinableActivity)(JNIEnv* env, jobject /*thiz*/,
     const std::string stateStr = jstringToStd(env, state);
     const std::string party = jstringToStd(env, partyId);
     const std::string secret = jstringToStd(env, joinSecret);
-    std::lock_guard<std::mutex> lock(g_clientMutex);
-    if (!g_client) return;
+    std::shared_ptr<discordpp::Client> client;
+    {
+        std::lock_guard<std::mutex> lock(g_clientMutex);
+        client = g_client;
+    }
+    if (!client) return env->NewStringUTF("{\"ok\":false,\"error\":\"Discord isn't ready yet\"}");
     discordpp::Activity activity;
     activity.SetType(discordpp::ActivityTypes::Playing);
     activity.SetName("Rift");
@@ -819,7 +849,28 @@ JNI_FN(nativeSetJoinableActivity)(JNIEnv* env, jobject /*thiz*/,
         activity.SetSecrets(secrets);
         activity.SetSupportedPlatforms(invitePlatforms());
     }
-    g_client->UpdateRichPresence(std::move(activity), [](const discordpp::ClientResult&) {});
+    std::mutex waitMutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = false;
+    std::string error;
+    client->UpdateRichPresence(std::move(activity), [&](const discordpp::ClientResult& result) {
+        ok = result.Successful();
+        error = result.Successful() ? "" : result.Error();
+        std::lock_guard<std::mutex> w(waitMutex);
+        done = true;
+        cv.notify_one();
+    });
+    {
+        std::unique_lock<std::mutex> w(waitMutex);
+        cv.wait_for(w, std::chrono::seconds(15), [&] { return done; });
+    }
+    if (!done) return env->NewStringUTF("{\"ok\":false,\"error\":\"Presence timed out\"}");
+    if (!ok) {
+        std::string json = std::string("{\"ok\":false,\"error\":\"") + jsonEscape(error) + "\"}";
+        return env->NewStringUTF(json.c_str());
+    }
+    return env->NewStringUTF("{\"ok\":true}");
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -877,4 +928,53 @@ JNI_FN(nativePollJoinSecrets)(JNIEnv* env, jobject /*thiz*/) {
         lines.swap(g_joinSecrets);
     }
     return toJavaArray(env, lines);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+JNI_FN(nativeAcceptActivityInvite)(JNIEnv* env, jobject /*thiz*/, jstring messageIdStr) {
+    const std::string idStr = jstringToStd(env, messageIdStr);
+    uint64_t messageId = 0;
+    try { messageId = std::stoull(idStr); } catch (...) {
+        return env->NewStringUTF("{\"ok\":false,\"error\":\"Bad invite\"}");
+    }
+    std::shared_ptr<discordpp::Client> client;
+    {
+        std::lock_guard<std::mutex> lock(g_clientMutex);
+        client = g_client;
+    }
+    if (!client) return env->NewStringUTF("{\"ok\":false,\"error\":\"Discord isn't ready yet\"}");
+    discordpp::ActivityInvite invite;
+    {
+        std::lock_guard<std::mutex> lock(g_eventMutex);
+        auto found = g_storedInvites.find(messageId);
+        if (found == g_storedInvites.end()) {
+            return env->NewStringUTF("{\"ok\":false,\"error\":\"Invite is no longer available\"}");
+        }
+        invite = found->second;
+    }
+    std::mutex waitMutex;
+    std::condition_variable cv;
+    bool done = false;
+    bool ok = false;
+    std::string error;
+    std::string joinSecret;
+    client->AcceptActivityInvite(invite, [&](discordpp::ClientResult result, std::string secret) {
+        ok = result.Successful();
+        error = result.Successful() ? "" : result.Error();
+        joinSecret = std::move(secret);
+        std::lock_guard<std::mutex> w(waitMutex);
+        done = true;
+        cv.notify_one();
+    });
+    {
+        std::unique_lock<std::mutex> w(waitMutex);
+        cv.wait_for(w, std::chrono::seconds(15), [&] { return done; });
+    }
+    if (!done) return env->NewStringUTF("{\"ok\":false,\"error\":\"Invite accept timed out\"}");
+    if (!ok) {
+        std::string json = std::string("{\"ok\":false,\"error\":\"") + jsonEscape(error) + "\"}";
+        return env->NewStringUTF(json.c_str());
+    }
+    std::string json = std::string("{\"ok\":true,\"joinSecret\":\"") + jsonEscape(joinSecret) + "\"}";
+    return env->NewStringUTF(json.c_str());
 }
