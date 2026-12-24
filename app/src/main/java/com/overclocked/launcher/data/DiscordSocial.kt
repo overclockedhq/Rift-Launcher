@@ -896,7 +896,7 @@ object DiscordSocial {
         if (storedState.isNullOrBlank() || verifier.isNullOrBlank() || storedState != state) {
             Log.w(TAG, "Discord link callback rejected: state mismatch or missing verifier")
             _linkState.value = DiscordLinkState.Error(
-                "That Discord sign-in didn't match — try linking again."
+                "That Discord sign-in didn't match. Try linking again."
             )
             return
         }
@@ -906,7 +906,7 @@ object DiscordSocial {
             }
             if (tokens == null) {
                 _linkState.value = DiscordLinkState.Error(
-                    "Couldn't finish linking Discord — check the app setup and try again."
+                    "Couldn't finish linking Discord. Check the app setup and try again."
                 )
                 return@launch
             }
@@ -914,7 +914,7 @@ object DiscordSocial {
             val self = withContext(Dispatchers.IO) { fetchSelf(appCtx) }
             if (self == null) {
                 _linkState.value = DiscordLinkState.Error(
-                    "Discord linked, but your profile didn't load — try refreshing."
+                    "Discord linked, but your profile didn't load. Try refreshing."
                 )
                 return@launch
             }
@@ -1393,7 +1393,7 @@ object DiscordSocial {
                 val code = obj?.get("errorCode")?.jsonPrimitive?.content
                     ?.toIntOrNull()?.takeIf { it != 0 }
                 _dmError.value = (obj?.optString("error")
-                    ?: "Couldn't send that message — try again.")
+                    ?: "Couldn't send that message. Try again.")
                     .let { if (code != null) "$it (Discord code $code)" else it }
                 return@launch
             }
@@ -1804,7 +1804,7 @@ object DiscordSocial {
             System.loadLibrary("discord_social")
             true
         }.onFailure {
-            Log.i(TAG, "libdiscord_social.so absent — Discord runs lite (REST): ${it.message}")
+            Log.i(TAG, "libdiscord_social.so absent. Full Discord Social SDK login cannot start: ${it.message}")
         }.getOrDefault(false)
 
         /** Creates the discordpp::Client for [clientId]. False on failure. */

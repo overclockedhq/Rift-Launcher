@@ -37,18 +37,18 @@ val localProperties = Properties().apply {
 fun configStringLiteral(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-// Native code (B73 layout). With app/libs/discord_partner_sdk.aar present
+// Native code. With app/libs/discord_partner_sdk.aar present
 // (Discord Social SDK 1.11.24259, prefab) the CMake build runs: it builds
 // libra_hash.so from vendored rcheevos, and libdiscord_social.so from
-// discord_jni.cpp once that is the B73 glue. Set
-// -Prift.discordNativeBuild=false to force the prebuilt path, which uses the
-// .so files and SDK Java classes taken unchanged from the B73 APK.
+// the current discord_jni.cpp. That glue is the full SDK login plus the
+// 0.6 calling and invite JNI. The older jniLibs-discord-prebuilt
+// libdiscord_social.so is not packaged: it lacks nativeCreateOrJoinLobby,
+// nativeStartCall, and nativePollInvites. Set
+// -Prift.discordNativeBuild=false to force the prebuilt path for the
+// partner SDK and ra_hash libraries only.
 val discordAar = file("libs/discord_partner_sdk.aar")
 val discordNativeBuild = discordAar.exists() &&
     project.findProperty("rift.discordNativeBuild")?.toString() != "false"
-val hasB73DiscordGlue = file("src/main/cpp/discord_jni.cpp").let {
-    it.exists() && it.readText().contains("nativePollAuthState")
-}
 
 android {
     namespace = "com.overclocked.launcher"
@@ -65,6 +65,15 @@ android {
         buildConfigField("String", "SCREENSCRAPER_DEV_PASSWORD", configStringLiteral(localProperties.getProperty("screenscraper.devPassword", "")))
         // v0.4.5/B54: NDK for the Discord Social SDK native glue (r27c).
         ndkVersion = "27.2.12479018"
+        if (discordNativeBuild) {
+            externalNativeBuild {
+                cmake {
+                    // Ask AGP for the live glue by name so a stale CMake
+                    // cache cannot silently omit libdiscord_social.so.
+                    targets += listOf("ra_hash", "discord_social")
+                }
+            }
+        }
     }
 
     signingConfigs {
@@ -119,16 +128,40 @@ android {
                 version = "3.22.1"
             }
         }
-        // Until the B73 discord_jni.cpp is in place, ship B73's prebuilt glue.
-        if (!hasB73DiscordGlue) {
-            sourceSets.getByName("main").jniLibs.srcDir("src/main/jniLibs-discord-prebuilt")
-        }
     } else {
         sourceSets.getByName("main").jniLibs.srcDirs(
-            "src/main/jniLibs-discord-prebuilt",
             "src/main/jniLibs-discord-partner-prebuilt",
             "src/main/jniLibs-ra-hash-prebuilt",
         )
+    }
+}
+
+// Fail the native merge if the AAR packaged the partner SDK but the
+// CMake-built Social SDK glue never landed in the APK libs. That is the
+// state that makes Link Discord report that the Social SDK could not start.
+if (discordNativeBuild) {
+    listOf("debug", "release").forEach { variant ->
+        val mergeTask = "merge${variant.replaceFirstChar { it.uppercase() }}NativeLibs"
+        tasks.matching { it.name == mergeTask }.configureEach {
+            doLast {
+                val libRoot = layout.buildDirectory
+                    .dir("intermediates/merged_native_libs/$variant/out/lib")
+                    .get()
+                    .asFile
+                if (!libRoot.isDirectory) return@doLast
+                libRoot.listFiles()?.filter { it.isDirectory }?.forEach { abiDir ->
+                    val partner = abiDir.resolve("libdiscord_partner_sdk.so")
+                    val social = abiDir.resolve("libdiscord_social.so")
+                    if (partner.exists() && !social.exists()) {
+                        throw GradleException(
+                            "libdiscord_social.so is missing for ${abiDir.name}. " +
+                                "A normal Android build must package the CMake-built Social SDK glue " +
+                                "with full SDK login and 0.6 calling JNI."
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
