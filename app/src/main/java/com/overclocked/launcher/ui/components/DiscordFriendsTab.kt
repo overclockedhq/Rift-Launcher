@@ -525,17 +525,17 @@ private fun SetupStepsCard(onOpenSetupGuide: () -> Unit, focusModifier: Modifier
         Text("Discord isn't set up yet", style = riftTitle(16f, 800))
         Spacer(Modifier.height(4.dp))
         Text(
-            "Discord friends need a Discord app first — the launcher can't talk to Discord until one exists and the Social SDK terms are accepted for it.",
+            "Discord friends need a Discord app first. The launcher can't talk to Discord until one exists and the Social SDK terms are accepted for it.",
             style = sans(13f, 600, Cc.Muted),
         )
         Spacer(Modifier.height(12.dp))
         listOf(
             "1. Create the Discord app in the Developer Portal",
-            "2. Accept the Social SDK terms for the app — that unlocks the friends list",
+            "2. Accept the Social SDK terms for the app. That unlocks the friends list",
             "3. In OAuth2 → Redirects, add: rift://discord-callback",
             // v0.4.5/B54: Rift's own Discord app is baked in, so
             // there is no client ID to paste any more.
-            "4. Rift's own Discord app is built in — just link below",
+            "4. Rift's own Discord app is built in. Just link below",
         ).forEach { step ->
             Text(step, style = sans(13f, 600), modifier = Modifier.padding(vertical = 2.dp))
         }
@@ -555,12 +555,10 @@ private fun LinkCard(onLinkDiscord: () -> Unit, focusModifier: Modifier = Modifi
         Text("Link your Discord account", style = riftTitle(16f, 800))
         Spacer(Modifier.height(4.dp))
         Text(
-            // B55-strict: the copy is fixed to the SDK link — the
-            // tab must not read DiscordSocial.sdkAvailable to pick
-            // copy, because that getter loads the native library.
-            // If the native lib is absent, beginLink falls back to
-            // the lite REST link at tap time.
-            "See your Discord friends here with live status. Linking opens Discord in the browser — sign in there and approve Rift.",
+            // Copy stays on the full Social SDK link. The tab must
+            // not read DiscordSocial.sdkAvailable to pick copy,
+            // because that getter loads the native library.
+            "See your Discord friends here with live status. Linking opens the Discord app so you can approve Rift with the Social SDK.",
             style = sans(13f, 600, Cc.Muted),
         )
         Spacer(Modifier.height(16.dp))
@@ -686,7 +684,7 @@ private fun FriendRow(
                     append(friend.status.label)
                     if (friend.activityName != null) {
                         append(" · Playing ").append(friend.activityName)
-                        if (friend.activityDetails != null) append(" — ").append(friend.activityDetails)
+                        if (friend.activityDetails != null) append(" · ").append(friend.activityDetails)
                     }
                 }
                 Text(
@@ -779,7 +777,7 @@ private fun DmThread(
                         Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("No messages yet — say hello.", style = sans(13.5f, 600, Cc.Muted))
+                        Text("No messages yet. Say hello.", style = sans(13.5f, 600, Cc.Muted))
                     }
                 }
                 else -> {
@@ -855,7 +853,7 @@ private fun RelinkRequiredCard(onRelinkDiscord: () -> Unit) {
         Text("Re-link Discord to message", style = sans(15f, 800))
         Spacer(Modifier.height(4.dp))
         Text(
-            "This account was linked before messaging was added, so its Discord login can't send messages yet. Re-linking takes a moment — your friends list stays as it is.",
+            "This account was linked before messaging was added, so its Discord login can't send messages yet. Re-linking takes a moment. Your friends list stays as it is.",
             style = sans(13f, 600, Cc.Muted),
         )
         Spacer(Modifier.height(16.dp))

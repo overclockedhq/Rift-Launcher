@@ -4,9 +4,9 @@
 // Rich Presence) plus 0.6.0 voice, lobby, and activity-invite calls.
 // nativeInit matches the shipped B73 glue: log callback, status
 // callback, then Ready before the session is reported linked.
-// Gradle treats this file as the live glue when it contains
-// nativePollAuthState, and then builds libdiscord_social.so from source
-// against the Discord Social SDK prefab in discord_partner_sdk.aar.
+// CMake always builds libdiscord_social.so from this file against the
+// Discord Social SDK prefab in discord_partner_sdk.aar. The library
+// must export full SDK login plus the 0.6 calling and invite JNI.
 //
 // Kotlin never calls these entry points unless the .so loaded.
 
