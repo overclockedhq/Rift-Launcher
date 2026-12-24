@@ -797,6 +797,8 @@ fun SettingsScreen(
     var emulatorsExpanded by rememberSaveable { mutableStateOf(false) }
     var driversExpanded by rememberSaveable { mutableStateOf(false) }
     var aboutExpanded by rememberSaveable { mutableStateOf(false) }
+    // Appearance Customization folds start collapsed so the page stays short.
+    var customizationExpanded by rememberSaveable { mutableStateOf("") }
     val rowPositions = remember { mutableStateMapOf<String, Float>() }
     var paneTopY by remember { mutableStateOf(0f) }
     val paneScroll = detailScroll
@@ -859,6 +861,9 @@ fun SettingsScreen(
         if (entry.id == "per_console") perConsoleExpanded = true
         if (entry.id == "about_rift") aboutExpanded = true
         if (entry.id == "games_apps") gamesAppsOpen = true
+        if (entry.id.startsWith("custom_")) {
+            customizationExpanded = openCustomizationFold(customizationExpanded, entry.id)
+        }
     }
     fun jumpToEntry(entry: SettingEntry) {
         searchQuery = ""
@@ -1021,6 +1026,12 @@ fun SettingsScreen(
                     .onGloballyPositioned { paneTopY = it.positionInRoot().y }
             ) {
                 key(if (searching) "search" else page.name) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalCustomizationFoldExpanded provides { id -> customizationFoldIsOpen(customizationExpanded, id) },
+                        LocalCustomizationFoldToggle provides { id ->
+                            customizationExpanded = toggleCustomizationFold(customizationExpanded, id)
+                        },
+                    ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1381,6 +1392,7 @@ fun SettingsScreen(
                             )
                         }
                     }
+                    }
                 }
             }
             if (!searching && (page == SettingsPage.APPEARANCE || page == SettingsPage.OVERLAYS)) {
@@ -1475,6 +1487,35 @@ fun SettingsScreen(
 internal val SettingsFaint = Color(0xFF6F6D7D)
 private val LocalSearchTokens = androidx.compose.runtime.compositionLocalOf<List<String>> { emptyList() }
 private val LocalSettingsEntryFocusRequester = androidx.compose.runtime.compositionLocalOf<FocusRequester?> { null }
+private val LocalCustomizationFoldExpanded = androidx.compose.runtime.compositionLocalOf<(String) -> Boolean> { { false } }
+private val LocalCustomizationFoldToggle = androidx.compose.runtime.compositionLocalOf<(String) -> Unit> { {} }
+
+private fun customizationFoldIds(encoded: String): Set<String> =
+    encoded.split(',').filter { it.isNotEmpty() }.toSet()
+
+private fun customizationFoldIsOpen(encoded: String, id: String): Boolean =
+    id in customizationFoldIds(encoded)
+
+private fun toggleCustomizationFold(encoded: String, id: String): String {
+    val ids = customizationFoldIds(encoded).toMutableSet()
+    if (!ids.add(id)) ids.remove(id)
+    return ids.joinToString(",")
+}
+
+private fun openCustomizationFold(encoded: String, id: String): String {
+    val ids = customizationFoldIds(encoded).toMutableSet()
+    ids.add(id)
+    return ids.joinToString(",")
+}
+
+private fun customizationSubgroup(id: String): String = when (id) {
+    "custom_icon_pack", "custom_icon_community" -> "Icons"
+    "custom_sound_pack", "custom_call_sound" -> "Sound"
+    "custom_fonts", "custom_colors", "custom_glyphs" -> "Style"
+    "custom_library_view", "custom_animation" -> "Library and motion"
+    else -> "Customization"
+}
+
 internal val SettingsElevated2 = Color(0xFF2B2A33)
 internal val SettingsHairline = Color.White.copy(alpha = 0.08f)
 private val SettingsStrongLine = Color.White.copy(alpha = 0.13f)
@@ -1734,7 +1775,18 @@ private fun SettingsTabPane(
         SettingsGroupHead(group)
         SettingsGroupCard {
             entries.forEachIndexed { index, entry ->
-                if (index > 0) SettingsHairline()
+                val subgroup = if (group == "Customization") customizationSubgroup(entry.id) else null
+                val previousSubgroup = if (index > 0 && group == "Customization") {
+                    customizationSubgroup(entries[index - 1].id)
+                } else {
+                    null
+                }
+                if (subgroup != null && subgroup != previousSubgroup) {
+                    if (index > 0) SettingsHairline()
+                    CustomizationSubhead(subgroup)
+                } else if (index > 0) {
+                    SettingsHairline()
+                }
                 // Column, not Box (Dec 16 fold-overlap fix):
                 // entryContent emits the header row AND the
                 // fold body as siblings. A Box stacks both at
@@ -1829,6 +1881,15 @@ private fun SettingsGroupHead(text: String) {
         text.uppercase(),
         style = com.overclocked.launcher.controlcenter.sans(10.5f, 800, LocalAccentColor.current),
         modifier = Modifier.padding(start = 2.dp, top = 15.dp, bottom = 7.dp)
+    )
+}
+
+@Composable
+private fun CustomizationSubhead(text: String) {
+    Text(
+        text.uppercase(),
+        style = com.overclocked.launcher.controlcenter.sans(9.5f, 800, SettingsFaint),
+        modifier = Modifier.padding(start = 14.dp, top = 10.dp, end = 14.dp, bottom = 2.dp)
     )
 }
 
@@ -3475,21 +3536,25 @@ private fun SettingsEntryContent(
         "menu_bar_labels" -> row { SettingsToggle(dockShowLabels, onDockShowLabelsChanged) }
         "dock_transparency" -> row { SettingsSlider(dockOpacity, 0.25f, 1f, 0.05f, onValueChange = onDockOpacityChanged) }
         "custom_icon_pack", "custom_icon_community", "custom_sound_pack", "custom_call_sound", "custom_fonts", "custom_colors", "custom_glyphs", "custom_animation" -> {
-            row({ if (inSearch) onJump(entry) }) { SettingsValueTrailing("Open") }
-            if (!inSearch) CustomizationFold(entry.id)
+            val expanded = LocalCustomizationFoldExpanded.current(entry.id)
+            val toggleFold = LocalCustomizationFoldToggle.current
+            row({ if (inSearch) onJump(entry) else toggleFold(entry.id) }) { SettingsFoldTrailing(expanded) }
+            if (!inSearch && expanded) CustomizationFold(entry.id)
         }
         "custom_library_view" -> {
             val repo = remember { com.overclocked.launcher.data.LauncherRepository(context.applicationContext) }
             val mode by repo.libraryViewMode.collectAsState(initial = com.overclocked.launcher.data.GamesViewMode.GRID)
             val scope = rememberCoroutineScope()
-            row({ if (inSearch) onJump(entry) }) {
-                SettingsValueTrailing(when (mode) {
+            val expanded = LocalCustomizationFoldExpanded.current(entry.id)
+            val toggleFold = LocalCustomizationFoldToggle.current
+            row({ if (inSearch) onJump(entry) else toggleFold(entry.id) }) {
+                SettingsFoldTrailing(expanded, when (mode) {
                     com.overclocked.launcher.data.GamesViewMode.LIST -> "List"
                     com.overclocked.launcher.data.GamesViewMode.COVER_FLOW -> "Carousel"
                     else -> "Grid"
                 })
             }
-            if (!inSearch) LibraryViewChoices(mode) { next -> scope.launch { repo.setLibraryViewMode(next) } }
+            if (!inSearch && expanded) LibraryViewChoices(mode) { next -> scope.launch { repo.setLibraryViewMode(next) } }
         }
         "games_grid" -> row { SettingsDropdown("$gridColumns across", (3..8).map { "$it across" }) { label -> label.removeSuffix(" across").toIntOrNull()?.let(onGridColumnsSelected) } }
         "game_counts" -> row { SettingsToggle(showGameCounts, onShowGameCountsChanged) }
