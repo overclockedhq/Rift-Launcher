@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
 class LauncherOverlayHost(context: Context) : OverlayHost {
     private val app = context.applicationContext
     private val repo = LauncherRepository(app)
+    private val discordOverlay = LauncherDiscordOverlay(app)
 
     override val accentArgb: Flow<Int> = repo.accentArgb
     override val accentArgbOrNull: Flow<Int?> = repo.accentArgbOrNull
@@ -89,6 +90,14 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
     override fun launchActivityClass(): Class<*> = MainActivity::class.java
     override fun notificationIcon(): Int = R.drawable.ic_launcher_foreground
     override fun shouldDrawOverlay(context: Context): Boolean = true
+    override val discordOverlayState = discordOverlay.state
+    override fun discordToggleMute() { discordOverlay.toggleMute() }
+    override fun discordToggleDeafen() { discordOverlay.toggleDeafen() }
+    override fun discordLeave() { discordOverlay.leave() }
+    override fun discordAnswer() { discordOverlay.answer() }
+    override fun discordDecline() { discordOverlay.decline() }
+    override fun discordCallFriendOnRift(userId: String) { discordOverlay.callOnRift(userId) }
+    override fun discordCallFriendInDiscord(userId: String) { discordOverlay.callInDiscord(userId) }
 
     private var toastView: ComposeView? = null
     private var toastJobs: List<Job> = emptyList()

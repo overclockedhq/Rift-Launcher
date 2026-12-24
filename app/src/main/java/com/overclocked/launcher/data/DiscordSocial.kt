@@ -1897,6 +1897,7 @@ object DiscordSocial {
         external fun nativeStartCall(lobbyId: String): String
         external fun nativeEndCall(): String
         external fun nativeSetCallMuted(muted: Boolean): Boolean
+        external fun nativeSetCallDeafened(deafened: Boolean): Boolean
         external fun nativePollCallState(): String
         external fun nativeSetJoinableActivity(
             details: String,
@@ -1910,6 +1911,10 @@ object DiscordSocial {
         external fun nativePollInvites(): Array<String>
         external fun nativePollJoinSecrets(): Array<String>
     }
+
+    /** Access token for opening a Discord DM. Never log the value. */
+    internal fun accessTokenForAppLinks(context: Context): String? =
+        loadTokens(context)?.accessToken?.takeIf { it.isNotBlank() }
 
     internal fun nativeReadyForComms(): Boolean =
         nativeInitialized && runCatching { DiscordNative.nativeIsReady() }.getOrDefault(false)
@@ -1932,6 +1937,11 @@ object DiscordSocial {
     internal fun setCallMuted(muted: Boolean): Boolean {
         if (!nativeInitialized) return false
         return runCatching { DiscordNative.nativeSetCallMuted(muted) }.getOrDefault(false)
+    }
+
+    internal fun setCallDeafened(deafened: Boolean): Boolean {
+        if (!nativeInitialized) return false
+        return runCatching { DiscordNative.nativeSetCallDeafened(deafened) }.getOrDefault(false)
     }
 
     internal fun pollCallState(): String? {

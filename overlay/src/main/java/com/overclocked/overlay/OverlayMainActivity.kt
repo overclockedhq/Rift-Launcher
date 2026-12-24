@@ -110,6 +110,7 @@ private fun OverlaySetupScreen(prefs: OverlayPrefs) {
 
     val overlayOk = remember(tick) { Settings.canDrawOverlays(context) }
     val accessOk = remember(tick) { ScreenshotService.isEnabled(context) }
+    val notificationAccessOk = remember(tick) { OverlayNotificationListener.isEnabled(context) }
     val writeOk = remember(tick) { Settings.System.canWrite(context) }
     val dndOk = remember(tick) {
         context.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted
@@ -156,6 +157,15 @@ private fun OverlaySetupScreen(prefs: OverlayPrefs) {
                 accessOk,
                 "Open accessibility settings",
             ) { open(context, Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+        )
+        add(
+            Step(
+                "Notification access",
+                "The Discord overlay uses this to see when the Discord app is in a voice call, and to use Discord's mute, deafen, and leave actions. It does not read message contents for that overlay.",
+                notificationAccessOk,
+                "Open notification access",
+                optional = true,
+            ) { open(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
         )
         if (Build.VERSION.SDK_INT >= 33) {
             add(
@@ -495,6 +505,9 @@ private fun OverlaySettingsScreen(prefs: OverlayPrefs) {
         Section("Permissions")
         PermLine("Display over other apps", overlayOk) { open(context, Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:${context.packageName}") }
         PermLine("Accessibility", accessOk) { open(context, Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+        PermLine("Notification access", remember(tick) { OverlayNotificationListener.isEnabled(context) }) {
+            open(context, Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        }
         PermLine("Modify system settings", writeOk) { open(context, Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}") }
         Spacer(Modifier.height(8.dp))
         Pill("Run setup again") { scope.launch { prefs.setSetupDone(false) } }

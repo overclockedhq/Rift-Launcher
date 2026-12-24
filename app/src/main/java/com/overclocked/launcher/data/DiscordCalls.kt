@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -29,11 +30,22 @@ enum class DiscordCallPhase {
     IDLE, RINGING_OUT, RINGING_IN, CONNECTING, CONNECTED, ENDED, FAILED
 }
 
+data class DiscordCallParticipant(
+    val userId: String,
+    val name: String,
+    val speaking: Boolean,
+)
+
 data class DiscordCallState(
     val phase: DiscordCallPhase = DiscordCallPhase.IDLE,
     val friendId: String? = null,
     val friendName: String? = null,
     val muted: Boolean = false,
+    val deafened: Boolean = false,
+    val speaking: Boolean = false,
+    val selfId: String? = null,
+    val connectedAtMs: Long? = null,
+    val participants: List<DiscordCallParticipant> = emptyList(),
     val sdkStatus: String = "Disconnected",
     val message: String? = null,
 )
@@ -60,6 +72,10 @@ object DiscordCalls {
     fun init(context: Context) {
         appContext = context.applicationContext
         CallSound.init(context)
+    }
+
+    fun keepCallPollAlive() {
+        ensurePoll()
     }
 
     fun hasMicPermission(context: Context): Boolean =
@@ -174,7 +190,18 @@ object DiscordCalls {
     fun toggleMute() {
         val muted = !_state.value.muted
         if (DiscordSocial.setCallMuted(muted)) {
-            _state.value = _state.value.copy(muted = muted)
+            _state.value = _state.value.copy(muted = muted, speaking = if (muted) false else _state.value.speaking)
+        }
+    }
+
+    fun toggleDeafen() {
+        val deafened = !_state.value.deafened
+        if (DiscordSocial.setCallDeafened(deafened)) {
+            _state.value = _state.value.copy(
+                deafened = deafened,
+                muted = if (deafened) true else _state.value.muted,
+                speaking = if (deafened) false else _state.value.speaking,
+            )
         }
     }
 
@@ -226,6 +253,19 @@ object DiscordCalls {
                 val obj = parse(raw) ?: continue
                 val status = obj["status"]?.jsonPrimitive?.content ?: continue
                 val muted = obj["muted"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                val deafened = obj["deafened"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                val speaking = obj["speaking"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false
+                val selfId = obj["selfId"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() && it != "0" }
+                val connectedAtMs = obj["connectedAtMs"]?.jsonPrimitive?.content?.toLongOrNull()?.takeIf { it > 0L }
+                val participants = obj["participants"]?.jsonArray?.mapNotNull { element ->
+                    val person = element.jsonObject
+                    val id = person["id"]?.jsonPrimitive?.content ?: return@mapNotNull null
+                    DiscordCallParticipant(
+                        userId = id,
+                        name = person["name"]?.jsonPrimitive?.content.orEmpty(),
+                        speaking = person["speaking"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                    )
+                }.orEmpty()
                 val phase = _state.value.phase
                 if (phase == DiscordCallPhase.IDLE || phase == DiscordCallPhase.RINGING_IN ||
                     phase == DiscordCallPhase.ENDED || phase == DiscordCallPhase.FAILED
@@ -248,6 +288,15 @@ object DiscordCalls {
                 _state.value = _state.value.copy(
                     phase = next,
                     muted = muted,
+                    deafened = deafened,
+                    speaking = speaking && !muted && !deafened,
+                    selfId = selfId ?: _state.value.selfId,
+                    connectedAtMs = if (next == DiscordCallPhase.CONNECTED) {
+                        connectedAtMs ?: _state.value.connectedAtMs ?: System.currentTimeMillis()
+                    } else {
+                        _state.value.connectedAtMs
+                    },
+                    participants = participants,
                     sdkStatus = status,
                     message = when (next) {
                         DiscordCallPhase.CONNECTED -> "In call"

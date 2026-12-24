@@ -23,6 +23,7 @@
         <provider android:authorities="com.aure.clustertune.api" />
         <package android:name="com.aure.clustertune" />
         <package android:name="com.overclocked.launcher" />
+        <package android:name="com.discord" />
     </queries>
 
     <application>
@@ -53,6 +54,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Shows the control center edge handle over other apps" />
+        </service>
+
+        <service
+            android:name="com.overclocked.launcher.controlcenter.DiscordCallOverlayService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shows Discord call controls over a game" />
         </service>
 
         <activity
