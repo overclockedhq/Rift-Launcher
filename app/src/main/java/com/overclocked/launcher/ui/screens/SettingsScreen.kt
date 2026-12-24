@@ -350,6 +350,14 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("menu_bar_auto_hide", SettingsPage.APPEARANCE, "Home & layout", "menu_bar", "Menu bar auto-hide", "Hide the dock after a while idle", "dock hide"),
     SettingEntry("menu_bar_labels", SettingsPage.APPEARANCE, "Home & layout", "menu_bar", "Menu bar labels", "Labels under the dock icons", "dock"),
     SettingEntry("dock_transparency", SettingsPage.APPEARANCE, "Home & layout", "menu_bar", "Dock transparency", "How see-through the dock is", "menu bar opacity slider"),
+    SettingEntry("custom_icon_pack", SettingsPage.APPEARANCE, "Customization", name = "Icon pack", description = "Console icons independent of the theme. Import your own pack", keywords = "icons pack png svg gif import"),
+    SettingEntry("custom_icon_community", SettingsPage.APPEARANCE, "Customization", name = "Community icon packs", description = "Links to author pages. Download there, then import", keywords = "community icons github"),
+    SettingEntry("custom_sound_pack", SettingsPage.APPEARANCE, "Customization", name = "Sound pack", description = "Focus, select, and launch sounds. Toast sound stays separate", keywords = "sound audio focus launch"),
+    SettingEntry("custom_fonts", SettingsPage.APPEARANCE, "Customization", name = "Fonts", description = "Upload TTF or OTF fonts for titles and body. Font system C is the default", keywords = "font ttf otf type"),
+    SettingEntry("custom_colors", SettingsPage.APPEARANCE, "Customization", name = "Custom colors", description = "Background, tiles, text, and focus. Color wheel and hex code", keywords = "color wheel hex background tiles"),
+    SettingEntry("custom_glyphs", SettingsPage.APPEARANCE, "Customization", name = "Button glyph style", description = "Override the theme glyph style. Follow theme is the default", keywords = "glyphs buttons xbox nintendo playstation"),
+    SettingEntry("custom_library_view", SettingsPage.APPEARANCE, "Customization", name = "Library view", description = "Grid, list, or carousel. Grid is the default", keywords = "grid list carousel cover flow"),
+    SettingEntry("custom_animation", SettingsPage.APPEARANCE, "Customization", name = "Animation", description = "Transition style and speed. Reduce effects still turns motion off", keywords = "animation speed instant slide fade"),
     SettingEntry("games_grid", SettingsPage.APPEARANCE, "Library look", name = "Games grid", description = "How many tiles across in the Games tab", keywords = "columns across"),
     SettingEntry("game_counts", SettingsPage.APPEARANCE, "Library look", name = "Game counts on tiles", description = "Show game counts on console tiles"),
     SettingEntry("console_tile_labels", SettingsPage.APPEARANCE, "Library look", name = "Console tile labels", description = "Where the console name sits on its tile", keywords = "below on tile underneath corner"),
@@ -424,7 +432,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("resume_diagnostics", SettingsPage.SYSTEM, "Device access", name = "Resume diagnostics", description = "Last Jump Back In events: liveness reads, fold decisions, bring-forward results", keywords = "resume diagnostics debug log liveness"),
     SettingEntry("permissions_setup", SettingsPage.SYSTEM, "Data & setup", name = "Permissions & setup", description = "Re-run the setup wizard", keywords = "open wizard"),
     SettingEntry("data_folder", SettingsPage.SYSTEM, "Data & setup", name = "Launcher data folder", description = "Where scraped images and files live", keywords = "internal storage folder"),
-    SettingEntry("share_setup", SettingsPage.THEMES, "Library", name = "Share setup", description = "Export or import theme, home layout, widgets, and overlay tiles as one file", keywords = "setup share import export rifttheme"),
+    SettingEntry("share_setup", SettingsPage.THEMES, "Library", name = "Share setup", description = "Export or import theme, home layout, widgets, overlay tiles, and customization layers as one file", keywords = "setup share import export rifttheme"),
     SettingEntry("backup_restore", SettingsPage.SYSTEM, "Data & setup", name = "Backup and restore", description = "Save Rift settings, layouts, playlists, milestones, themes, and per-game profiles. Login tokens stay out.", keywords = "backup restore"),
     SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift 0.5.7", description = "Version & info · update checks live in Downloads & updates", keywords = "about version")
 ).filter { com.overclocked.launcher.data.DualScreenPrefs.DUAL_SCREEN_SHIPPED || !it.id.startsWith("dual_screen") }
@@ -2247,7 +2255,7 @@ private fun SettingsPill(text: String, warn: Boolean = false, outlineOnly: Boole
 }
 
 @Composable
-private fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, enabled: Boolean = true, onValueChange: (Float) -> Unit) {
+internal fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, width: androidx.compose.ui.unit.Dp = 110.dp, readoutColor: Color = OverclockedColors.TextMuted, enabled: Boolean = true, onValueChange: (Float) -> Unit) {
     val accent = LocalAccentColor.current
     fun snap(v: Float): Float =
         (min + ((v - min) / step).roundToInt() * step).coerceIn(min, max)
@@ -3425,6 +3433,23 @@ private fun SettingsEntryContent(
         "menu_bar_auto_hide" -> row { SettingsDropdown(dockAutoHide.label, DockAutoHide.entries.map { it.label }) { label -> DockAutoHide.entries.firstOrNull { it.label == label }?.let(onDockAutoHideSelected) } }
         "menu_bar_labels" -> row { SettingsToggle(dockShowLabels, onDockShowLabelsChanged) }
         "dock_transparency" -> row { SettingsSlider(dockOpacity, 0.25f, 1f, 0.05f, onValueChange = onDockOpacityChanged) }
+        "custom_icon_pack", "custom_icon_community", "custom_sound_pack", "custom_fonts", "custom_colors", "custom_glyphs", "custom_animation" -> {
+            row({ if (inSearch) onJump(entry) }) { SettingsValueTrailing("Open") }
+            if (!inSearch) CustomizationFold(entry.id)
+        }
+        "custom_library_view" -> {
+            val repo = remember { com.overclocked.launcher.data.LauncherRepository(context.applicationContext) }
+            val mode by repo.libraryViewMode.collectAsState(initial = com.overclocked.launcher.data.GamesViewMode.GRID)
+            val scope = rememberCoroutineScope()
+            row({ if (inSearch) onJump(entry) }) {
+                SettingsValueTrailing(when (mode) {
+                    com.overclocked.launcher.data.GamesViewMode.LIST -> "List"
+                    com.overclocked.launcher.data.GamesViewMode.COVER_FLOW -> "Carousel"
+                    else -> "Grid"
+                })
+            }
+            if (!inSearch) LibraryViewChoices(mode) { next -> scope.launch { repo.setLibraryViewMode(next) } }
+        }
         "games_grid" -> row { SettingsDropdown("$gridColumns across", (3..8).map { "$it across" }) { label -> label.removeSuffix(" across").toIntOrNull()?.let(onGridColumnsSelected) } }
         "game_counts" -> row { SettingsToggle(showGameCounts, onShowGameCountsChanged) }
         "console_tile_labels" -> row { SettingsSegmented(listOf("Below", "On tile"), if (consoleLabelPosition == ConsoleLabelPosition.UNDERNEATH) "Below" else "On tile") { label -> onConsoleLabelPositionSelected(if (label == "Below") ConsoleLabelPosition.UNDERNEATH else ConsoleLabelPosition.CORNER) } }

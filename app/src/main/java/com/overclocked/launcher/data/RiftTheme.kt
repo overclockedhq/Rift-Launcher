@@ -462,4 +462,5 @@ object RiftThemeLive {
 fun applyLiveTokens(pack: RiftThemePack) {
     RiftThemeLive.pack = pack
     com.overclocked.launcher.ui.theme.OverclockedColors.applyPack(pack)
+    com.overclocked.launcher.data.RiftCustomizationStore.applyColors()
 }

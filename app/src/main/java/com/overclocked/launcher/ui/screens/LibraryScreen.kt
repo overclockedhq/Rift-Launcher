@@ -730,10 +730,11 @@ fun LibraryScreen(
     val headerTotalPoints = headerMilestonePoints + headerRaPoints
 
     val coverFlowActive = subTab == LibrarySubTab.GAMES && !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW && games.isNotEmpty()
+    val listActive = subTab == LibrarySubTab.GAMES && !playlistsView && libraryViewMode == GamesViewMode.LIST && games.isNotEmpty()
     // Console Shelf picker replaces the console tile grid whenever
     // consoles have games; every other state keeps the grid.
     val pickerActive = subTab == LibrarySubTab.GAMES && !playlistsView &&
-        libraryViewMode != GamesViewMode.COVER_FLOW && systemsWithGames.isNotEmpty()
+        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty()
     // Playlist V3: the rack gets the full height like Cover
     // Flow (hoisted out of the grid); the SegPill header is
     // an overlay sibling and survives untouched.
@@ -744,7 +745,7 @@ fun LibraryScreen(
     val claimEntry: () -> Boolean = {
         if (overlaySystem != null || openCollection != null || detailGame != null || fullDetailGame != null || menuGame != null) {
             false
-        } else if (coverFlowActive || pickerActive || playlistsActive) {
+        } else if (coverFlowActive || pickerActive || playlistsActive || listActive) {
             subViewEntryClaim?.invoke() == true
         } else if (libraryGridState.firstVisibleItemIndex > 0 || libraryGridState.firstVisibleItemScrollOffset > 0) {
             libraryScope.launch { runCatching { libraryGridState.scrollToItem(0) } }
@@ -937,6 +938,30 @@ fun LibraryScreen(
                         bottom = if (coverDetailOpen) 12.dp else (bottomClearance - 20.dp).coerceAtLeast(8.dp)
                     )
             )
+        } else if (listActive) {
+            val listGames = remember(games) { games.sortedBy { it.title.lowercase() } }
+            androidx.compose.foundation.lazy.LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(listGames, key = { it.id }) { game ->
+                    val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
+                    com.overclocked.launcher.ui.components.GameRowCard(
+                        game = game,
+                        emulatorLabel = game.system.label,
+                        playedMinutes = played,
+                        artworkPath = gameArtwork[game.id],
+                        isFavorite = game.id in com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current,
+                        onClick = { onLaunchGame(game) },
+                        onLongClick = { menuGame = game },
+                        onYPress = {
+                            detailGame = game
+                        },
+                    )
+                }
+            }
         } else if (pickerActive) {
             // Console Shelf picker (0.5.9): art column + console
             // rows replace the tile grid; the fixed header above
@@ -1288,7 +1313,9 @@ fun LibraryScreen(
                                 } else {
                                     // v0.3.0: no artwork yet = the redesign's
                                     // brand-colored tile with the console name.
-                                    ConsolePlaceholder(system)
+                                    com.overclocked.launcher.ui.components.PackIconImage(system = system, modifier = Modifier.fillMaxSize()) {
+                                        ConsolePlaceholder(system)
+                                    }
                                 }
                                 if (showCount && labelPosition == ConsoleLabelPosition.UNDERNEATH) {
                                     CountBadge("${systemGames.size} games", Modifier.align(Alignment.BottomStart).padding(8.dp))
@@ -1602,7 +1629,7 @@ fun LibraryScreen(
                 // own view below it.
                 com.overclocked.launcher.ui.components.SegTrack {
                     com.overclocked.launcher.ui.components.SegPill(
-                        "Console", !playlistsView && libraryViewMode != GamesViewMode.COVER_FLOW,
+                        "Console", !playlistsView && libraryViewMode == GamesViewMode.GRID,
                         onClick = { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) },
                         // R3 hotfix (R3-6): Left returns
                         // to the tab pills, Down lands
@@ -1612,6 +1639,10 @@ fun LibraryScreen(
                             left = gamesPillFocus
                             pickerTargetFocus?.let { down = it }
                         }
+                    )
+                    com.overclocked.launcher.ui.components.SegPill(
+                        "List", !playlistsView && libraryViewMode == GamesViewMode.LIST,
+                        onClick = { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
                     )
                     com.overclocked.launcher.ui.components.SegPill(
                         "Cover Flow", !playlistsView && libraryViewMode == GamesViewMode.COVER_FLOW,

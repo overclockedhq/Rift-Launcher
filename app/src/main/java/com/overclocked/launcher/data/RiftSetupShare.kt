@@ -41,6 +41,8 @@ object RiftSetupShare {
                         .put("homePages", layout.second)
                         .put("homeLayoutMode", layout.third)
                         .put("overlayConfig", overlay)
+                        .put("customization", RiftCustomizationStore.toShareJson())
+                        .put("libraryViewMode", repo.libraryViewMode.first().name)
                     zip.putNextEntry(ZipEntry("setup.json"))
                     zip.write(setup.toString(2).toByteArray())
                     zip.closeEntry()
@@ -78,6 +80,10 @@ object RiftSetupShare {
         if (unpacked.overlayJson.isNotBlank()) {
             CcRepository(context).importJson(unpacked.overlayJson)
         }
+        unpacked.customizationJson?.let { RiftCustomizationStore.applyShareJson(context, JSONObject(it)) }
+        unpacked.libraryViewMode?.let { name ->
+            GamesViewMode.entries.firstOrNull { it.name == name }?.let { repo.setLibraryViewMode(it) }
+        }
         return true
     }
 
@@ -88,6 +94,8 @@ object RiftSetupShare {
         val pagesJson: String,
         val layoutMode: String,
         val overlayJson: String,
+        val customizationJson: String?,
+        val libraryViewMode: String?,
     )
 
     private fun unpack(context: Context, source: Uri): Unpacked? {
@@ -110,7 +118,7 @@ object RiftSetupShare {
         }
         val themeName = themeJson?.let { runCatching { JSONObject(it).optString("name", "Theme") }.getOrNull() } ?: "Current theme"
         if (setupJson == null && themeJson != null) {
-            return Unpacked(themeJson, themeName, "[]", "", HomeLayoutMode.SCROLL_DOWN.name, "")
+            return Unpacked(themeJson, themeName, "[]", "", HomeLayoutMode.SCROLL_DOWN.name, "", null, null)
         }
         val setup = JSONObject(setupJson ?: return null)
         return Unpacked(
@@ -120,6 +128,8 @@ object RiftSetupShare {
             pagesJson = setup.optString("homePages", ""),
             layoutMode = setup.optString("homeLayoutMode", HomeLayoutMode.SCROLL_DOWN.name),
             overlayJson = setup.optString("overlayConfig", ""),
+            customizationJson = setup.optJSONObject("customization")?.toString(),
+            libraryViewMode = setup.optString("libraryViewMode").takeIf { it.isNotBlank() },
         )
     }
 }

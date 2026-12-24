@@ -159,6 +159,8 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     // androidx.browser for the Discord OAuth link (Custom Tabs).
     implementation("androidx.browser:browser:1.8.0")
+    // Icon packs can include SVG files. Raster formats use BitmapFactory / ImageDecoder.
+    implementation("com.caverock:androidsvg-aar:1.4")
     // 0.5.0: Cover Flow detail panel plays the ScreenScraper video
     // snap muted and looping. 1.4.x is the last line that builds
     // against compileSdk 34.
