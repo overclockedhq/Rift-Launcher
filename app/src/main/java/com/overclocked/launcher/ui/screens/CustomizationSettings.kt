@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.BuiltInSoundPack
+import com.overclocked.launcher.data.CallSound
 import com.overclocked.launcher.data.ColorSlot
 import com.overclocked.launcher.data.GamesViewMode
 import com.overclocked.launcher.data.GlyphOverride
@@ -41,8 +42,12 @@ fun CustomizationFold(entryId: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by RiftCustomizationStore.state.collectAsState()
+    val callSoundRevision by CallSound.revision.collectAsState()
     val accent = LocalAccentColor.current
-    androidx.compose.runtime.LaunchedEffect(Unit) { RiftCustomizationStore.init(context) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        RiftCustomizationStore.init(context)
+        CallSound.init(context)
+    }
 
     val iconImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -74,6 +79,17 @@ fun CustomizationFold(entryId: String) {
         scope.launch {
             val ok = RiftCustomizationStore.importSoundFile(context, uri, role)
             Toast.makeText(context, if (ok) "Saved $role sound" else "Could not import that sound", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val callSoundImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = CallSound.importIncoming(context, uri)
+            Toast.makeText(
+                context,
+                if (ok) "Saved call sound" else "Could not import that call sound",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
     var pendingTitleFont by remember { mutableStateOf(true) }
@@ -160,6 +176,26 @@ fun CustomizationFold(entryId: String) {
                     UiSounds.playFocus(); UiSounds.playSelect(); UiSounds.playLaunch()
                 }
                 Text("Accepts OGG, WAV, MP3, M4A, and FLAC. A zip can use focus, select, and launch file names.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+            }
+            "custom_call_sound" -> {
+                val imported = remember(callSoundRevision) { CallSound.importedFile(context) }
+                Text("Plays when a Discord call is incoming. Import your own sound file. With no imported file, Rift uses a simple ring.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text(
+                    if (imported != null) "Current: ${imported.name}" else "Current: Simple ring",
+                    style = sans(13f, 700, OverclockedColors.TextPrimary),
+                )
+                ActionLine("Import call sound") {
+                    callSoundImport.launch(arrayOf("audio/*", "*/*"))
+                }
+                ActionLine("Preview call sound") {
+                    CallSound.preview(context)
+                }
+                if (imported != null) {
+                    ActionLine("Use simple ring") {
+                        CallSound.clearImported(context)
+                    }
+                }
+                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. The sound stops when the call is answered, declined, cancelled, or ends.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
             }
             "custom_fonts" -> {
                 Text("Font system C stays the default: Space Grotesk titles and Plus Jakarta Sans body. Uploaded fonts apply on their own, without changing the theme.", style = sans(12f, 500, OverclockedColors.TextMuted))

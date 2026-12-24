@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +21,9 @@ import kotlinx.serialization.json.jsonPrimitive
 /**
  * Discord voice for the social tab. Calls use a Social SDK lobby plus
  * StartCall. A DM with the [CALL_PREFIX] tells the other Rift client to
- * ring. Discord's Comms Access approval is still required for production
- * voice; a rejection is surfaced as [DiscordCallState.message].
+ * ring. A DM with the [CALL_CANCEL_PREFIX] stops that ring when the
+ * caller hangs up. Discord's Comms Access approval is still required
+ * for production voice; a rejection is surfaced as [DiscordCallState.message].
  */
 enum class DiscordCallPhase {
     IDLE, RINGING_OUT, RINGING_IN, CONNECTING, CONNECTED, ENDED, FAILED
@@ -38,6 +40,8 @@ data class DiscordCallState(
 
 object DiscordCalls {
     const val CALL_PREFIX = "RIFT_CALL:"
+    const val CALL_CANCEL_PREFIX = "RIFT_CALL_CANCEL:"
+    private const val RING_TIMEOUT_MS = 45_000L
     private const val COMMS_HINT =
         "Discord did not allow voice for this app. Friends and chat still work. Asking Discord for Comms Access is what unlocks calling for everyone."
 
@@ -49,12 +53,21 @@ object DiscordCalls {
 
     @Volatile private var pollStarted = false
     @Volatile private var pendingSecret: String? = null
+    @Volatile private var activeSecret: String? = null
+    @Volatile private var appContext: Context? = null
+    private var ringTimeoutJob: Job? = null
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+        CallSound.init(context)
+    }
 
     fun hasMicPermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
     fun startCall(context: Context, friend: DiscordFriend) {
+        init(context)
         ensurePoll()
         if (!DiscordSocial.isCommsReady) {
             fail("Calling needs a Discord link with communication access. Re-link Discord, then try again.")
@@ -66,6 +79,7 @@ object DiscordCalls {
         }
         val selfId = (DiscordSocial.linkState.value as? DiscordLinkState.Linked)?.userId ?: return
         val secret = lobbySecret(selfId, friend.userId)
+        activeSecret = secret
         _state.value = DiscordCallState(
             phase = DiscordCallPhase.RINGING_OUT,
             friendId = friend.userId,
@@ -98,8 +112,10 @@ object DiscordCalls {
     }
 
     fun answer(context: Context) {
+        init(context)
         val current = _state.value
         if (current.phase != DiscordCallPhase.RINGING_IN) return
+        stopIncomingRing()
         if (!hasMicPermission(context)) {
             fail("Microphone permission is needed to answer a call.")
             return
@@ -125,14 +141,28 @@ object DiscordCalls {
     }
 
     fun decline() {
+        stopIncomingRing()
         pendingSecret = null
+        activeSecret = null
         _state.value = DiscordCallState(phase = DiscordCallPhase.IDLE)
     }
 
     fun hangUp() {
+        val current = _state.value
+        val friendId = current.friendId
+        val secret = activeSecret
+        val notifyCancel = current.phase == DiscordCallPhase.RINGING_OUT ||
+            current.phase == DiscordCallPhase.CONNECTING
+        stopIncomingRing()
         scope.launch {
+            if (notifyCancel && friendId != null && !secret.isNullOrBlank()) {
+                withContext(Dispatchers.IO) {
+                    DiscordSocial.sendRawDm(friendId, CALL_CANCEL_PREFIX + secret)
+                }
+            }
             withContext(Dispatchers.IO) { DiscordSocial.endCall() }
             pendingSecret = null
+            activeSecret = null
             _state.value = DiscordCallState(phase = DiscordCallPhase.ENDED, message = "Call ended")
             delay(1200)
             if (_state.value.phase == DiscordCallPhase.ENDED) {
@@ -150,6 +180,19 @@ object DiscordCalls {
 
     /** True when this DM is a Rift call invite and should not appear as chat. */
     fun consumeIncomingCallDm(authorId: String, content: String): Boolean {
+        if (content.startsWith(CALL_CANCEL_PREFIX)) {
+            val secret = content.removePrefix(CALL_CANCEL_PREFIX).trim()
+            val ringing = _state.value.phase == DiscordCallPhase.RINGING_IN
+            val sameCaller = _state.value.friendId == null || _state.value.friendId == authorId
+            val sameSecret = secret.isBlank() || pendingSecret == null || pendingSecret == secret
+            if (ringing && sameCaller && sameSecret) {
+                stopIncomingRing()
+                pendingSecret = null
+                activeSecret = null
+                _state.value = DiscordCallState(phase = DiscordCallPhase.IDLE)
+            }
+            return true
+        }
         if (!content.startsWith(CALL_PREFIX)) return false
         val secret = content.removePrefix(CALL_PREFIX).trim()
         if (secret.isBlank()) return true
@@ -161,12 +204,14 @@ object DiscordCalls {
         }
         val friend = DiscordSocial.friendById(authorId)
         pendingSecret = secret
+        activeSecret = secret
         _state.value = DiscordCallState(
             phase = DiscordCallPhase.RINGING_IN,
             friendId = authorId,
             friendName = friend?.username ?: "Friend",
             message = "Incoming call",
         )
+        startIncomingRing()
         ensurePoll()
         return true
     }
@@ -189,8 +234,16 @@ object DiscordCalls {
                 }
                 val next = when (status) {
                     "Connected" -> DiscordCallPhase.CONNECTED
-                    "Disconnected" -> if (phase == DiscordCallPhase.CONNECTED) DiscordCallPhase.ENDED else phase
+                    "Disconnected" -> if (phase == DiscordCallPhase.CONNECTED ||
+                        phase == DiscordCallPhase.CONNECTING ||
+                        phase == DiscordCallPhase.RINGING_OUT
+                    ) DiscordCallPhase.ENDED else phase
                     else -> DiscordCallPhase.CONNECTING
+                }
+                if (next == DiscordCallPhase.ENDED) {
+                    stopIncomingRing()
+                    pendingSecret = null
+                    activeSecret = null
                 }
                 _state.value = _state.value.copy(
                     phase = next,
@@ -206,7 +259,27 @@ object DiscordCalls {
         }
     }
 
+    private fun startIncomingRing() {
+        stopIncomingRing()
+        CallSound.startIncoming(appContext)
+        ringTimeoutJob = scope.launch {
+            delay(RING_TIMEOUT_MS)
+            if (_state.value.phase == DiscordCallPhase.RINGING_IN) {
+                decline()
+            }
+        }
+    }
+
+    private fun stopIncomingRing() {
+        ringTimeoutJob?.cancel()
+        ringTimeoutJob = null
+        CallSound.stop()
+    }
+
     private fun fail(message: String) {
+        stopIncomingRing()
+        pendingSecret = null
+        activeSecret = null
         _state.value = _state.value.copy(phase = DiscordCallPhase.FAILED, message = message)
     }
 

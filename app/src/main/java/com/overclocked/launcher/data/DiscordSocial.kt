@@ -512,6 +512,7 @@ object DiscordSocial {
         initialized = true
         val appCtx = context.applicationContext
         appContext = appCtx
+        DiscordCalls.init(appCtx)
         val repository = LauncherRepository(appCtx)
         scope.launch {
             repository.discordClientIdFlow.collect { id ->

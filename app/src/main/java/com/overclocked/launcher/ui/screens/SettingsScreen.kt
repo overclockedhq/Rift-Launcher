@@ -369,6 +369,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("custom_icon_pack", SettingsPage.APPEARANCE, "Customization", name = "Icon pack", description = "Console icons independent of the theme. Import your own pack", keywords = "icons pack png svg gif import"),
     SettingEntry("custom_icon_community", SettingsPage.APPEARANCE, "Customization", name = "Community icon packs", description = "Links to author pages. Download there, then import", keywords = "community icons github"),
     SettingEntry("custom_sound_pack", SettingsPage.APPEARANCE, "Customization", name = "Sound pack", description = "Focus, select, and launch sounds. Toast sound stays separate", keywords = "sound audio focus launch"),
+    SettingEntry("custom_call_sound", SettingsPage.APPEARANCE, "Customization", name = "Call sound", description = "Incoming Discord call sound. Import your own file", keywords = "discord call ring ringtone sound audio"),
     SettingEntry("custom_fonts", SettingsPage.APPEARANCE, "Customization", name = "Fonts", description = "Upload TTF or OTF fonts for titles and body. Font system C is the default", keywords = "font ttf otf type"),
     SettingEntry("custom_colors", SettingsPage.APPEARANCE, "Customization", name = "Custom colors", description = "Background, tiles, text, and focus. Color wheel and hex code", keywords = "color wheel hex background tiles"),
     SettingEntry("custom_glyphs", SettingsPage.APPEARANCE, "Customization", name = "Button glyph style", description = "Override the theme glyph style. Follow theme is the default", keywords = "glyphs buttons xbox nintendo playstation"),
@@ -3473,7 +3474,7 @@ private fun SettingsEntryContent(
         "menu_bar_auto_hide" -> row { SettingsDropdown(dockAutoHide.label, DockAutoHide.entries.map { it.label }) { label -> DockAutoHide.entries.firstOrNull { it.label == label }?.let(onDockAutoHideSelected) } }
         "menu_bar_labels" -> row { SettingsToggle(dockShowLabels, onDockShowLabelsChanged) }
         "dock_transparency" -> row { SettingsSlider(dockOpacity, 0.25f, 1f, 0.05f, onValueChange = onDockOpacityChanged) }
-        "custom_icon_pack", "custom_icon_community", "custom_sound_pack", "custom_fonts", "custom_colors", "custom_glyphs", "custom_animation" -> {
+        "custom_icon_pack", "custom_icon_community", "custom_sound_pack", "custom_call_sound", "custom_fonts", "custom_colors", "custom_glyphs", "custom_animation" -> {
             row({ if (inSearch) onJump(entry) }) { SettingsValueTrailing("Open") }
             if (!inSearch) CustomizationFold(entry.id)
         }
