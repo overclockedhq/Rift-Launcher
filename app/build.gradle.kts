@@ -100,6 +100,10 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    androidResources {
+        noCompress += "wav"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true

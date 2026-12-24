@@ -376,12 +376,14 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_R1 -> {
+                if (event.repeatCount == 0) com.overclocked.launcher.data.UiSounds.playMenuMove()
                 // Dual game view: RB cycles to the next game instead of switching tabs.
                 if (com.overclocked.launcher.data.DualScreenBus.handleCycleKey(1)) return true
                 nextTabRequests.value += 1
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_L1 -> {
+                if (event.repeatCount == 0) com.overclocked.launcher.data.UiSounds.playMenuMove()
                 // Dual game view: LB cycles to the previous game instead of switching tabs.
                 if (com.overclocked.launcher.data.DualScreenBus.handleCycleKey(-1)) return true
                 prevTabRequests.value += 1
@@ -522,6 +524,8 @@ class MainActivity : ComponentActivity() {
             )
         }
         super.onCreate(savedInstanceState)
+        com.overclocked.launcher.data.CallSound.init(applicationContext)
+        com.overclocked.launcher.data.UiSounds.reload(applicationContext)
         // Joystick light self-repair: fix light keys left in a format the device does not use (see JoystickLight.repair).
         Thread { com.overclocked.launcher.controlcenter.JoystickLight.repair(applicationContext) }.start()
         // v0.4.5/B60: Discord Social SDK requires its engine Activity

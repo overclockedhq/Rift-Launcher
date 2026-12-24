@@ -28,6 +28,7 @@ import com.overclocked.launcher.data.ColorSlot
 import com.overclocked.launcher.data.GamesViewMode
 import com.overclocked.launcher.data.GlyphOverride
 import com.overclocked.launcher.data.RiftCustomizationStore
+import com.overclocked.launcher.data.SoundVolumes
 import com.overclocked.launcher.data.TransitionStyle
 import com.overclocked.launcher.data.UiSounds
 import com.overclocked.launcher.ui.components.ColorWheelPicker
@@ -43,6 +44,9 @@ fun CustomizationFold(entryId: String) {
     val scope = rememberCoroutineScope()
     val state by RiftCustomizationStore.state.collectAsState()
     val callSoundRevision by CallSound.revision.collectAsState()
+    val callVolume by SoundVolumes.callFlow(context).collectAsState(initial = SoundVolumes.DEFAULT)
+    val menuMoveVolume by SoundVolumes.menuMoveFlow(context).collectAsState(initial = SoundVolumes.DEFAULT)
+    val focusMoveVolume by SoundVolumes.focusMoveFlow(context).collectAsState(initial = SoundVolumes.DEFAULT)
     val accent = LocalAccentColor.current
     androidx.compose.runtime.LaunchedEffect(Unit) {
         RiftCustomizationStore.init(context)
@@ -137,7 +141,7 @@ fun CustomizationFold(entryId: String) {
                 }
             }
             "custom_sound_pack" -> {
-                Text("Focus, select, and launch sounds. Toast sound stays on Overlays and panels. Off keeps today's silent navigation.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Rift is the default pack. Analog stick and D-pad play the focus move sound. RB and LB play the menu move sound. Toast sound stays on Overlays and panels. Off keeps silent navigation.", style = sans(12f, 500, OverclockedColors.TextMuted))
                 ChoiceLine("Off", state.soundPackId == BuiltInSoundPack.OFF.id) {
                     scope.launch { RiftCustomizationStore.setSoundPack(context, BuiltInSoundPack.OFF.id) }
                 }
@@ -157,11 +161,25 @@ fun CustomizationFold(entryId: String) {
                         scope.launch { RiftCustomizationStore.setSoundPack(context, pack.id) }
                     }
                 }
+                Text("Focus move sound volume", style = sans(13f, 700, OverclockedColors.TextPrimary))
+                Text("Analog stick and D-pad. This slider does not change menu move or the Discord call tone.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                SettingsSlider(focusMoveVolume, 0f, 1f, 0.05f, width = 170.dp) { v ->
+                    scope.launch { SoundVolumes.setFocusMove(context, v) }
+                }
+                Text("Menu move sound volume", style = sans(13f, 700, OverclockedColors.TextPrimary))
+                Text("RB and LB. This slider does not change focus move or the Discord call tone.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                SettingsSlider(menuMoveVolume, 0f, 1f, 0.05f, width = 170.dp) { v ->
+                    scope.launch { SoundVolumes.setMenuMove(context, v) }
+                }
                 ActionLine("Import sound pack zip") {
                     soundImport.launch(arrayOf("application/zip", "audio/*", "*/*"))
                 }
                 ActionLine("Upload focus sound") {
                     pendingSoundRole = "focus"
+                    soundFileImport.launch(arrayOf("audio/*", "*/*"))
+                }
+                ActionLine("Upload menu sound") {
+                    pendingSoundRole = "menu"
                     soundFileImport.launch(arrayOf("audio/*", "*/*"))
                 }
                 ActionLine("Upload select sound") {
@@ -172,18 +190,23 @@ fun CustomizationFold(entryId: String) {
                     pendingSoundRole = "launch"
                     soundFileImport.launch(arrayOf("audio/*", "*/*"))
                 }
-                ActionLine("Preview focus, select, launch") {
-                    UiSounds.playFocus(); UiSounds.playSelect(); UiSounds.playLaunch()
+                ActionLine("Preview focus, menu, select, launch") {
+                    UiSounds.playFocus(); UiSounds.playMenuMove(); UiSounds.playSelect(); UiSounds.playLaunch()
                 }
-                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. A zip can use focus, select, and launch file names.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                Text("Accepts OGG, WAV, MP3, M4A, and FLAC. A zip can use focus, menu, select, and launch file names.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
             }
             "custom_call_sound" -> {
                 val imported = remember(callSoundRevision) { CallSound.importedFile(context) }
-                Text("Plays when a Discord call is incoming. Import your own sound file. With no imported file, Rift uses a simple ring.", style = sans(12f, 500, OverclockedColors.TextMuted))
+                Text("Plays when a Discord call is incoming. The Rift Discord call sound is the default. Import your own file to replace it.", style = sans(12f, 500, OverclockedColors.TextMuted))
                 Text(
-                    if (imported != null) "Current: ${imported.name}" else "Current: Simple ring",
+                    if (imported != null) "Current: ${imported.name}" else "Current: Rift Discord call",
                     style = sans(13f, 700, OverclockedColors.TextPrimary),
                 )
+                Text("Discord call tone volume", style = sans(13f, 700, OverclockedColors.TextPrimary))
+                Text("This slider changes only the incoming call sound.", style = sans(11.5f, 500, OverclockedColors.TextMuted))
+                SettingsSlider(callVolume, 0f, 1f, 0.05f, width = 170.dp) { v ->
+                    scope.launch { SoundVolumes.setCall(context, v) }
+                }
                 ActionLine("Import call sound") {
                     callSoundImport.launch(arrayOf("audio/*", "*/*"))
                 }
@@ -191,7 +214,7 @@ fun CustomizationFold(entryId: String) {
                     CallSound.preview(context)
                 }
                 if (imported != null) {
-                    ActionLine("Use simple ring") {
+                    ActionLine("Use Rift Discord call") {
                         CallSound.clearImported(context)
                     }
                 }

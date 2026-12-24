@@ -118,6 +118,9 @@ internal class StickNav(private val view: View) : View.OnGenericMotionListener {
         // press would (requestFocusFromTouch) before moving focus.
         runCatching { if (view.isInTouchMode) view.requestFocusFromTouch() }
         runCatching {
+            // Stick events are injected into the view, so they skip
+            // MainActivity.dispatchKeyEvent. Play the focus move sound here.
+            com.overclocked.launcher.data.UiSounds.playFocus()
             view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0, 0, KeyEvent.KEYCODE_UNKNOWN, 0, 0, InputDevice.SOURCE_DPAD or InputDevice.SOURCE_KEYBOARD))
             view.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0, 0, KeyEvent.KEYCODE_UNKNOWN, 0, 0, InputDevice.SOURCE_DPAD or InputDevice.SOURCE_KEYBOARD))
         }

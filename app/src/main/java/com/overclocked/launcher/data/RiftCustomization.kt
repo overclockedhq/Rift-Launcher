@@ -57,6 +57,7 @@ enum class TransitionStyle(val label: String) {
 
 enum class BuiltInSoundPack(val id: String, val label: String) {
     OFF("off", "Off"),
+    RIFT("rift", "Rift"),
     GLASS_TAP("glass_tap", "Glass Tap"),
     CYBER_TICK("cyber_tick", "Cyber Tick"),
     CHIPTUNE("chiptune", "Chiptune Blip"),
@@ -92,7 +93,7 @@ data class CommunityIconSource(
 
 data class RiftCustomizationState(
     val iconPackId: String = RiftCustomizationStore.RIFT_ICONS,
-    val soundPackId: String = BuiltInSoundPack.OFF.id,
+    val soundPackId: String = BuiltInSoundPack.RIFT.id,
     val titleFontPath: String? = null,
     val bodyFontPath: String? = null,
     val backgroundArgb: Int? = null,
@@ -154,7 +155,7 @@ object RiftCustomizationStore {
         context.launcherDataStore.data.map { prefs ->
             RiftCustomizationState(
                 iconPackId = prefs[iconPackKey] ?: RIFT_ICONS,
-                soundPackId = prefs[soundPackKey] ?: BuiltInSoundPack.OFF.id,
+                soundPackId = prefs[soundPackKey] ?: BuiltInSoundPack.RIFT.id,
                 titleFontPath = prefs[titleFontKey],
                 bodyFontPath = prefs[bodyFontKey],
                 backgroundArgb = prefs[bgKey],
@@ -177,6 +178,7 @@ object RiftCustomizationStore {
         _state.value = next.copy(revision = _state.value.revision + 1)
         applyFonts(context, next)
         applyColors(next)
+        SoundVolumes.startWatching(context)
         UiSounds.reload(context, next)
     }
 
@@ -330,6 +332,7 @@ object RiftCustomizationStore {
         if (!dir.isDirectory) return null
         val aliases = when (role) {
             "focus" -> listOf("focus", "move", "nav", "hover")
+            "menu" -> listOf("menu", "menumove", "bumper", "tab", "lb", "rb")
             "select" -> listOf("select", "confirm", "ok", "accept")
             "launch" -> listOf("launch", "start", "play", "open")
             else -> listOf(role)
@@ -343,7 +346,7 @@ object RiftCustomizationStore {
 
     fun toShareJson(state: RiftCustomizationState = _state.value): JSONObject = JSONObject()
         .put("iconPackId", if (state.iconPackId.startsWith("icons-")) RIFT_ICONS else state.iconPackId)
-        .put("soundPackId", if (state.soundPackId.startsWith("sounds-")) BuiltInSoundPack.OFF.id else state.soundPackId)
+        .put("soundPackId", if (state.soundPackId.startsWith("sounds-")) BuiltInSoundPack.RIFT.id else state.soundPackId)
         .put("titleFont", "rift")
         .put("bodyFont", "rift")
         .put("backgroundArgb", state.backgroundArgb ?: JSONObject.NULL)
@@ -359,9 +362,9 @@ object RiftCustomizationStore {
         context.launcherDataStore.edit { prefs ->
             val icon = o.optString("iconPackId", RIFT_ICONS)
             prefs[iconPackKey] = if (icon == RIFT_ICONS || !File(context.filesDir, "icon-packs/$icon").isDirectory) RIFT_ICONS else icon
-            val sound = o.optString("soundPackId", BuiltInSoundPack.OFF.id)
+            val sound = o.optString("soundPackId", BuiltInSoundPack.RIFT.id)
             prefs[soundPackKey] = if (sound.startsWith("sounds-") && !File(context.filesDir, "sound-packs/$sound").isDirectory) {
-                BuiltInSoundPack.OFF.id
+                BuiltInSoundPack.RIFT.id
             } else sound
             o.optString("glyphOverride").takeIf { it.isNotBlank() }?.let { prefs[glyphKey] = it }
             o.optString("transition").takeIf { it.isNotBlank() }?.let { prefs[transitionKey] = it }
