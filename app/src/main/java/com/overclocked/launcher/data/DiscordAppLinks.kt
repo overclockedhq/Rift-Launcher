@@ -49,6 +49,19 @@ object DiscordAppLinks {
         return startView(app, web, packageName = null)
     }
 
+    /** Overlay Call in Discord: same destination as [openFriendForCall]. */
+    fun openFriend(context: Context, userId: String) {
+        val friend = DiscordSocial.friendById(userId) ?: DiscordFriend(
+            userId = userId,
+            username = "",
+            avatarUrl = null,
+            status = DiscordStatus.UNKNOWN,
+            activityName = null,
+            activityDetails = null,
+        )
+        openFriendForCall(context, friend)
+    }
+
     private fun discordFriendUris(userId: String): List<String> = listOf(
         // Discord Android RouteBuilders.selectDirectMessage: opens or
         // creates the DM with this user, which is where Call lives.

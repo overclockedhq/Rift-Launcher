@@ -2432,6 +2432,7 @@ fun LauncherApp(
     // Metrics overlay (v0.4.2): same bring-in-line pattern — the pill
     // reappears after boot or a service kill when the toggle was on.
     LaunchedEffect(Unit) { com.overclocked.launcher.controlcenter.MetricsOverlayService.syncFromConfig(context) }
+    LaunchedEffect(Unit) { com.overclocked.launcher.controlcenter.DiscordCallOverlayService.sync(context) }
 
     // FPS sampler (v0.4.2): keep the frame counter warm so the Control
     // Center FPS meter — and the metrics overlay — show a value the

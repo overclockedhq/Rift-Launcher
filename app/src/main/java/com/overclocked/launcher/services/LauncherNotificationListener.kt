@@ -6,6 +6,8 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.overclocked.launcher.controlcenter.DiscordAppCallMonitor
+import com.overclocked.launcher.controlcenter.DiscordCallOverlayService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -94,16 +96,23 @@ class LauncherNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         if (instance == this) instance = null
+        DiscordAppCallMonitor.onListenerGone()
         super.onDestroy()
     }
 
     /** v0.3.0: show what is already in the shade when access is granted / the service reconnects. */
     override fun onListenerConnected() {
         super.onListenerConnected()
-        runCatching { activeNotifications?.sortedByDescending { it.postTime }?.take(20)?.reversed()?.forEach { onNotificationPosted(it) } }
+        runCatching {
+            activeNotifications?.forEach { DiscordAppCallMonitor.onPosted(it) }
+            activeNotifications?.sortedByDescending { it.postTime }?.take(20)?.reversed()?.forEach { onNotificationPosted(it) }
+        }
+        DiscordCallOverlayService.sync(this)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        DiscordAppCallMonitor.onPosted(sbn)
+        DiscordCallOverlayService.sync(this)
         // Ongoing "android" notifications are mostly persistent
         // system noise — except storage ones (Chris, Dec 12: his
         // external SSD's USB-drive notification must show so A can
@@ -131,6 +140,8 @@ class LauncherNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        DiscordAppCallMonitor.onRemoved(sbn)
+        DiscordCallOverlayService.sync(this)
         _notifications.value = _notifications.value.filterNot {
             it.key == sbn.key ||
                 (it.packageName == sbn.packageName && it.postedMs == sbn.postTime)

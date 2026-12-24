@@ -50,6 +50,17 @@ interface OverlayHost {
     fun attachToastHost(service: Service, scope: CoroutineScope, setToastOn: (Boolean) -> Unit, metricsOn: () -> Boolean)
     fun detachToastHost() {}
 
+    /** Live Discord call snapshot for the in-game overlay. Empty when no call is active. */
+    val discordOverlayState: Flow<DiscordOverlayState>
+        get() = flowOf(DiscordOverlayState())
+    fun discordToggleMute() {}
+    fun discordToggleDeafen() {}
+    fun discordLeave() {}
+    fun discordAnswer() {}
+    fun discordDecline() {}
+    fun discordCallFriendOnRift(userId: String) {}
+    fun discordCallFriendInDiscord(userId: String) {}
+
     @Composable
     fun ProvideChrome(controllerType: CcControllerType, content: @Composable () -> Unit)
 

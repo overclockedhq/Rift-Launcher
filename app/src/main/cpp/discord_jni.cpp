@@ -59,7 +59,10 @@ std::unordered_map<uint64_t, discordpp::ActivityInvite> g_storedInvites;
 std::string g_callStatus = "Disconnected";
 std::string g_callError;
 bool g_callMuted = false;
+bool g_callDeafened = false;
 uint64_t g_callLobbyId = 0;
+uint64_t g_callConnectedAtMs = 0;
+std::unordered_map<uint64_t, bool> g_speaking;
 std::optional<discordpp::Call> g_call;
 
 std::mutex g_lobbyMutex;
@@ -639,6 +642,12 @@ JNI_FN(nativeStartCall)(JNIEnv* env, jobject /*thiz*/, jstring lobbyIdStr) {
     g_call = std::move(call);
     g_callLobbyId = lobbyId;
     g_callMuted = false;
+    g_callDeafened = false;
+    {
+        std::lock_guard<std::mutex> q(g_eventMutex);
+        g_speaking.clear();
+        g_callConnectedAtMs = 0;
+    }
     g_call->SetStatusChangedCallback([](discordpp::Call::Status status, discordpp::Call::Error error, int32_t) {
         std::lock_guard<std::mutex> q(g_eventMutex);
         g_callStatus = discordpp::EnumToString(status);
@@ -647,8 +656,25 @@ JNI_FN(nativeStartCall)(JNIEnv* env, jobject /*thiz*/, jstring lobbyIdStr) {
         } else {
             g_callError.clear();
         }
+        if (status == discordpp::Call::Status::Connected && g_callConnectedAtMs == 0) {
+            g_callConnectedAtMs = static_cast<uint64_t>(time(nullptr)) * 1000;
+        }
+        if (status == discordpp::Call::Status::Disconnected) {
+            g_callConnectedAtMs = 0;
+            g_speaking.clear();
+        }
+    });
+    g_call->SetSpeakingStatusChangedCallback([](uint64_t userId, bool isPlayingSound) {
+        std::lock_guard<std::mutex> q(g_eventMutex);
+        g_speaking[userId] = isPlayingSound;
     });
     g_callStatus = discordpp::EnumToString(g_call->GetStatus());
+    if (g_callStatus == "Connected") {
+        std::lock_guard<std::mutex> q(g_eventMutex);
+        if (g_callConnectedAtMs == 0) {
+            g_callConnectedAtMs = static_cast<uint64_t>(time(nullptr)) * 1000;
+        }
+    }
     std::string json = std::string("{\"ok\":true,\"status\":\"") + jsonEscape(g_callStatus) + "\"}";
     return env->NewStringUTF(json.c_str());
 }
@@ -664,6 +690,12 @@ JNI_FN(nativeEndCall)(JNIEnv* env, jobject /*thiz*/) {
         g_call.reset();
         g_callLobbyId = 0;
         g_callMuted = false;
+        g_callDeafened = false;
+    }
+    {
+        std::lock_guard<std::mutex> q(g_eventMutex);
+        g_speaking.clear();
+        g_callConnectedAtMs = 0;
     }
     if (!client || lobbyId == 0) {
         std::lock_guard<std::mutex> q(g_eventMutex);
@@ -699,27 +731,87 @@ JNI_FN(nativeSetCallMuted)(JNIEnv* /*env*/, jobject /*thiz*/, jboolean muted) {
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+JNI_FN(nativeSetCallDeafened)(JNIEnv* /*env*/, jobject /*thiz*/, jboolean deafened) {
+    std::lock_guard<std::mutex> lock(g_clientMutex);
+    if (!g_call) return JNI_FALSE;
+    g_call->SetSelfDeaf(deafened == JNI_TRUE);
+    g_callDeafened = deafened == JNI_TRUE;
+    if (deafened == JNI_TRUE) g_callMuted = true;
+    return JNI_TRUE;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 JNI_FN(nativePollCallState)(JNIEnv* env, jobject /*thiz*/) {
     std::string status;
     std::string error;
     bool muted = false;
+    bool deafened = false;
     uint64_t lobbyId = 0;
+    uint64_t selfId = 0;
+    std::string participantsJson = "[]";
     {
         std::lock_guard<std::mutex> lock(g_clientMutex);
         muted = g_callMuted;
+        deafened = g_callDeafened;
         lobbyId = g_callLobbyId;
-        if (g_call) status = discordpp::EnumToString(g_call->GetStatus());
+        if (g_client) {
+            auto user = g_client->GetCurrentUserV2();
+            if (user.has_value()) selfId = user->Id();
+        }
+        if (g_call) {
+            status = discordpp::EnumToString(g_call->GetStatus());
+            muted = g_call->GetSelfMute();
+            deafened = g_call->GetSelfDeaf();
+            g_callMuted = muted;
+            g_callDeafened = deafened;
+            participantsJson = "[";
+            bool first = true;
+            for (uint64_t participantId : g_call->GetParticipants()) {
+                std::string name;
+                if (g_client) {
+                    auto user = g_client->GetUser(participantId);
+                    if (user.has_value()) {
+                        name = user->DisplayName().empty() ? user->Username() : user->DisplayName();
+                    }
+                }
+                bool speaking = false;
+                {
+                    std::lock_guard<std::mutex> q(g_eventMutex);
+                    auto found = g_speaking.find(participantId);
+                    speaking = found != g_speaking.end() && found->second;
+                }
+                if (!first) participantsJson += ",";
+                first = false;
+                participantsJson += std::string("{\"id\":\"") + std::to_string(participantId) +
+                    "\",\"name\":\"" + jsonEscape(name) +
+                    "\",\"speaking\":" + (speaking ? "true" : "false") + "}";
+            }
+            participantsJson += "]";
+        }
     }
+    bool selfSpeaking = false;
+    uint64_t connectedAtMs = 0;
     {
         std::lock_guard<std::mutex> q(g_eventMutex);
         if (status.empty()) status = g_callStatus;
         error = g_callError;
+        connectedAtMs = g_callConnectedAtMs;
+        if (selfId != 0) {
+            auto found = g_speaking.find(selfId);
+            selfSpeaking = found != g_speaking.end() && found->second;
+        }
     }
+    if (muted || deafened) selfSpeaking = false;
     std::string json = std::string("{\"status\":\"") + jsonEscape(status) +
         "\",\"muted\":" + (muted ? "true" : "false") +
+        ",\"deafened\":" + (deafened ? "true" : "false") +
+        ",\"speaking\":" + (selfSpeaking ? "true" : "false") +
+        ",\"selfId\":\"" + std::to_string(selfId) +
+        "\",\"connectedAtMs\":" + std::to_string(connectedAtMs) +
         ",\"lobbyId\":\"" + std::to_string(lobbyId) +
-        "\",\"error\":\"" + jsonEscape(error) + "\"}";
+        "\",\"participants\":" + participantsJson +
+        ",\"error\":\"" + jsonEscape(error) + "\"}";
     return env->NewStringUTF(json.c_str());
 }
 

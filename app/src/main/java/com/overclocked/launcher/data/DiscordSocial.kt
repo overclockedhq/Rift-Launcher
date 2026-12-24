@@ -1901,6 +1901,7 @@ object DiscordSocial {
         external fun nativeStartCall(lobbyId: String): String
         external fun nativeEndCall(): String
         external fun nativeSetCallMuted(muted: Boolean): Boolean
+        external fun nativeSetCallDeafened(deafened: Boolean): Boolean
         external fun nativePollCallState(): String
         external fun nativeSetJoinableActivity(
             details: String,
@@ -1937,6 +1938,11 @@ object DiscordSocial {
     internal fun setCallMuted(muted: Boolean): Boolean {
         if (!nativeInitialized) return false
         return runCatching { DiscordNative.nativeSetCallMuted(muted) }.getOrDefault(false)
+    }
+
+    internal fun setCallDeafened(deafened: Boolean): Boolean {
+        if (!nativeInitialized) return false
+        return runCatching { DiscordNative.nativeSetCallDeafened(deafened) }.getOrDefault(false)
     }
 
     internal fun pollCallState(): String? {

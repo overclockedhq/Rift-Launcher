@@ -55,6 +55,11 @@ class ScreenshotService : AccessibilityService() {
             if (ControlCenterOverlay.windowFocusable) return false
             return ControlCenterOverlay.dispatchExternalKey(event)
         }
+        // Discord compact panel: same not-focusable overlay pattern as the
+        // Control Center, so the game keeps running while B / A / d-pad work.
+        if (DiscordCallOverlay.panelOpen) {
+            return DiscordCallOverlay.handleKey(event)
+        }
         if (!shortcutOn) return false
         when (event.keyCode) {
             KeyEvent.KEYCODE_BUTTON_SELECT -> {
