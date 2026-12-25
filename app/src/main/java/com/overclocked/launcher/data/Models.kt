@@ -512,13 +512,14 @@ enum class DockAutoHide(val seconds: Int, val label: String) {
 
 /**
  * How the battery shows in the status bar (v0.2.0, item 8): just the
- * percentage, the icon plus the percentage (the default — what the
- * bar showed before), or just the icon with no number.
+ * percentage, the icon plus the percentage (the default), just the
+ * icon with no number, or the percentage drawn inside the icon.
  */
 enum class BatteryDisplayMode(val label: String) {
     PERCENT_ONLY("Percentage only"),
     ICON_AND_PERCENT("Icon + percentage"),
-    ICON_ONLY("Icon only")
+    ICON_ONLY("Icon only"),
+    INSIDE_PERCENT("Percentage inside")
 }
 
 /**

@@ -265,8 +265,8 @@ fun StableTextField(
  * (the mockup's "ok" green) as an accent against the black/purple
  * theme; a Bluetooth symbol appears ONLY when a device is actually
  * connected (never an on/off state); and the battery shows per the
- * [batteryDisplay] setting (percentage only, icon + percentage, or
- * icon only).
+ * [batteryDisplay] setting (percentage only, icon + percentage,
+ * icon only, or the percentage drawn inside the icon).
  *
  * v0.2.1, item 25: the Bluetooth check is re-run on Bluetooth
  * connection broadcasts as well as the 1s clock tick, so the icon
@@ -286,7 +286,7 @@ fun StatusBarContent(
     use24Hour: Boolean = false,
     batteryDisplay: BatteryDisplayMode = BatteryDisplayMode.ICON_AND_PERCENT,
     modifier: Modifier = Modifier,
-    /** Control center: the battery fill follows the control center accent; null keeps the launcher accent. */
+    /** Kept for call site compatibility. Status bar battery fill now uses charge-level colors. */
     batteryAccent: androidx.compose.ui.graphics.Color? = null,
 ) {
     val context = LocalContext.current
@@ -297,6 +297,7 @@ fun StatusBarContent(
     // leaves composition; system broadcasts only, so no new
     // permission is involved.
     var bluetoothTick by remember { mutableIntStateOf(0) }
+    var batteryTick by remember { mutableIntStateOf(0) }
     DisposableEffect(context) {
         val filter = IntentFilter().apply {
             addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
@@ -315,13 +316,29 @@ fun StatusBarContent(
             runCatching { context.unregisterReceiver(receiver) }
         }
     }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                batteryTick++
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     // Build 37: battery, Wi-Fi, Bluetooth and DND were all re-read on the MAIN thread every second
     // (four system-service binder calls) and the whole row recomposed with the clock. They are now
     // read on Dispatchers.IO every 3 s and on every Bluetooth event, into one snapshot: the row only
     // recomposes when a value actually changes. The clock is its own composable (minute tick).
     var status by remember { mutableStateOf(readStatusSnapshot(context)) }
-    LaunchedEffect(bluetoothTick) {
+    LaunchedEffect(bluetoothTick, batteryTick) {
         val lifecycle = lifecycleOwner.lifecycle
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
@@ -343,9 +360,16 @@ fun StatusBarContent(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (batteryLevel >= 0 && batteryDisplay != BatteryDisplayMode.PERCENT_ONLY) {
-            BatteryGlyph(percent = batteryLevel, accentOverride = batteryAccent)
+            BatteryGlyph(
+                percent = batteryLevel,
+                accentOverride = batteryAccent,
+                insideNumber = batteryDisplay == BatteryDisplayMode.INSIDE_PERCENT,
+            )
         }
-        if (batteryLevel >= 0 && batteryDisplay != BatteryDisplayMode.ICON_ONLY) {
+        if (batteryLevel >= 0 &&
+            (batteryDisplay == BatteryDisplayMode.PERCENT_ONLY ||
+                batteryDisplay == BatteryDisplayMode.ICON_AND_PERCENT)
+        ) {
             Text(
                 text = "$batteryLevel%",
                 style = OverclockedTypography.titleMedium,
@@ -517,30 +541,6 @@ fun GreetingHeader(
             }
         }
         if (showStatus) StatusBarContent(use24Hour = use24Hour)
-    }
-}
-
-/** Small battery outline with a fill level, drawn from boxes. */
-@Composable
-fun BatteryGlyph(percent: Int, modifier: Modifier = Modifier, accentOverride: androidx.compose.ui.graphics.Color? = null) {
-    val accent = accentOverride ?: LocalAccentColor.current
-    Box(
-        modifier = modifier.size(width = 22.dp, height = 12.dp),
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(3.dp))
-                .background(OverclockedColors.CardElevated)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth((percent / 100f).coerceIn(0.05f, 1f))
-                .height(12.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(accent)
-        )
     }
 }
 
