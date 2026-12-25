@@ -12,10 +12,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -38,7 +34,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.overclocked.launcher.controlcenter.glow
@@ -51,8 +46,7 @@ internal val BatteryLevelYellow = Color(0xFFF2C14E)
 internal val BatteryLevelRed = Color(0xFFEF5A5A)
 internal val BatteryTrack = Color(0xFF2A2932)
 internal val BatteryNubIdle = Color(0xFF5C5A66)
-internal val BatteryInsideInk = Color(0xFF0B0D10)
-internal val BatteryInsideInkOnTrack = Color(0xFFFFFFFF)
+internal val BatteryInsideInk = Color(0xFFFFFFFF)
 
 internal const val BATTERY_SLOW_CHARGE_LOOP_MS = 3_000
 internal const val BATTERY_FAST_CHARGE_LOOP_MS = 1_500
@@ -243,11 +237,7 @@ fun BatteryGlyph(
             contentAlignment = Alignment.Center,
         ) {
             if (insideNumber) {
-                InsideBatteryNumber(
-                    percent = level,
-                    fillFraction = fillFraction,
-                    bodyW = bodyW,
-                )
+                InsideBatteryNumber(percent = level)
             }
         }
         Box(
@@ -266,47 +256,18 @@ fun BatteryGlyph(
 }
 
 @Composable
-private fun InsideBatteryNumber(
-    percent: Int,
-    fillFraction: Float,
-    bodyW: Dp,
-) {
+private fun InsideBatteryNumber(percent: Int) {
     val label = percent.coerceIn(0, 100).toString()
-    val style = TextStyle(
-        fontSize = if (percent >= 100) 8.5.sp else 9.5.sp,
-        fontWeight = FontWeight.W800,
-        textAlign = TextAlign.Center,
-        letterSpacing = (-0.2).sp,
+    Text(
+        text = label,
+        style = TextStyle(
+            fontSize = if (percent >= 100) 8.5.sp else 9.5.sp,
+            fontWeight = FontWeight.W800,
+            textAlign = TextAlign.Center,
+            letterSpacing = (-0.2).sp,
+        ),
+        color = BatteryInsideInk,
+        maxLines = 1,
+        softWrap = false,
     )
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            text = label,
-            style = style,
-            color = BatteryInsideInkOnTrack,
-            maxLines = 1,
-            softWrap = false,
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .width(bodyW * fillFraction.coerceIn(0f, 1f))
-                .clipToBounds(),
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(bodyW)
-                    .fillMaxHeight(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = style,
-                    color = BatteryInsideInk,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-    }
 }
