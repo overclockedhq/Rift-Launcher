@@ -3127,6 +3127,8 @@ private fun JumpBackInHeroCard(
     val lookCfg = LocalGameLook.current
     val reduceEffects = LocalReduceEffects.current
     val resumeUi = LocalResumeUi.current
+    val retroshelfStatus by com.overclocked.launcher.data.Retroshelf.statusByTarget.collectAsState()
+    val retroshelfLinked by com.overclocked.launcher.data.Retroshelf.state.collectAsState()
     val resumeKey = game?.let { if (it.id.startsWith("app:")) it.id else "game:${it.id}" }
     val resumeRunning = resumeUi?.isRunning(resumeKey) == true
     val resumeIndicator = resumeUi?.indicatorVisible(resumeKey, null) == true
@@ -3247,6 +3249,14 @@ private fun JumpBackInHeroCard(
                                         val mins = entry?.totalMinutes ?: 0
                                         if (mins > 0) { if (isNotEmpty()) append(" · "); append("${formatPlaytime(mins)} played") }
                                         if (resumeRunning) { if (isNotEmpty()) append(" · "); append("Running now") }
+                                        if (retroshelfLinked.linked) {
+                                            when (retroshelfStatus[retroshelfTargetKey(game)]) {
+                                                com.overclocked.launcher.data.Retroshelf.MatchStatus.MATCHED -> { if (isNotEmpty()) append(" · "); append("Synced") }
+                                                com.overclocked.launcher.data.Retroshelf.MatchStatus.UNMATCHED -> { if (isNotEmpty()) append(" · "); append("Unmatched") }
+                                                com.overclocked.launcher.data.Retroshelf.MatchStatus.PENDING -> { if (isNotEmpty()) append(" · "); append("Pending") }
+                                                else -> Unit
+                                            }
+                                        }
                                     }
                                     Text(sub, style = sans(11.5f, 700, OverclockedColors.TextMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -3336,7 +3346,19 @@ private fun JumpBackInRailCell(
         gameArtwork[game.id] ?: gameHeroArtwork[game.id],
         maxDim = 320
     )
-    val meta = jumpBackInMeta(game, playtime)
+    val retroshelfStatus by com.overclocked.launcher.data.Retroshelf.statusByTarget.collectAsState()
+    val retroshelfLinked by com.overclocked.launcher.data.Retroshelf.state.collectAsState()
+    val meta = jumpBackInMeta(game, playtime).let { base ->
+        val sync = if (retroshelfLinked.linked) {
+            when (retroshelfStatus[retroshelfTargetKey(game)]) {
+                com.overclocked.launcher.data.Retroshelf.MatchStatus.MATCHED -> "Synced"
+                com.overclocked.launcher.data.Retroshelf.MatchStatus.UNMATCHED -> "Unmatched"
+                com.overclocked.launcher.data.Retroshelf.MatchStatus.PENDING -> "Pending"
+                else -> null
+            }
+        } else null
+        if (sync.isNullOrBlank() || base.contains(sync)) base else "$base · $sync"
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -3406,6 +3428,9 @@ private fun jumpBackInMeta(game: GameEntry, playtime: Map<String, PlaytimeEntry>
             }
         }
 }
+
+private fun retroshelfTargetKey(game: GameEntry): String =
+    if (game.id.startsWith("app:")) game.id else "game:${game.id}"
 
 /**
  * A stat tile living in the widgets flow (v0.1.7, item 7): a stat
@@ -3829,6 +3854,8 @@ private fun PlaytimeWidgetCard(
     onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
+    val retroshelfStatus by com.overclocked.launcher.data.Retroshelf.statusByTarget.collectAsState()
+    val retroshelfLinked by com.overclocked.launcher.data.Retroshelf.state.collectAsState()
     val ranked = playtime.entries.filter { it.value.totalMinutes > 0 }.sortedByDescending { it.value.totalMinutes }.take(10)
     val topMax = ranked.maxOfOrNull { it.value.totalMinutes }?.coerceAtLeast(1) ?: 1
     val totalAll = playtime.values.sumOf { it.totalMinutes }
@@ -3891,7 +3918,21 @@ private fun PlaytimeWidgetCard(
                                     WidgetBar(entry.totalMinutes.toFloat() / topMax.toFloat(), accent, heightDp = 7f)
                                 }
                                 Spacer(Modifier.width(10.dp))
-                                Text(formatPlaytime(entry.totalMinutes), style = sans(13f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(formatPlaytime(entry.totalMinutes), style = sans(13f, 800, OverclockedColors.TextPrimary), maxLines = 1)
+                                    val syncKey = game?.let { retroshelfTargetKey(it) } ?: app?.packageName?.let { "app:$it" }
+                                    val sync = if (retroshelfLinked.linked && syncKey != null) {
+                                        when (retroshelfStatus[syncKey]) {
+                                            com.overclocked.launcher.data.Retroshelf.MatchStatus.MATCHED -> "Synced"
+                                            com.overclocked.launcher.data.Retroshelf.MatchStatus.UNMATCHED -> "Unmatched"
+                                            com.overclocked.launcher.data.Retroshelf.MatchStatus.PENDING -> "Pending"
+                                            else -> null
+                                        }
+                                    } else null
+                                    if (!sync.isNullOrBlank()) {
+                                        Text(sync, style = sans(10f, 700, OverclockedColors.TextMuted), maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }

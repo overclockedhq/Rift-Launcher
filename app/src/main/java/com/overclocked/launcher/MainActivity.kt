@@ -514,6 +514,7 @@ class MainActivity : ComponentActivity() {
         // the UsageStats watcher re-publishes if a game is still
         // in the foreground.
         com.overclocked.launcher.data.DiscordSocial.clearOwnActivity()
+        com.overclocked.launcher.data.Retroshelf.onForeground(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -707,6 +708,7 @@ fun LauncherApp(
         // B62: RetroAchievements — loads the stored username (if any)
         // into the sign-in state; never touches the network.
         com.overclocked.launcher.data.RetroAchievements.init(context)
+        com.overclocked.launcher.data.Retroshelf.init(context)
         com.overclocked.launcher.data.RiftThemeStore.init(context)
         com.overclocked.launcher.data.ThemeLayoutStore.init(context)
         com.overclocked.launcher.data.RiftCustomizationStore.init(context)

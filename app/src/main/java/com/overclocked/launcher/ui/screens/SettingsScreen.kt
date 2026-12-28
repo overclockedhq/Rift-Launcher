@@ -76,6 +76,7 @@ import com.overclocked.launcher.ui.components.AnimatedGifView
 import com.overclocked.launcher.ui.components.Dialog as HouseDialog
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
 import com.overclocked.launcher.ui.components.SteamQrSignIn
+import com.overclocked.launcher.ui.components.RetroshelfLinkFlow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -156,6 +157,7 @@ import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.DiscordLinkState
 import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.RetroAchievements
+import com.overclocked.launcher.data.Retroshelf
 import com.overclocked.launcher.data.DockAutoHide
 import com.overclocked.launcher.data.DockPosition
 import com.overclocked.launcher.data.HomeLayoutMode
@@ -292,7 +294,7 @@ private enum class SettingsPage(
     RADIO("Radio", "Home-screen music by Rios — the station, the tracks, and the download pack.", RadioEqIcon),
     DOWNLOADS("Downloads & updates", "Everything that checks GitHub, in one place — Rift itself, emulators, and GPU drivers.", Icons.Filled.ExitToApp),
     OVERLAYS("Overlays & panels", "Everything Rift draws over other apps — and the permissions that let it.", Icons.Filled.Notifications),
-    ACCOUNTS("Accounts", "The three services Rift talks to. All optional, never forced.", Icons.Filled.Person),
+    ACCOUNTS("Accounts", "The services Rift talks to. All optional, never forced.", Icons.Filled.Person),
     SYSTEM("System", "The controller, the screens, your data, and what build you're on.", Icons.Filled.Settings)
 }
 
@@ -439,6 +441,13 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("discord", SettingsPage.ACCOUNTS, "Linked services", name = "Discord", description = "Connected. Friends show in the L2 panel", keywords = "link friends"),
     SettingEntry("discord_link", SettingsPage.ACCOUNTS, "Linked services", "discord", "Link Discord", "Tap to link with the Social SDK. The Discord app must be installed", "connect"),
     SettingEntry("discord_reset", SettingsPage.ACCOUNTS, "Linked services", "discord", "Reset Discord", "Clear Rift's saved Discord login, tokens and friends, then link again", "reset"),
+    SettingEntry("retroshelf", SettingsPage.ACCOUNTS, "Linked services", name = "Retroshelf", description = "Sync finished play sessions to your Retroshelf shelf", keywords = "link sync play sessions handheld"),
+    SettingEntry("retroshelf_link", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Link Retroshelf", "Show a code and QR so you can approve this handheld", "connect qr"),
+    SettingEntry("retroshelf_autosync", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Auto-sync", "Upload queued sessions when a game ends, Rift returns, or the network comes back", "automatic"),
+    SettingEntry("retroshelf_last_sync", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Last synced", "When Retroshelf last accepted a session batch", "time"),
+    SettingEntry("retroshelf_pending", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Pending sessions", "Sessions waiting to upload", "queue"),
+    SettingEntry("retroshelf_sync_now", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Sync now", "Upload any queued play sessions", "upload"),
+    SettingEntry("retroshelf_unlink", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Unlink", "Stop syncing and clear this handheld's Retroshelf link", "disconnect"),
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Use the second screen for Milestones and achievements on dual-screen handhelds like the AYN Thor", keywords = "dual screen thor second display bottom 0.6.0"),
@@ -735,6 +744,7 @@ fun SettingsScreen(
     // B62: RetroAchievements sign-in dialog (username + web API key).
     var raSignInDialogOpen by remember { mutableStateOf(false) }
     val raUsername by RetroAchievements.username.collectAsState()
+    val retroshelfState by Retroshelf.state.collectAsState()
     val raScope = rememberCoroutineScope()
     // Launcher data folder picker (v0.1.8, item 8): any folder, internal
     // or SD — the launcher creates its subfolders inside it.
@@ -816,7 +826,7 @@ fun SettingsScreen(
         HomeLayoutMode.SCROLL_RIGHT -> "Right"
     }
     val foldersLinked = parentRomFolder != null || romFolders.isNotEmpty()
-    val linkedAccounts = listOf(raUsername != null, steamId64.isNotBlank() || steamDisplayName.isNotBlank(), discordConnected).count { it }
+    val linkedAccounts = listOf(raUsername != null, steamId64.isNotBlank() || steamDisplayName.isNotBlank(), discordConnected, retroshelfState.linked).count { it }
     val controllerShort = when (controllerType) {
         ControllerType.XBOX_360 -> "Xbox"
         ControllerType.NINTENDO -> "Nintendo"
@@ -856,6 +866,7 @@ fun SettingsScreen(
             "metadata_sources" -> metadataSourcesExpanded = true
             "panel_appearance" -> panelAppearanceExpanded = true
             "discord" -> discordExpanded = true
+            "retroshelf" -> RetroshelfSettingsUiState.expanded = true
             "emulators" -> emulatorsExpanded = true
             "gpu_drivers" -> driversExpanded = true
         }
@@ -956,6 +967,7 @@ fun SettingsScreen(
         onDispose { onRegisterEntryClaim(null) }
     }
     LaunchedEffect(Unit) {
+        Retroshelf.init(context)
         // Fallback entry claim when SettingsScreen is mounted
         // standalone (previews/tests) without MainActivity's
         // coordinated tab-switch claim.
@@ -2540,6 +2552,13 @@ internal fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
 // ---- Rift Radio (0.6.0 track) ----
 
 /** Fold + two-tap-confirm state for the radio rows (kept out of the entry-content parameter list). */
+/** Fold, dialog, and unlink-confirm state for Retroshelf (kept out of the entry-content parameter list). */
+private object RetroshelfSettingsUiState {
+    var expanded by mutableStateOf(false)
+    var linkDialogOpen by mutableStateOf(false)
+    var unlinkArmed by mutableStateOf(false)
+}
+
 private object RadioSettingsUiState {
     var tracksExpanded by mutableStateOf(false)
     var deleteArmedTrackId by mutableStateOf<String?>(null)
@@ -3986,6 +4005,59 @@ private fun SettingsEntryContent(
         "discord_reset" -> row({
             if (discordResetArmed) { DiscordSocial.resetDiscord(context); onDiscordResetArmedChange(false) } else onDiscordResetArmedChange(true)
         }) { SettingsValueTrailing(if (discordResetArmed) "Tap again to confirm" else "Reset") }
+        "retroshelf" -> {
+            val rs by Retroshelf.state.collectAsState()
+            val retroshelfEntry = if (rs.needsRelink && !rs.linked) {
+                entry.copy(description = "The saved link expired. Link this handheld again to keep syncing sessions")
+            } else entry
+            row({ if (inSearch) onJump(entry) else RetroshelfSettingsUiState.expanded = !RetroshelfSettingsUiState.expanded }, entryOverride = retroshelfEntry) {
+                SettingsFoldTrailing(RetroshelfSettingsUiState.expanded, rs.linkedLabel())
+            }
+            if (!inSearch && RetroshelfSettingsUiState.expanded) {
+                val children = if (rs.linked) {
+                    buildList {
+                        add("retroshelf_autosync")
+                        add("retroshelf_last_sync")
+                        if (rs.pendingCount > 0) add("retroshelf_pending")
+                        add("retroshelf_sync_now")
+                        add("retroshelf_unlink")
+                    }
+                } else {
+                    listOf("retroshelf_link")
+                }
+                SettingsFoldChildren(children) { childId ->
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiScaleChanged, uiSizeExpanded, onUiSizeExpandedChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onFocusOutlineColorChanged, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged, focusOutlineExpanded, onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged, quickTogglesExpanded, onQuickTogglesExpandedChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onOpenGamesApps, gamesAppsRowFocus, onSetAppGame, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockScreenWidgetsChanged, lockWidgetsExpanded, onLockWidgetsExpandedChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                }
+            }
+        }
+        "retroshelf_link" -> row({ RetroshelfSettingsUiState.linkDialogOpen = true }) { SettingsValueTrailing("Link") }
+        "retroshelf_autosync" -> {
+            val rs by Retroshelf.state.collectAsState()
+            row { SettingsToggle(rs.autoSync) { Retroshelf.setAutoSync(context, it) } }
+        }
+        "retroshelf_last_sync" -> {
+            val rs by Retroshelf.state.collectAsState()
+            row { SettingsPill(Retroshelf.lastSyncedLabel(rs.lastSyncMs), warn = rs.lastSyncMs <= 0L) }
+        }
+        "retroshelf_pending" -> {
+            val rs by Retroshelf.state.collectAsState()
+            row { SettingsPill("${rs.pendingCount} waiting", warn = rs.pendingCount > 0) }
+        }
+        "retroshelf_sync_now" -> {
+            val rs by Retroshelf.state.collectAsState()
+            row({ Retroshelf.requestSync(context) }) { SettingsValueTrailing(if (rs.syncing) "Syncing" else "Sync") }
+        }
+        "retroshelf_unlink" -> {
+            val scope = rememberCoroutineScope()
+            row({
+                if (RetroshelfSettingsUiState.unlinkArmed) {
+                    scope.launch { Retroshelf.unlink(context) }
+                    RetroshelfSettingsUiState.unlinkArmed = false
+                } else {
+                    RetroshelfSettingsUiState.unlinkArmed = true
+                }
+            }) { SettingsValueTrailing(if (RetroshelfSettingsUiState.unlinkArmed) "Tap again to confirm" else "Unlink") }
+        }
         "controller" -> row { SettingsSegmented(listOf("Xbox", "Nintendo", "PlayStation"), when (controllerType) { ControllerType.XBOX_360 -> "Xbox"; ControllerType.NINTENDO -> "Nintendo"; ControllerType.PLAYSTATION -> "PlayStation" }) { label -> onControllerTypeSelected(when (label) { "Nintendo" -> ControllerType.NINTENDO; "PlayStation" -> ControllerType.PLAYSTATION; else -> ControllerType.XBOX_360 }) } }
         "controller_hints" -> row { SettingsToggle(showControllerHints, onShowControllerHintsChanged) }
         "dual_screen" -> {
@@ -5404,6 +5476,27 @@ if (profileDialogOpen) {
             containerColor = com.overclocked.launcher.ui.components.SheetGlass,
         shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
         tonalElevation = 0.dp
+        )
+    }
+
+    if (RetroshelfSettingsUiState.linkDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { RetroshelfSettingsUiState.linkDialogOpen = false },
+            title = { Text("Link Retroshelf", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            text = {
+                RetroshelfLinkFlow(
+                    onLinked = { RetroshelfSettingsUiState.linkDialogOpen = false },
+                )
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { RetroshelfSettingsUiState.linkDialogOpen = false }) {
+                    Text("Close", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+                }
+            },
+            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            tonalElevation = 0.dp
         )
     }
 
