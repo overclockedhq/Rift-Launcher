@@ -77,6 +77,7 @@ import com.overclocked.launcher.ui.components.Dialog as HouseDialog
 import com.overclocked.launcher.ui.components.HomeBackgroundLayer
 import com.overclocked.launcher.ui.components.SteamQrSignIn
 import com.overclocked.launcher.ui.components.RetroshelfLinkFlow
+import com.overclocked.launcher.ui.components.OchqLinkFlow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -158,6 +159,7 @@ import com.overclocked.launcher.data.DiscordLinkState
 import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.RetroAchievements
 import com.overclocked.launcher.data.Retroshelf
+import com.overclocked.launcher.data.Ochq
 import com.overclocked.launcher.data.DockAutoHide
 import com.overclocked.launcher.data.DockPosition
 import com.overclocked.launcher.data.HomeLayoutMode
@@ -448,6 +450,14 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("retroshelf_pending", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Pending sessions", "Sessions waiting to upload", "queue"),
     SettingEntry("retroshelf_sync_now", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Sync now", "Upload any queued play sessions", "upload"),
     SettingEntry("retroshelf_unlink", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Unlink", "Stop syncing and clear this handheld's Retroshelf link", "disconnect"),
+    SettingEntry("ochq", SettingsPage.ACCOUNTS, "Linked services", name = "Overclocked HQ", description = "Sign in to sync your Gamer Card and see OCHQ friends", keywords = "ochq account sign in gamer card friends"),
+    SettingEntry("ochq_sign_in", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sign in", "Show a code and QR so you can approve this handheld", "connect qr"),
+    SettingEntry("ochq_username", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Username", "Overclocked HQ username for this sign-in", "account"),
+    SettingEntry("ochq_device", SettingsPage.ACCOUNTS, "Linked services", "ochq", "This device", "Handheld name sent with Gamer Card sync", "device"),
+    SettingEntry("ochq_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sync Gamer Card", "Upload this handheld's stats and show merged totals", "sync"),
+    SettingEntry("ochq_last_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Last synced", "When Overclocked HQ last accepted a Gamer Card sync", "time"),
+    SettingEntry("ochq_sync_now", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sync now", "Upload this handheld's Gamer Card now", "upload"),
+    SettingEntry("ochq_sign_out", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sign out", "Unlink this handheld and clear the saved token", "disconnect"),
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Use the second screen for Milestones and achievements on dual-screen handhelds like the AYN Thor", keywords = "dual screen thor second display bottom 0.6.0"),
@@ -745,6 +755,7 @@ fun SettingsScreen(
     var raSignInDialogOpen by remember { mutableStateOf(false) }
     val raUsername by RetroAchievements.username.collectAsState()
     val retroshelfState by Retroshelf.state.collectAsState()
+    val ochqState by Ochq.state.collectAsState()
     val raScope = rememberCoroutineScope()
     // Launcher data folder picker (v0.1.8, item 8): any folder, internal
     // or SD — the launcher creates its subfolders inside it.
@@ -826,7 +837,7 @@ fun SettingsScreen(
         HomeLayoutMode.SCROLL_RIGHT -> "Right"
     }
     val foldersLinked = parentRomFolder != null || romFolders.isNotEmpty()
-    val linkedAccounts = listOf(raUsername != null, steamId64.isNotBlank() || steamDisplayName.isNotBlank(), discordConnected, retroshelfState.linked).count { it }
+    val linkedAccounts = listOf(raUsername != null, steamId64.isNotBlank() || steamDisplayName.isNotBlank(), discordConnected, retroshelfState.linked, ochqState.linked).count { it }
     val controllerShort = when (controllerType) {
         ControllerType.XBOX_360 -> "Xbox"
         ControllerType.NINTENDO -> "Nintendo"
@@ -867,6 +878,7 @@ fun SettingsScreen(
             "panel_appearance" -> panelAppearanceExpanded = true
             "discord" -> discordExpanded = true
             "retroshelf" -> RetroshelfSettingsUiState.expanded = true
+            "ochq" -> OchqSettingsUiState.expanded = true
             "emulators" -> emulatorsExpanded = true
             "gpu_drivers" -> driversExpanded = true
         }
@@ -968,6 +980,7 @@ fun SettingsScreen(
     }
     LaunchedEffect(Unit) {
         Retroshelf.init(context)
+        Ochq.init(context)
         // Fallback entry claim when SettingsScreen is mounted
         // standalone (previews/tests) without MainActivity's
         // coordinated tab-switch claim.
@@ -2559,6 +2572,12 @@ private object RetroshelfSettingsUiState {
     var unlinkArmed by mutableStateOf(false)
 }
 
+private object OchqSettingsUiState {
+    var expanded by mutableStateOf(false)
+    var linkDialogOpen by mutableStateOf(false)
+    var signOutArmed by mutableStateOf(false)
+}
+
 private object RadioSettingsUiState {
     var tracksExpanded by mutableStateOf(false)
     var deleteArmedTrackId by mutableStateOf<String?>(null)
@@ -4058,6 +4077,57 @@ private fun SettingsEntryContent(
                 }
             }) { SettingsValueTrailing(if (RetroshelfSettingsUiState.unlinkArmed) "Tap again to confirm" else "Unlink") }
         }
+        "ochq" -> {
+            val hq by Ochq.state.collectAsState()
+            val ochqEntry = if (hq.needsRelink && !hq.linked) {
+                entry.copy(description = "The saved sign-in expired. Sign in again to keep syncing your Gamer Card")
+            } else entry
+            row({ if (inSearch) onJump(entry) else OchqSettingsUiState.expanded = !OchqSettingsUiState.expanded }, entryOverride = ochqEntry) {
+                SettingsFoldTrailing(OchqSettingsUiState.expanded, hq.linkedLabel())
+            }
+            if (!inSearch && OchqSettingsUiState.expanded) {
+                val children = if (hq.linked) {
+                    listOf("ochq_username", "ochq_device", "ochq_sync", "ochq_last_sync", "ochq_sync_now", "ochq_sign_out")
+                } else {
+                    listOf("ochq_sign_in")
+                }
+                SettingsFoldChildren(children) { childId ->
+                    SettingsEntryContent(settingEntry(childId), false, selectedEntryId, flashEntryId, onSelectEntry, onJump, onRowPositioned, userName, uiScale, accentArgb, onAccentChanged, dockSize, onDockSizeSelected, dockPosition, onDockPositionSelected, homeLayoutMode, onHomeLayoutModeSelected, dockShowLabels, onDockShowLabelsChanged, batteryDisplay, onBatteryDisplaySelected, dockAutoHide, onDockAutoHideSelected, clock24Hour, onClock24HourChanged, gridColumns, onGridColumnsSelected, consoleLabelPosition, onConsoleLabelPositionSelected, showGameCounts, onShowGameCountsChanged, focusOutlineArgb, focusOutlineStyle, dockOpacity, onDockOpacityChanged, tileOpacity, onTileOpacityChanged, solidTiles, onSolidTilesChanged, reduceEffects, onReduceEffectsChanged, quickSettingsToggles, gamesWidgetStyle, onGamesWidgetStyleChanged, backgroundValue, onProfileDialogOpenChange, onUiScaleChanged, uiSizeExpanded, onUiSizeExpandedChange, onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange, onFocusOutlineColorChanged, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged, focusOutlineExpanded, onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged, quickTogglesExpanded, onQuickTogglesExpandedChange, menuBarExpanded, onMenuBarExpandedChange, consoleDefaultEmulators, onConsoleDefaultEmulatorSelected, consoleDriveModes, onConsoleDriveModeSelected, consoleArtwork, onChangeConsoleArtwork, onScrapeConsoleArtwork, onRemoveConsoleArtwork, installedApps, appGameOverrides, onOpenPlatforms, romFolders, parentRomFolder, parentMatchedSystems, games, onPickFolder, onUnlinkFolder, onPickParentFolder, onUnlinkParentFolder, droidDeckFolder, droidDeckGameCount, onPickDroidDeckFolder, onRescan, scanning, accent, showPerConsoleLinking, onShowPerConsoleLinkingChange, romFoldersExpanded, onRomFoldersExpandedChange, perConsoleExpanded, onPerConsoleExpandedChange, onOpenGamesApps, gamesAppsRowFocus, onSetAppGame, platformsRowFocus, onRestorePlatformsFocusChange, steamGridDbKey, keyValid, metadataCreds, metadataScrapeStatus, metadataScraping, onScrapeAllMetadata, onOpenArtwork, onApiKeyDialogOpenChange, onMetadataDialogSourceChange, metadataSourcesExpanded, onMetadataSourcesExpandedChange, repository, updateAutoDownload, onUpdateAutoDownloadConsumed, onUpdateAvailable, raScope, context, emulatorsExpanded, onEmulatorsExpandedChange, driversExpanded, onDriversExpandedChange, toastOverlayEnabled, onToastOverlayChanged, lockScreenEnabled, onLockScreenChanged, lockScreenWidgets, overlayGranted, notificationAccessGranted, onOpenOverlaySettings, onOpenNotificationAccessSettings, onLockScreenWidgetsChanged, lockWidgetsExpanded, onLockWidgetsExpandedChange, fingerprintAccessGranted, ccCfg, ccPerms, ccActions, panelAppearanceExpanded, onPanelAppearanceExpandedChange, steamId64, steamDisplayName, raUsername, discordConnected, discordResetArmed, onDiscordResetArmedChange, onSteamSignInDialogOpenChange, onRaSignInDialogOpenChange, discordExpanded, onDiscordExpandedChange, controllerType, onControllerTypeSelected, showControllerHints, onShowControllerHintsChanged, dataFolderUri, onOpenSetup, dataFolderPicker, aboutExpanded, onAboutExpandedChange, versionName)
+                }
+            }
+        }
+        "ochq_sign_in" -> row({ OchqSettingsUiState.linkDialogOpen = true }) { SettingsValueTrailing("Sign in") }
+        "ochq_username" -> {
+            val hq by Ochq.state.collectAsState()
+            row { SettingsPill(hq.username?.takeIf { it.isNotBlank() } ?: "Signed in") }
+        }
+        "ochq_device" -> {
+            val hq by Ochq.state.collectAsState()
+            row { SettingsPill(hq.deviceName?.takeIf { it.isNotBlank() } ?: Ochq.deviceName(context)) }
+        }
+        "ochq_sync" -> {
+            val hq by Ochq.state.collectAsState()
+            row { SettingsToggle(hq.syncGamerCard) { Ochq.setSyncGamerCard(context, it) } }
+        }
+        "ochq_last_sync" -> {
+            val hq by Ochq.state.collectAsState()
+            row { SettingsPill(Ochq.lastSyncedLabel(hq.lastSyncMs), warn = hq.lastSyncMs <= 0L) }
+        }
+        "ochq_sync_now" -> {
+            val hq by Ochq.state.collectAsState()
+            row({ Ochq.requestSync(context) }) { SettingsValueTrailing(if (hq.syncing) "Syncing" else "Sync") }
+        }
+        "ochq_sign_out" -> {
+            val scope = rememberCoroutineScope()
+            row({
+                if (OchqSettingsUiState.signOutArmed) {
+                    scope.launch { Ochq.unlink(context) }
+                    OchqSettingsUiState.signOutArmed = false
+                } else {
+                    OchqSettingsUiState.signOutArmed = true
+                }
+            }) { SettingsValueTrailing(if (OchqSettingsUiState.signOutArmed) "Tap again to confirm" else "Sign out") }
+        }
         "controller" -> row { SettingsSegmented(listOf("Xbox", "Nintendo", "PlayStation"), when (controllerType) { ControllerType.XBOX_360 -> "Xbox"; ControllerType.NINTENDO -> "Nintendo"; ControllerType.PLAYSTATION -> "PlayStation" }) { label -> onControllerTypeSelected(when (label) { "Nintendo" -> ControllerType.NINTENDO; "PlayStation" -> ControllerType.PLAYSTATION; else -> ControllerType.XBOX_360 }) } }
         "controller_hints" -> row { SettingsToggle(showControllerHints, onShowControllerHintsChanged) }
         "dual_screen" -> {
@@ -5491,6 +5561,27 @@ if (profileDialogOpen) {
             confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { RetroshelfSettingsUiState.linkDialogOpen = false }) {
+                    Text("Close", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
+                }
+            },
+            containerColor = com.overclocked.launcher.ui.components.SheetGlass,
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
+            tonalElevation = 0.dp
+        )
+    }
+
+    if (OchqSettingsUiState.linkDialogOpen) {
+        AlertDialog(
+            onDismissRequest = { OchqSettingsUiState.linkDialogOpen = false },
+            title = { Text("Sign in to Overclocked HQ", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            text = {
+                OchqLinkFlow(
+                    onLinked = { OchqSettingsUiState.linkDialogOpen = false },
+                )
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { OchqSettingsUiState.linkDialogOpen = false }) {
                     Text("Close", color = OverclockedColors.TextMuted, style = OverclockedTypography.labelLarge)
                 }
             },
