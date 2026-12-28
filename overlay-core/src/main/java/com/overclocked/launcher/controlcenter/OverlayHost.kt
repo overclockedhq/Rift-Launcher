@@ -69,6 +69,16 @@ interface OverlayHost {
 
     @Composable
     fun StatusBar(accent: Color, modifier: Modifier)
+
+    /** Compact Gamer Card strip. Empty in the standalone overlay app. */
+    @Composable
+    fun GamerCardStrip(accent: Color, modifier: Modifier, compact: Boolean) {
+    }
+
+    /** Expanded Gamer Card host. Empty in the standalone overlay app. */
+    @Composable
+    fun GamerCardHost(accent: Color) {
+    }
 }
 
 object OverlayRuntime {

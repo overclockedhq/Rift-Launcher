@@ -137,7 +137,8 @@ fun CompactBottomControlCenter(
                     .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
             ) {
                 CompactHeader(ui, actions, page, onPage)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
+                OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 8.dp), compact = true)
                 CompactMeters(ui, compact = page == 1)
                 Spacer(Modifier.height(10.dp))
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -648,11 +649,18 @@ fun DualBottomControlCenterHost(ui: CcUi, actions: CcActions, controller: Contro
             ControlCenterPanel(ui, actions, Modifier, drawHandle = false, showStatusPill = false)
         }
     }
+    OverlayRuntime.host().GamerCardHost(ui.accent)
 }
 
 /** Controller keys for the embedded bottom Control Center. */
 fun handleBottomControlCenterKey(controller: ControlCenterController, event: android.view.KeyEvent): Boolean {
     val ui = controller.ui
+    if (CcPanelState.gamerCardOpen) {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B || event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) CcPanelState.gamerCardOpen = false
+            return true
+        }
+    }
     if (ui.view == CcView.EDIT && controller.handleEditKey(event)) return true
     val down = event.action == android.view.KeyEvent.ACTION_DOWN
     when (event.keyCode) {

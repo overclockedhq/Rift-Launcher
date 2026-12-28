@@ -209,6 +209,14 @@
              the front; unlocking then landed on home and ended the play
              session (playtime / Jump back in bug). -->
         <activity
+            android:name=".GamerCardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
             android:name=".ui.screens.LockScreenActivity"
             android:taskAffinity="com.overclocked.launcher.lock"
             android:exported="false"

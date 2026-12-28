@@ -209,6 +209,20 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
         )
     }
 
+    @Composable
+    override fun GamerCardStrip(accent: Color, modifier: Modifier, compact: Boolean) {
+        com.overclocked.launcher.ui.components.GamerCardStrip(
+            accent = accent,
+            modifier = modifier,
+            compact = compact,
+        )
+    }
+
+    @Composable
+    override fun GamerCardHost(accent: Color) {
+        com.overclocked.launcher.ui.components.GamerCardHost(accent)
+    }
+
     private suspend fun milestoneTick(service: Service, launcherRepo: LauncherRepository) {
         val session = launcherRepo.activePlaySession() ?: return
         if (!session.targetKey.startsWith("game:")) return

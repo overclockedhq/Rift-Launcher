@@ -292,6 +292,7 @@ private fun Clock(clock: String, accent: Color) {
 private fun androidx.compose.foundation.layout.ColumnScope.OpenView(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val cfg = ui.config
+    OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 12.dp), compact = false)
     // Dec 16: every control is a movable module in the saved order.
     FreeLayout(ui, a, edit = false)
     ui.message?.let {

@@ -119,6 +119,7 @@ fun SocialPanel(
     onClosed: () -> Unit = {},
     onLaunchSteamGame: (appId: String) -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    onOpenGamerCard: () -> Unit = {},
     // v0.4.5: the user's persona name from a successful friends load —
     // the caller caches it so Settings shows the name, not the id.
     onSteamSelfName: (String) -> Unit = {},
@@ -302,7 +303,9 @@ fun SocialPanel(
                     // first when the chat field is focused, and
                     // only then backs out of the thread.
                     Key.ButtonB, Key.Back, Key.Escape -> {
-                        if (dmRecipient != null) DiscordSocial.closeDm()
+                        if (com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen) {
+                            com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = false
+                        } else if (dmRecipient != null) DiscordSocial.closeDm()
                         else if (steamChatRecipient != null) {
                             if (steamChatInputFocused) {
                                 keyboardController?.hide()
@@ -395,6 +398,7 @@ fun SocialPanel(
                 .onFocusChanged { panelHasFocus = it.hasFocus; containerFocused = it.isFocused }
                 .padding(start = 26.dp, end = 24.dp, top = 22.dp, bottom = 14.dp)
         ) {
+            GamerCardStrip(accent = accent, modifier = Modifier.padding(bottom = 12.dp), compact = true)
             // Header: title + platform logo tabs.
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp)
