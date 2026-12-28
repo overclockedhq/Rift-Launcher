@@ -16,6 +16,7 @@ object GamerCardStats {
         val coverPath: String?,
         val lastPlayedEpochMs: Long,
         val totalMinutes: Int,
+        val platform: String = "",
     )
 
     data class Snapshot(
@@ -25,6 +26,7 @@ object GamerCardStats {
         val raLinked: Boolean = false,
         val raUsername: String? = null,
         val raPoints: Int? = null,
+        val raHardcorePoints: Int = 0,
         val raUnlockedCount: Int = 0,
         val retroshelfLinked: Boolean = false,
         val totalPlayMinutes: Int = 0,
@@ -89,10 +91,11 @@ object GamerCardStats {
                     coverPath = artwork[id],
                     lastPlayedEpochMs = entry.lastPlayedEpochMs,
                     totalMinutes = entry.totalMinutes,
+                    platform = game.system.label,
                 )
             }
             .sortedByDescending { it.lastPlayedEpochMs }
-            .take(4)
+            .take(6)
 
         val raSummary = if (raLinked) {
             runCatching { RetroAchievements.userSummary(app) }.getOrNull()
@@ -107,6 +110,7 @@ object GamerCardStats {
             raLinked = raLinked,
             raUsername = raUser,
             raPoints = raSummary?.totalPoints,
+            raHardcorePoints = 0,
             raUnlockedCount = RiftPoints.awardedCount.value,
             retroshelfLinked = retroshelf.linked,
             totalPlayMinutes = playtime.values.sumOf { it.totalMinutes },

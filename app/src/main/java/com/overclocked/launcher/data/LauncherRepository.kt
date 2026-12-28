@@ -3836,6 +3836,20 @@ class LauncherRepository(private val context: Context) {
             )
         }
         touchLastPlayed(targetKey, now)
+        runCatching {
+            val games = scannedGames.first()
+            val title: String
+            val platform: String
+            if (targetKey.startsWith("game:")) {
+                val game = games.firstOrNull { it.id == targetKey.removePrefix("game:") }
+                title = game?.title ?: "Game"
+                platform = game?.system?.label ?: "Rift"
+            } else {
+                title = targetKey.removePrefix("app:").ifBlank { "App" }
+                platform = "Android"
+            }
+            Ochq.onGameLaunched(context, title, platform)
+        }
     }
 
     /**
@@ -4196,6 +4210,7 @@ class LauncherRepository(private val context: Context) {
         runCatching {
             Retroshelf.onPlaySessionEnded(context, session, playedMs, scannedGames.first())
         }
+        runCatching { Ochq.onGameExited(context) }
         if (session.targetKey.startsWith("game:")) {
             // The launch stamp moved this entry's
             // lastPlayedEpochMs to the session start; milestone

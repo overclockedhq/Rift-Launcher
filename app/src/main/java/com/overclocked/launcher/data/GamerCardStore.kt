@@ -83,6 +83,7 @@ object GamerCardStore {
             .putString(KEY_DISPLAY_NAME, trimmed)
             .apply()
         publish(context)
+        Ochq.onProfileChanged(context)
     }
 
     fun setMotto(context: Context, motto: String) {
@@ -93,6 +94,7 @@ object GamerCardStore {
             .putString(KEY_MOTTO, trimmed)
             .apply()
         publish(context)
+        Ochq.onProfileChanged(context)
     }
 
     /**
@@ -130,6 +132,7 @@ object GamerCardStore {
             .putInt(KEY_AVATAR_REV, nextRev)
             .apply()
         publish(app)
+        Ochq.onAvatarChanged(app)
         return true
     }
 
@@ -143,6 +146,7 @@ object GamerCardStore {
             .putInt(KEY_AVATAR_REV, prefs(app).getInt(KEY_AVATAR_REV, 0) + 1)
             .apply()
         publish(app)
+        Ochq.onAvatarCleared(app)
     }
 
     /**

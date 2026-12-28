@@ -98,10 +98,18 @@ import com.overclocked.launcher.ui.theme.rememberOverlayChrome
  * ([onLaunchSteamGame]). Tabs use the platform logos, not text labels.
  */
 enum class SocialTab {
-    STEAM, DISCORD;
+    STEAM, DISCORD, OCHQ;
 
-    fun next(): SocialTab = if (this == STEAM) DISCORD else STEAM
-    fun prev(): SocialTab = next()
+    fun next(): SocialTab = when (this) {
+        STEAM -> DISCORD
+        DISCORD -> OCHQ
+        OCHQ -> STEAM
+    }
+    fun prev(): SocialTab = when (this) {
+        STEAM -> OCHQ
+        DISCORD -> STEAM
+        OCHQ -> DISCORD
+    }
 }
 
 @Composable
@@ -142,6 +150,8 @@ fun SocialPanel(
     val panelFocus = remember { FocusRequester() }
     val steamFirstFocus = remember { FocusRequester() }
     val discordFirstFocus = remember { FocusRequester() }
+    val ochqFirstFocus = remember { FocusRequester() }
+    var friendCardUsername by remember { mutableStateOf<String?>(null) }
     // B64: whether focus is anywhere inside the panel, and whether
     // it sits on the container itself (a dead end for D-pad search —
     // see the B63 note in DiscordFriendsTab). The watcher below only
@@ -150,7 +160,11 @@ fun SocialPanel(
     var panelHasFocus by remember { mutableStateOf(false) }
     var containerFocused by remember { mutableStateOf(false) }
     /** The first-row requester of the tab currently showing. */
-    fun activeFirstFocus(): FocusRequester = if (tab == SocialTab.STEAM) steamFirstFocus else discordFirstFocus
+    fun activeFirstFocus(): FocusRequester = when (tab) {
+        SocialTab.STEAM -> steamFirstFocus
+        SocialTab.DISCORD -> discordFirstFocus
+        SocialTab.OCHQ -> ochqFirstFocus
+    }
     val overlay = rememberOverlayChrome()
     val shape = if (overlay.themed) overlay.panelShape else RoundedCornerShape(28.dp)
 
@@ -303,7 +317,9 @@ fun SocialPanel(
                     // first when the chat field is focused, and
                     // only then backs out of the thread.
                     Key.ButtonB, Key.Back, Key.Escape -> {
-                        if (com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen) {
+                        if (friendCardUsername != null) {
+                            friendCardUsername = null
+                        } else if (com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen) {
                             com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = false
                         } else if (dmRecipient != null) DiscordSocial.closeDm()
                         else if (steamChatRecipient != null) {
@@ -416,7 +432,7 @@ fun SocialPanel(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        if (overlay.themed) overlay.friendsHint else "L2 or B to close · L1 / R1 to switch tabs",
+                        if (overlay.themed) overlay.friendsHint else "L2 or B to close. L1 / R1 to switch tabs",
                         style = sans(12.5f, 600, if (overlay.themed) overlay.muted else Cc.Muted),
                     )
                 }
@@ -436,6 +452,11 @@ fun SocialPanel(
                         activeTint = Color(0xFF5865F2),
                         contentDescription = "Discord",
                         onClick = { onTabSelected(SocialTab.DISCORD) },
+                    )
+                    OchqTab(
+                        selected = tab == SocialTab.OCHQ,
+                        accent = accent,
+                        onClick = { onTabSelected(SocialTab.OCHQ) },
                     )
                 }
             }
@@ -464,6 +485,10 @@ fun SocialPanel(
                         onSendChatMessage = { SteamChat.sendChatMessage(it) },
                         onRetryChat = { SteamChat.retryOpenChat(context) },
                         onFriendsLoaded = { SteamChat.refreshUnread(context) },
+                    )
+                    SocialTab.OCHQ -> OchqFriendsSection(
+                        firstRowFocus = ochqFirstFocus,
+                        onOpenFriendCard = { friendCardUsername = it },
                     )
                     SocialTab.DISCORD -> {
                         // B55-strict: opening the tab restores an
@@ -532,7 +557,43 @@ fun SocialPanel(
     }
     }
     } // CompositionLocalProvider
+    friendCardUsername?.let { username ->
+        FriendGamerCardDialog(
+            accent = accent,
+            username = username,
+            onClose = { friendCardUsername = null },
+        )
+    }
     } // Dialog
+}
+
+@Composable
+private fun OchqTab(
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val overlay = LocalOverlayChrome.current
+    val chip = if (overlay.themed) overlay.chipShape else RoundedCornerShape(14.dp)
+    Box(
+        Modifier
+            .size(52.dp)
+            .background(
+                if (overlay.themed) overlay.rowFill else if (selected) Cc.Card2 else Cc.SegBg,
+                chip,
+            )
+            .border(
+                if (overlay.themed) overlay.borderWidth else 1.dp,
+                if (overlay.themed) {
+                    if (selected) overlay.themeAccent.copy(alpha = 0.85f) else overlay.border
+                } else if (selected) accent.copy(alpha = 0.65f) else Cc.Line,
+                chip,
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("HQ", style = sans(13f, 800, if (selected) accent else Cc.Muted))
+    }
 }
 
 /** One platform logo tab: the logo mark in a rounded chip. */

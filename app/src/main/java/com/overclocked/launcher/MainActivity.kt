@@ -524,6 +524,7 @@ class MainActivity : ComponentActivity() {
         // in the foreground.
         com.overclocked.launcher.data.DiscordSocial.clearOwnActivity()
         com.overclocked.launcher.data.Retroshelf.onForeground(this)
+        com.overclocked.launcher.data.Ochq.onForeground(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -721,6 +722,8 @@ fun LauncherApp(
         // into the sign-in state; never touches the network.
         com.overclocked.launcher.data.RetroAchievements.init(context)
         com.overclocked.launcher.data.Retroshelf.init(context)
+        com.overclocked.launcher.data.Ochq.init(context)
+        com.overclocked.launcher.data.GamerCardStore.init(context)
         com.overclocked.launcher.data.RiftThemeStore.init(context)
         com.overclocked.launcher.data.ThemeLayoutStore.init(context)
         com.overclocked.launcher.data.RiftCustomizationStore.init(context)
@@ -2626,6 +2629,7 @@ fun LauncherApp(
             // shared overlay service) everywhere else.
             if (event == Lifecycle.Event.ON_PAUSE) {
                 RiftForeground.set(false)
+                com.overclocked.launcher.data.Ochq.onBackground()
                 // Rift Resume: remember which session Rift is
                 // being left from, while it is still unsuspended
                 // (the game is in front). The seal arms on

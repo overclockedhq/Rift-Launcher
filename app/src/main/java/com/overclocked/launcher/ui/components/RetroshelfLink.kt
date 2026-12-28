@@ -60,7 +60,7 @@ fun RetroshelfLinkFlow(
             ui = LinkUi.Failed(it.message ?: "Could not start Retroshelf linking")
             return@LaunchedEffect
         }
-        val bitmap = renderQrBitmap(code.verificationUriComplete, 512)
+        val bitmap = renderLinkQrBitmap(code.verificationUriComplete, 512)
         ui = LinkUi.Showing(code, bitmap)
         var intervalSec = code.interval.coerceAtLeast(Retroshelf.DEFAULT_INTERVAL_SEC)
         val deadline = System.currentTimeMillis() + code.expiresIn.coerceAtLeast(1) * 1000L
@@ -157,7 +157,7 @@ private sealed interface LinkUi {
     data class Failed(val message: String) : LinkUi
 }
 
-private suspend fun renderQrBitmap(content: String, sizePx: Int): ImageBitmap? =
+internal suspend fun renderLinkQrBitmap(content: String, sizePx: Int): ImageBitmap? =
     withContext(Dispatchers.Default) {
         runCatching {
             val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
