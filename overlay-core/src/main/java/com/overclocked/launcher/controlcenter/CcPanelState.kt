@@ -29,4 +29,11 @@ object CcPanelState {
     var overlayMenuOpen: Boolean
         get() = _overlayMenuOpen.value
         set(v) { _overlayMenuOpen.value = v }
+
+    /** True while the expanded Gamer Card is showing, so B / Back closes the card first. */
+    private val _gamerCardOpen = MutableStateFlow(false)
+    val gamerCardOpenFlow: StateFlow<Boolean> = _gamerCardOpen
+    var gamerCardOpen: Boolean
+        get() = _gamerCardOpen.value
+        set(v) { _gamerCardOpen.value = v }
 }

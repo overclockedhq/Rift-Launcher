@@ -351,6 +351,7 @@ object ControlCenterOverlay {
                     ) {
                         ControlCenterPanel(ui, controller, Modifier, drawHandle = true, handleInside = true)
                     }
+                    OverlayRuntime.host().GamerCardHost(ui.accent)
                 }
             }
             }
@@ -381,6 +382,12 @@ object ControlCenterOverlay {
             // Odin fix: after a D-pad move, scroll the focused control or edit cursor into view.
             if (event.keyCode in intArrayOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)) CcScrollFollow.follow(controller.ui.view == CcView.EDIT)
             val ui = controller.ui
+            if (CcPanelState.gamerCardOpen) {
+                if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B || event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) CcPanelState.gamerCardOpen = false
+                    return true
+                }
+            }
             if (ui.view == CcView.EDIT) return controller.handleEditKey(event)
             val down = event.action == KeyEvent.ACTION_DOWN
             when (event.keyCode) {

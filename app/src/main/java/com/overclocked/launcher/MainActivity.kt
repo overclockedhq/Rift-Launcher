@@ -255,6 +255,7 @@ class MainActivity : ComponentActivity() {
          */
         const val EXTRA_OPEN_UPDATES = "com.overclocked.launcher.OPEN_UPDATES"
         const val EXTRA_AUTO_DOWNLOAD_UPDATE = "com.overclocked.launcher.AUTO_DOWNLOAD_UPDATE"
+        const val EXTRA_OPEN_ACCOUNTS = "com.overclocked.launcher.OPEN_ACCOUNTS"
     }
 
     /** Game id handed off from the lock screen, waiting to launch. */
@@ -263,6 +264,7 @@ class MainActivity : ComponentActivity() {
     /** Update deep link (v0.4.2): bumped when the notification is tapped. */
     private val openUpdatesRequests = MutableStateFlow(0)
     private val autoDownloadUpdateRequests = MutableStateFlow(0)
+    private val openAccountsRequests = MutableStateFlow(0)
 
     private fun handleUpdateIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) != true) return
@@ -272,6 +274,12 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_AUTO_DOWNLOAD_UPDATE)
             autoDownloadUpdateRequests.value += 1
         }
+    }
+
+    private fun handleAccountsIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_ACCOUNTS, false) != true) return
+        intent.removeExtra(EXTRA_OPEN_ACCOUNTS)
+        openAccountsRequests.value += 1
     }
 
     private fun handleLockIntent(intent: Intent?) {
@@ -435,6 +443,7 @@ class MainActivity : ComponentActivity() {
         // Update deep link (v0.4.2): the update notification opens the
         // launcher straight into Settings > About (the Updates section).
         handleUpdateIntent(intent)
+        handleAccountsIntent(intent)
     }
 
     /**
@@ -545,6 +554,7 @@ class MainActivity : ComponentActivity() {
         handleLockIntent(intent)
         handleDiscordIntent(intent)
         handleUpdateIntent(intent)
+        handleAccountsIntent(intent)
         runCatching {
             registerReceiver(
                 userPresentReceiver,
@@ -559,6 +569,7 @@ class MainActivity : ComponentActivity() {
                 quickSettingsRequests, socialPanelRequests, pendingLockGameId, xPressRequests,
                 openUpdatesRequests = openUpdatesRequests,
                 autoDownloadUpdateRequests = autoDownloadUpdateRequests,
+                openAccountsRequests = openAccountsRequests,
                 onNotificationsOpenChanged = { notificationsPanelOpen = it },
             )
         }
@@ -692,6 +703,7 @@ fun LauncherApp(
     // v0.4.2 (updates): bumped when the update notification is tapped.
     openUpdatesRequests: MutableStateFlow<Int> = MutableStateFlow(0),
     autoDownloadUpdateRequests: MutableStateFlow<Int> = MutableStateFlow(0),
+    openAccountsRequests: MutableStateFlow<Int> = MutableStateFlow(0),
     onNotificationsOpenChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -1904,6 +1916,13 @@ fun LauncherApp(
                 }
             }
             RiftToastTarget.None -> Unit
+        }
+    }
+    val openAccountsCount by openAccountsRequests.collectAsState()
+    LaunchedEffect(openAccountsCount) {
+        if (openAccountsCount > 0) {
+            settingsInitialPage = "ACCOUNTS"
+            screen = Screen.SETTINGS
         }
     }
     val openUpdatesCount by openUpdatesRequests.collectAsState()
@@ -7103,9 +7122,14 @@ fun LauncherApp(
                                 settingsInitialPage = "SOCIAL"
                                 screen = Screen.SETTINGS
                             },
+                            onOpenGamerCard = {
+                                com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = true
+                            },
                         )
                     }
                 }
+
+                com.overclocked.launcher.ui.components.GamerCardHost(accent)
 
                 // Full-screen update prompt: pops when an update
                 // check finds a newer build. Dialog window, so it
