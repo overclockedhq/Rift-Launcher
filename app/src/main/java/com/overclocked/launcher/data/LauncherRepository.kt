@@ -4193,6 +4193,9 @@ class LauncherRepository(private val context: Context) {
         // flags. Events read pre-session state (prevEntry and the
         // pre-fold map), so they are computed before the fold is
         // treated as history.
+        runCatching {
+            Retroshelf.onPlaySessionEnded(context, session, playedMs, scannedGames.first())
+        }
         if (session.targetKey.startsWith("game:")) {
             // The launch stamp moved this entry's
             // lastPlayedEpochMs to the session start; milestone
