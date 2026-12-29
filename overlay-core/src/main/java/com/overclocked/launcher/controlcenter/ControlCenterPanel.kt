@@ -126,7 +126,8 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
 
     // Top-right overlay options dropdown: open state lives in CcPanelState so B / Back can close it.
     val menuOpen by CcPanelState.overlayMenuOpenFlow.collectAsState()
-    val menuAllowed = ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail
+    val gamerCardOpen by CcPanelState.ccGamerCardOpenFlow.collectAsState()
+    val menuAllowed = ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail && !gamerCardOpen
     val showMenu = menuOpen && menuAllowed
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var panelRoot by remember { mutableStateOf(Offset.Zero) }
@@ -150,12 +151,22 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                     .focusProperties { enter = { if (showMenu) androidx.compose.ui.focus.FocusRequester.Cancel else androidx.compose.ui.focus.FocusRequester.Default } }
                     .focusGroup()
             ) {
-                ScrollingPanelBody(
-                    ui, actions,
-                    Modifier
-                        .fillMaxSize()
-                        .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp),
-                )
+                val bodyPad = Modifier
+                    .fillMaxSize()
+                    .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp)
+                androidx.compose.animation.Crossfade(
+                    targetState = gamerCardOpen,
+                    animationSpec = tween(180),
+                    label = "ccGamerCard",
+                ) { cardOpen ->
+                    if (cardOpen) {
+                        Box(bodyPad) {
+                            OverlayRuntime.host().GamerCardPanel(accent) { CcPanelState.ccGamerCardOpen = false }
+                        }
+                    } else {
+                        ScrollingPanelBody(ui, actions, bodyPad)
+                    }
+                }
             }
             if (showMenu) OverlayOptionsDropdown(ui, actions, if (cfg.hidden(CcSection.HEADER)) null else menuAnchor)
             // If the header module was removed in edit mode, keep the options reachable at the top right.
@@ -254,8 +265,10 @@ private fun Header(
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.Top) {
         Column(Modifier.weight(1f)) {
             Text(title, style = riftTitle(29f, 800, Cc.Ink, 1.1f).copy(letterSpacing = androidx.compose.ui.unit.TextUnit(0.3f, androidx.compose.ui.unit.TextUnitType.Sp)))
-            Spacer(Modifier.height(4.dp))
-            Text(sub, style = sans(14f, 700, Cc.Muted))
+            if (sub.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(sub, style = sans(14f, 700, Cc.Muted))
+            }
         }
         if (overlayOn != null && onOverlayToggle != null) {
             // v0.4.2: overlay on/off right in the header, between the title and the clock.
@@ -792,26 +805,19 @@ internal fun OverlayOptionsMenuButton(accent: Color) {
     val open by CcPanelState.overlayMenuOpenFlow.collectAsState()
     val report = LocalCcOverlayMenuAnchor.current
     Box(
-        Modifier.padding(top = 2.dp).height(48.dp)
+        Modifier.padding(top = 2.dp).size(48.dp)
             .onGloballyPositioned { report(it.boundsInRoot()) }
             .ccClick(999.dp) { CcPanelState.overlayMenuOpen = !open }
-            .padding(horizontal = 3.dp)
             .semantics { contentDescription = if (open) "Hide overlay options" else "Overlay options" },
         contentAlignment = Alignment.Center,
     ) {
-        Row(
-            Modifier
-                .glow(accent.copy(alpha = if (open) 0.7f else 0.45f), 14.dp, Pill)
-                .background(if (open) Cc.Card2 else accent, Pill)
-                .border(1.5.dp, if (open) accent else Color.White.copy(alpha = 0.35f), Pill)
-                .padding(start = 9.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
+            Modifier.size(38.dp)
+                .background(Cc.Card2.copy(alpha = 0.55f), CircleShape)
+                .border(1.5.dp, if (open) accent else Cc.Line, CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
-            CcIcon(CcIcons.Sliders, if (open) accent else Color.White, 14.dp)
-            Spacer(Modifier.width(5.dp))
-            Text("OPTIONS", style = mono(11f, 700, if (open) accent else Color.White, 0.08f), maxLines = 1)
-            Spacer(Modifier.width(4.dp))
-            Text(if (open) "\u25B4" else "\u25BE", style = sans(11f, 800, if (open) accent else Color.White), maxLines = 1)
+            CcIcon(CcIcons.Sliders, if (open) accent else Cc.Muted, 16.dp)
         }
     }
 }
@@ -1139,7 +1145,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.StickLightView(ui: Cc
     val on = st?.on == true
     val target = st?.target ?: JoystickLight.Target.BOTH
     val failed = ui.tiles.firstOrNull { it.id == TileId.STICK }?.failed == true
-    Header("Joystick light", "Press ${controllerKeyName("B", LocalCcControllerType.current)} to go back.", ui.clock, accent)
+    Header("Joystick light", "", ui.clock, accent)
     Row(
         Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
             .border(1.dp, if (on) accent.copy(alpha = 0.55f) else Cc.Line, RoundedCornerShape(16.dp))
@@ -1210,7 +1216,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.StickLightView(ui: Cc
 private fun androidx.compose.foundation.layout.ColumnScope.WifiDetailView(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val wifiOn = ui.tiles.firstOrNull { it.id == TileId.WIFI }?.on == true
-    Header("Wi-Fi", "Press ${controllerKeyName("B", LocalCcControllerType.current)} to go back.", ui.clock, accent)
+    Header("Wi-Fi", "", ui.clock, accent)
     Column(
         Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
             .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)).padding(14.dp),
@@ -1681,26 +1687,30 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
         highlighted = ui.editHighlight == key, picked = ui.pickedSection == sec,
     ) {
         when (sec) {
-            CcSection.HEADER -> Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f)) {
-                    Text(if (edit) "Arrange" else "Control Center", style = riftTitle(29f, 800, Cc.Ink, 1.1f))
+            CcSection.HEADER -> Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (edit) "Arrange" else "Control Center",
+                        style = riftTitle(29f, 800, Cc.Ink, 1.1f),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (LocalCcShowStatusPill.current) {
+                        CcStatusPill(accent)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
+                        OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
+                    }
+                    if (!edit && ui.view == CcView.OPEN) OverlayOptionsMenuButton(accent)
+                }
+                if (edit) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        if (edit) "A picks a tile up, the D-pad moves it, A drops it. X removes it, Start saves."
-                        else "Swipe in from the edge to open. Press ${controllerKeyName("B", LocalCcControllerType.current)} to close.",
+                        "A picks a tile up, the D-pad moves it, A drops it. X removes it, Start saves.",
                         style = sans(14f, 700, Cc.Muted),
                     )
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (LocalCcShowStatusPill.current) CcStatusPill(accent)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (!edit && ui.view == CcView.OPEN) OverlayOptionsMenuButton(accent)
-                        if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
-                            OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
-                        }
-                    }
                 }
             }
             CcSection.PRESETS -> Presets(ui, a)
@@ -1949,7 +1959,7 @@ internal fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTa
 @Composable
 private fun CcStatusPill(accent: Color) {
     val shape = Pill
-    Box(Modifier.padding(top = 4.dp)) {
+    Box {
         Box(
             Modifier.matchParentSize()
                 .glow(accent.copy(alpha = 0.32f), 10.dp, shape)

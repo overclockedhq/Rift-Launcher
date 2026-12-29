@@ -101,7 +101,6 @@ class ControlCenterActivity : ComponentActivity() {
                         drawHandle = true,
                         handleInside = true,
                     )
-                    OverlayRuntime.host().GamerCardHost(ui.accent)
                 }
             }
             }
@@ -208,9 +207,9 @@ class ControlCenterActivity : ComponentActivity() {
         // Build 35: edit mode runs on the controller's own cursor, not Compose focus.
         if (ui.view == CcView.EDIT && controller.handleEditKey(event)) return true
         val down = event.action == KeyEvent.ACTION_DOWN
-        if (CcPanelState.gamerCardOpen) {
+        if (CcPanelState.ccGamerCardOpen) {
             if (event.keyCode == KeyEvent.KEYCODE_BUTTON_B || event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE) {
-                if (down && event.repeatCount == 0) CcPanelState.gamerCardOpen = false
+                if (down && event.repeatCount == 0) CcPanelState.ccGamerCardOpen = false
                 return true
             }
         }

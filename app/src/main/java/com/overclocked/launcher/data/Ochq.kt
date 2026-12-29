@@ -189,17 +189,21 @@ object Ochq {
     private var heartbeatJob: Job? = null
 
     fun init(context: Context) {
-        val app = context.applicationContext
-        appContext = app
-        if (initialized) {
+        runCatching {
+            val app = context.applicationContext
+            appContext = app
+            if (initialized) {
+                publish(app)
+                return
+            }
+            initialized = true
             publish(app)
-            return
-        }
-        initialized = true
-        publish(app)
-        registerNetwork(app)
-        if (isLinked(app) && statePrefs(app).getBoolean(KEY_SYNC_CARD, true)) {
-            scope.launch { sync(app, force = false) }
+            registerNetwork(app)
+            if (isLinked(app) && statePrefs(app).getBoolean(KEY_SYNC_CARD, true)) {
+                scope.launch { runCatching { sync(app, force = false) } }
+            }
+        }.onFailure {
+            Log.w(TAG, "OCHQ init failed: ${it.message}")
         }
     }
 
