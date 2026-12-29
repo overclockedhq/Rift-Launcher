@@ -79,6 +79,11 @@ interface OverlayHost {
     @Composable
     fun GamerCardHost(accent: Color) {
     }
+
+    /** In-panel Gamer Card for Control Center. Empty in the standalone overlay app. */
+    @Composable
+    fun GamerCardPanel(accent: Color, onClose: () -> Unit) {
+    }
 }
 
 object OverlayRuntime {

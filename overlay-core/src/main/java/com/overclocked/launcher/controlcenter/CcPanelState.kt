@@ -12,7 +12,13 @@ import kotlinx.coroutines.flow.StateFlow
 object CcPanelState {
     private val _open = MutableStateFlow(false)
     val open: StateFlow<Boolean> = _open
-    fun set(open: Boolean) { _open.value = open }
+    fun set(open: Boolean) {
+        _open.value = open
+        if (!open) {
+            _ccGamerCardOpen.value = false
+            _overlayMenuOpen.value = false
+        }
+    }
 
     /** Dec 16: the live metrics overlay was tapped; the panel opens with its overlay options expanded. */
     private val _overlayOptions = MutableStateFlow(false)
@@ -30,10 +36,17 @@ object CcPanelState {
         get() = _overlayMenuOpen.value
         set(v) { _overlayMenuOpen.value = v }
 
-    /** True while the expanded Gamer Card is showing, so B / Back closes the card first. */
+    /** True while the expanded Gamer Card is showing as a Social popup, so B / Back closes the card first. */
     private val _gamerCardOpen = MutableStateFlow(false)
     val gamerCardOpenFlow: StateFlow<Boolean> = _gamerCardOpen
     var gamerCardOpen: Boolean
         get() = _gamerCardOpen.value
         set(v) { _gamerCardOpen.value = v }
+
+    /** True while Control Center is showing the Gamer Card in place of the normal panel view. */
+    private val _ccGamerCardOpen = MutableStateFlow(false)
+    val ccGamerCardOpenFlow: StateFlow<Boolean> = _ccGamerCardOpen
+    var ccGamerCardOpen: Boolean
+        get() = _ccGamerCardOpen.value
+        set(v) { _ccGamerCardOpen.value = v }
 }

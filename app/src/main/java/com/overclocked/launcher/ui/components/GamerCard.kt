@@ -5,12 +5,14 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +32,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -40,6 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -47,6 +54,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.GamerCardActivity
 import com.overclocked.launcher.MainActivity
@@ -59,8 +67,10 @@ import com.overclocked.launcher.data.GamerCardStats
 import com.overclocked.launcher.data.GamerCardStore
 import com.overclocked.launcher.data.Ochq
 import com.overclocked.launcher.data.RetroAchievements
+import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.clickable
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -69,26 +79,57 @@ fun GamerCardStrip(
     accent: Color,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    inControlCenter: Boolean = false,
 ) {
     val context = LocalContext.current
     val model = rememberGamerCardModel(context)
     val name = model.displayName
-    val subtitle = stripSubtitle(model)
+    val stripFocus = remember { FocusRequester() }
+    val ccCardOpen by CcPanelState.ccGamerCardOpenFlow.collectAsState()
+    LaunchedEffect(ccCardOpen, inControlCenter) {
+        if (inControlCenter && !ccCardOpen) {
+            delay(40)
+            runCatching { stripFocus.requestFocus() }
+        }
+    }
+    val shape = RoundedCornerShape(16.dp)
+    val scoreText = "%,d".format(java.util.Locale.US, model.shownScore) + " RP"
+    val raText = if (model.shownRaLinked) {
+        "%,d".format(java.util.Locale.US, model.shownRaPoints) + " pts"
+    } else {
+        "Not linked"
+    }
     Row(
         modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
             .background(Cc.Card2.copy(alpha = 0.72f))
-            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .drawBehind {
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(accent.copy(alpha = 0.22f), Color.Transparent),
+                        startX = 0f,
+                        endX = size.width * 0.5f,
+                    ),
+                )
+            }
+            .border(1.dp, accent.copy(alpha = 0.34f), shape)
+            .then(if (inControlCenter) Modifier.focusRequester(stripFocus) else Modifier)
             .clickable {
-                val activity = context.findActivity()
-                if (activity == null) {
-                    context.startActivity(
-                        Intent(context, GamerCardActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
+                if (inControlCenter) {
+                    CcPanelState.ccGamerCardOpen = true
                 } else {
-                    CcPanelState.gamerCardOpen = true
+                    val activity = context.findActivity()
+                    if (activity == null) {
+                        runCatching {
+                            context.startActivity(
+                                Intent(context, GamerCardActivity::class.java)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    } else {
+                        CcPanelState.gamerCardOpen = true
+                    }
                 }
             }
             .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 8.dp else 10.dp),
@@ -110,15 +151,44 @@ fun GamerCardStrip(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                subtitle,
-                style = sans(12f, 600, Cc.Muted),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Spacer(Modifier.height(3.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(if (model.ochqLinked) Cc.Ok else Cc.Faint),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (model.ochqLinked) "OCHQ Synced" else "Not linked",
+                    style = sans(12f, 600, if (model.ochqLinked) Cc.Muted else Cc.Faint),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
+        Spacer(Modifier.width(8.dp))
+        StripStatChip(label = "Rift Score", value = scoreText, accent = accent)
+        Spacer(Modifier.width(6.dp))
+        StripStatChip(label = "RetroAchievements", value = raText, accent = accent)
+        Spacer(Modifier.width(6.dp))
         Text(">", style = sans(18f, 700, accent.copy(alpha = 0.85f)))
+    }
+}
+
+@Composable
+private fun StripStatChip(label: String, value: String, accent: Color) {
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Cc.Card.copy(alpha = 0.88f))
+            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Text(label, style = sans(9f, 700, Cc.Faint), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, style = sans(12f, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -139,6 +209,21 @@ fun GamerCardHost(accent: Color) {
 }
 
 @Composable
+fun GamerCardPanel(accent: Color, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(40)
+        runCatching { focus.requestFocus() }
+    }
+    GamerCardExpanded(
+        accent = accent,
+        onClose = onClose,
+        embedded = true,
+        panelFocus = focus,
+    )
+}
+
+@Composable
 fun GamerCardExpanded(
     accent: Color,
     onClose: () -> Unit,
@@ -146,9 +231,95 @@ fun GamerCardExpanded(
     remoteCard: Ochq.GamerCard? = null,
     remoteLoading: Boolean = false,
     remoteError: String? = null,
+    embedded: Boolean = false,
+    panelFocus: FocusRequester? = null,
+) {
+    if (LocalActivityResultRegistryOwner.current != null) {
+        GamerCardExpandedWithPickers(
+            accent = accent,
+            onClose = onClose,
+            readOnly = readOnly,
+            remoteCard = remoteCard,
+            remoteLoading = remoteLoading,
+            remoteError = remoteError,
+            embedded = embedded,
+            panelFocus = panelFocus,
+        )
+    } else {
+        GamerCardExpandedBody(
+            accent = accent,
+            onClose = onClose,
+            readOnly = readOnly,
+            remoteCard = remoteCard,
+            remoteLoading = remoteLoading,
+            remoteError = remoteError,
+            embedded = embedded,
+            panelFocus = panelFocus,
+            launchPicker = null,
+        )
+    }
+}
+
+@Composable
+private fun GamerCardExpandedWithPickers(
+    accent: Color,
+    onClose: () -> Unit,
+    readOnly: Boolean,
+    remoteCard: Ochq.GamerCard?,
+    remoteLoading: Boolean,
+    remoteError: String?,
+    embedded: Boolean,
+    panelFocus: FocusRequester?,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    fun onPicked(uri: Uri?) {
+        if (uri == null) return
+        scope.launch {
+            withContext(Dispatchers.IO) { runCatching { GamerCardStore.saveAvatar(context, uri) } }
+        }
+    }
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        onPicked(uri)
+    }
+    val fallbackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        onPicked(uri)
+    }
+    GamerCardExpandedBody(
+        accent = accent,
+        onClose = onClose,
+        readOnly = readOnly,
+        remoteCard = remoteCard,
+        remoteLoading = remoteLoading,
+        remoteError = remoteError,
+        embedded = embedded,
+        panelFocus = panelFocus,
+        launchPicker = {
+            val pick = runCatching {
+                ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
+            }.getOrDefault(false)
+            if (pick) {
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            } else {
+                fallbackPicker.launch("image/*")
+            }
+        },
+    )
+}
+
+@Composable
+private fun GamerCardExpandedBody(
+    accent: Color,
+    onClose: () -> Unit,
+    readOnly: Boolean,
+    remoteCard: Ochq.GamerCard?,
+    remoteLoading: Boolean,
+    remoteError: String?,
+    embedded: Boolean,
+    panelFocus: FocusRequester?,
+    launchPicker: (() -> Unit)?,
+) {
+    val context = LocalContext.current
     val model = rememberGamerCardModel(context)
     var editing by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf(model.displayName) }
@@ -195,63 +366,55 @@ fun GamerCardExpanded(
         }
     }
 
-    fun onPicked(uri: Uri?) {
-        if (uri == null) return
-        scope.launch {
-            withContext(Dispatchers.IO) { GamerCardStore.saveAvatar(context, uri) }
-        }
-    }
-
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        onPicked(uri)
-    }
-    val fallbackPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        onPicked(uri)
-    }
-
     fun pickAvatar() {
-        if (activity == null) {
+        if (launchPicker != null && activity != null) {
+            runCatching { launchPicker() }
+            return
+        }
+        runCatching {
             context.startActivity(
                 Intent(context, GamerCardActivity::class.java)
                     .putExtra(GamerCardActivity.EXTRA_PICK_AVATAR, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            return
-        }
-        val pick = ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
-        if (pick) {
-            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        } else {
-            fallbackPicker.launch("image/*")
         }
     }
 
     fun openAccounts() {
         onClose()
-        context.startActivity(
-            Intent(context, MainActivity::class.java)
-                .putExtra(MainActivity.EXTRA_OPEN_ACCOUNTS, true)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-        )
+        runCatching {
+            context.startActivity(
+                Intent(context, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_OPEN_ACCOUNTS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            )
+        }
+    }
+
+    val cardModifier = if (embedded) {
+        Modifier
+            .fillMaxSize()
+            .then(if (panelFocus != null) Modifier.focusRequester(panelFocus).focusable() else Modifier)
+            .padding(4.dp)
+            .verticalScroll(rememberScrollState())
+    } else {
+        Modifier
+            .width(720.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(Cc.Bg.copy(alpha = 0.96f))
+            .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(28.dp))
+            .clickable { }
+            .padding(22.dp)
+            .verticalScroll(rememberScrollState())
     }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xCC08070C))
-            .clickable(onClick = onClose),
+            .then(if (embedded) Modifier else Modifier.background(Color(0xCC08070C)).clickable(onClick = onClose)),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier
-                .width(720.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(Cc.Bg.copy(alpha = 0.96f))
-                .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(28.dp))
-                .clickable { }
-                .padding(22.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
+        Column(cardModifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     GamerCardAvatar(
@@ -343,13 +506,13 @@ fun GamerCardExpanded(
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         EditChip("Save", accent, filled = true) {
-                            GamerCardStore.setDisplayName(context, nameDraft)
-                            GamerCardStore.setMotto(context, mottoDraft)
+                            runCatching { GamerCardStore.setDisplayName(context, nameDraft) }
+                            runCatching { GamerCardStore.setMotto(context, mottoDraft) }
                             editing = false
                         }
                         EditChip("Change photo", accent) { pickAvatar() }
                         if (model.profile.avatarPath != null) {
-                            EditChip("Reset avatar", accent) { GamerCardStore.clearAvatar(context) }
+                            EditChip("Reset avatar", accent) { runCatching { GamerCardStore.clearAvatar(context) } }
                         }
                     }
                 }
@@ -420,8 +583,34 @@ fun GamerCardExpanded(
                     }
                 }
             }
+            if (!viewingRemote && !model.ochqLinked) {
+                Spacer(Modifier.height(16.dp))
+                UnlinkedOchqSection(accent = accent)
+            }
             Spacer(Modifier.height(12.dp))
-            Text("B or Back closes this card.", style = sans(12f, 600, Cc.Faint))
+            Text(
+                if (embedded) "B or Back returns to Control Center." else "B or Back closes this card.",
+                style = sans(12f, 600, Cc.Faint),
+            )
+        }
+    }
+}
+
+@Composable
+private fun UnlinkedOchqSection(accent: Color) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(Cc.Card)
+            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp))
+            .padding(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Overclocked HQ account not linked", style = sans(14f, 800, Cc.Ink))
+        Spacer(Modifier.height(10.dp))
+        CompositionLocalProvider(LocalAccentColor provides accent) {
+            OchqLinkFlow(onLinked = { })
         }
     }
 }
@@ -432,6 +621,7 @@ private data class GamerCardModel(
     val displayName: String,
     val merged: Ochq.GamerCard?,
     val usingMerged: Boolean,
+    val ochqLinked: Boolean,
     val syncedDevices: Int,
     val remoteAvatarUrl: String?,
     val shownScore: Int,
@@ -451,16 +641,25 @@ private fun rememberGamerCardModel(context: Context): GamerCardModel {
     val ochqState by Ochq.state.collectAsState()
     val merged by Ochq.card.collectAsState()
     var stats by remember { mutableStateOf(GamerCardStats.Snapshot()) }
-    LaunchedEffect(Unit) { Ochq.init(context) }
-    LaunchedEffect(profile, raUsername) {
-        stats = withContext(Dispatchers.IO) { GamerCardStats.load(context) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            runCatching { GamerCardStore.init(context) }
+            runCatching { Ochq.init(context) }
+        }
     }
-    val displayName = GamerCardStore.resolvedDisplayName(
-        profile = profile,
-        launcherUserName = stats.launcherUserName,
-        raUsername = raUsername,
-        context = context,
-    )
+    LaunchedEffect(profile, raUsername) {
+        stats = withContext(Dispatchers.IO) {
+            runCatching { GamerCardStats.load(context) }.getOrDefault(GamerCardStats.Snapshot())
+        }
+    }
+    val displayName = runCatching {
+        GamerCardStore.resolvedDisplayName(
+            profile = profile,
+            launcherUserName = stats.launcherUserName,
+            raUsername = raUsername,
+            context = context,
+        )
+    }.getOrDefault("Player")
     val usingMerged = ochqState.linked && ochqState.syncGamerCard && merged != null
     val card = merged
     val shownRecent = if (usingMerged && card != null) {
@@ -483,6 +682,7 @@ private fun rememberGamerCardModel(context: Context): GamerCardModel {
         displayName = displayName,
         merged = card,
         usingMerged = usingMerged,
+        ochqLinked = ochqState.linked,
         syncedDevices = if (usingMerged) card?.devices?.size ?: 0 else 0,
         remoteAvatarUrl = if (ochqState.linked) card?.avatarUrl else null,
         shownScore = if (usingMerged && card != null) card.riftScore else stats.riftScore,
@@ -494,18 +694,6 @@ private fun rememberGamerCardModel(context: Context): GamerCardModel {
         shownRetroMinutes = if (usingMerged && card != null) card.retroshelfMinutes else stats.totalPlayMinutes,
         shownRecent = shownRecent,
     )
-}
-
-private fun stripSubtitle(model: GamerCardModel): String {
-    val score = "Rift Score ${"%,d".format(java.util.Locale.US, model.shownScore)}"
-    val extra = when {
-        model.usingMerged && model.syncedDevices > 0 -> "Synced across ${model.syncedDevices} handhelds"
-        model.shownRaLinked -> model.shownRaUsername ?: "RA linked"
-        model.stats.retroshelfLinked -> GamerCardStats.formatPlaytime(model.shownPlayMinutes)
-        model.shownPlayMinutes > 0 -> GamerCardStats.formatPlaytime(model.shownPlayMinutes)
-        else -> "Local profile"
-    }
-    return "$score  |  $extra"
 }
 
 @Composable
@@ -527,8 +715,10 @@ private fun GamerCardAvatar(
     LaunchedEffect(avatarUrl, avatarPath) {
         remoteBitmap = if (avatarPath == null && !avatarUrl.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
-                com.overclocked.launcher.data.RemoteImageCache.bitmap(context, avatarUrl, 256)
-                    ?.asImageBitmap()
+                runCatching {
+                    com.overclocked.launcher.data.RemoteImageCache.bitmap(context, avatarUrl, 256)
+                        ?.asImageBitmap()
+                }.getOrNull()
             }
         } else {
             null
@@ -543,7 +733,7 @@ private fun GamerCardAvatar(
             .background(Cc.Card2),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null && avatarPath != null) {
+        if (bitmap != null) {
             Image(
                 bitmap = bitmap,
                 contentDescription = name,
@@ -670,7 +860,8 @@ fun FriendGamerCardDialog(
     LaunchedEffect(username) {
         loading = true
         error = null
-        val result = Ochq.fetchCard(context, username)
+        val result = runCatching { Ochq.fetchCard(context, username) }
+            .getOrElse { Result.failure(it) }
         loading = false
         result.fold(
             onSuccess = { card = it },

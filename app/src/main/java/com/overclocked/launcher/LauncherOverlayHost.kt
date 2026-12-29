@@ -215,12 +215,18 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
             accent = accent,
             modifier = modifier,
             compact = compact,
+            inControlCenter = true,
         )
     }
 
     @Composable
     override fun GamerCardHost(accent: Color) {
         com.overclocked.launcher.ui.components.GamerCardHost(accent)
+    }
+
+    @Composable
+    override fun GamerCardPanel(accent: Color, onClose: () -> Unit) {
+        com.overclocked.launcher.ui.components.GamerCardPanel(accent = accent, onClose = onClose)
     }
 
     private suspend fun milestoneTick(service: Service, launcherRepo: LauncherRepository) {

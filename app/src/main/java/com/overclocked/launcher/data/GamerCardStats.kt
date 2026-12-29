@@ -36,7 +36,11 @@ object GamerCardStats {
         val launcherUserName: String = "",
     )
 
-    suspend fun load(context: Context): Snapshot {
+    suspend fun load(context: Context): Snapshot = runCatching {
+        loadOrThrow(context)
+    }.getOrDefault(Snapshot())
+
+    private suspend fun loadOrThrow(context: Context): Snapshot {
         val app = context.applicationContext
         GamerCardStore.init(app)
         RiftPoints.init(app)

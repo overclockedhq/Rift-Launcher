@@ -32,8 +32,8 @@ class GamerCardActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setBackgroundDrawable(ColorDrawable(AColor.TRANSPARENT))
-        GamerCardStore.init(applicationContext)
-        com.overclocked.launcher.data.Ochq.init(applicationContext)
+        runCatching { GamerCardStore.init(applicationContext) }
+        runCatching { com.overclocked.launcher.data.Ochq.init(applicationContext) }
         val pickOnly = intent?.getBooleanExtra(EXTRA_PICK_AVATAR, false) == true
         if (!pickOnly) CcPanelState.gamerCardOpen = true
         setContent {

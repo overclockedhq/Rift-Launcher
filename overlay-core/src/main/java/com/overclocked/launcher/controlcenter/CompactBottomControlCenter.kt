@@ -77,7 +77,8 @@ fun CompactBottomControlCenter(
 ) {
     val accent = ui.accent
     val menuOpen by CcPanelState.overlayMenuOpenFlow.collectAsState()
-    val menuAllowed = ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail
+    val gamerCardOpen by CcPanelState.ccGamerCardOpenFlow.collectAsState()
+    val menuAllowed = ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail && !gamerCardOpen
     val showMenu = menuOpen && menuAllowed
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var panelRoot by remember { mutableStateOf(Offset.Zero) }
@@ -111,18 +112,18 @@ fun CompactBottomControlCenter(
                 .onPreviewKeyEvent { e ->
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (e.key) {
-                        Key.ButtonL1 -> { if (!showMenu) go(page - 1); true }
-                        Key.ButtonR1 -> { if (!showMenu) go(page + 1); true }
+                        Key.ButtonL1 -> { if (!showMenu && !gamerCardOpen) go(page - 1); true }
+                        Key.ButtonR1 -> { if (!showMenu && !gamerCardOpen) go(page + 1); true }
                         else -> false
                     }
                 }
                 .focusable()
-                .pointerInput(page, showMenu) {
+                .pointerInput(page, showMenu, gamerCardOpen) {
                     detectHorizontalDragGestures(
                         onDragStart = { swipeAcc = 0f },
                         onHorizontalDrag = { _, dx -> swipeAcc += dx },
                         onDragEnd = {
-                            if (!showMenu) {
+                            if (!showMenu && !gamerCardOpen) {
                                 if (swipeAcc <= -80f) go(page + 1)
                                 else if (swipeAcc >= 80f) go(page - 1)
                             }
@@ -131,27 +132,41 @@ fun CompactBottomControlCenter(
                     )
                 },
         ) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-            ) {
-                CompactHeader(ui, actions, page, onPage)
-                Spacer(Modifier.height(8.dp))
-                OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 8.dp), compact = true)
-                CompactMeters(ui, compact = page == 1)
-                Spacer(Modifier.height(10.dp))
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (page == 0) {
-                        CompactPageMain(ui, actions, fanBumped) { fanBumped = it }
-                    } else {
-                        CompactPageMore(ui, actions)
+            androidx.compose.animation.Crossfade(
+                targetState = gamerCardOpen,
+                animationSpec = androidx.compose.animation.core.tween(180),
+                label = "compactCcGamerCard",
+            ) { cardOpen ->
+                if (cardOpen) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                    ) {
+                        OverlayRuntime.host().GamerCardPanel(accent) { CcPanelState.ccGamerCardOpen = false }
                     }
+                } else Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
+                ) {
+                    CompactHeader(ui, actions, page, onPage)
+                    Spacer(Modifier.height(8.dp))
+                    OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 8.dp), compact = true)
+                    CompactMeters(ui, compact = page == 1)
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (page == 0) {
+                            CompactPageMain(ui, actions, fanBumped) { fanBumped = it }
+                        } else {
+                            CompactPageMore(ui, actions)
+                        }
+                    }
+                    ui.message?.let {
+                        Text(it, style = sans(12f, 700, Cc.Warn), modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    CompactFooter(actions, page)
                 }
-                ui.message?.let {
-                    Text(it, style = sans(12f, 700, Cc.Warn), modifier = Modifier.padding(top = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                CompactFooter(actions, page)
             }
             if (showMenu) OverlayOptionsDropdown(ui, actions, menuAnchor)
         }
@@ -162,20 +177,24 @@ fun CompactBottomControlCenter(
 private fun CompactHeader(ui: CcUi, a: CcActions, page: Int, onPage: (Int) -> Unit) {
     val accent = ui.accent
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Control Center", style = riftTitle(28f, 800, Cc.Ink, 1.05f))
-            Spacer(Modifier.height(2.dp))
-            Text("Press B to close.", style = sans(14f, 700, Cc.Muted))
-        }
+        Text(
+            "Control Center",
+            style = riftTitle(28f, 800, Cc.Ink, 1.05f),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             PageTab("Main", page == 0, accent) { onPage(0) }
             PageTab("More", page == 1, accent) { onPage(1) }
         }
         Spacer(Modifier.width(8.dp))
-        OverlayOptionsMenuButton(accent)
+        OverlayRuntime.host().StatusBar(accent, Modifier)
+        Spacer(Modifier.width(6.dp))
         if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
             OverlayAbbrevToggle(ui.config.overlayOn, accent, edit = false) { a.tile(TileId.FPS) }
         }
+        OverlayOptionsMenuButton(accent)
     }
 }
 
@@ -649,15 +668,14 @@ fun DualBottomControlCenterHost(ui: CcUi, actions: CcActions, controller: Contro
             ControlCenterPanel(ui, actions, Modifier, drawHandle = false, showStatusPill = false)
         }
     }
-    OverlayRuntime.host().GamerCardHost(ui.accent)
 }
 
 /** Controller keys for the embedded bottom Control Center. */
 fun handleBottomControlCenterKey(controller: ControlCenterController, event: android.view.KeyEvent): Boolean {
     val ui = controller.ui
-    if (CcPanelState.gamerCardOpen) {
+    if (CcPanelState.ccGamerCardOpen) {
         if (event.keyCode == android.view.KeyEvent.KEYCODE_BUTTON_B || event.keyCode == android.view.KeyEvent.KEYCODE_BACK || event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE) {
-            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) CcPanelState.gamerCardOpen = false
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) CcPanelState.ccGamerCardOpen = false
             return true
         }
     }
