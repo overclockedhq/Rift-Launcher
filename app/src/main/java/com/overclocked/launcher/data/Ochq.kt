@@ -1077,6 +1077,8 @@ object Ochq {
         }
     }
 
+    fun accessToken(context: Context): String? = loadToken(context)
+
     private fun loadToken(context: Context): String? =
         tokenPrefs(context)?.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }
 

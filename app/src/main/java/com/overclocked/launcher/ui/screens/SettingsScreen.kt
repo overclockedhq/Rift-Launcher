@@ -459,6 +459,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("ochq_last_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Last synced", "When Nexus last accepted a Gamer Card sync", "time"),
     SettingEntry("ochq_sync_now", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sync now", "Upload this handheld's Gamer Card now", "upload"),
     SettingEntry("ochq_sign_out", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sign out", "Unlink this handheld and clear the saved token", "disconnect"),
+    SettingEntry("ochq_compat_prompts", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Ask how games ran", "After a session of about 10 minutes, offer a one-tap compatibility report", "compat report rating"),
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
     SettingEntry("dual_screen", SettingsPage.SYSTEM, "Displays", name = "Dual screen", description = "Use the second screen for Milestones and achievements on dual-screen handhelds like the AYN Thor", keywords = "dual screen thor second display bottom 0.6.0"),
@@ -4093,7 +4094,7 @@ private fun SettingsEntryContent(
             }
             if (!inSearch && OchqSettingsUiState.expanded) {
                 val children = if (hq.linked) {
-                    listOf("ochq_username", "ochq_device", "ochq_sync", "ochq_last_sync", "ochq_sync_now", "ochq_sign_out")
+                    listOf("ochq_username", "ochq_device", "ochq_sync", "ochq_last_sync", "ochq_sync_now", "ochq_compat_prompts", "ochq_sign_out")
                 } else {
                     listOf("ochq_sign_in")
                 }
@@ -4122,6 +4123,16 @@ private fun SettingsEntryContent(
         "ochq_sync_now" -> {
             val hq by Ochq.state.collectAsState()
             row({ Ochq.requestSync(context) }) { SettingsValueTrailing(if (hq.syncing) "Syncing" else "Sync") }
+        }
+        "ochq_compat_prompts" -> {
+            val on = com.overclocked.launcher.data.CompatReportStore.promptsEnabled(context) &&
+                !com.overclocked.launcher.data.CompatReportStore.neverAsk(context)
+            row {
+                SettingsToggle(on) { enabled ->
+                    com.overclocked.launcher.data.CompatReportStore.setPromptsEnabled(context, enabled)
+                    if (enabled) com.overclocked.launcher.data.CompatReportStore.setNeverAsk(context, false)
+                }
+            }
         }
         "ochq_sign_out" -> {
             val scope = rememberCoroutineScope()
@@ -4285,6 +4296,18 @@ private fun DownloadsEntryContent(
         .collectAsState(initial = UpdateSchedule.Schedule())
     var detectedGpu by remember { mutableStateOf<DetectedGpu?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    val customDriverFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            com.overclocked.launcher.data.CompatReportStore.setCustomDriverTree(context, uri.toString())
+        }
+    }
     // Concurrent downloads: DownloadManager owns the queue (3 at
     // once, extras wait); rows render their own task state and a
     // tap on an active row cancels just that download.
@@ -4663,6 +4686,14 @@ private fun DownloadsEntryContent(
                     style = OverclockedTypography.bodySmall,
                     color = OverclockedColors.TextMuted,
                     modifier = Modifier.padding(top = 4.dp)
+                )
+                val customTree = com.overclocked.launcher.data.CompatReportStore.customDriverTree(context)
+                DownloadRow(
+                    title = "Linked driver folder",
+                    description = if (customTree == null) "Optional. Read driver zips you downloaded outside Rift" else "Linked. Rift reads names from meta.json and does not move files",
+                    trailing = if (customTree == null) "Pick folder" else "Change",
+                    icon = Icons.Filled.ExitToApp,
+                    onClick = { customDriverFolderPicker.launch(null) }
                 )
             }
     if (driverDetail != null) {
