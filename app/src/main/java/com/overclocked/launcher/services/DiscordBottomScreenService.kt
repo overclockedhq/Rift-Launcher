@@ -33,7 +33,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.overclocked.launcher.R
 import com.overclocked.launcher.data.DualScreenPrefs
 import com.overclocked.launcher.data.RiftThemeStore
-import com.overclocked.launcher.ui.dual.DualDiscordPanel
+import com.overclocked.launcher.ui.dual.DualSocialPanel
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalRiftTheme
 
@@ -93,7 +93,7 @@ class DiscordBottomScreenService : Service(), LifecycleOwner, ViewModelStoreOwne
                     LocalAccentColor provides androidx.compose.ui.graphics.Color(0xFFE05C5C),
                     LocalRiftTheme provides RiftThemeStore.active.value,
                 ) {
-                    DualDiscordPanel()
+                    DualSocialPanel()
                 }
             }
         }
@@ -142,8 +142,8 @@ class DiscordBottomScreenService : Service(), LifecycleOwner, ViewModelStoreOwne
         }
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_logo_discord)
-            .setContentTitle("Rift Discord")
-            .setContentText("Chat and calls on the bottom screen.")
+            .setContentTitle("Rift Social")
+            .setContentText("Nexus, Steam and Discord on the bottom screen.")
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .build()

@@ -1464,7 +1464,7 @@ fun LauncherApp(
     var socialPanelOpen by remember { mutableStateOf(false) }
     var socialPanelShown by remember { mutableStateOf(false) }
     LaunchedEffect(socialPanelOpen) { if (socialPanelOpen) socialPanelShown = true }
-    var socialTab by remember { mutableStateOf(com.overclocked.launcher.ui.components.SocialTab.STEAM) }
+    var socialTab by remember { mutableStateOf(com.overclocked.launcher.ui.components.SocialTab.OCHQ) }
     val statusPillAnchor = remember { com.overclocked.launcher.ui.components.StatusPillAnchor() }
     // Dec 19 bottom-gap fix: the Cover Flow detail backdrop
     // renders at the window root (host below, next to the home
@@ -7236,7 +7236,7 @@ fun LauncherApp(
                     // of the long screen edge), scaled 1.2x as in 0.2.5.
                     val dm = context.resources.displayMetrics
                     androidx.compose.runtime.CompositionLocalProvider(
-                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f * 1.2f, 1f),
+                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f, 1f),
                         // B62: the social tiles follow the tile
                         // transparency setting — the one setting drives
                         // home tiles and social tiles (see Theme.kt).

@@ -145,13 +145,27 @@ object Ochq {
         val online: Boolean = false,
         val nowPlaying: NowPlaying? = null,
         val updatedAt: String = "",
-    )
+        val discriminator: String? = null,
+        val handle: String? = null,
+        val founder: Boolean = false,
+        val lastSeenAt: String = "",
+    ) {
+        fun handleLabel(): String = handle?.takeIf { it.isNotBlank() }
+            ?: discriminator?.takeIf { it.isNotBlank() }?.let { "$username#$it" }
+            ?: username
+    }
 
     data class FriendLite(
         val username: String,
         val displayName: String,
         val avatarUrl: String?,
-    )
+        val discriminator: String? = null,
+        val handle: String? = null,
+    ) {
+        fun handleLabel(): String = handle?.takeIf { it.isNotBlank() }
+            ?: discriminator?.takeIf { it.isNotBlank() }?.let { "$username#$it" }
+            ?: username
+    }
 
     data class FriendsState(
         val friends: List<GamerCard> = emptyList(),
@@ -166,7 +180,99 @@ object Ochq {
         val displayName: String,
         val avatarUrl: String?,
         val relationship: String,
+        val discriminator: String? = null,
+        val handle: String? = null,
+    ) {
+        fun handleLabel(): String = handle?.takeIf { it.isNotBlank() }
+            ?: discriminator?.takeIf { it.isNotBlank() }?.let { "$username#$it" }
+            ?: username
+    }
+
+    data class SocialPerson(
+        val username: String,
+        val displayName: String,
+        val avatarUrl: String?,
+        val discriminator: String? = null,
+        val handle: String? = null,
+        val online: Boolean = false,
+        val nowPlaying: NowPlaying? = null,
+        val lastSeenAt: String = "",
+        val founder: Boolean = false,
+        val riftScore: Int = 0,
+        val playtimeMinutes: Int = 0,
+        val gamesPlayed: Int = 0,
+        val raPoints: Int = 0,
+        val recentGames: List<RecentGame> = emptyList(),
+    ) {
+        fun handleLabel(): String = handle?.takeIf { it.isNotBlank() }
+            ?: discriminator?.takeIf { it.isNotBlank() }?.let { "$username#$it" }
+            ?: username
+    }
+
+    data class FeedEvent(
+        val id: String,
+        val type: String,
+        val username: String,
+        val handle: String?,
+        val displayName: String,
+        val avatarUrl: String?,
+        val title: String,
+        val platform: String,
+        val text: String,
+        val at: String,
+        val likes: Int,
+        val liked: Boolean,
+        val minutes: Int = 0,
+        val artworkUrl: String? = null,
     )
+
+    data class SocialClip(
+        val id: String,
+        val username: String,
+        val handle: String?,
+        val title: String,
+        val game: String,
+        val url: String,
+        val youtubeId: String?,
+        val host: String,
+        val at: String,
+        val mine: Boolean,
+    )
+
+    data class MessageThread(
+        val username: String,
+        val handle: String?,
+        val displayName: String,
+        val avatarUrl: String?,
+        val online: Boolean,
+        val nowPlaying: NowPlaying?,
+        val unread: Int,
+        val lastText: String?,
+        val lastAt: String?,
+        val lastMine: Boolean,
+    )
+
+    data class SocialMessage(
+        val id: String,
+        val text: String,
+        val at: String,
+        val mine: Boolean,
+    )
+
+    data class SocialState(
+        val me: SocialPerson? = null,
+        val friends: List<SocialPerson> = emptyList(),
+        val global: List<SocialPerson> = emptyList(),
+        val feed: List<FeedEvent> = emptyList(),
+        val clips: List<SocialClip> = emptyList(),
+        val threads: List<MessageThread> = emptyList(),
+        val storage: String = "",
+        val loading: Boolean = false,
+        val error: String? = null,
+    ) {
+        val unreadTotal: Int get() = threads.sumOf { it.unread }
+        val onlineFriends: Int get() = friends.count { it.online }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
@@ -180,6 +286,9 @@ object Ochq {
 
     private val _friends = MutableStateFlow(FriendsState())
     val friends: StateFlow<FriendsState> = _friends.asStateFlow()
+
+    private val _social = MutableStateFlow(SocialState())
+    val social: StateFlow<SocialState> = _social.asStateFlow()
 
     @Volatile private var initialized = false
     @Volatile private var appContext: Context? = null
@@ -291,11 +400,11 @@ object Ochq {
         when (val result = request("POST", "/device/code", body, token = null, authenticated = false)) {
             is HttpResult.Ok -> {
                 val json = parseObject(result.body)
-                    ?: return@withContext Result.failure(IllegalStateException("Could not read the Overclocked HQ response"))
+                    ?: return@withContext Result.failure(IllegalStateException("Could not read the Nexus response"))
                 val deviceCode = json.optString("device_code")
                 val userCode = json.optString("user_code")
                 if (deviceCode.isBlank() || userCode.isBlank()) {
-                    return@withContext Result.failure(IllegalStateException("Overclocked HQ did not return a sign-in code"))
+                    return@withContext Result.failure(IllegalStateException("Nexus did not return a sign-in code"))
                 }
                 Result.success(
                     DeviceCode(
@@ -310,8 +419,8 @@ object Ochq {
                 )
             }
             is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
-            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Overclocked HQ. Check the connection and try again"))
-            HttpResult.Unauthorized -> Result.failure(IllegalStateException("Overclocked HQ rejected the sign-in request"))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus. Check the connection and try again"))
+            HttpResult.Unauthorized -> Result.failure(IllegalStateException("Nexus rejected the sign-in request"))
         }
     }
 
@@ -333,7 +442,7 @@ object Ochq {
             }
             is HttpResult.HttpError -> tokenError(machineCode(parseObject(result.body), result.body).ifBlank { result.message })
             HttpResult.NetworkError -> TokenPoll.Pending
-            HttpResult.Unauthorized -> TokenPoll.Stopped("Overclocked HQ rejected the sign-in request")
+            HttpResult.Unauthorized -> TokenPoll.Stopped("Nexus rejected the sign-in request")
         }
     }
 
@@ -352,7 +461,7 @@ object Ochq {
             is HttpResult.Ok -> parseCard(me.body)?.let { saveCard(app, it) }
             HttpResult.Unauthorized -> {
                 clearLink(app, needsRelink = true)
-                return@withContext Result.failure(IllegalStateException("Overclocked HQ rejected the sign-in. Sign in again"))
+                return@withContext Result.failure(IllegalStateException("Nexus rejected the sign-in. Sign in again"))
             }
             else -> Unit
         }
@@ -404,7 +513,7 @@ object Ochq {
             HttpResult.NetworkError -> {
                 _friends.value = _friends.value.copy(
                     loading = false,
-                    error = "Could not reach Overclocked HQ. Showing the last friends list",
+                    error = "Could not reach Nexus. Showing the last friends list",
                 )
             }
         }
@@ -412,9 +521,11 @@ object Ochq {
 
     suspend fun searchUsers(context: Context, query: String): Result<List<SearchUser>> = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val q = query.trim()
+        val raw = query.trim()
+        val q = raw.substringBefore('#').trim()
+        val wantDisc = raw.substringAfter('#', "").takeIf { it.length == 4 && it.all(Char::isDigit) }
         if (q.length < 2) return@withContext Result.success(emptyList())
-        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Overclocked HQ first"))
+        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
         val encoded = URLEncoder.encode(q, "UTF-8")
         when (val result = request("GET", "/users/search?q=$encoded", body = null, token = token, authenticated = true)) {
             is HttpResult.Ok -> {
@@ -432,25 +543,30 @@ object Ochq {
                                 displayName = item.optString("display_name").ifBlank { username },
                                 avatarUrl = item.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
                                 relationship = item.optString("relationship").ifBlank { "none" },
+                                discriminator = item.optString("discriminator").takeIf { it.isNotBlank() && it != "null" },
+                                handle = item.optString("handle").takeIf { it.isNotBlank() && it != "null" },
                             )
                         )
                     }
                 }
-                Result.success(users)
+                Result.success(
+                    if (wantDisc == null) users
+                    else users.filter { it.discriminator == null || it.discriminator == wantDisc },
+                )
             }
             HttpResult.Unauthorized -> {
                 clearLink(app, needsRelink = true)
-                Result.failure(IllegalStateException("Sign in to Overclocked HQ again"))
+                Result.failure(IllegalStateException("Sign in to Nexus again"))
             }
             is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
-            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Overclocked HQ"))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
         }
     }
 
     suspend fun sendFriendRequest(context: Context, username: String): Result<String> = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Overclocked HQ first"))
-        val body = JSONObject().put("username", username)
+        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+        val body = JSONObject().put("username", username.substringBefore('#').trim())
         when (val result = request("POST", "/friends/request", body, token, authenticated = true)) {
             is HttpResult.Ok -> {
                 refreshFriends(app)
@@ -458,16 +574,16 @@ object Ochq {
             }
             HttpResult.Unauthorized -> {
                 clearLink(app, needsRelink = true)
-                Result.failure(IllegalStateException("Sign in to Overclocked HQ again"))
+                Result.failure(IllegalStateException("Sign in to Nexus again"))
             }
             is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
-            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Overclocked HQ"))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
         }
     }
 
     suspend fun respondFriend(context: Context, username: String, action: String): Result<Unit> = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Overclocked HQ first"))
+        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
         val body = JSONObject().put("username", username).put("action", action)
         when (val result = request("POST", "/friends/respond", body, token, authenticated = true)) {
             is HttpResult.Ok -> {
@@ -476,16 +592,16 @@ object Ochq {
             }
             HttpResult.Unauthorized -> {
                 clearLink(app, needsRelink = true)
-                Result.failure(IllegalStateException("Sign in to Overclocked HQ again"))
+                Result.failure(IllegalStateException("Sign in to Nexus again"))
             }
             is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
-            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Overclocked HQ"))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
         }
     }
 
     suspend fun fetchCard(context: Context, username: String): Result<GamerCard> = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Overclocked HQ first"))
+        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
         val encoded = URLEncoder.encode(username, "UTF-8")
         when (val result = request("GET", "/card/$encoded", body = null, token = token, authenticated = true)) {
             is HttpResult.Ok -> {
@@ -495,7 +611,7 @@ object Ochq {
             }
             HttpResult.Unauthorized -> {
                 clearLink(app, needsRelink = true)
-                Result.failure(IllegalStateException("Sign in to Overclocked HQ again"))
+                Result.failure(IllegalStateException("Sign in to Nexus again"))
             }
             is HttpResult.HttpError -> {
                 val code = parseObject(result.body)?.optString("code").orEmpty()
@@ -505,7 +621,219 @@ object Ochq {
                 }
                 Result.failure(IllegalStateException(message))
             }
-            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Overclocked HQ"))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+        }
+    }
+
+    suspend fun refreshSocial(context: Context) = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        if (!isLinked(app)) {
+            _social.value = SocialState()
+            return@withContext
+        }
+        _social.value = _social.value.copy(loading = true, error = null)
+        val token = loadToken(app) ?: run {
+            _social.value = SocialState()
+            return@withContext
+        }
+        when (val result = request("GET", "/social", body = null, token = token, authenticated = true)) {
+            is HttpResult.Ok -> {
+                val parsed = parseSocial(result.body)
+                if (parsed != null) {
+                    _social.value = parsed.copy(loading = false, error = null)
+                } else {
+                    _social.value = _social.value.copy(loading = false, error = "Could not read Nexus social data")
+                }
+            }
+            HttpResult.Unauthorized -> {
+                clearLink(app, needsRelink = true)
+                _social.value = SocialState()
+            }
+            is HttpResult.HttpError -> {
+                _social.value = _social.value.copy(loading = false, error = friendlyHttp(result))
+            }
+            HttpResult.NetworkError -> {
+                _social.value = _social.value.copy(loading = false, error = "Could not reach Nexus")
+            }
+        }
+        refreshFriends(app)
+    }
+
+    suspend fun fetchDirectory(): Result<List<SocialPerson>> = withContext(Dispatchers.IO) {
+        when (val result = request("GET", "/directory", body = null, token = null, authenticated = false)) {
+            is HttpResult.Ok -> {
+                val json = parseObject(result.body)
+                    ?: return@withContext Result.failure(IllegalStateException("Could not read the player directory"))
+                val array = json.optJSONArray("profiles") ?: JSONArray()
+                Result.success(buildList {
+                    for (i in 0 until array.length()) {
+                        val item = array.optJSONObject(i) ?: continue
+                        parsePerson(item)?.let { add(it) }
+                    }
+                })
+            }
+            is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+            HttpResult.Unauthorized -> Result.failure(IllegalStateException("Could not read the player directory"))
+        }
+    }
+
+    suspend fun fetchMessages(context: Context, handleOrName: String): Result<Pair<SocialPerson?, List<SocialMessage>>> =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+            val encoded = URLEncoder.encode(handleOrName, "UTF-8")
+            when (val result = request("GET", "/social/messages?with=$encoded", body = null, token = token, authenticated = true)) {
+                is HttpResult.Ok -> {
+                    val json = parseObject(result.body)
+                        ?: return@withContext Result.failure(IllegalStateException("Could not read that conversation"))
+                    val with = json.optJSONObject("with")?.let { parsePerson(it) }
+                    val array = json.optJSONArray("messages") ?: JSONArray()
+                    val messages = buildList {
+                        for (i in 0 until array.length()) {
+                            val item = array.optJSONObject(i) ?: continue
+                            add(
+                                SocialMessage(
+                                    id = item.optString("id"),
+                                    text = item.optString("text"),
+                                    at = item.optString("at"),
+                                    mine = item.optBoolean("mine"),
+                                )
+                            )
+                        }
+                    }
+                    Result.success(with to messages)
+                }
+                HttpResult.Unauthorized -> {
+                    clearLink(app, needsRelink = true)
+                    Result.failure(IllegalStateException("Sign in to Nexus again"))
+                }
+                is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+                HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+            }
+        }
+
+    suspend fun sendMessage(context: Context, handleOrName: String, text: String): Result<SocialMessage> =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+            val body = JSONObject().put("with", handleOrName).put("text", text)
+            when (val result = request("POST", "/social/messages", body, token, authenticated = true)) {
+                is HttpResult.Ok -> {
+                    val msg = parseObject(result.body)?.optJSONObject("message")
+                    refreshSocial(app)
+                    Result.success(
+                        SocialMessage(
+                            id = msg?.optString("id").orEmpty(),
+                            text = msg?.optString("text") ?: text,
+                            at = msg?.optString("at").orEmpty(),
+                            mine = true,
+                        )
+                    )
+                }
+                HttpResult.Unauthorized -> {
+                    clearLink(app, needsRelink = true)
+                    Result.failure(IllegalStateException("Sign in to Nexus again"))
+                }
+                is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+                HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+            }
+        }
+
+    suspend fun deleteMessage(context: Context, handleOrName: String, id: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+            val body = JSONObject().put("action", "delete").put("with", handleOrName).put("id", id)
+            when (val result = request("POST", "/social/messages", body, token, authenticated = true)) {
+                is HttpResult.Ok -> Result.success(Unit)
+                HttpResult.Unauthorized -> {
+                    clearLink(app, needsRelink = true)
+                    Result.failure(IllegalStateException("Sign in to Nexus again"))
+                }
+                is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+                HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+            }
+        }
+
+    suspend fun likeFeedEvent(context: Context, eventId: String): Result<Pair<Int, Boolean>> =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+            val body = JSONObject().put("event_id", eventId)
+            when (val result = request("POST", "/social/like", body, token, authenticated = true)) {
+                is HttpResult.Ok -> {
+                    val json = parseObject(result.body)
+                    val likes = json?.optInt("likes") ?: 0
+                    val liked = json?.optBoolean("liked") ?: false
+                    _social.value = _social.value.copy(
+                        feed = _social.value.feed.map {
+                            if (it.id == eventId) it.copy(likes = likes, liked = liked) else it
+                        },
+                    )
+                    Result.success(likes to liked)
+                }
+                HttpResult.Unauthorized -> {
+                    clearLink(app, needsRelink = true)
+                    Result.failure(IllegalStateException("Sign in to Nexus again"))
+                }
+                is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+                HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+            }
+        }
+
+    suspend fun shareClip(context: Context, title: String, game: String, url: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val app = context.applicationContext
+            val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+            val body = JSONObject().put("title", title).put("game", game).put("url", url)
+            when (val result = request("POST", "/social/clips", body, token, authenticated = true)) {
+                is HttpResult.Ok -> {
+                    refreshSocial(app)
+                    Result.success(Unit)
+                }
+                HttpResult.Unauthorized -> {
+                    clearLink(app, needsRelink = true)
+                    Result.failure(IllegalStateException("Sign in to Nexus again"))
+                }
+                is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+                HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+            }
+        }
+
+    suspend fun deleteClip(context: Context, id: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+        val body = JSONObject().put("action", "delete").put("id", id)
+        when (val result = request("POST", "/social/clips", body, token, authenticated = true)) {
+            is HttpResult.Ok -> {
+                refreshSocial(app)
+                Result.success(Unit)
+            }
+            HttpResult.Unauthorized -> {
+                clearLink(app, needsRelink = true)
+                Result.failure(IllegalStateException("Sign in to Nexus again"))
+            }
+            is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
+        }
+    }
+
+    suspend fun reportSocial(context: Context, kind: String, id: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val token = loadToken(app) ?: return@withContext Result.failure(IllegalStateException("Sign in to Nexus first"))
+        val body = JSONObject().put("kind", kind).put("id", id)
+        when (val result = request("POST", "/social/report", body, token, authenticated = true)) {
+            is HttpResult.Ok -> {
+                if (kind == "clip") refreshSocial(app)
+                Result.success(Unit)
+            }
+            HttpResult.Unauthorized -> {
+                clearLink(app, needsRelink = true)
+                Result.failure(IllegalStateException("Sign in to Nexus again"))
+            }
+            is HttpResult.HttpError -> Result.failure(IllegalStateException(friendlyHttp(result)))
+            HttpResult.NetworkError -> Result.failure(IllegalStateException("Could not reach Nexus"))
         }
     }
 
@@ -549,7 +877,7 @@ object Ochq {
                         _state.value = _state.value.copy(lastError = friendlyHttp(result))
                     }
                     HttpResult.NetworkError -> {
-                        _state.value = _state.value.copy(lastError = "Could not reach Overclocked HQ")
+                        _state.value = _state.value.copy(lastError = "Could not reach Nexus")
                     }
                 }
             } finally {
@@ -739,11 +1067,12 @@ object Ochq {
             .apply()
         _card.value = null
         _friends.value = FriendsState()
+        _social.value = SocialState()
         nowPlaying = null
         publish(context)
         if (needsRelink) {
             Handler(Looper.getMainLooper()).post {
-                Toast.makeText(context, "Overclocked HQ sign-in expired. Sign in again in Settings.", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Nexus sign-in expired. Sign in again in Settings.", Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -803,9 +1132,9 @@ object Ochq {
         val json = parseObject(result.body)
         val message = json?.optString("error")?.takeIf { it.isNotBlank() && it != "null" }
         return when (result.code) {
-            404 -> "Overclocked HQ is not available yet. Try again later"
-            in 500..599 -> "Overclocked HQ had a server error. Try again later"
-            else -> message ?: "Overclocked HQ returned ${result.code}"
+            404 -> "Nexus is not available yet. Try again later"
+            in 500..599 -> "Nexus had a server error. Try again later"
+            else -> message ?: "Nexus returned ${result.code}"
         }
     }
 
@@ -852,7 +1181,7 @@ object Ochq {
                     code,
                     text,
                     parseObject(text)?.optString("error")?.takeIf { it.isNotBlank() }
-                        ?: "Overclocked HQ returned $code",
+                        ?: "Nexus returned $code",
                 )
             }
         } catch (e: Exception) {
@@ -924,6 +1253,146 @@ object Ochq {
                 if (title.isBlank()) null else NowPlaying(title, it.optString("platform"))
             },
             updatedAt = json.optString("updated_at"),
+            discriminator = json.optString("discriminator").takeIf { it.isNotBlank() && it != "null" },
+            handle = json.optString("handle").takeIf { it.isNotBlank() && it != "null" },
+            founder = json.optBoolean("founder"),
+            lastSeenAt = json.optString("last_seen_at").takeIf { it != "null" }.orEmpty(),
+        )
+    }
+
+    private fun parsePerson(json: JSONObject): SocialPerson? {
+        val username = json.optString("username")
+        if (username.isBlank()) return null
+        val playing = json.optJSONObject("now_playing")
+        val recent = json.optJSONArray("recent_games")
+        return SocialPerson(
+            username = username,
+            displayName = json.optString("display_name").ifBlank { username },
+            avatarUrl = json.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+            discriminator = json.optString("discriminator").takeIf { it.isNotBlank() && it != "null" },
+            handle = json.optString("handle").takeIf { it.isNotBlank() && it != "null" },
+            online = json.optBoolean("online"),
+            nowPlaying = playing?.let {
+                val title = it.optString("title")
+                if (title.isBlank()) null else NowPlaying(title, it.optString("platform"))
+            },
+            lastSeenAt = json.optString("last_seen_at").takeIf { it != "null" }.orEmpty(),
+            founder = json.optBoolean("founder"),
+            riftScore = json.optInt("rift_score"),
+            playtimeMinutes = json.optInt("playtime_minutes"),
+            gamesPlayed = json.optInt("games_played"),
+            raPoints = json.optInt("ra_points"),
+            recentGames = buildList {
+                if (recent != null) {
+                    for (i in 0 until recent.length()) {
+                        val item = recent.optJSONObject(i) ?: continue
+                        val title = item.optString("title")
+                        if (title.isBlank()) continue
+                        add(
+                            RecentGame(
+                                title = title,
+                                platform = item.optString("platform"),
+                                lastPlayedAt = item.optString("last_played_at"),
+                                minutes = item.optInt("minutes"),
+                            )
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    private fun parseSocial(raw: String): SocialState? {
+        val json = parseObject(raw) ?: return null
+        fun people(key: String): List<SocialPerson> {
+            val array = json.optJSONArray(key) ?: return emptyList()
+            return buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    parsePerson(item)?.let { add(it) }
+                }
+            }
+        }
+        val feedArray = json.optJSONArray("feed") ?: JSONArray()
+        val clipsArray = json.optJSONArray("clips") ?: JSONArray()
+        val threadsArray = json.optJSONArray("threads") ?: JSONArray()
+        return SocialState(
+            me = json.optJSONObject("me")?.let { parsePerson(it) },
+            friends = people("friends"),
+            global = people("global"),
+            feed = buildList {
+                for (i in 0 until feedArray.length()) {
+                    val item = feedArray.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    if (id.isBlank()) continue
+                    add(
+                        FeedEvent(
+                            id = id,
+                            type = item.optString("type"),
+                            username = item.optString("username"),
+                            handle = item.optString("handle").takeIf { it.isNotBlank() && it != "null" },
+                            displayName = item.optString("display_name").ifBlank { item.optString("username") },
+                            avatarUrl = item.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                            title = item.optString("title"),
+                            platform = item.optString("platform"),
+                            text = item.optString("text"),
+                            at = item.optString("at"),
+                            likes = item.optInt("likes"),
+                            liked = item.optBoolean("liked"),
+                            minutes = item.optInt("minutes"),
+                            artworkUrl = item.optString("artwork_url").takeIf { it.isNotBlank() && it != "null" },
+                        )
+                    )
+                }
+            },
+            clips = buildList {
+                for (i in 0 until clipsArray.length()) {
+                    val item = clipsArray.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    if (id.isBlank()) continue
+                    add(
+                        SocialClip(
+                            id = id,
+                            username = item.optString("username"),
+                            handle = item.optString("handle").takeIf { it.isNotBlank() && it != "null" },
+                            title = item.optString("title"),
+                            game = item.optString("game"),
+                            url = item.optString("url"),
+                            youtubeId = item.optString("youtube_id").takeIf { it.isNotBlank() && it != "null" },
+                            host = item.optString("host"),
+                            at = item.optString("at"),
+                            mine = item.optBoolean("mine"),
+                        )
+                    )
+                }
+            },
+            threads = buildList {
+                for (i in 0 until threadsArray.length()) {
+                    val item = threadsArray.optJSONObject(i) ?: continue
+                    val username = item.optString("username")
+                    if (username.isBlank()) continue
+                    val last = item.optJSONObject("last")
+                    val playing = item.optJSONObject("now_playing")
+                    add(
+                        MessageThread(
+                            username = username,
+                            handle = item.optString("handle").takeIf { it.isNotBlank() && it != "null" },
+                            displayName = item.optString("display_name").ifBlank { username },
+                            avatarUrl = item.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                            online = item.optBoolean("online"),
+                            nowPlaying = playing?.let {
+                                val title = it.optString("title")
+                                if (title.isBlank()) null else NowPlaying(title, it.optString("platform"))
+                            },
+                            unread = item.optInt("unread"),
+                            lastText = last?.optString("text")?.takeIf { it.isNotBlank() },
+                            lastAt = last?.optString("at")?.takeIf { it.isNotBlank() },
+                            lastMine = last?.optBoolean("mine") ?: false,
+                        )
+                    )
+                }
+            },
+            storage = json.optString("storage"),
         )
     }
 
@@ -941,6 +1410,8 @@ object Ochq {
                             username = username,
                             displayName = item.optString("display_name").ifBlank { username },
                             avatarUrl = item.optString("avatar_url").takeIf { it.isNotBlank() && it != "null" },
+                            discriminator = item.optString("discriminator").takeIf { it.isNotBlank() && it != "null" },
+                            handle = item.optString("handle").takeIf { it.isNotBlank() && it != "null" },
                         )
                     )
                 }
@@ -996,6 +1467,10 @@ object Ochq {
             .put("devices", devices)
             .put("online", card.online)
             .put("updated_at", card.updatedAt)
+            .put("discriminator", card.discriminator ?: JSONObject.NULL)
+            .put("handle", card.handle ?: JSONObject.NULL)
+            .put("founder", card.founder)
+            .put("last_seen_at", card.lastSeenAt)
         if (card.nowPlaying == null) json.put("now_playing", JSONObject.NULL)
         else json.put(
             "now_playing",
