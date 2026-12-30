@@ -360,7 +360,7 @@ private fun ConsoleArtColumn(
         Column(
             Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = unit * 1.5f, end = unit * 1.2f, bottom = unit * 1.6f)
+                .padding(start = unit * 1.5f, end = unit * 1.2f, bottom = unit * 1.6f + consoleCaptionLift())
         ) {
             Text(
                 "CONSOLE · ${emulatorLabel.uppercase()}",

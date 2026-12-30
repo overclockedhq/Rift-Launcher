@@ -5700,7 +5700,10 @@ fun LauncherApp(
         com.overclocked.launcher.ui.components.LocalFavoriteAppPackages provides favoriteAppPackages,
         com.overclocked.launcher.ui.components.LocalStatusPillAnchor provides statusPillAnchor,
         com.overclocked.launcher.ui.components.LocalCoverDetailBackdrop provides coverDetailBackdrop,
-        LocalResumeUi provides resumeUi
+        LocalResumeUi provides resumeUi,
+        com.overclocked.launcher.ui.components.LocalDockPosition provides dockPosition,
+        com.overclocked.launcher.ui.components.LocalDockSize provides dockSize,
+        com.overclocked.launcher.ui.components.LocalRiftNavActive provides com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)
     ) {
         MaterialTheme(colorScheme = overclockedColorScheme(accent), typography = OverclockedTypography) {
             // Back in on-home edit mode exits edit mode (v0.1.3, item 6).
@@ -7123,13 +7126,18 @@ fun LauncherApp(
                             // Home also has the floating add-widget button in that
                             // corner: the hints sit just inside it.
                             .padding(
-                                start = 16.dp,
+                                start = if (dockPosition == DockPosition.RIGHT &&
+                                    com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)
+                                ) 34.dp else 16.dp,
                                 end = 16.dp,
                                 bottom = 10.dp
                             )
                     ) {
                         if (showControllerHints) {
-                            Box(Modifier.height(dockSize.barHeight), contentAlignment = Alignment.Center) {
+                            val hintBand = if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) {
+                                com.overclocked.launcher.ui.components.riftNavHintBandHeight(dockSize)
+                            } else dockSize.barHeight
+                            Box(Modifier.height(hintBand), contentAlignment = Alignment.Center) {
                                 com.overclocked.launcher.ui.components.ControllerHintBar(
                                     com.overclocked.launcher.ui.components.tabHints(
                                         tabIndex, controllerType,
@@ -7769,29 +7777,53 @@ fun LauncherApp(
                     visible = dockVisible && !homeEditing && !themeFullLayout,
                     enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
                     exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
-                    modifier = Modifier.align(
-                        when (dockPosition) {
-                            DockPosition.LEFT -> Alignment.BottomStart
-                            DockPosition.CENTER -> Alignment.BottomCenter
-                            DockPosition.RIGHT -> Alignment.BottomEnd
-                        }
-                    )
+                    modifier = if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) {
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    } else {
+                        Modifier.align(
+                            when (dockPosition) {
+                                DockPosition.LEFT -> Alignment.BottomStart
+                                DockPosition.CENTER -> Alignment.BottomCenter
+                                DockPosition.RIGHT -> Alignment.BottomEnd
+                            }
+                        )
+                    }
                 ) {
-                    com.overclocked.launcher.ui.components.LauncherDock(
-                        selectedTab = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 },
-                        dockSize = dockSize,
-                        opacity = dockOpacity,
-                        showLabels = dockShowLabels,
-                        homeFocusRequester = homeFocusRequester,
-                        modifier = Modifier.onFocusChanged {
-                            dockHasFocus = it.hasFocus
-                            if (it.hasFocus) focusedHomeItem = null // v0.2.3, bug 48
-                        },
-                        onHome = { goHome() },
-                        onApps = { screen = Screen.APPS },
-                        onGames = { screen = Screen.LIBRARY },
-                        onSettings = { screen = Screen.SETTINGS }
-                    )
+                    val selectedTab = when (screen) { Screen.HOME -> 0; Screen.LIBRARY -> 1; Screen.APPS -> 2; Screen.SETTINGS -> 3; else -> -1 }
+                    val dockFocusMod = Modifier.onFocusChanged {
+                        dockHasFocus = it.hasFocus
+                        if (it.hasFocus) focusedHomeItem = null // v0.2.3, bug 48
+                    }
+                    if (com.overclocked.launcher.ui.theme.isGlassTheme(riftTheme)) {
+                        com.overclocked.launcher.ui.components.RiftNavDock(
+                            selectedTab = selectedTab,
+                            dockSize = dockSize,
+                            dockPosition = dockPosition,
+                            showShoulders = showControllerHints,
+                            opacity = dockOpacity,
+                            homeFocusRequester = homeFocusRequester,
+                            modifier = dockFocusMod,
+                            onHome = { goHome() },
+                            onApps = { screen = Screen.APPS },
+                            onGames = { screen = Screen.LIBRARY },
+                            onSettings = { screen = Screen.SETTINGS },
+                            onPrev = { cycleTab(-1) },
+                            onNext = { cycleTab(+1) },
+                        )
+                    } else {
+                        com.overclocked.launcher.ui.components.LauncherDock(
+                            selectedTab = selectedTab,
+                            dockSize = dockSize,
+                            opacity = dockOpacity,
+                            showLabels = dockShowLabels,
+                            homeFocusRequester = homeFocusRequester,
+                            modifier = dockFocusMod,
+                            onHome = { goHome() },
+                            onApps = { screen = Screen.APPS },
+                            onGames = { screen = Screen.LIBRARY },
+                            onSettings = { screen = Screen.SETTINGS }
+                        )
+                    }
                 }
                 AnimatedVisibility(
                     // Bug 6: no dock strip during editing either —
