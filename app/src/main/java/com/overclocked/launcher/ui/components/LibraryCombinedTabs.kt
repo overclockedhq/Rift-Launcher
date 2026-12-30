@@ -260,26 +260,23 @@ private fun PrimaryTabGroup(
                     downTarget = downTarget,
                     rightTarget = if (index == labels.lastIndex) rightTarget else null,
                     onClick = { onSelected(index) },
+                    drawOwnMarker = !placed,
                     onPlaced = { left, width ->
                         if (index < geoms.size) geoms[index] = TabGeom(left, width)
                     },
                 )
             }
         }
-        if (drawWidth > 0f) {
+        // Sliding overlay, used only after labels have been measured.
+        // The selected label also draws its own marker, so the first
+        // frame and a no-animation layout still show the underline.
+        if (placed && drawWidth > 0f) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
                     .offset { IntOffset(drawLeft.roundToInt(), -underlineBottom.roundToPx()) }
                     .width(with(LocalDensity.current) { drawWidth.toDp() })
                     .height(underlineH)
-                    .drawBehind {
-                        drawRoundRect(
-                            color = accent.copy(alpha = 0.60f),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f),
-                            style = androidx.compose.ui.graphics.drawscope.Fill
-                        )
-                    }
                     .graphicsLayer {
                         shadowElevation = glow.toPx()
                         shape = RoundedCornerShape(50)
@@ -374,13 +371,14 @@ private fun ViewTabGroup(
                     leftTarget = if (index == 0) leftTarget else null,
                     clampRight = index == labels.lastIndex,
                     onClick = { onSelected(index) },
+                    drawOwnMarker = !placed,
                     onPlaced = { left, width ->
                         if (index < geoms.size) geoms[index] = TabGeom(left, width)
                     },
                 )
             }
         }
-        if (dotReady) {
+        if (placed && dotReady) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
@@ -409,6 +407,7 @@ private fun CombinedTabLabel(
     primary: Boolean,
     onClick: () -> Unit,
     onPlaced: (left: Float, width: Float) -> Unit,
+    drawOwnMarker: Boolean = true,
     enabled: Boolean = true,
     focusRequester: FocusRequester? = null,
     downTarget: FocusRequester? = null,
@@ -442,21 +441,11 @@ private fun CombinedTabLabel(
     val sizeSp = canvasSp(if (primary) 28f else 23f)
     val shadowBlur = canvasPxValue(6f)
     val shadowY = canvasPxValue(1f)
-    Text(
-        text = label,
-        style = TextStyle(
-            fontFamily = if (primary) DefaultRiftTitleFont else DefaultRiftBodyFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = androidx.compose.ui.unit.TextUnit(sizeSp, androidx.compose.ui.unit.TextUnitType.Sp),
-            color = color,
-            shadow = Shadow(
-                color = Color.Black.copy(alpha = 0.60f),
-                offset = Offset(0f, shadowY),
-                blurRadius = shadowBlur
-            )
-        ),
-        maxLines = 1,
+    val accent = LocalAccentColor.current
+    val markerVisible = selected && enabled && drawOwnMarker
+    Box(
         modifier = Modifier
+            .height(canvasPx(60f))
             .graphicsLayer {
                 scaleX = scale.value
                 scaleY = scale.value
@@ -473,7 +462,44 @@ private fun CombinedTabLabel(
                 canFocus = enabled
             }
             .focusOutline(canvasPx(12f))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = canvasPx(8f))
-    )
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = TextStyle(
+                fontFamily = if (primary) DefaultRiftTitleFont else DefaultRiftBodyFont,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = androidx.compose.ui.unit.TextUnit(sizeSp, androidx.compose.ui.unit.TextUnitType.Sp),
+                color = color,
+                shadow = Shadow(
+                    color = Color.Black.copy(alpha = 0.60f),
+                    offset = Offset(0f, shadowY),
+                    blurRadius = shadowBlur
+                )
+            ),
+            maxLines = 1
+        )
+        // Drawn with the label itself, so the marker is present on the
+        // first frame and whenever the row is laid out without animation.
+        if (markerVisible && primary) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = canvasPx(2f))
+                    .fillMaxWidth()
+                    .height(canvasPx(4f))
+                    .background(accent, RoundedCornerShape(50))
+            )
+        }
+        if (markerVisible && !primary) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = canvasPx(1f))
+                    .size(canvasPx(8f))
+                    .background(accent, CircleShape)
+            )
+        }
+    }
 }

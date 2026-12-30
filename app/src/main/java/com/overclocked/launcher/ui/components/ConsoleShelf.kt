@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -215,6 +216,9 @@ internal fun consoleShortName(system: GameSystem): String = when (system) {
  * console's brand colors, deepened toward the mockup's dark
  * field register.
  */
+/** Visible card tint: the shelf field color, which stays distinct from #1C1B21. */
+internal fun consoleCardTint(system: GameSystem): Color = consoleFieldColors(system).first
+
 internal fun consoleFieldColors(system: GameSystem): Pair<Color, Color> = when (system) {
     GameSystem.SWITCH -> Color(0xFF8A2F2A) to Color(0xFF2C1014)
     GameSystem.PS2 -> Color(0xFF2B3A7A) to Color(0xFF0E1230)
@@ -918,7 +922,8 @@ private fun ConsoleShelfCard(
     val accent = LocalAccentColor.current
     var focused by remember { mutableStateOf(false) }
     val highlighted = focused || selected
-    val tint = consoleBrand(system).first.first()
+    val tint = consoleCardTint(system)
+    val (fieldStart, fieldEnd) = consoleFieldColors(system)
     val cardBg = Color(0xFF1C1B21)
     val mix = if (highlighted) 0.55f else 0.22f
     val fadeStop = if (highlighted) 0.80f else 0.65f
@@ -927,24 +932,31 @@ private fun ConsoleShelfCard(
     val startPad = canvasPx(if (compact) 22f else 28f)
     val endPad = canvasPx(if (compact) 36f else 34f)
     val iconW = canvasPx(if (compact) 124f else 140f)
+    val iconH = iconW / 1.6f
     val gap = canvasPx(if (compact) 30f else 26f)
     Row(
         Modifier
             .fillMaxWidth()
             .height(height)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    colorStops = arrayOf(
-                        0f to lerp(cardBg, tint, mix),
-                        fadeStop to cardBg,
-                        1f to cardBg
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(900f, 520f)
-                ),
-                shape
-            )
+            .drawBehind {
+                // Mockup fade: linear-gradient(120deg, tint mix, #1C1B21).
+                val tinted = lerp(cardBg, tint, mix)
+                val dx = 0.8660254f
+                val dy = 0.5f
+                val len = size.width * dx + size.height * dy
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0f to tinted,
+                            fadeStop to cardBg,
+                            1f to cardBg
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(dx * len, dy * len)
+                    )
+                )
+            }
             .border(
                 width = if (highlighted) canvasPx(2f) else canvasPx(1f),
                 color = if (highlighted) accent else Color.White.copy(alpha = 0.08f),
@@ -976,8 +988,10 @@ private fun ConsoleShelfCard(
         Box(
             Modifier
                 .width(iconW)
-                .height(iconW / 1.6f)
+                .height(iconH)
                 .clip(RoundedCornerShape(canvasPx(12f)))
+                .background(Brush.linearGradient(listOf(fieldStart, fieldEnd)))
+                .padding(canvasPx(10f))
         ) {
             PackIconImage(system = system, modifier = Modifier.fillMaxSize()) {
                 ConsoleLineArt(system = system, modifier = Modifier.fillMaxSize())
@@ -1005,7 +1019,7 @@ private fun ConsoleShelfCard(
                 maxLines = 1
             )
             Text(
-                "GAMES",
+                if (gamesCount == 1) "GAME" else "GAMES",
                 style = mono(canvasSp(15f), 500, Color(0xFF9A98A6), 0.14f),
                 maxLines = 1
             )
