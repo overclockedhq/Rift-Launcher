@@ -377,7 +377,7 @@ internal fun LanguageArt(selected: String) {
                 .size(260.dp, 220.dp)
                 .rotate(-5f)
                 .clip(RoundedCornerShape(topStart = 48.dp, topEnd = 48.dp, bottomEnd = 48.dp, bottomStart = 12.dp))
-                .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f).let { Color(0xFF302C36) }, Color(0xFF29262F))))
+                .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.42f).compositeSpeech(Color(0xFF302C36)), Color(0xFF29262F))))
                 .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(48.dp)),
             contentAlignment = Alignment.Center,
         ) { Text("Aa", style = setupTitle(118f, 600, SetupText)) }
@@ -632,6 +632,11 @@ private fun CoverCard(modifier: Modifier, top: Color, mid: Color, title: String?
             Text(title, style = setupTitle(21f, 600, SetupText), modifier = Modifier.align(Alignment.BottomStart).padding(16.dp))
         }
     }
+}
+
+private fun Color.compositeSpeech(over: Color): Color {
+    val a = alpha
+    return Color(red * a + over.red * (1 - a), green * a + over.green * (1 - a), blue * a + over.blue * (1 - a), 1f)
 }
 
 private fun Color.compositeSetup(over: Color): Color {

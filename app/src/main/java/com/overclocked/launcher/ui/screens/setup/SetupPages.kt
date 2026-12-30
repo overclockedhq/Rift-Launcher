@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -151,7 +153,7 @@ private fun CcToggleRow(title: String, desc: String, on: Boolean, onChange: (Boo
 private fun SegBtn(label: String, on: Boolean, click: () -> Unit) {
     val accent = LocalAccentColor.current
     Box(
-        Modifier.height(40.dp).clip(RoundedCornerShape(99.dp)).background(if (on) accent else Color.Transparent).clickable(onClick = click).padding(horizontal = 14.dp),
+        Modifier.height(40.dp).widthIn(min = 58.dp).clip(RoundedCornerShape(99.dp)).background(if (on) accent else Color.Transparent).clickable(onClick = click).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = setupSans(16f, 700, if (on) accent.readableOn() else SetupSecondary)) }
 }
@@ -230,6 +232,29 @@ internal fun SetupLanguagePage(languageCode: String, onLanguageSelected: (String
 }
 
 @Composable
+private fun SetupProfileInput(value: String, onValueChange: (String) -> Unit) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = setupSans(24f, 500, SetupText),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SetupCard)
+            .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 22.dp),
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text("Your name", style = setupSans(24f, 500, SetupMuted))
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
 internal fun SetupProfilePage(userName: String, onProfileNameChanged: (String) -> Unit, reduced: Boolean, compact: Boolean) {
     val has = userName.trim().isNotEmpty()
     SetupWideStep("Your profile", if (has) "Greeting personalized" else "Simple greeting", if (has) "The ring fills when your profile has a name." else "Leave the name blank to show Hello.", "04", listOf(SetupRingSeg(has)), if (has) 1f else 0f, reduced, compact, art = { ProfileArt(userName) }) {
@@ -248,7 +273,7 @@ internal fun SetupProfilePage(userName: String, onProfileNameChanged: (String) -
             Spacer(Modifier.height(28.dp))
             Text("Your name", style = setupSans(17f, 700, SetupSecondary))
             Spacer(Modifier.height(10.dp))
-            SetupField(userName, onProfileNameChanged, "Your name")
+            SetupProfileInput(userName, onProfileNameChanged)
             Spacer(Modifier.height(12.dp))
             SetupPill("Clear", { onProfileNameChanged("") }, ghost = true)
             Spacer(Modifier.height(28.dp))

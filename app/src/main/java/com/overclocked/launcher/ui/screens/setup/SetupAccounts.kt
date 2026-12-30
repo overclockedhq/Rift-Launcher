@@ -101,17 +101,17 @@ internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
     val linkedCount = listOf(nexusOn, steamOn, discordOn).count { it }
 
     val body = @Composable {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Accounts", style = setupTitle(58f, 600, SetupText))
                 Text("ALL OPTIONAL", style = setupMono(15f, SetupMuted))
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
             Text("Link Nexus, Steam, and Discord if you want them. Every link is optional, and you can do this later from the Social hub or Settings.", style = setupSans(20f, 500, SetupSecondary, 1.4f))
             Spacer(Modifier.height(18.dp))
             NexusAccountCard(nexusOn, previewName, previewQr = preview == "qr", onFocus = { focus = AccountFocus.Nexus }, focused = focus == AccountFocus.Nexus)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth().height(278.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 SteamAccountCard(steamOn, previewQr = preview == "qr", onSignedIn = { steamTokens = SteamAuth.loadTokens(context) }, onFocus = { focus = AccountFocus.Steam }, focused = focus == AccountFocus.Steam, modifier = Modifier.weight(1.3f).fillMaxHeight())
                 DiscordAccountCard(if (preview == "linked") DiscordLinkState.Linked("sample_player", "preview") else discord, onFocus = { focus = AccountFocus.Discord }, focused = focus == AccountFocus.Discord, modifier = Modifier.weight(1f).fillMaxHeight())
             }
@@ -351,7 +351,7 @@ private fun SetupNexusSignIn() {
             }
             Column {
                 Text("Sign in to Nexus", style = setupTitle(23f, 600, SetupText))
-                Text("Scan the QR code, or open ${state.code.verificationUri.removePrefix("https://")} and enter this code.", style = setupSans(15f, 500, SetupSecondary, 1.4f))
+                NexusScanHint(state.code.verificationUri.removePrefix("https://"))
                 Spacer(Modifier.height(12.dp))
                 Text(state.code.userCode, style = setupMono(30f, SetupText))
                 Spacer(Modifier.height(10.dp))
@@ -514,13 +514,23 @@ private fun DiscordAccountCard(state: DiscordLinkState, onFocus: () -> Unit, foc
 }
 
 @Composable
+private fun NexusScanHint(url: String) {
+    val accent = LocalAccentColor.current
+    Row {
+        Text("Scan the QR code, or open ", style = setupSans(15f, 500, SetupSecondary, 1.4f))
+        Text(url, style = setupSans(15f, 700, accent, 1.4f))
+        Text(" and enter this code.", style = setupSans(15f, 500, SetupSecondary, 1.4f))
+    }
+}
+
+@Composable
 private fun PreviewNexusQr() {
     val bitmap = remember { renderQrNow("https://overclockedhq.com/rift-link") }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         bitmap?.let { Image(it, "Nexus sign-in QR code", Modifier.size(146.dp).background(Color.White, RoundedCornerShape(12.dp)).padding(9.dp)) }
         Column {
             Text("Sign in to Nexus", style = setupTitle(23f, 600, SetupText))
-            Text("Scan the QR code, or open overclockedhq.com/rift-link and enter this code.", style = setupSans(15f, 500, SetupSecondary, 1.4f))
+            NexusScanHint("overclockedhq.com/rift-link")
             Spacer(Modifier.height(12.dp))
             Text("PREVIEW", style = setupMono(30f, SetupText))
             Spacer(Modifier.height(10.dp))

@@ -114,14 +114,17 @@ fun SetupWizard(
             .consumeAllPointers()
             .background(SetupBg)
             .drawBehind {
+                // Mockup haze is an ellipse of 1050x850 at the left edge.
+                // Use canvas pixels so the parent Odin density cannot enlarge it.
+                val radiusX = size.width * (1050f / 1920f)
                 val haze = Brush.radialGradient(
                     colors = listOf(accent.copy(alpha = 0.17f), Color.Transparent),
                     center = Offset.Zero,
-                    radius = 1050.dp.toPx(),
+                    radius = radiusX,
                 )
                 translate(top = size.height * 0.42f) {
                     scale(scaleX = 1f, scaleY = 850f / 1050f, pivot = Offset.Zero) {
-                        drawCircle(haze, radius = 1050.dp.toPx(), center = Offset.Zero)
+                        drawCircle(haze, radius = radiusX, center = Offset.Zero)
                     }
                 }
                 drawRect(
