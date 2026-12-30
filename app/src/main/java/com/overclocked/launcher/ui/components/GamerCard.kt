@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +55,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.GamerCardActivity
@@ -80,6 +82,7 @@ fun GamerCardStrip(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     inControlCenter: Boolean = false,
+    controlCenterStyle: Boolean = false,
 ) {
     val context = LocalContext.current
     val model = rememberGamerCardModel(context)
@@ -92,12 +95,103 @@ fun GamerCardStrip(
             runCatching { stripFocus.requestFocus() }
         }
     }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(if (controlCenterStyle) 18.dp else 16.dp)
     val scoreText = "%,d".format(java.util.Locale.US, model.shownScore) + " RP"
     val raText = if (model.shownRaLinked) {
         "%,d".format(java.util.Locale.US, model.shownRaPoints) + " pts"
     } else {
         "Not linked"
+    }
+    val stripClick: () -> Unit = {
+        if (inControlCenter) {
+            CcPanelState.ccGamerCardOpen = true
+        } else {
+            val activity = context.findActivity()
+            if (activity == null) {
+                runCatching {
+                    context.startActivity(
+                        Intent(context, GamerCardActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            } else {
+                CcPanelState.gamerCardOpen = true
+            }
+        }
+    }
+    if (controlCenterStyle) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(Cc.Card2.copy(alpha = 0.55f))
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accent.copy(alpha = 0.30f), Color.Transparent),
+                            center = androidx.compose.ui.geometry.Offset(0f, size.height / 2f),
+                            radius = 420.dp.toPx().coerceAtMost(size.width * 0.72f),
+                        ),
+                    )
+                    val edgeTop = 14.dp.toPx()
+                    drawRoundRect(
+                        color = accent.copy(alpha = 0.85f),
+                        topLeft = androidx.compose.ui.geometry.Offset(0f, edgeTop),
+                        size = androidx.compose.ui.geometry.Size(3.dp.toPx(), (size.height - edgeTop * 2f).coerceAtLeast(0f)),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(0f, 3.dp.toPx()),
+                    )
+                }
+                .border(1.dp, Color.White.copy(alpha = 0.07f), shape)
+                .then(if (inControlCenter) Modifier.focusRequester(stripFocus) else Modifier)
+                .clickable(onClick = stripClick)
+                .padding(
+                    start = if (compact) 12.dp else 14.dp,
+                    end = if (compact) 12.dp else 16.dp,
+                    top = if (compact) 10.dp else 12.dp,
+                    bottom = if (compact) 10.dp else 12.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+        ) {
+            GamerCardAvatar(
+                name = name,
+                avatarPath = model.profile.avatarPath,
+                avatarRevision = model.profile.avatarRevision,
+                avatarUrl = model.remoteAvatarUrl,
+                accent = accent,
+                size = if (compact) 42.dp else 54.dp,
+                borderColor = accent.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    style = riftTitle(if (compact) 18f else 23f, 700, Cc.Ink).copy(letterSpacing = (-0.3f).sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (model.ochqLinked) Cc.Ok else Cc.Faint),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (model.ochqLinked) "Nexus Synced" else "Not linked",
+                        style = sans(if (compact) 12.5f else 14.5f, 600, Color(0xFFB9B6C2)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            ControlCenterStripChip(label = "Rift Score", value = scoreText, compact = compact)
+            ControlCenterStripChip(label = "RetroAchievements", value = raText, compact = compact)
+            Text("›", style = sans(if (compact) 22f else 26f, 700, accent.copy(alpha = 0.9f)))
+        }
+        return
     }
     Row(
         modifier
@@ -115,23 +209,7 @@ fun GamerCardStrip(
             }
             .border(1.dp, accent.copy(alpha = 0.34f), shape)
             .then(if (inControlCenter) Modifier.focusRequester(stripFocus) else Modifier)
-            .clickable {
-                if (inControlCenter) {
-                    CcPanelState.ccGamerCardOpen = true
-                } else {
-                    val activity = context.findActivity()
-                    if (activity == null) {
-                        runCatching {
-                            context.startActivity(
-                                Intent(context, GamerCardActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }
-                    } else {
-                        CcPanelState.gamerCardOpen = true
-                    }
-                }
-            }
+            .clickable(onClick = stripClick)
             .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -174,6 +252,23 @@ fun GamerCardStrip(
         StripStatChip(label = "RetroAchievements", value = raText, accent = accent)
         Spacer(Modifier.width(6.dp))
         Text(">", style = sans(18f, 700, accent.copy(alpha = 0.85f)))
+    }
+}
+
+@Composable
+private fun ControlCenterStripChip(label: String, value: String, compact: Boolean) {
+    Column(
+        Modifier
+            .widthIn(min = if (compact) 96.dp else 118.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color(0xFF121116).copy(alpha = 0.55f))
+            .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(11.dp))
+            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 6.dp else 7.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        Text(label, style = sans(11f, 700, Color(0xFF8D899A)).copy(letterSpacing = 0.2.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(value, style = sans(if (compact) 14f else 16f, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -704,6 +799,8 @@ private fun GamerCardAvatar(
     accent: Color,
     size: Dp,
     avatarUrl: String? = null,
+    borderColor: Color = accent.copy(alpha = 0.7f),
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     remember(avatarPath, avatarRevision) {
@@ -726,10 +823,10 @@ private fun GamerCardAvatar(
     }
     val bitmap = localBitmap ?: remoteBitmap
     Box(
-        Modifier
+        modifier
             .size(size)
             .clip(CircleShape)
-            .border(2.dp, accent.copy(alpha = 0.7f), CircleShape)
+            .border(2.dp, borderColor, CircleShape)
             .background(Cc.Card2),
         contentAlignment = Alignment.Center,
     ) {

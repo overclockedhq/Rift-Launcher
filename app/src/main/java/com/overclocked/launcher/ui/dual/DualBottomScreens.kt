@@ -550,26 +550,29 @@ fun dualStatusBarOnBottom(): Boolean {
 }
 
 /** Width of the slim vertical status rail on the bottom screen, plus its edge gap. */
-val DualBottomStatusRailWidth = 50.dp
+val DualBottomStatusRailWidth = 62.dp
 private val DualBottomStatusRailGap = 6.dp
 
 /**
- * Rift's status on the physical BOTTOM screen, as a custom slim vertical side rail.
- * The top screen keeps its horizontal status bar unchanged. The rail is a fixed slim
- * width in dp of this screen's own density, so it fits the bottom screen's bounds on
- * real dual-screen hardware and in the single-screen preview alike. Items stack top to
- * bottom: digital clock (hour over minute, AM / PM), battery icon and percent, Wi-Fi, Bluetooth, DND.
- * Rift Radio is deliberately left off this rail (it stays on the top screen's status pill).
+ * Rift's status on the physical BOTTOM screen, as a slim vertical side rail
+ * in the B1 Whisper EQ style: no container, monochrome icons, EQ bars,
+ * and the same battery display options as the home cluster.
  * Never a focus stop.
  */
 @Composable
 fun DualBottomStatusBar(modifier: Modifier = Modifier) {
     val accent = LocalAccentColor.current
     val context = LocalContext.current
+    val repo = remember { com.overclocked.launcher.data.LauncherRepository(context.applicationContext) }
+    val batteryDisplay by repo.batteryDisplay.collectAsState(
+        initial = com.overclocked.launcher.data.BatteryDisplayMode.ICON_AND_PERCENT,
+    )
+    val use24Hour by repo.clock24Hour.collectAsState(initial = false)
     var battery by remember { mutableStateOf(com.overclocked.launcher.ui.components.batteryPercent(context)) }
     var wifi by remember { mutableStateOf(com.overclocked.launcher.ui.components.wifiSignalInfo(context)) }
     var bluetooth by remember { mutableStateOf(com.overclocked.launcher.ui.components.bluetoothConnected(context)) }
     var dnd by remember { mutableStateOf(com.overclocked.launcher.ui.components.isDndOn(context)) }
+    val radio by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
     LaunchedEffect(Unit) {
         while (true) {
             val snap = withContext(Dispatchers.IO) {
@@ -595,47 +598,88 @@ fun DualBottomStatusBar(modifier: Modifier = Modifier) {
             now = java.time.LocalTime.now()
         }
     }
-    val shape = RoundedCornerShape(999.dp)
-    Column(
-        modifier
-            .padding(vertical = 10.dp, horizontal = DualBottomStatusRailGap)
-            .width(DualBottomStatusRailWidth - DualBottomStatusRailGap * 2)
-            .fillMaxHeight()
-            .clip(shape)
-            .background(Color(0xCC16151B))
-            .border(1.dp, accent.copy(alpha = 0.45f), shape)
-            .padding(vertical = 14.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Digital clock: hour over minute in large bright digits, then AM / PM in the accent.
-        val h12 = ((now.hour + 11) % 12) + 1
+    val ink = com.overclocked.launcher.ui.components.WhisperInk
+    val paint = if (battery >= 0) {
+        com.overclocked.launcher.ui.components.rememberWhisperBatteryPaint(battery)
+    } else {
+        null
+    }
+    Box(modifier.fillMaxHeight()) {
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .width(DualBottomStatusRailWidth)
+                .fillMaxHeight()
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color.Transparent, Color(0x8C08070B)),
+                    ),
+                ),
+        )
         Column(
             Modifier
-                .background(Color(0xFF0B0A0F), RoundedCornerShape(10.dp))
-                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
-                .padding(horizontal = 4.dp, vertical = 5.dp),
+                .padding(vertical = 16.dp, horizontal = DualBottomStatusRailGap)
+                .width(DualBottomStatusRailWidth - DualBottomStatusRailGap * 2)
+                .fillMaxHeight(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text(String.format(java.util.Locale.US, "%d", h12), style = mono(20f, 800, Color.White), maxLines = 1)
-            Text(String.format(java.util.Locale.US, "%02d", now.minute), style = mono(20f, 800, Color.White), maxLines = 1)
-            Spacer(Modifier.height(2.dp))
-            Text(if (now.hour < 12) "AM" else "PM", style = mono(10.5f, 800, accent, spacingEm = 0.1f), maxLines = 1)
+            when (val radioState = radio) {
+                is com.overclocked.launcher.data.RiftRadio.State.Off -> {}
+                else -> {
+                    val playing = (radioState as? com.overclocked.launcher.data.RiftRadio.State.Ready)?.playing == true
+                    com.overclocked.launcher.ui.components.WhisperEqualizer(
+                        playing = playing,
+                        accent = accent,
+                    )
+                }
+            }
+            val clock = if (use24Hour) {
+                String.format(java.util.Locale.US, "%02d:%02d", now.hour, now.minute)
+            } else {
+                val h12 = ((now.hour + 11) % 12) + 1
+                String.format(java.util.Locale.US, "%d:%02d", h12, now.minute)
+            }
+            Text(
+                clock,
+                style = com.overclocked.launcher.controlcenter.sans(16f, 700, ink),
+                maxLines = 1,
+            )
+            com.overclocked.launcher.ui.components.WifiGlyph(
+                connected = wifi != null,
+                signalLevel = wifi?.level,
+                standardLabel = wifi?.standardLabel,
+                monochrome = ink,
+                glyphSize = com.overclocked.launcher.ui.components.WhisperHome.icon,
+            )
+            com.overclocked.launcher.ui.components.BluetoothGlyph(
+                connected = bluetooth,
+                monochrome = ink,
+                glyphSize = com.overclocked.launcher.ui.components.WhisperHome.icon,
+            )
+            if (dnd) {
+                com.overclocked.launcher.ui.components.DndGlyph(
+                    color = ink,
+                    glyphSize = com.overclocked.launcher.ui.components.WhisperHome.icon,
+                )
+            }
+            if (battery >= 0 && batteryDisplay != com.overclocked.launcher.data.BatteryDisplayMode.PERCENT_ONLY) {
+                com.overclocked.launcher.ui.components.StatusBatteryGlyph(
+                    percent = battery,
+                    insideNumber = batteryDisplay == com.overclocked.launcher.data.BatteryDisplayMode.INSIDE_PERCENT,
+                )
+            }
+            if (battery >= 0 &&
+                (batteryDisplay == com.overclocked.launcher.data.BatteryDisplayMode.PERCENT_ONLY ||
+                    batteryDisplay == com.overclocked.launcher.data.BatteryDisplayMode.ICON_AND_PERCENT)
+            ) {
+                Text(
+                    "$battery%",
+                    style = com.overclocked.launcher.controlcenter.sans(14f, 700, paint?.percent ?: ink),
+                    maxLines = 1,
+                )
+            }
         }
-        Box(Modifier.width(18.dp).height(1.dp).background(NvLine))
-        if (battery >= 0) {
-            com.overclocked.launcher.ui.components.BatteryGlyph(percent = battery)
-            Text("$battery%", style = mono(9.5f, 700, NvInk), maxLines = 1)
-        }
-        Box(Modifier.width(18.dp).height(1.dp).background(NvLine))
-        com.overclocked.launcher.ui.components.WifiGlyph(
-            connected = wifi != null,
-            signalLevel = wifi?.level,
-            standardLabel = wifi?.standardLabel,
-        )
-        com.overclocked.launcher.ui.components.BluetoothGlyph(connected = bluetooth)
-        if (dnd) com.overclocked.launcher.ui.components.DndGlyph()
     }
 }
 

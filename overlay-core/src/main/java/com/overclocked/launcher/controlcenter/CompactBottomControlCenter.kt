@@ -55,6 +55,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 
 private val FAN_CYCLE = listOf(0, 1, 4, 5)
@@ -151,7 +152,7 @@ fun CompactBottomControlCenter(
                         .padding(start = 18.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
                 ) {
                     CompactHeader(ui, actions, page, onPage)
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(14.dp))
                     OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 8.dp), compact = true)
                     CompactMeters(ui, compact = page == 1)
                     Spacer(Modifier.height(10.dp))
@@ -179,7 +180,7 @@ private fun CompactHeader(ui: CcUi, a: CcActions, page: Int, onPage: (Int) -> Un
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             "Control Center",
-            style = riftTitle(28f, 800, Cc.Ink, 1.05f),
+            style = riftTitle(36f, 700, Cc.Ink).copy(letterSpacing = (-0.6f).sp),
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -188,9 +189,9 @@ private fun CompactHeader(ui: CcUi, a: CcActions, page: Int, onPage: (Int) -> Un
             PageTab("Main", page == 0, accent) { onPage(0) }
             PageTab("More", page == 1, accent) { onPage(1) }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(10.dp))
         OverlayRuntime.host().StatusBar(accent, Modifier)
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(10.dp))
         if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
             OverlayAbbrevToggle(ui.config.overlayOn, accent, edit = false) { a.tile(TileId.FPS) }
         }

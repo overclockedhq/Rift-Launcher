@@ -16,6 +16,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +24,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +60,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -309,24 +314,168 @@ fun CcStatusBar(accent: Color, modifier: Modifier = Modifier) {
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
     var battery by remember { mutableIntStateOf(-1) }
+    var charging by remember { mutableStateOf(false) }
+    var wifiOn by remember { mutableStateOf(false) }
+    var bluetoothOn by remember { mutableStateOf(false) }
     var clock by remember { mutableStateOf("") }
+    val radio by OverlayRuntime.host().radioState.collectAsState(initial = OverlayRadioState())
     LaunchedEffect(tick) {
         while (true) {
-            battery = withContext(Dispatchers.IO) {
-                runCatching {
-                    val bm = context.getSystemService(BatteryManager::class.java)
-                    bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                }.getOrDefault(-1)
+            val snap = withContext(Dispatchers.IO) {
+                val bm = context.getSystemService(BatteryManager::class.java)
+                val pct = runCatching { bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) }.getOrDefault(-1)
+                val intent = runCatching {
+                    context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                }.getOrNull()
+                val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                val plugged = intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    (plugged != 0 && status != BatteryManager.BATTERY_STATUS_FULL &&
+                        status != BatteryManager.BATTERY_STATUS_DISCHARGING)
+                val wifi = runCatching {
+                    val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+                    val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                    caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+                }.getOrDefault(false)
+                val bt = runCatching {
+                    val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager).adapter
+                    adapter != null && adapter.isEnabled && listOf(
+                        android.bluetooth.BluetoothProfile.A2DP,
+                        android.bluetooth.BluetoothProfile.HEADSET,
+                    ).any { adapter.getProfileConnectionState(it) == android.bluetooth.BluetoothProfile.STATE_CONNECTED }
+                }.getOrDefault(false)
+                Triple(pct, isCharging, wifi to bt)
             }
+            battery = snap.first
+            charging = snap.second
+            wifiOn = snap.third.first
+            bluetoothOn = snap.third.second
             clock = LocalDateTime.now().format(DateTimeFormatter.ofPattern("h:mm a"))
             delay(3_000)
         }
     }
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (battery >= 0) {
-            Text("$battery%", style = sans(12f, 700, accent))
+    val ink = Color(0xFFF4F2F6)
+    val radioOn = radio.title != null || radio.playing
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+        if (radioOn) {
+            CcWhisperEq(playing = radio.playing, accent = accent)
         }
-        Spacer(Modifier.width(4.dp))
-        Text(clock, style = sans(12f, 600, Cc.Muted))
+        Text(clock, style = sans(17f, 700, ink).copy(letterSpacing = (-0.2f).sp))
+        CcWifiMark(connected = wifiOn, color = ink)
+        CcBluetoothMark(connected = bluetoothOn, color = ink)
+        if (battery >= 0) {
+            CcBatteryMark(percent = battery, charging = charging)
+        }
+    }
+}
+
+@Composable
+private fun CcWhisperEq(playing: Boolean, accent: Color) {
+    val rest = floatArrayOf(0.45f, 1f, 0.68f)
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "ccWhisperEq")
+    val bars = rest.mapIndexed { index, value ->
+        transition.animateFloat(
+            initialValue = value * 0.72f,
+            targetValue = value,
+            animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(640, delayMillis = index * 90),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+            ),
+            label = "ccWhisperEq$index",
+        )
+    }
+    val color = if (playing) accent else accent.copy(alpha = 0.55f)
+    Canvas(Modifier.size(width = 16.5.dp, height = 17.dp)) {
+        val bar = 3.5.dp.toPx()
+        val gap = 3.dp.toPx()
+        rest.forEachIndexed { index, value ->
+            val fraction = if (playing) bars[index].value else value
+            val h = size.height * fraction
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(index * (bar + gap), size.height - h),
+                size = Size(bar, h),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(bar / 2f, bar / 2f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CcWifiMark(connected: Boolean, color: Color) {
+    val ink = if (connected) color else color.copy(alpha = 0.45f)
+    Canvas(Modifier.size(21.dp)) {
+        val stroke = 1.9.dp.toPx()
+        val cx = size.width / 2f
+        val cy = size.height * 0.78f
+        listOf(4.2.dp, 7.4.dp, 10.4.dp).forEach { radius ->
+            val r = radius.toPx()
+            drawArc(
+                color = ink,
+                startAngle = 210f,
+                sweepAngle = 120f,
+                useCenter = false,
+                topLeft = Offset(cx - r, cy - r),
+                size = Size(r * 2f, r * 2f),
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
+            )
+        }
+        drawCircle(ink, radius = 1.4.dp.toPx(), center = Offset(cx, cy))
+    }
+}
+
+@Composable
+private fun CcBluetoothMark(connected: Boolean, color: Color) {
+    val ink = if (connected) color else color.copy(alpha = 0.45f)
+    Canvas(Modifier.size(21.dp)) {
+        val stroke = 1.9.dp.toPx()
+        val path = Path().apply {
+            moveTo(size.width * 0.32f, size.height * 0.32f)
+            lineTo(size.width * 0.68f, size.height * 0.68f)
+            lineTo(size.width * 0.50f, size.height * 0.86f)
+            lineTo(size.width * 0.50f, size.height * 0.14f)
+            lineTo(size.width * 0.68f, size.height * 0.32f)
+            lineTo(size.width * 0.32f, size.height * 0.68f)
+        }
+        drawPath(path, ink, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun CcBatteryMark(percent: Int, charging: Boolean) {
+    val level = percent.coerceIn(0, 100)
+    val low = level < 30
+    val fill = when {
+        charging -> Color(0xFF57C785)
+        low -> Color(0xFFEF5A5A)
+        else -> Color.White.copy(alpha = 0.32f)
+    }
+    val edge = when {
+        charging -> Color(0xFF8FE0B0)
+        low -> Color(0xFFF28B8B)
+        else -> Color.White.copy(alpha = 0.85f)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(width = 38.dp, height = 21.dp)
+                .border(1.7.dp, edge, RoundedCornerShape(6.dp))
+                .padding(1.7.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(level / 100f)
+                    .background(fill, RoundedCornerShape(4.dp)),
+            )
+            Text(
+                level.toString(),
+                style = sans(12f, 800, Color.White),
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+        Spacer(Modifier.width(2.dp))
+        Box(Modifier.size(width = 3.dp, height = 8.dp).background(edge, RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp)))
     }
 }

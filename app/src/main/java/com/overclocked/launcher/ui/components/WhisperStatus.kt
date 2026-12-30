@@ -1,0 +1,134 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
+
+/** Home mockup sizes from the 960-wide B1 Whisper EQ canvas. */
+object WhisperHome {
+    val clusterGap = 14.dp
+    val icon = 22.dp
+    val clockSp = 19f
+    val eqHeight = 18.dp
+    val eqGap = 3.5.dp
+    val eqBar = 4.dp
+    val batteryInsideW = 40.dp
+    val batteryInsideH = 22.dp
+    val batteryInsideR = 6.dp
+    val batteryBesideW = 30.dp
+    val batteryBesideH = 16.dp
+    val batteryBesideR = 4.5.dp
+    val batteryBorder = 1.8.dp
+    val batteryNubW = 3.dp
+    val batteryNubH = 8.dp
+    val batteryNubHBeside = 6.dp
+    val batteryInsideSp = 12.5f
+    val batteryPctSp = 18f
+    val batteryPctGap = 7.dp
+    val greetSp = 30f
+    val trackSp = 24f
+    val trackNoteSp = 22f
+    val trackGap = 10.dp
+}
+
+/** Control Center mockup sizes from the 1920-wide B1 Whisper EQ canvas. */
+object WhisperCc {
+    val clusterGap = 13.dp
+    val icon = 21.dp
+    val clockSp = 17f
+    val eqHeight = 17.dp
+    val eqGap = 3.dp
+    val eqBar = 3.5.dp
+    val batteryInsideW = 38.dp
+    val batteryInsideH = 21.dp
+    val batteryInsideR = 6.dp
+    val batteryBesideW = 30.dp
+    val batteryBesideH = 16.dp
+    val batteryBesideR = 4.5.dp
+    val batteryBorder = 1.7.dp
+    val batteryNubW = 3.dp
+    val batteryNubH = 8.dp
+    val batteryNubHBeside = 6.dp
+    val batteryInsideSp = 12f
+    val batteryPctSp = 16f
+    val batteryPctGap = 7.dp
+}
+
+val WhisperInk = Color(0xFFF4F2F6)
+val WhisperChargeFill = Color(0xFF57C785)
+val WhisperChargeEdge = Color(0xFF8FE0B0)
+val WhisperLowFill = Color(0xFFEF5A5A)
+val WhisperLowEdge = Color(0xFFF28B8B)
+const val WHISPER_LOW_PERCENT = 30
+
+/**
+ * Three equalizer bars, middle tallest. Playing bars bounce gently;
+ * paused bars sit still and dim; the caller omits this when radio is off.
+ */
+@Composable
+fun WhisperEqualizer(
+    playing: Boolean,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    height: Dp = WhisperHome.eqHeight,
+    gap: Dp = WhisperHome.eqGap,
+    barWidth: Dp = WhisperHome.eqBar,
+) {
+    val reduceEffects = LocalReduceEffects.current
+    val animate = playing && !reduceEffects
+    val rest = floatArrayOf(0.48f, 1f, 0.70f)
+    val phases = floatArrayOf(0f, 0.28f, 0.56f)
+    val animated = if (animate) {
+        val transition = rememberInfiniteTransition(label = "whisperEq")
+        phases.mapIndexed { index, phase ->
+            transition.animateFloat(
+                initialValue = rest[index] * 0.72f,
+                targetValue = rest[index],
+                animationSpec = infiniteRepeatable(
+                    animation = tween(
+                        durationMillis = 640,
+                        delayMillis = (phase * 280).toInt(),
+                        easing = LinearEasing,
+                    ),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "whisperEqBar$index",
+            )
+        }
+    } else {
+        null
+    }
+    val color = if (playing) accent else accent.copy(alpha = 0.55f)
+    val totalW = barWidth * 3 + gap * 2
+    Canvas(modifier.width(totalW).height(height)) {
+        val barPx = barWidth.toPx()
+        val gapPx = gap.toPx()
+        val radius = CornerRadius(barPx / 2f, barPx / 2f)
+        rest.forEachIndexed { index, restH ->
+            val fraction = animated?.get(index)?.value ?: restH
+            val barHeight = (size.height * fraction).coerceAtLeast(barPx)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(x = index * (barPx + gapPx), y = size.height - barHeight),
+                size = Size(barPx, barHeight),
+                cornerRadius = radius,
+            )
+        }
+    }
+}

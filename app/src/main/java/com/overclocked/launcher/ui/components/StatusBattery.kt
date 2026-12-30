@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.overclocked.launcher.controlcenter.glow
+import com.overclocked.launcher.data.StatusBarChrome
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import kotlin.math.abs
 
@@ -270,4 +273,170 @@ private fun InsideBatteryNumber(percent: Int) {
         maxLines = 1,
         softWrap = false,
     )
+}
+
+internal data class WhisperBatteryPaint(
+    val fill: Color,
+    val edge: Color,
+    val percent: Color,
+    val charging: Boolean,
+)
+
+@Composable
+internal fun rememberWhisperBatteryPaint(percent: Int): WhisperBatteryPaint {
+    val context = LocalContext.current
+    LaunchedEffect(context) { StatusBarChrome.init(context) }
+    val levelColors by StatusBarChrome.levelColors.collectAsState()
+    val charge = rememberBatteryChargeState()
+    val level = percent.coerceIn(0, 100)
+    val low = level < WHISPER_LOW_PERCENT
+    return when {
+        charge.charging -> WhisperBatteryPaint(
+            fill = WhisperChargeFill,
+            edge = WhisperChargeEdge,
+            percent = WhisperChargeEdge,
+            charging = true,
+        )
+        low -> WhisperBatteryPaint(
+            fill = WhisperLowFill,
+            edge = WhisperLowEdge,
+            percent = WhisperLowEdge,
+            charging = false,
+        )
+        levelColors -> {
+            val c = batteryLevelColor(level)
+            WhisperBatteryPaint(fill = c, edge = c, percent = c, charging = false)
+        }
+        else -> WhisperBatteryPaint(
+            fill = Color.White.copy(alpha = 0.38f),
+            edge = Color.White.copy(alpha = 0.90f),
+            percent = WhisperInk,
+            charging = false,
+        )
+    }
+}
+
+/**
+ * B1 status-bar battery: outlined body, monochrome fill by default,
+ * green rising charge, red when low, optional level colors.
+ */
+@Composable
+fun StatusBatteryGlyph(
+    percent: Int,
+    modifier: Modifier = Modifier,
+    insideNumber: Boolean = false,
+    controlCenter: Boolean = false,
+) {
+    val charge = rememberBatteryChargeState()
+    val reduceEffects = LocalReduceEffects.current
+    val paint = rememberWhisperBatteryPaint(percent)
+    val level = percent.coerceIn(0, 100)
+    val animate = charge.charging && level < 100 && !reduceEffects
+    val startFill = (level / 100f).coerceIn(0f, 1f)
+    val fillFraction = if (animate) {
+        val duration = if (charge.fast) BATTERY_FAST_CHARGE_LOOP_MS else BATTERY_SLOW_CHARGE_LOOP_MS
+        val transition = rememberInfiniteTransition(label = if (charge.fast) "statusBatteryFastRise" else "statusBatterySlowRise")
+        val progress by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = duration, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "statusBatteryRiseProgress",
+        )
+        startFill + (1f - startFill) * progress
+    } else {
+        startFill
+    }
+
+    val bodyW = when {
+        insideNumber && controlCenter -> WhisperCc.batteryInsideW
+        insideNumber -> WhisperHome.batteryInsideW
+        controlCenter -> WhisperCc.batteryBesideW
+        else -> WhisperHome.batteryBesideW
+    }
+    val bodyH = when {
+        insideNumber && controlCenter -> WhisperCc.batteryInsideH
+        insideNumber -> WhisperHome.batteryInsideH
+        controlCenter -> WhisperCc.batteryBesideH
+        else -> WhisperHome.batteryBesideH
+    }
+    val radius = if (insideNumber) {
+        if (controlCenter) WhisperCc.batteryInsideR else WhisperHome.batteryInsideR
+    } else {
+        if (controlCenter) WhisperCc.batteryBesideR else WhisperHome.batteryBesideR
+    }
+    val borderW = if (controlCenter) WhisperCc.batteryBorder else WhisperHome.batteryBorder
+    val nubW = if (controlCenter) WhisperCc.batteryNubW else WhisperHome.batteryNubW
+    val nubH = if (insideNumber) {
+        if (controlCenter) WhisperCc.batteryNubH else WhisperHome.batteryNubH
+    } else {
+        if (controlCenter) WhisperCc.batteryNubHBeside else WhisperHome.batteryNubHBeside
+    }
+    val nubGap = 2.dp
+    val totalW = bodyW + nubGap + nubW
+    val density = LocalDensity.current
+    val insideSp = if (controlCenter) WhisperCc.batteryInsideSp else WhisperHome.batteryInsideSp
+
+    Box(
+        modifier = modifier.size(width = totalW, height = bodyH),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = bodyW, height = bodyH)
+                .clip(RoundedCornerShape(radius))
+                .drawBehind {
+                    val r = with(density) { radius.toPx() }
+                    val stroke = with(density) { borderW.toPx() }
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.10f),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                    val fillW = size.width * fillFraction.coerceIn(0f, 1f)
+                    if (fillW > 0f) {
+                        clipRect(right = fillW) {
+                            drawRoundRect(
+                                color = paint.fill,
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                    }
+                    drawRoundRect(
+                        color = paint.edge,
+                        cornerRadius = CornerRadius(r, r),
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke),
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (insideNumber) {
+                Text(
+                    text = level.toString(),
+                    style = TextStyle(
+                        fontSize = if (level >= 100) (insideSp - 1f).sp else insideSp.sp,
+                        fontWeight = FontWeight.W800,
+                        textAlign = TextAlign.Center,
+                        letterSpacing = (-0.2).sp,
+                    ),
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .size(width = nubW, height = nubH)
+                .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
+                .drawBehind {
+                    drawRoundRect(
+                        color = paint.edge,
+                        cornerRadius = CornerRadius(size.minDimension / 2f, size.minDimension / 2f),
+                    )
+                },
+        )
+    }
 }
