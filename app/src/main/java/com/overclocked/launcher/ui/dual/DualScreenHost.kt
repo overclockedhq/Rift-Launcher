@@ -244,6 +244,7 @@ private class RiftBottomPresentation(
                   DualBottomFrame {
                   Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                   DualFocusFrame(isBottom = true) {
+                    Box(androidx.compose.ui.Modifier.fillMaxSize()) {
                     if (swapped()) {
                         // Swap screens: the bottom display takes the map / hero art (stage) side.
                         // DualBottomScreen resolves to the stage when swapped; DualTopScreen is the
@@ -261,6 +262,13 @@ private class RiftBottomPresentation(
                         }
                     } else {
                         DualBottomScreen()
+                    }
+                    com.overclocked.launcher.ui.components.CompatReportHost(
+                        onPickDriverFolder = {},
+                        onPickConfigFolder = {},
+                        onOpenNexusSignIn = {},
+                        modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.BottomCenter),
+                    )
                     }
                   }
                   }

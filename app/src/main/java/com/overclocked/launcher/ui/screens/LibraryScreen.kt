@@ -353,6 +353,7 @@ fun LibraryScreen(
     onUnhideGame: (GameEntry) -> Unit,
     onOpenEmulatorInfo: (GameEntry) -> Unit,
     onOpenFileLocation: (GameEntry) -> Unit,
+    onReportCompat: (GameEntry) -> Unit = {},
     onOpenSettings: () -> Unit,
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
@@ -1866,7 +1867,8 @@ fun LibraryScreen(
                 onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
                 onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
                 onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
-                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) }
+                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
+                onReportCompat = { menuGame = null; onReportCompat(game) },
             ) + (if (game.id.startsWith("PC:m:")) listOf(
                 com.overclocked.launcher.ui.components.MenuOption("Remove from Steam / PC") { menuGame = null; onRemovePcGame(game) }
             ) else emptyList()),

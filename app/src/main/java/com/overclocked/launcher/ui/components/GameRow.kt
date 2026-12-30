@@ -230,7 +230,8 @@ fun gameMenuOptions(
     onBrowseArtwork: (() -> Unit)? = null,
     onArtworkFit: (() -> Unit)? = null,
     // v0.4.5 (wave 1): open the Y detail menu for the game.
-    onDetails: (() -> Unit)? = null
+    onDetails: (() -> Unit)? = null,
+    onReportCompat: (() -> Unit)? = null,
 ): List<MenuOption> = buildList {
     add(MenuOption("Play", onPlay))
     if (onDetails != null) {
@@ -251,6 +252,9 @@ fun gameMenuOptions(
         add(MenuOption("Artwork fit…", onArtworkFit))
     }
     add(MenuOption("Emulator info", onEmulatorInfo))
+    if (onReportCompat != null) {
+        add(MenuOption("Report how it ran", onReportCompat))
+    }
     if (onOpenFile != null) {
         add(MenuOption("Open file", onOpenFile))
     }
