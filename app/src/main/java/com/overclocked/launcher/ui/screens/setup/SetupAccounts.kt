@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -101,7 +102,7 @@ internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
     val linkedCount = listOf(nexusOn, steamOn, discordOn).count { it }
 
     val body = @Composable {
-        Column(Modifier.fillMaxWidth().fillMaxHeight()) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight().verticalScroll(rememberScrollState())) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Accounts", style = setupTitle(58f, 600, SetupText))
                 Text("ALL OPTIONAL", style = setupMono(15f, SetupMuted))
@@ -111,7 +112,7 @@ internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
             Spacer(Modifier.height(18.dp))
             NexusAccountCard(nexusOn, previewName, previewQr = preview == "qr", onFocus = { focus = AccountFocus.Nexus }, focused = focus == AccountFocus.Nexus)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(Modifier.fillMaxWidth().height(280.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 SteamAccountCard(steamOn, previewQr = preview == "qr", onSignedIn = { steamTokens = SteamAuth.loadTokens(context) }, onFocus = { focus = AccountFocus.Steam }, focused = focus == AccountFocus.Steam, modifier = Modifier.weight(1.3f).fillMaxHeight())
                 DiscordAccountCard(if (preview == "linked") DiscordLinkState.Linked("sample_player", "preview") else discord, onFocus = { focus = AccountFocus.Discord }, focused = focus == AccountFocus.Discord, modifier = Modifier.weight(1f).fillMaxHeight())
             }
@@ -211,7 +212,13 @@ private fun GamerPreview(linked: Boolean, username: String?, card: Ochq.GamerCar
         Spacer(Modifier.height(22.dp))
         NexusLogo(accent, size = 86.dp)
         Spacer(Modifier.height(14.dp))
-        Text(if (linked && name != null) name else "Your games, together", style = setupTitle(37f, 600, SetupText))
+        Text(
+            if (linked && name != null) name else "Your games, together",
+            style = setupTitle(26f, 600, SetupText),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
         Spacer(Modifier.height(8.dp))
         Text(if (linked) "Signed in to Nexus" else "Nexus on this handheld", style = setupSans(16f, 500, SetupSecondary))
         val score = card?.riftScore?.takeIf { linked && it > 0 }

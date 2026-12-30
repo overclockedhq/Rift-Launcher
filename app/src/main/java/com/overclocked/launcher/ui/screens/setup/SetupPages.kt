@@ -153,7 +153,7 @@ private fun CcToggleRow(title: String, desc: String, on: Boolean, onChange: (Boo
 private fun SegBtn(label: String, on: Boolean, click: () -> Unit) {
     val accent = LocalAccentColor.current
     Box(
-        Modifier.height(40.dp).widthIn(min = 58.dp).clip(RoundedCornerShape(99.dp)).background(if (on) accent else Color.Transparent).clickable(onClick = click).padding(horizontal = 14.dp),
+        Modifier.height(48.dp).widthIn(min = 68.dp).clip(RoundedCornerShape(99.dp)).background(if (on) accent else Color.Transparent).clickable(onClick = click).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = setupSans(16f, 700, if (on) accent.readableOn() else SetupSecondary)) }
 }

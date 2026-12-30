@@ -106,38 +106,52 @@ internal fun rememberSettingsMetrics(maxWidth: Dp, maxHeight: Dp): SettingsMetri
     return SettingsMetrics(scale = scale, fontScale = density.fontScale.coerceAtLeast(0.5f), density = density.density)
 }
 
+/** Small captions grow most; large headings stay put. */
+private fun settingsTypeScale(size: Float, small: Boolean): Float = when {
+    small || size <= 16.5f -> 1.30f
+    size <= 26f -> 1.20f
+    size <= 32f -> 1.08f
+    else -> 1f
+}
+
 @Composable
 internal fun settingsTitle(size: Float, weight: Int = 700, color: Color = SettingsText): TextStyle {
     val m = LocalSettingsMetrics.current
+    val scaled = size * settingsTypeScale(size, small = false)
     return TextStyle(
         fontFamily = RiftTitleFont,
-        fontSize = m.sp(size),
+        fontSize = m.sp(scaled),
         fontWeight = FontWeight(weight),
         color = color,
         letterSpacing = m.sp(-0.2f),
+        lineHeight = m.sp(scaled * 1.15f),
     )
 }
 
 @Composable
 internal fun settingsBody(size: Float, weight: Int = 500, color: Color = SettingsText): TextStyle {
     val m = LocalSettingsMetrics.current
+    val scaled = size * settingsTypeScale(size, small = false)
     return TextStyle(
         fontFamily = RiftBodyFont,
-        fontSize = m.sp(size),
+        fontSize = m.sp(scaled),
         fontWeight = FontWeight(weight),
         color = color,
+        lineHeight = m.sp(scaled * 1.25f),
     )
 }
 
 @Composable
 internal fun settingsMono(size: Float, weight: Int = 600, color: Color = SettingsMuted): TextStyle {
     val m = LocalSettingsMetrics.current
+    val scaled = size * 1.30f
     return TextStyle(
         fontFamily = RiftMonoFont,
-        fontSize = m.sp(size),
+        fontSize = m.sp(scaled),
         fontWeight = FontWeight(weight),
         color = color,
         letterSpacing = m.sp(1.6f),
+        lineHeight = m.sp(scaled * 1.2f),
     )
 }
 
@@ -190,7 +204,7 @@ internal fun SettingsRedesignRail(
     val markTarget = if (measuredCenter != null && railTop > 0f) {
         with(density) { (measuredCenter - railTop - barHeightPx / 2f).toDp() }
     } else {
-        m.px(22f + pages.indexOf(page).coerceAtLeast(0) * 66f + 16f)
+        m.px(22f + pages.indexOf(page).coerceAtLeast(0) * 80f + 23f)
     }
     val markY by animateDpAsState(
         targetValue = markTarget,
@@ -307,7 +321,7 @@ internal fun SettingsRedesignRail(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .height(m.px(66f))
+                            .height(m.px(80f))
                             .clip(RoundedCornerShape(m.px(14f)))
                             .focusRequester(tabFocusRequesters.getOrPut(tab.name) { FocusRequester() })
                             .onFocusChanged { if (it.isFocused) onTabFocusLanded(tab.name) }
