@@ -217,7 +217,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import android.content.pm.PackageManager
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -815,8 +817,10 @@ fun SettingsScreen(
     // 220dp rail, grouped pane, and a 252dp live preview on
     // Appearance + Overlays only. MainActivity still provides the
     // status bar and dock chrome around this screen.
-    val versionName = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() }
-        ?: com.overclocked.launcher.BuildConfig.VERSION_NAME
+    val versionName = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: com.overclocked.launcher.BuildConfig.VERSION_NAME
+    }
     val (ccCfg, ccPerms, ccActions) = rememberCcPanelState()
     val updateAlertsOn by UpdateAlerts.enabled(context).collectAsState(initial = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -4803,23 +4807,28 @@ private fun DownloadsEntryContent(
     var installedVersions by remember {
         mutableStateOf<Map<String, com.overclocked.launcher.data.InstalledEmulatorVersion>>(emptyMap())
     }
+    val installedScanScope = rememberCoroutineScope()
     fun refreshInstalled() {
-        val found = EmulatorCatalog.entries.flatMap {
-            listOfNotNull(it.packageName, it.altPackageName)
-        }.mapNotNull { pkg ->
-            runCatching {
-                val info = context.packageManager.getPackageInfo(
-                    pkg, PackageManager.PackageInfoFlags.of(0)
-                )
-                pkg to com.overclocked.launcher.data.InstalledEmulatorVersion(
-                    versionName = info.versionName,
-                    versionCode = info.longVersionCode,
-                    lastUpdateTime = info.lastUpdateTime
-                )
-            }.getOrNull()
-        }.toMap()
-        installedVersions = found
-        installedPkgs = found.keys
+        installedScanScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                EmulatorCatalog.entries.flatMap {
+                    listOfNotNull(it.packageName, it.altPackageName)
+                }.mapNotNull { pkg ->
+                    runCatching {
+                        val info = context.packageManager.getPackageInfo(
+                            pkg, PackageManager.PackageInfoFlags.of(0)
+                        )
+                        pkg to com.overclocked.launcher.data.InstalledEmulatorVersion(
+                            versionName = info.versionName,
+                            versionCode = info.longVersionCode,
+                            lastUpdateTime = info.lastUpdateTime
+                        )
+                    }.getOrNull()
+                }.toMap()
+            }
+            installedVersions = found
+            installedPkgs = found.keys
+        }
     }
     // Opens the system installer for a finished emulator download,
     // with the same toasts the single-download flow showed. A

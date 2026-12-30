@@ -73,7 +73,9 @@ import com.overclocked.launcher.data.latestComparableVersion
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.focusOutline
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal enum class DownloadsHubTab { EMULATORS, DRIVERS, UPDATES }
 
@@ -161,18 +163,22 @@ internal fun SettingsDownloadsHubPage(
     val justInstalled = remember { mutableStateMapOf<String, Boolean>() }
 
     fun refreshInstalled() {
-        val found = EmulatorCatalog.entries.flatMap { listOfNotNull(it.packageName, it.altPackageName) }.mapNotNull { pkg ->
-            runCatching {
-                val info = context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
-                pkg to com.overclocked.launcher.data.InstalledEmulatorVersion(
-                    versionName = info.versionName,
-                    versionCode = info.longVersionCode,
-                    lastUpdateTime = info.lastUpdateTime,
-                )
-            }.getOrNull()
-        }.toMap()
-        installedVersions = found
-        installedPkgs = found.keys
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                EmulatorCatalog.entries.flatMap { listOfNotNull(it.packageName, it.altPackageName) }.mapNotNull { pkg ->
+                    runCatching {
+                        val info = context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                        pkg to com.overclocked.launcher.data.InstalledEmulatorVersion(
+                            versionName = info.versionName,
+                            versionCode = info.longVersionCode,
+                            lastUpdateTime = info.lastUpdateTime,
+                        )
+                    }.getOrNull()
+                }.toMap()
+            }
+            installedVersions = found
+            installedPkgs = found.keys
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -263,13 +269,20 @@ internal fun SettingsDownloadsHubPage(
     val previewEmu = focusedEmu ?: typedEmus.firstOrNull { downloadTasks[DownloadManager.emulatorTaskId(it.id)]?.isActive == true }
         ?: typedEmus.firstOrNull()
     val previewDriver = focusedDriver ?: visibleDrivers.firstOrNull()
+    val previewDriverAsset = previewDriver?.latest?.firstOrNull()?.zips?.firstOrNull()?.name
+    var previewDriverSaved by remember { mutableStateOf(false) }
+    LaunchedEffect(previewDriverAsset) {
+        previewDriverSaved = previewDriverAsset?.let { name ->
+            withContext(Dispatchers.IO) { DownloadsHub.isDriverAssetDownloaded(context, name) }
+        } == true
+    }
     androidx.compose.runtime.SideEffect {
         onPreview(
             SettingsDownloadsPreview.ringPreview ?: when (tab) {
                 DownloadsHubTab.DRIVERS -> previewDriver?.let { driver ->
                     val latest = driver.latest.firstOrNull()?.zips?.firstOrNull()
                     val task = latest?.let { downloadTasks[DownloadManager.driverTaskId(it.url)] }
-                    val saved = latest?.let { DownloadsHub.isDriverAssetDownloaded(context, it.name) } == true
+                    val saved = previewDriverSaved
                     SettingsDownloadPreview(
                         name = driver.name,
                         subtitle = "GPU driver · ${driver.maintainer}",

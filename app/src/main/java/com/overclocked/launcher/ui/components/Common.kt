@@ -1723,6 +1723,8 @@ fun HomeBackgroundLayer(
     previewImage: androidx.compose.ui.graphics.painter.Painter? = null,
     /** All Apps draws its own dark gradient, so the default veil stays off there. */
     readabilityVeil: Boolean = true,
+    /** False pauses the GIF while another opaque page covers this layer. */
+    playing: Boolean = true,
 ) {
     val context = LocalContext.current
     val customBitmap = background.customImageUri?.let { rememberPhotoBitmap(context, it) }
@@ -1775,7 +1777,8 @@ fun HomeBackgroundLayer(
                 },
                 update = { view ->
                     view.setImageDrawable(drawable)
-                    (drawable as? android.graphics.drawable.AnimatedImageDrawable)?.start()
+                    val animated = drawable as? android.graphics.drawable.AnimatedImageDrawable
+                    if (playing) animated?.start() else animated?.stop()
                 },
                 onRelease = { view ->
                     (view.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
