@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +29,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +63,8 @@ import com.overclocked.launcher.ui.components.dashedBorder
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
+
+val LocalHomePageSettled = compositionLocalOf { true }
 
 /**
  * 0.5.5 home pages host. Wraps the existing unified home grid once
@@ -95,6 +100,9 @@ fun HomePagesHost(
     onAddPage: (HomePageKind) -> Unit,
     onDeletePage: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    horizontalMoveTarget: Triple<Float, Float, Int>? = null,
+    isPickupActive: Boolean = false,
+    externalHorizontalScrollState: ScrollState? = null,
     pageContent: @Composable (Int) -> Unit,
     // Scroll right only: the whole home as ONE continuous canvas
     // (all pages' tiles on a single wide grid), rendered once —
@@ -223,7 +231,22 @@ fun HomePagesHost(
                 modifier = modifier
                     .onFocusChanged { pagerHasFocus = it.hasFocus }
                     .onPreviewKeyEvent { event ->
-                        if (editingState || !pagerHasFocus) return@onPreviewKeyEvent false
+                        if (editingState) {
+                            if ((transitionTarget != null || pagerState.isScrollInProgress) &&
+                                event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown
+                            ) {
+                                val code = event.nativeKeyEvent.keyCode
+                                if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ||
+                                    code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ||
+                                    code == android.view.KeyEvent.KEYCODE_DPAD_UP ||
+                                    code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                                ) {
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
+                            return@onPreviewKeyEvent false
+                        }
+                        if (!pagerHasFocus) return@onPreviewKeyEvent false
                         if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                             return@onPreviewKeyEvent false
                         }
@@ -353,10 +376,15 @@ fun HomePagesHost(
                             )
                             .onFocusChanged { if (it.hasFocus) focusedPage = page }
                     ) {
-                        if (page < pageCount) {
-                            pageContent(page)
-                        } else {
-                            AddPageGhost(onAddPage = onAddPage)
+                        val pageSettled = (page == pagerState.settledPage) &&
+                            transitionTarget == null &&
+                            !pagerState.isScrollInProgress
+                        CompositionLocalProvider(LocalHomePageSettled provides pageSettled) {
+                            if (page < pageCount) {
+                                pageContent(page)
+                            } else {
+                                AddPageGhost(onAddPage = onAddPage)
+                            }
                         }
                     }
                 }
@@ -389,10 +417,11 @@ fun HomePagesHost(
             // template extends the canvas by one page-width.
             BoxWithConstraints(modifier = modifier) {
                 val screenWidth = maxWidth
-                val scrollState = rememberScrollState()
+                val scrollState = externalHorizontalScrollState ?: rememberScrollState()
                 val density = LocalDensity.current
                 val pageWidthPx = with(density) { screenWidth.toPx() }
                 val currentPageState by rememberUpdatedState(currentPage)
+                val isPickupActiveState by rememberUpdatedState(isPickupActive)
                 LaunchedEffect(scrollState, pageWidthPx, pageCount) {
                     snapshotFlow { scrollState.value }
                         .distinctUntilChanged()
@@ -415,10 +444,38 @@ fun HomePagesHost(
                     if (!landed) {
                         landed = true
                         if (scrollState.value != target) scrollState.scrollTo(target)
-                    } else if (!scrollState.isScrollInProgress &&
+                    } else if (!isPickupActiveState && !scrollState.isScrollInProgress &&
                         abs(scrollState.value - target) > pageWidthPx / 2
                     ) {
                         scrollState.animateScrollTo(target)
+                    }
+                }
+                LaunchedEffect(horizontalMoveTarget, scrollState.maxValue, pageWidthPx) {
+                    val target = horizontalMoveTarget ?: return@LaunchedEffect
+                    if (pageWidthPx <= 0f) return@LaunchedEffect
+                    val leftPx = target.first
+                    val rightPx = target.second
+                    val tileWidth = (rightPx - leftPx).coerceAtLeast(0f)
+                    val baseMarginPx = with(density) { 48.dp.toPx() }
+                    val effectiveMargin = minOf(
+                        baseMarginPx,
+                        ((pageWidthPx - tileWidth) / 2f).coerceAtLeast(0f)
+                    )
+                    val visibleLeft = scrollState.value + effectiveMargin
+                    val visibleRight = scrollState.value + pageWidthPx - effectiveMargin
+                    val desired = when {
+                        tileWidth >= pageWidthPx ->
+                            leftPx.roundToInt().coerceIn(0, scrollState.maxValue)
+                        rightPx > visibleRight ->
+                            (rightPx - (pageWidthPx - effectiveMargin)).roundToInt()
+                                .coerceIn(0, scrollState.maxValue)
+                        leftPx < visibleLeft ->
+                            (leftPx - effectiveMargin).roundToInt()
+                                .coerceIn(0, scrollState.maxValue)
+                        else -> scrollState.value
+                    }
+                    if (desired != scrollState.value) {
+                        scrollState.animateScrollTo(desired)
                     }
                 }
                 Row(

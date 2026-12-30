@@ -842,6 +842,16 @@ fun StatsStrip(
     // a corner drag ends (see ResizeHandle), so a drag never hammers
     // DataStore on every pixel.
     var dragSizes by remember { mutableStateOf<Map<String, TileSize>>(emptyMap()) }
+    var pendingSizes by remember { mutableStateOf<Map<String, TileSize>>(emptyMap()) }
+    LaunchedEffect(statSizes, pendingSizes) {
+        if (pendingSizes.isEmpty()) return@LaunchedEffect
+        val remaining = pendingSizes.filter { (k, pending) -> statSizes[k] != pending }
+        if (remaining.size != pendingSizes.size) pendingSizes = remaining
+        if (remaining.isNotEmpty()) {
+            kotlinx.coroutines.delay(450)
+            pendingSizes = emptyMap()
+        }
+    }
     // Effective grid column per stat (v0.1.10, item 4): the stored
     // column, or — for a stat placed before the grid existed — the
     // column its order position implies, laid out left-to-right by
@@ -906,7 +916,7 @@ fun StatsStrip(
         }
         visible.forEach { key ->
             val storedSize = statSizes[key] ?: TileSize(0.31f, 110f)
-            val size = dragSizes[key] ?: storedSize
+            val size = dragSizes[key] ?: pendingSizes[key] ?: storedSize
             // v0.1.8, item 10: the only minimum is the grid
             // floor — a stat shrinks all the way down, even
             // if its text clips; the user asked for that size.
@@ -937,6 +947,7 @@ fun StatsStrip(
                 onResizeLive = { dragSizes = dragSizes + (key to it) },
                 onResizeEnd = {
                     dragSizes = dragSizes - key
+                    if (it != storedSize) pendingSizes = pendingSizes + (key to it)
                     onResizeStat(key, it)
                 },
                 minSize = minSize
@@ -1021,6 +1032,7 @@ private fun StatTile(
     val accent = LocalAccentColor.current
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
+    var resizeTouchGrabbed by remember { mutableStateOf(false) }
     // Note 3 (Dec 19): a press-and-hold pickup claims this
     // tile's focus deterministically (bounded retry, logged),
     // the same claim discipline the widget frames use — the
@@ -1097,6 +1109,7 @@ private fun StatTile(
             .homeTileDrag(
                 tileKey = statKey,
                 pickedUp = pickedUp,
+                isBlocked = { resizeTouchGrabbed },
                 onPickUp = onLongPress,
                 onDrag = { dragAmount ->
                     dragOffsetX += dragAmount.x
@@ -1206,6 +1219,7 @@ private fun StatTile(
                 availableWidth = availableWidth,
                 onResizeLive = onResizeLive,
                 onResizeEnd = onResizeEnd,
+                onTouchGrabChanged = { resizeTouchGrabbed = it },
                 modifier = Modifier.align(Alignment.BottomEnd)
             )
         }

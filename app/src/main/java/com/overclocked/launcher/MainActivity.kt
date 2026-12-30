@@ -1530,6 +1530,8 @@ fun LauncherApp(
     var pickedUpPinned by remember { mutableStateOf<String?>(null) }
     var pickedUpStat by remember { mutableStateOf<String?>(null) }
     var pickedUpDriveMode by remember { mutableStateOf(false) }
+    var crossPageCarry by remember { mutableStateOf<CrossPageCarry?>(null) }
+    var continuousHorizontalTarget by remember { mutableStateOf<Triple<Float, Float, Int>?>(null) }
     // Removal waiting on confirmation ("Are you sure you want to remove?").
     var pendingRemoval by remember { mutableStateOf<PendingRemoval?>(null) }
     // Add-widgets picker (v0.1.3, item 3).
@@ -1643,13 +1645,30 @@ fun LauncherApp(
     // Per-tile artwork fit editor (v0.1.8, item 12b).
     var fitEditorTarget by remember { mutableStateOf<ArtworkFitTarget?>(null) }
 
+    fun cancelUncommittedCrossPageCarry() {
+        val carry = crossPageCarry ?: return
+        if (!carry.committed) {
+            crossPageCarry = null
+            currentHomePage = carry.originPage.coerceIn(0, (homePages.size - 1).coerceAtLeast(0))
+            val created = carry.autoCreatedPageIndex
+            if (created != null && created > 0 && created < homePages.size) {
+                val hasRealTiles = homeWidgets.any { it.page == created } || pinnedItems.any { it.page == created }
+                if (!hasRealTiles) {
+                    scope.launch { repository.deleteHomePage(created) }
+                }
+            }
+        }
+    }
+
     /** Leave edit mode and forget which item was picked up. */
     fun exitHomeEdit() {
+        cancelUncommittedCrossPageCarry()
         homeEditing = false
         pickedUpWidgetId = null
         pickedUpPinned = null
         pickedUpStat = null
         pickedUpDriveMode = false
+        continuousHorizontalTarget = null
     }
 
     // Note 3 (Dec 19): pickups clear the OTHER pickup slots
@@ -1660,10 +1679,12 @@ fun LauncherApp(
     // race against. Pickup/drop transitions log through
     // RiftEditFocus so Chris's Odin run shows the claim order.
     fun clearOtherPickups() {
+        cancelUncommittedCrossPageCarry()
         pickedUpWidgetId = null
         pickedUpPinned = null
         pickedUpStat = null
         pickedUpDriveMode = false
+        continuousHorizontalTarget = null
     }
 
     /** Long-press on any home item: enter edit mode with that item picked up. */
@@ -2088,6 +2109,7 @@ fun LauncherApp(
     val homeEntryClaims = remember { mutableMapOf<Int, () -> Boolean>() }
     val homeDirectionHandlers =
         remember { mutableMapOf<Int, (FocusDirection) -> Boolean>() }
+    val homeEditFallbacks = remember { mutableMapOf<Int, () -> Boolean>() }
     fun claimHomeEntry(page: Int): Boolean {
         val claim = homeEntryClaims[page] ?: homeEntryClaims[0]
         if (claim?.invoke() == true) return true
@@ -2176,7 +2198,7 @@ fun LauncherApp(
     // stale one. X also works in edit mode (the edit bar's
     // "X Options"), except mid-pickup, where A places first.
     LaunchedEffect(xCount) {
-        if (xCount > 0 && screen == Screen.HOME && xMenuTarget == null &&
+        if (xCount > 0 && screen == Screen.HOME && !homeEditing && xMenuTarget == null &&
             !xWidgetPanelOpen && xStatKey == null && !xDriveModeOpen &&
             !quickSettingsOpen && !addWidgetPickerOpen && !setupOpen &&
             detailWidgetId == null && playlistPickerGame == null && !homeLayoutMenuOpen &&
@@ -6030,6 +6052,14 @@ fun LauncherApp(
                                     repository.movePinnedItemToGrid(item.packageName, localCol, row, targetPage)
                                 }
                             }
+                            LaunchedEffect(homeEditing, pickedUpWidgetId, pickedUpPinned, homeLayoutMode) {
+                                if (!homeEditing ||
+                                    (pickedUpWidgetId == null && pickedUpPinned == null) ||
+                                    homeLayoutMode != HomeLayoutMode.SCROLL_RIGHT
+                                ) {
+                                    continuousHorizontalTarget = null
+                                }
+                            }
                             val homeScreenContent: @Composable (Int) -> Unit = { rawHomePage ->
                             // Note 10 (Dec 19): clamp the page index
                             // the pager hands us — a deletion can
@@ -6039,16 +6069,41 @@ fun LauncherApp(
                             val homePage = rawHomePage.coerceIn(
                                 0, (homePages.size - 1).coerceAtLeast(0)
                             )
+                            val activeCarry = crossPageCarry
+                            val pagePinned = if (continuousCanvas) {
+                                pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                            } else {
+                                val base = pinnedItems.filter {
+                                    it.page == homePage && it.packageName != activeCarry?.pinnedPackage
+                                }
+                                val carried = activeCarry?.pinnedPackage
+                                    ?.takeIf { activeCarry.page == homePage }
+                                    ?.let { pkg -> pinnedItems.firstOrNull { it.packageName == pkg } }
+                                    ?.copy(page = homePage, gridCol = activeCarry.col, gridRow = activeCarry.row)
+                                if (carried != null) base + carried else base
+                            }
+                            val pageWidgets = if (continuousCanvas) {
+                                homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                            } else {
+                                val base = homeWidgets.filter {
+                                    it.page == homePage && it.id != activeCarry?.widgetId
+                                }
+                                val carried = activeCarry?.widgetId
+                                    ?.takeIf { activeCarry.page == homePage }
+                                    ?.let { id -> homeWidgets.firstOrNull { it.id == id } }
+                                    ?.copy(page = homePage, gridCol = activeCarry.col, gridRow = activeCarry.row)
+                                if (carried != null) base + carried else base
+                            }
+                            val carriedTileIds = activeCarry
+                                ?.takeIf { it.page != it.originPage }
+                                ?.let { c -> setOfNotNull(c.widgetId, c.pinnedPackage?.let { "pinned:$it" }) }
+                                ?: emptySet()
                             UnifiedHomeScreen(
                                 editChromeFocusRequester = editChromeFocus,
                                 onEditFrameFocused = { lastEditFrameFocus = it },
                                 games = visibleGames,
-                                pinnedItems = if (continuousCanvas) {
-                                    pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
-                                } else pinnedItems.filter { it.page == homePage },
-                                widgets = if (continuousCanvas) {
-                                    homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
-                                } else homeWidgets.filter { it.page == homePage },
+                                pinnedItems = pagePinned,
+                                widgets = pageWidgets,
                                 apps = installedApps,
                                 playtime = playtime,
                                 jumpBackInGame = jumpBackInGame,
@@ -6077,15 +6132,35 @@ fun LauncherApp(
                                 pickedUpDriveMode = pickedUpDriveMode,
                                 onPickUpWidget = ::pickUpWidget,
                                 onDrop = {
+                                    cancelUncommittedCrossPageCarry()
                                     pickedUpWidgetId = null
                                     pickedUpPinned = null
                                     pickedUpStat = null
                                     pickedUpDriveMode = false
+                                    continuousHorizontalTarget = null
                                 },
                                 onRemoveWidget = onRemoveWidget,
                                 onMoveWidget = { widget, col, row ->
-                                    if (continuousCanvas) moveContinuousWidget(widget, col, row)
-                                    else scope.launch { repository.moveHomeWidgetToGrid(widget.id, col, row) }
+                                    if (continuousCanvas) {
+                                        moveContinuousWidget(widget, col, row)
+                                    } else {
+                                        val carry = crossPageCarry?.takeIf { it.widgetId == widget.id && !it.committed }
+                                        if (carry != null) {
+                                            crossPageCarry = carry.copy(col = col, row = row, committed = true)
+                                        }
+                                        scope.launch {
+                                            repository.moveHomeWidgetToGrid(widget.id, col, row, newPage = homePage)
+                                            if (carry != null) {
+                                                val created = carry.autoCreatedPageIndex
+                                                if (created != null && created != homePage && created > 0 && created < homePages.size) {
+                                                    val hasRealTiles = homeWidgets.any { it.page == created && it.id != widget.id } ||
+                                                        pinnedItems.any { it.page == created }
+                                                    if (!hasRealTiles) repository.deleteHomePage(created)
+                                                }
+                                                crossPageCarry = null
+                                            }
+                                        }
+                                    }
                                 },
                                 onResizeWidget = { widget, size ->
                                     scope.launch { repository.resizeHomeWidget(widget.id, size) }
@@ -6093,8 +6168,26 @@ fun LauncherApp(
                                 onPickUpPinned = ::pickUpPinned,
                                 onRemovePinned = onRemovePinned,
                                 onMovePinned = { item, col, row ->
-                                    if (continuousCanvas) moveContinuousPinned(item, col, row)
-                                    else scope.launch { repository.movePinnedItemToGrid(item.packageName, col, row) }
+                                    if (continuousCanvas) {
+                                        moveContinuousPinned(item, col, row)
+                                    } else {
+                                        val carry = crossPageCarry?.takeIf { it.pinnedPackage == item.packageName && !it.committed }
+                                        if (carry != null) {
+                                            crossPageCarry = carry.copy(col = col, row = row, committed = true)
+                                        }
+                                        scope.launch {
+                                            repository.movePinnedItemToGrid(item.packageName, col, row, newPage = homePage)
+                                            if (carry != null) {
+                                                val created = carry.autoCreatedPageIndex
+                                                if (created != null && created != homePage && created > 0 && created < homePages.size) {
+                                                    val hasRealTiles = homeWidgets.any { it.page == created } ||
+                                                        pinnedItems.any { it.page == created && it.packageName != item.packageName }
+                                                    if (!hasRealTiles) repository.deleteHomePage(created)
+                                                }
+                                                crossPageCarry = null
+                                            }
+                                        }
+                                    }
                                 },
                                 onResizePinned = { item, size ->
                                     scope.launch { repository.resizePinnedItem(item.packageName, size) }
@@ -6209,11 +6302,56 @@ fun LauncherApp(
                                     if (handler == null) homeDirectionHandlers.remove(homePage)
                                     else homeDirectionHandlers[homePage] = handler
                                 },
+                                onRegisterEditFallback = { fallback ->
+                                    if (fallback == null) homeEditFallbacks.remove(homePage)
+                                    else homeEditFallbacks[homePage] = fallback
+                                },
                                 // Pages / Scroll right: fixed-height
                                 // page, no vertical scrolling.
                                 verticalScrollEnabled = homeLayoutMode == HomeLayoutMode.SCROLL_DOWN,
                                 gridColumns = if (continuousCanvas) canvasCols else HOME_GRID_COLUMNS,
                                 canvasWidth = if (continuousCanvas) canvasWidthDp else null,
+                                carriedTileIds = carriedTileIds,
+                                onStepPage = if (!continuousCanvas && homeLayoutMode == HomeLayoutMode.PAGES) {
+                                    { step, currentRow, spanCols, spanRows, maxRowCount ->
+                                        val curCarry = crossPageCarry
+                                        val activeWidget = pickedUpWidgetId?.let { id -> homeWidgets.firstOrNull { it.id == id } }
+                                        val activePinned = pickedUpPinned?.let { pkg -> pinnedItems.firstOrNull { it.packageName == pkg } }
+                                        if (activeWidget != null || activePinned != null) {
+                                            val currentLogicalPage = curCarry?.page ?: homePage
+                                            val targetPage = currentLogicalPage + step
+                                            if (targetPage >= 0) {
+                                                val originPage = curCarry?.originPage ?: homePage
+                                                val targetCol = if (step > 0) 0 else (HOME_GRID_COLUMNS - spanCols).coerceAtLeast(0)
+                                                val maxRowBound = if (maxRowCount == Int.MAX_VALUE) Int.MAX_VALUE else (maxRowCount - spanRows).coerceAtLeast(0)
+                                                val targetRow = currentRow.coerceIn(0, maxRowBound)
+                                                val autoCreated = if (targetPage >= homePages.size) {
+                                                    scope.launch { repository.addHomePage(HomePageKind.BLANK) }
+                                                    curCarry?.autoCreatedPageIndex ?: targetPage
+                                                } else {
+                                                    curCarry?.autoCreatedPageIndex
+                                                }
+                                                crossPageCarry = CrossPageCarry(
+                                                    widgetId = activeWidget?.id,
+                                                    pinnedPackage = activePinned?.packageName,
+                                                    originPage = originPage,
+                                                    page = targetPage,
+                                                    col = targetCol,
+                                                    row = targetRow,
+                                                    autoCreatedPageIndex = autoCreated,
+                                                    committed = false
+                                                )
+                                                RiftEditFocus.log("pages carry step=$step $currentLogicalPage->$targetPage col=$targetCol row=$targetRow")
+                                                currentHomePage = targetPage
+                                            }
+                                        }
+                                    }
+                                } else null,
+                                onHorizontalMoveTarget = if (continuousCanvas) {
+                                    { leftPx, rightPx, seq ->
+                                        continuousHorizontalTarget = Triple(leftPx, rightPx, seq)
+                                    }
+                                } else null,
                                 modifier = Modifier.fillMaxSize()
                             )
                             }
@@ -6254,6 +6392,8 @@ fun LauncherApp(
                                     },
                                     onAddPage = ::addHomePage,
                                     onDeletePage = { index -> deletePageConfirm = index },
+                                    horizontalMoveTarget = continuousHorizontalTarget,
+                                    isPickupActive = pickedUpWidgetId != null || pickedUpPinned != null || pickedUpStat != null || pickedUpDriveMode,
                                     modifier = Modifier.fillMaxSize(),
                                     pageContent = homeScreenContent,
                                     continuousContent = { homeScreenContent(0) }
@@ -6977,7 +7117,13 @@ fun LauncherApp(
                                 if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
                                     e.key == androidx.compose.ui.input.key.Key.DirectionUp
                                 ) {
-                                    val landed = runCatching { lastEditFrameFocus?.requestFocus(); true }.getOrDefault(false)
+                                    val direct = lastEditFrameFocus?.let {
+                                        runCatching { it.requestFocus() }.isSuccess
+                                    } ?: false
+                                    val fallbackPage = if (homeLayoutMode == HomeLayoutMode.SCROLL_RIGHT) 0 else currentHomePage
+                                    val landed = direct ||
+                                        (homeEditFallbacks[fallbackPage]?.invoke() == true) ||
+                                        (homeEditFallbacks[0]?.invoke() == true)
                                     RiftEditFocus.log("edit chrome up -> frame req=$landed")
                                     true
                                 } else false
@@ -10923,3 +11069,15 @@ internal fun appLookMenuRows(
     }
     return looks + change + resets
 }
+
+private data class CrossPageCarry(
+    val widgetId: String? = null,
+    val pinnedPackage: String? = null,
+    val originPage: Int,
+    val page: Int,
+    val col: Int,
+    val row: Int,
+    val autoCreatedPageIndex: Int? = null,
+    val committed: Boolean = false
+)
+

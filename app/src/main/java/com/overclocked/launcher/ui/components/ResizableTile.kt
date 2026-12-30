@@ -102,7 +102,8 @@ fun ResizeHandle(
     // R2 Bug 12 (Dec 20): true while the controller
     // resize mode holds the handle grabbed — the grip
     // wears the same grabbed treatment as a touch grab.
-    grabbed: Boolean = false
+    grabbed: Boolean = false,
+    onTouchGrabChanged: (Boolean) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val accent = LocalAccentColor.current
@@ -110,6 +111,7 @@ fun ResizeHandle(
     val latestLive by rememberUpdatedState(onResizeLive)
     val latestEnd by rememberUpdatedState(onResizeEnd)
     val latestAvailableWidth by rememberUpdatedState(availableWidth)
+    val latestTouchGrabChanged by rememberUpdatedState(onTouchGrabChanged)
     // Parent-tile coordinates stay put while the corner handle
     // moves with the live size. A holder avoids recomposing on
     // every layout pass.
@@ -126,6 +128,8 @@ fun ResizeHandle(
         widthFraction = minOf(minSize.widthFraction, MIN_GRID_TILE_SIZE.widthFraction),
         heightDp = minOf(minSize.heightDp, MIN_GRID_TILE_SIZE.heightDp)
     )
+    val latestMin by rememberUpdatedState(effectiveMin)
+    val latestMax by rememberUpdatedState(maxSize)
 
     // R2 Bug 12: 56dp hit target (was 36dp — finicky on
     // the Odin's touchscreen); the visible grip stays
@@ -146,11 +150,10 @@ fun ResizeHandle(
                 var rawWidthPx = 0f
                 var rawHeightDp = 0f
                 var current = latestSize.boxQuantized()
-                // Box-clamped limits: the min/max sizes in whole boxes.
-                val minCols = effectiveMin.spanCols()
-                val minRows = effectiveMin.gridRows()
-                val maxCols = maxSize.boxQuantized().spanCols()
-                val maxRows = maxSize.boxQuantized().gridRows()
+                fun minCols() = latestMin.spanCols()
+                fun minRows() = latestMin.gridRows()
+                fun maxCols() = latestMax.boxQuantized().spanCols().coerceAtLeast(minCols())
+                fun maxRows() = latestMax.boxQuantized().gridRows().coerceAtLeast(minRows())
                 fun resetRaw() {
                     val availPx = with(density) { latestAvailableWidth.toPx() }
                         .coerceAtLeast(1f)
@@ -170,13 +173,17 @@ fun ResizeHandle(
                     }
                 }
                 fun liveSize(availPx: Float, cellDp: Float): TileSize {
+                    val loCols = minCols()
+                    val hiCols = maxCols()
+                    val loRows = minRows()
+                    val hiRows = maxRows()
                     val widthFraction = (rawWidthPx / availPx).coerceIn(
-                        minCols / HOME_GRID_COLUMNS.toFloat(),
-                        maxCols / HOME_GRID_COLUMNS.toFloat()
+                        loCols / HOME_GRID_COLUMNS.toFloat(),
+                        hiCols / HOME_GRID_COLUMNS.toFloat()
                     )
                     val rows = (rawHeightDp / cellDp).coerceIn(
-                        minRows.toFloat(),
-                        maxRows.toFloat()
+                        loRows.toFloat(),
+                        hiRows.toFloat()
                     )
                     return TileSize(
                         widthFraction = widthFraction,
@@ -186,9 +193,9 @@ fun ResizeHandle(
                 fun snappedSize(cellPx: Float, cellDp: Float): TileSize =
                     tileSizeForCells(
                         spanCols = (rawWidthPx / cellPx).roundToInt()
-                            .coerceIn(minCols, maxCols),
+                            .coerceIn(minCols(), maxCols()),
                         spanRows = (rawHeightDp / cellDp).roundToInt()
-                            .coerceIn(minRows, maxRows)
+                            .coerceIn(minRows(), maxRows())
                     )
                 resetRaw()
                 // R2 Bug 12: no touch slop. detectDragGestures
@@ -205,55 +212,64 @@ fun ResizeHandle(
                         ).changes.firstOrNull { it.changedToDown() } ?: continue
                         resetRaw()
                         touchGrabbed = true
+                        latestTouchGrabChanged(true)
                         down.consume()
                         val startPoint = dragPoint(down.position)
                         val startWidthPx = rawWidthPx
                         val startHeightDp = rawHeightDp
-                        var released = false
-                        while (!released) {
-                            val ev = awaitPointerEvent(
-                                androidx.compose.ui.input.pointer.PointerEventPass.Main
-                            )
-                            val change = ev.changes.firstOrNull { it.id == down.id }
-                                ?: ev.changes.firstOrNull()
-                            if (change == null) {
-                                released = true
-                                break
+                        try {
+                            var released = false
+                            while (!released) {
+                                val ev = awaitPointerEvent(
+                                    androidx.compose.ui.input.pointer.PointerEventPass.Main
+                                )
+                                val change = ev.changes.firstOrNull { it.id == down.id }
+                                    ?: ev.changes.firstOrNull()
+                                if (change == null) {
+                                    released = true
+                                    break
+                                }
+                                if (change.changedToUp() || !change.pressed) {
+                                    change.consume()
+                                    released = true
+                                    break
+                                }
+                                val point = dragPoint(change.position)
+                                val dx = point.x - startPoint.x
+                                val dyDp = with(density) { (point.y - startPoint.y).toDp().value }
+                                if (dx != 0f || dyDp != 0f) {
+                                    change.consume()
+                                    val availPx = with(density) { latestAvailableWidth.toPx() }
+                                        .coerceAtLeast(1f)
+                                    val cellPx = availPx / HOME_GRID_COLUMNS
+                                    val cellDp = homeCellDp(latestAvailableWidth.value)
+                                    val loCols = minCols()
+                                    val hiCols = maxCols()
+                                    val loRows = minRows()
+                                    val hiRows = maxRows()
+                                    // Size is start size plus total finger
+                                    // travel in the parent tile, so a
+                                    // moving corner cannot feed back into
+                                    // the next delta.
+                                    rawWidthPx = (startWidthPx + dx)
+                                        .coerceIn(loCols * cellPx, hiCols * cellPx)
+                                    rawHeightDp = (startHeightDp + dyDp)
+                                        .coerceIn(loRows * cellDp, hiRows * cellDp)
+                                    current = liveSize(availPx, cellDp)
+                                    latestLive(current)
+                                }
                             }
-                            if (change.changedToUp() || !change.pressed) {
-                                change.consume()
-                                released = true
-                                break
-                            }
-                            val point = dragPoint(change.position)
-                            val dx = point.x - startPoint.x
-                            val dyDp = with(density) { (point.y - startPoint.y).toDp().value }
-                            if (dx != 0f || dyDp != 0f) {
-                                change.consume()
-                                val availPx = with(density) { latestAvailableWidth.toPx() }
-                                    .coerceAtLeast(1f)
-                                val cellPx = availPx / HOME_GRID_COLUMNS
-                                val cellDp = homeCellDp(latestAvailableWidth.value)
-                                // Size is start size plus total finger
-                                // travel in the parent tile, so a
-                                // moving corner cannot feed back into
-                                // the next delta.
-                                rawWidthPx = (startWidthPx + dx)
-                                    .coerceIn(minCols * cellPx, maxCols * cellPx)
-                                rawHeightDp = (startHeightDp + dyDp)
-                                    .coerceIn(minRows * cellDp, maxRows * cellDp)
-                                current = liveSize(availPx, cellDp)
-                                latestLive(current)
-                            }
+                            val availPx = with(density) { latestAvailableWidth.toPx() }
+                                .coerceAtLeast(1f)
+                            val cellPx = availPx / HOME_GRID_COLUMNS
+                            val cellDp = homeCellDp(latestAvailableWidth.value)
+                            current = snappedSize(cellPx, cellDp)
+                            latestLive(current)
+                            latestEnd(current)
+                        } finally {
+                            touchGrabbed = false
+                            latestTouchGrabChanged(false)
                         }
-                        touchGrabbed = false
-                        val availPx = with(density) { latestAvailableWidth.toPx() }
-                            .coerceAtLeast(1f)
-                        val cellPx = availPx / HOME_GRID_COLUMNS
-                        val cellDp = homeCellDp(latestAvailableWidth.value)
-                        current = snappedSize(cellPx, cellDp)
-                        latestLive(current)
-                        latestEnd(current)
                     }
                 }
             },

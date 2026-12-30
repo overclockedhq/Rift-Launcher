@@ -2728,70 +2728,57 @@ class LauncherRepository(private val context: Context) {
      * order (row, then column) so order-based code keeps working.
      */
     suspend fun movePinnedItemToGrid(packageName: String, newCol: Int, newRow: Int = 0, newPage: Int = -1) {
-        val current = pinnedItems.first().toMutableList()
-        val index = current.indexOfFirst { it.packageName == packageName }
-        if (index == -1) return
-        val item = if (newPage >= 0) current[index].copy(page = newPage) else current[index]
-        val span = item.size.spanCols()
-        val rows = item.size.gridRows()
-        val targetCol = clampGridCol(newCol, span)
-        val targetRow = newRow.coerceAtLeast(0)
-        val oldCol = item.gridCol
-        val oldRow = item.gridRow
-        // v0.1.11: the overlap test is 2-D (columns AND rows). The
-        // v0.1.10 test checked columns only, so on Essential's 2-row
-        // grid a drop could swap with the WRONG tile (same column,
-        // other row) and leave two tiles on one cell.
-        // v0.1.12: swap with the MOST-overlapped tile, not the first
-        // one found — a wide tile dropped across two small ones used
-        // to swap with the wrong one and leave the other overlapped.
-        fun overlapArea(other: PinnedItem): Int {
-            if (other.packageName == packageName || other.page != item.page || other.gridCol < 0) return 0
-            val cols = (minOf(targetCol + span, other.gridCol + other.size.spanCols()) -
-                maxOf(targetCol, other.gridCol)).coerceAtLeast(0)
-            val otherRow = other.gridRow.coerceAtLeast(0)
-            val rowsOverlap = (minOf(targetRow + rows, otherRow + other.size.gridRows()) -
-                maxOf(targetRow, otherRow)).coerceAtLeast(0)
-            return cols * rowsOverlap
-        }
-        current.indices.filter { overlapArea(current[it]) > 0 }
-            .maxByOrNull { overlapArea(current[it]) }
-            ?.let { otherIndex ->
-                val other = current[otherIndex]
-                current[otherIndex] = other.copy(
-                    page = current[index].page,
-                    gridCol = oldCol.coerceAtLeast(0), gridRow = oldRow.coerceAtLeast(0)
-                )
-            }
-        current[index] = item.copy(gridCol = targetCol, gridRow = targetRow)
-        // v0.1.12: de-overlap — the swap can still leave two tiles
-        // on one cell (the swapped tile is smaller than the space it
-        // lands in, or a second tile was also under the drop). The
-        // dragged tile goes first so it keeps its drop cell; every
-        // other tile keeps its cell when free and otherwise scans
-        // row-major for the first free one. Gaps are preserved.
-        val samePage = current.filterIndexed { i, w -> i != index && w.page == item.page }
-        val deOverlappedSamePage = placeTiles(
-            tiles = listOf(current[index]) + samePage,
-            colOf = { it.gridCol },
-            rowOf = { it.gridRow },
-            spanColsOf = { it.size.spanCols() },
-            spanRowsOf = { it.size.gridRows() },
-            setCell = { tile, c, r -> tile.copy(gridCol = c, gridRow = r) }
+        val currentWidgets = homeWidgets.first()
+        val currentPinned = pinnedItems.first()
+        val pageCount = homePages.first().size
+        val (nextWidgets, nextPinned) = movePinnedItemInLayout(
+            widgets = currentWidgets,
+            pinned = currentPinned,
+            pageCount = pageCount,
+            packageName = packageName,
+            newCol = newCol,
+            newRow = newRow,
+            newPage = newPage
         )
-        val deOverlapped = deOverlappedSamePage + current.filter { it.page != item.page }
-        setPinnedItems(
-            deOverlapped.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
-                .mapIndexed { i, it -> it.copy(position = i) }
+        setHomeLayout(
+            widgets = nextWidgets.takeIf { it != currentWidgets },
+            pinned = nextPinned.takeIf { it != currentPinned } ?: nextPinned
         )
     }
 
     /** Resize a pinned item (S / M / L). */
     suspend fun resizePinnedItem(packageName: String, size: TileSize) {
-        val current = pinnedItems.first().map {
-            if (it.packageName == packageName) it.copy(size = size) else it
+        val currentWidgets = homeWidgets.first()
+        val currentPinned = pinnedItems.first()
+        val pageCount = homePages.first().size
+        val (nextWidgets, nextPinned) = resizePinnedItemInLayout(
+            widgets = currentWidgets,
+            pinned = currentPinned,
+            pageCount = pageCount,
+            packageName = packageName,
+            size = size
+        )
+        setHomeLayout(
+            widgets = nextWidgets.takeIf { it != currentWidgets },
+            pinned = nextPinned.takeIf { it != currentPinned }
+        )
+    }
+
+    private suspend fun setHomeLayout(
+        widgets: List<HomeWidget>? = null,
+        pinned: List<PinnedItem>? = null
+    ) {
+        if (widgets == null && pinned == null) return
+        context.launcherDataStore.edit { prefs ->
+            widgets?.let { list ->
+                val quantized = list.map { it.copy(size = it.size.boxQuantized()) }
+                prefs[homeWidgetsKey] = json.encodeToString(quantized)
+            }
+            pinned?.let { list ->
+                val quantized = list.map { it.copy(size = it.size.boxQuantized()) }
+                prefs[pinnedItemsKey] = json.encodeToString(quantized)
+            }
         }
-        setPinnedItems(current)
     }
 
     suspend fun setHomeWidgets(items: List<HomeWidget>) {
@@ -2834,78 +2821,10 @@ class LauncherRepository(private val context: Context) {
         widgets: List<HomeWidget>,
         pinned: List<PinnedItem>,
         pageCount: Int,
-        priorityWidgetId: String? = null
-    ): Pair<List<HomeWidget>, List<PinnedItem>> {
-        val lastPage = (pageCount - 1).coerceAtLeast(0)
-        val widgetCells = HashMap<String, Pair<Int, Int>>()
-        val widgetPages = HashMap<String, Int>()
-        val pinnedCells = HashMap<String, Pair<Int, Int>>()
-        val pinnedPages = HashMap<String, Int>()
-        data class Rect(
-            val page: Int, val col: Int, var row: Int,
-            val span: Int, val rows: Int, val position: Int,
-            val priority: Boolean, val apply: (Int, Int, Int) -> Unit
-        )
-        val rects = mutableListOf<Rect>()
-        widgets.forEach { w ->
-            val page = w.page.coerceIn(0, lastPage)
-            if (w.gridCol < 0 || w.gridRow < 0) {
-                widgetPages[w.id] = page
-                widgetCells[w.id] = -1 to -1
-            } else {
-                rects += Rect(
-                    page, clampGridCol(w.gridCol, w.size.spanCols()),
-                    w.gridRow.coerceAtLeast(0), w.size.spanCols(), w.size.gridRows(),
-                    w.position, w.id == priorityWidgetId
-                ) { p, c, r -> widgetPages[w.id] = p; widgetCells[w.id] = c to r }
-            }
-        }
-        pinned.forEach { item ->
-            val page = item.page.coerceIn(0, lastPage)
-            if (item.gridCol < 0 || item.gridRow < 0) {
-                pinnedPages[item.packageName] = page
-                pinnedCells[item.packageName] = -1 to -1
-            } else {
-                rects += Rect(
-                    page, clampGridCol(item.gridCol, item.size.spanCols()),
-                    item.gridRow.coerceAtLeast(0), item.size.spanCols(), item.size.gridRows(),
-                    item.position, false
-                ) { p, c, r -> pinnedPages[item.packageName] = p; pinnedCells[item.packageName] = c to r }
-            }
-        }
-        val placed = mutableListOf<Rect>()
-        rects.sortedWith(
-            compareByDescending<Rect> { it.priority }
-                .thenBy { it.page }.thenBy { it.row }.thenBy { it.col }.thenBy { it.position }
-        ).forEach { rect ->
-            while (true) {
-                val blockers = placed.filter { other ->
-                    other.page == rect.page &&
-                        rect.col < other.col + other.span && other.col < rect.col + rect.span &&
-                        rect.row < other.row + other.rows && other.row < rect.row + rect.rows
-                }
-                if (blockers.isEmpty()) break
-                rect.row = blockers.maxOf { it.row + it.rows }
-            }
-            placed += rect
-            rect.apply(rect.page, rect.col, rect.row)
-        }
-        val fixedWidgets = widgets.map { w ->
-            val cell = widgetCells[w.id] ?: (w.gridCol to w.gridRow)
-            w.copy(
-                page = widgetPages[w.id] ?: w.page.coerceIn(0, lastPage),
-                gridCol = cell.first, gridRow = cell.second
-            )
-        }
-        val fixedPinned = pinned.map { item ->
-            val cell = pinnedCells[item.packageName] ?: (item.gridCol to item.gridRow)
-            item.copy(
-                page = pinnedPages[item.packageName] ?: item.page.coerceIn(0, lastPage),
-                gridCol = cell.first, gridRow = cell.second
-            )
-        }
-        return fixedWidgets to fixedPinned
-    }
+        priorityWidgetId: String? = null,
+        priorityPinnedPackage: String? = null
+    ): Pair<List<HomeWidget>, List<PinnedItem>> =
+        sanitizeHomeTilesLayout(widgets, pinned, pageCount, priorityWidgetId, priorityPinnedPackage)
 
     /**
      * Self-heal a home layout an older build already mangled (e.g.
@@ -3104,83 +3023,40 @@ class LauncherRepository(private val context: Context) {
      * column) so order-based code keeps working.
      */
     suspend fun moveHomeWidgetToGrid(id: String, newCol: Int, newRow: Int, newPage: Int = -1) {
-        val current = homeWidgets.first().toMutableList()
-        val index = current.indexOfFirst { it.id == id }
-        if (index == -1) return
-        // Scroll right drags report a target page when a tile is
-        // dropped across a page seam; -1 keeps the tile's page.
-        val item = if (newPage >= 0) current[index].copy(page = newPage) else current[index]
-        val span = item.size.spanCols()
-        val rows = item.size.gridRows()
-        val targetCol = clampGridCol(newCol, span)
-        val targetRow = newRow.coerceAtLeast(0)
-        val oldCol = item.gridCol
-        val oldRow = item.gridRow
-        // v0.1.12: swap with the MOST-overlapped widget, not the
-        // first one found — a wide tile dropped across two small
-        // ones used to swap with the wrong one and leave the other
-        // overlapped, so the drop looked like it snapped back (the
-        // tile underneath kept rendering on top).
-        fun overlapArea(other: HomeWidget): Int {
-            if (other.id == id || other.page != item.page || other.gridCol < 0 || other.gridRow < 0) return 0
-            val cols = (minOf(targetCol + span, other.gridCol + other.size.spanCols()) -
-                maxOf(targetCol, other.gridCol)).coerceAtLeast(0)
-            val rowsOverlap = (minOf(targetRow + rows, other.gridRow + other.size.gridRows()) -
-                maxOf(targetRow, other.gridRow)).coerceAtLeast(0)
-            return cols * rowsOverlap
-        }
-        current.indices.filter { overlapArea(current[it]) > 0 }
-            .maxByOrNull { overlapArea(current[it]) }
-            ?.let { otherIndex ->
-                val other = current[otherIndex]
-                current[otherIndex] = other.copy(
-                    page = current[index].page,
-                    gridCol = oldCol.coerceAtLeast(0),
-                    gridRow = oldRow.coerceAtLeast(0)
-                )
-            }
-        current[index] = item.copy(gridCol = targetCol, gridRow = targetRow)
-        // v0.1.12: de-overlap — the swap can still leave two tiles
-        // on one cell (the swapped tile is smaller than the space it
-        // lands in, or a second tile was also under the drop). The
-        // dragged tile goes first so it keeps its drop cell; every
-        // other tile keeps its cell when free and otherwise scans
-        // row-major for the first free one. Gaps are preserved.
-        val samePage = current.filterIndexed { i, w -> i != index && w.page == item.page }
-        val deOverlappedSamePage = placeTiles(
-            tiles = listOf(current[index]) + samePage,
-            colOf = { it.gridCol },
-            rowOf = { it.gridRow },
-            spanColsOf = { it.size.spanCols() },
-            spanRowsOf = { it.size.gridRows() },
-            setCell = { w, c, r -> w.copy(gridCol = c, gridRow = r) }
+        val currentWidgets = homeWidgets.first()
+        val currentPinned = pinnedItems.first()
+        val pageCount = homePages.first().size
+        val (nextWidgets, nextPinned) = moveHomeWidgetInLayout(
+            widgets = currentWidgets,
+            pinned = currentPinned,
+            pageCount = pageCount,
+            id = id,
+            newCol = newCol,
+            newRow = newRow,
+            newPage = newPage
         )
-        val deOverlapped = deOverlappedSamePage + current.filter { it.page != item.page }
-        setHomeWidgets(
-            deOverlapped.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
-                .mapIndexed { i, it -> it.copy(position = i) }
+        setHomeLayout(
+            widgets = nextWidgets.takeIf { it != currentWidgets } ?: nextWidgets,
+            pinned = nextPinned.takeIf { it != currentPinned }
         )
     }
 
     /** Resize a home-screen widget (S / M / L). */
     suspend fun resizeHomeWidget(id: String, size: TileSize) {
-        val current = homeWidgets.first().map {
-            if (it.id == id) {
-                // Home refresh (Chris, Dec 19): Cluster Tune
-                // and Storage stop at Medium — a resize past
-                // 8 columns or the Medium row count lands on
-                // Medium instead of resurrecting the removed
-                // Large size.
-                val effective = if ((it.type == HomeWidgetType.DRIVE_MODES ||
-                        it.type == HomeWidgetType.STORAGE) &&
-                    (size.gridRows() > 3 || size.spanCols() > 8)
-                ) {
-                    tileSizeForCells(8, size.gridRows().coerceAtMost(3))
-                } else size
-                it.copy(size = effective)
-            } else it
-        }
-        setHomeWidgets(current)
+        val currentWidgets = homeWidgets.first()
+        val currentPinned = pinnedItems.first()
+        val pageCount = homePages.first().size
+        val (nextWidgets, nextPinned) = resizeHomeWidgetInLayout(
+            widgets = currentWidgets,
+            pinned = currentPinned,
+            pageCount = pageCount,
+            id = id,
+            size = size
+        )
+        setHomeLayout(
+            widgets = nextWidgets.takeIf { it != currentWidgets },
+            pinned = nextPinned.takeIf { it != currentPinned }
+        )
     }
 
     /**
@@ -4721,3 +4597,325 @@ internal fun convertBatteryStatWidgets(
         .mapIndexed { i, item -> item.copy(position = i) }
     return renumberedWidgets to renumberedPinned
 }
+
+internal fun clampHomeWidgetSize(type: HomeWidgetType, size: TileSize): TileSize {
+    val quantized = size.boxQuantized()
+    return if ((type == HomeWidgetType.DRIVE_MODES || type == HomeWidgetType.STORAGE) &&
+        (quantized.gridRows() > 3 || quantized.spanCols() > 8)
+    ) {
+        tileSizeForCells(8, quantized.gridRows().coerceAtMost(3))
+    } else quantized
+}
+
+internal fun sanitizeHomeTilesLayout(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>,
+    pageCount: Int,
+    priorityWidgetId: String? = null,
+    priorityPinnedPackage: String? = null
+): Pair<List<HomeWidget>, List<PinnedItem>> {
+    val lastPage = (pageCount - 1).coerceAtLeast(0)
+    val widgetCells = HashMap<String, Pair<Int, Int>>()
+    val widgetPages = HashMap<String, Int>()
+    val pinnedCells = HashMap<String, Pair<Int, Int>>()
+    val pinnedPages = HashMap<String, Int>()
+    data class Rect(
+        val page: Int, val col: Int, var row: Int,
+        val span: Int, val rows: Int, val position: Int,
+        val priority: Boolean, val apply: (Int, Int, Int) -> Unit
+    )
+    val rects = mutableListOf<Rect>()
+    widgets.forEach { w ->
+        val page = w.page.coerceIn(0, lastPage)
+        if (w.gridCol < 0 || w.gridRow < 0) {
+            widgetPages[w.id] = page
+            widgetCells[w.id] = -1 to -1
+        } else {
+            rects += Rect(
+                page, clampGridCol(w.gridCol, w.size.spanCols()),
+                w.gridRow.coerceAtLeast(0), w.size.spanCols(), w.size.gridRows(),
+                w.position, w.id == priorityWidgetId
+            ) { p, c, r -> widgetPages[w.id] = p; widgetCells[w.id] = c to r }
+        }
+    }
+    pinned.forEach { item ->
+        val page = item.page.coerceIn(0, lastPage)
+        if (item.gridCol < 0 || item.gridRow < 0) {
+            pinnedPages[item.packageName] = page
+            pinnedCells[item.packageName] = -1 to -1
+        } else {
+            rects += Rect(
+                page, clampGridCol(item.gridCol, item.size.spanCols()),
+                item.gridRow.coerceAtLeast(0), item.size.spanCols(), item.size.gridRows(),
+                item.position, item.packageName == priorityPinnedPackage
+            ) { p, c, r -> pinnedPages[item.packageName] = p; pinnedCells[item.packageName] = c to r }
+        }
+    }
+    val placed = mutableListOf<Rect>()
+    rects.sortedWith(
+        compareByDescending<Rect> { it.priority }
+            .thenBy { it.page }.thenBy { it.row }.thenBy { it.col }.thenBy { it.position }
+    ).forEach { rect ->
+        while (true) {
+            val blockers = placed.filter { other ->
+                other.page == rect.page &&
+                    rect.col < other.col + other.span && other.col < rect.col + rect.span &&
+                    rect.row < other.row + other.rows && other.row < rect.row + rect.rows
+            }
+            if (blockers.isEmpty()) break
+            rect.row = blockers.maxOf { it.row + it.rows }
+        }
+        placed += rect
+        rect.apply(rect.page, rect.col, rect.row)
+    }
+    val fixedWidgets = widgets.map { w ->
+        val cell = widgetCells[w.id] ?: (w.gridCol to w.gridRow)
+        w.copy(
+            page = widgetPages[w.id] ?: w.page.coerceIn(0, lastPage),
+            gridCol = cell.first, gridRow = cell.second
+        )
+    }
+    val fixedPinned = pinned.map { item ->
+        val cell = pinnedCells[item.packageName] ?: (item.gridCol to item.gridRow)
+        item.copy(
+            page = pinnedPages[item.packageName] ?: item.page.coerceIn(0, lastPage),
+            gridCol = cell.first, gridRow = cell.second
+        )
+    }
+    return fixedWidgets to fixedPinned
+}
+
+internal fun resizeHomeWidgetInLayout(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>,
+    pageCount: Int,
+    id: String,
+    size: TileSize
+): Pair<List<HomeWidget>, List<PinnedItem>> {
+    val updated = widgets.map {
+        if (it.id == id) {
+            val effective = clampHomeWidgetSize(it.type, size)
+            val col = if (it.gridCol >= 0) clampGridCol(it.gridCol, effective.spanCols()) else it.gridCol
+            it.copy(size = effective, gridCol = col)
+        } else it
+    }
+    return sanitizeHomeTilesLayout(updated, pinned, pageCount, priorityWidgetId = id)
+}
+
+internal fun resizePinnedItemInLayout(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>,
+    pageCount: Int,
+    packageName: String,
+    size: TileSize
+): Pair<List<HomeWidget>, List<PinnedItem>> {
+    val effective = size.boxQuantized()
+    val updated = pinned.map {
+        if (it.packageName == packageName) {
+            val col = if (it.gridCol >= 0) clampGridCol(it.gridCol, effective.spanCols()) else it.gridCol
+            it.copy(size = effective, gridCol = col)
+        } else it
+    }
+    return sanitizeHomeTilesLayout(widgets, updated, pageCount, priorityPinnedPackage = packageName)
+}
+
+internal fun moveHomeWidgetInLayout(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>,
+    pageCount: Int,
+    id: String,
+    newCol: Int,
+    newRow: Int,
+    newPage: Int = -1
+): Pair<List<HomeWidget>, List<PinnedItem>> = moveTileInSharedGrid(
+    widgets = widgets,
+    pinned = pinned,
+    pageCount = pageCount,
+    movedKey = id,
+    isWidgetMoved = true,
+    newCol = newCol,
+    newRow = newRow,
+    newPage = newPage
+)
+
+internal fun movePinnedItemInLayout(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>,
+    pageCount: Int,
+    packageName: String,
+    newCol: Int,
+    newRow: Int,
+    newPage: Int = -1
+): Pair<List<HomeWidget>, List<PinnedItem>> = moveTileInSharedGrid(
+    widgets = widgets,
+    pinned = pinned,
+    pageCount = pageCount,
+    movedKey = packageName,
+    isWidgetMoved = false,
+    newCol = newCol,
+    newRow = newRow,
+    newPage = newPage
+)
+
+private data class SharedGridTile(
+    val isWidget: Boolean,
+    val key: String,
+    val page: Int,
+    val col: Int,
+    val row: Int,
+    val spanCols: Int,
+    val spanRows: Int,
+    val position: Int
+)
+
+private fun moveTileInSharedGrid(
+    widgets: List<HomeWidget>,
+    pinned: List<PinnedItem>,
+    pageCount: Int,
+    movedKey: String,
+    isWidgetMoved: Boolean,
+    newCol: Int,
+    newRow: Int,
+    newPage: Int
+): Pair<List<HomeWidget>, List<PinnedItem>> {
+    val allTiles = (widgets.map {
+        SharedGridTile(
+            isWidget = true,
+            key = it.id,
+            page = it.page,
+            col = it.gridCol,
+            row = it.gridRow,
+            spanCols = it.size.spanCols(),
+            spanRows = it.size.gridRows(),
+            position = it.position
+        )
+    } + pinned.map {
+        SharedGridTile(
+            isWidget = false,
+            key = it.packageName,
+            page = it.page,
+            col = it.gridCol,
+            row = it.gridRow,
+            spanCols = it.size.spanCols(),
+            spanRows = it.size.gridRows(),
+            position = it.position
+        )
+    }).toMutableList()
+
+    val movedIndex = allTiles.indexOfFirst { it.isWidget == isWidgetMoved && it.key == movedKey }
+    if (movedIndex == -1) return widgets to pinned
+
+    val lastPage = (pageCount - 1).coerceAtLeast(0)
+    val moved = allTiles[movedIndex]
+    val oldPage = moved.page.coerceIn(0, lastPage)
+    val targetPage = (if (newPage >= 0) newPage else oldPage).coerceIn(0, lastPage)
+    val targetCol = clampGridCol(newCol, moved.spanCols)
+    val targetRow = newRow.coerceAtLeast(0)
+    val oldCol = moved.col
+    val oldRow = moved.row
+
+    fun overlapArea(other: SharedGridTile): Int {
+        if ((other.isWidget == isWidgetMoved && other.key == movedKey) ||
+            other.page.coerceIn(0, lastPage) != targetPage ||
+            other.col < 0 || other.row < 0
+        ) return 0
+        val cols = (minOf(targetCol + moved.spanCols, other.col + other.spanCols) -
+            maxOf(targetCol, other.col)).coerceAtLeast(0)
+        val rows = (minOf(targetRow + moved.spanRows, other.row + other.spanRows) -
+            maxOf(targetRow, other.row)).coerceAtLeast(0)
+        return cols * rows
+    }
+
+    var swappedKey: Pair<Boolean, String>? = null
+    if (oldCol >= 0 && oldRow >= 0) {
+        allTiles.indices.filter { overlapArea(allTiles[it]) > 0 }
+            .maxByOrNull { overlapArea(allTiles[it]) }
+            ?.let { otherIndex ->
+                val other = allTiles[otherIndex]
+                allTiles[otherIndex] = other.copy(
+                    page = oldPage,
+                    col = clampGridCol(oldCol, other.spanCols),
+                    row = oldRow
+                )
+                swappedKey = other.isWidget to other.key
+            }
+    }
+    allTiles[movedIndex] = moved.copy(page = targetPage, col = targetCol, row = targetRow)
+
+    val affectedPages = setOf(targetPage, oldPage)
+    val resolvedByKey = HashMap<Pair<Boolean, String>, SharedGridTile>()
+    allTiles.forEach { resolvedByKey[it.isWidget to it.key] = it.copy(page = it.page.coerceIn(0, lastPage)) }
+
+    affectedPages.forEach { p ->
+        val pagePlaced = resolvedByKey.values.filter { it.page == p && it.col >= 0 && it.row >= 0 }
+        val priorityTile = if (p == targetPage) {
+            resolvedByKey[isWidgetMoved to movedKey]
+        } else {
+            swappedKey?.let { resolvedByKey[it] }?.takeIf { it.page == p && it.col >= 0 && it.row >= 0 }
+        }
+        val ordered = buildList {
+            if (priorityTile != null) add(priorityTile)
+            addAll(
+                pagePlaced.filterNot {
+                    priorityTile != null && it.isWidget == priorityTile.isWidget && it.key == priorityTile.key
+                }.sortedWith(
+                    compareBy<SharedGridTile>({ it.row }, { it.col }, { if (it.isWidget) 0 else 1 }, { it.position })
+                )
+            )
+        }
+        val occupied = mutableSetOf<Pair<Int, Int>>()
+        fun footprintFree(col: Int, row: Int, spanCols: Int, spanRows: Int): Boolean {
+            if (col < 0 || row < 0 || col + spanCols > HOME_GRID_COLUMNS) return false
+            for (c in col until col + spanCols) {
+                for (r in row until row + spanRows) if ((c to r) in occupied) return false
+            }
+            return true
+        }
+        fun occupy(col: Int, row: Int, spanCols: Int, spanRows: Int) {
+            for (c in col until col + spanCols) {
+                for (r in row until row + spanRows) occupied += c to r
+            }
+        }
+        ordered.forEach { tile ->
+            val spanCols = tile.spanCols.coerceIn(1, HOME_GRID_COLUMNS)
+            val spanRows = tile.spanRows.coerceAtLeast(1)
+            var col = clampGridCol(tile.col, spanCols)
+            var row = tile.row.coerceAtLeast(0)
+            if (!footprintFree(col, row, spanCols, spanRows)) {
+                var found: Pair<Int, Int>? = null
+                var r = row
+                while (found == null && r < row + 64) {
+                    var c = if (r == row) col else 0
+                    while (c + spanCols <= HOME_GRID_COLUMNS) {
+                        if (footprintFree(c, r, spanCols, spanRows)) {
+                            found = c to r
+                            break
+                        }
+                        c++
+                    }
+                    r++
+                }
+                val (fc, fr) = found ?: (0 to row)
+                col = fc
+                row = fr
+            }
+            occupy(col, row, spanCols, spanRows)
+            resolvedByKey[tile.isWidget to tile.key] = tile.copy(col = col, row = row)
+        }
+    }
+
+    val nextWidgets = widgets.map { w ->
+        val r = resolvedByKey.getValue(true to w.id)
+        w.copy(page = r.page, gridCol = r.col, gridRow = r.row)
+    }.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+        .mapIndexed { i, w -> w.copy(position = i) }
+
+    val nextPinned = pinned.map { item ->
+        val r = resolvedByKey.getValue(false to item.packageName)
+        item.copy(page = r.page, gridCol = r.col, gridRow = r.row)
+    }.sortedWith(compareBy({ it.page }, { it.gridRow }, { it.gridCol }, { it.position }))
+        .mapIndexed { i, item -> item.copy(position = i) }
+
+    return nextWidgets to nextPinned
+}
+

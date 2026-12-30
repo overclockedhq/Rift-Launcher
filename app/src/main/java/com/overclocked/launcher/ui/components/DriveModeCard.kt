@@ -149,9 +149,20 @@ fun DriveModeCard(
         }
     }
     var dragSize by remember { mutableStateOf<TileSize?>(null) }
+    var pendingSize by remember { mutableStateOf<TileSize?>(null) }
+    var resizeTouchGrabbed by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(size, pendingSize) {
+        val pending = pendingSize ?: return@LaunchedEffect
+        if (size == pending) {
+            pendingSize = null
+        } else {
+            kotlinx.coroutines.delay(450)
+            pendingSize = null
+        }
+    }
     var dragOffsetX by remember { mutableStateOf(0f) }
     var dragOffsetY by remember { mutableStateOf(0f) }
-    val effectiveSize = dragSize ?: size
+    val effectiveSize = dragSize ?: pendingSize ?: size
     // v0.1.8, item 13: buttons scale down with the tile — at the
     // smallest sizes the label hides and the buttons get tighter.
     // Bug 7 (Dec 20): thresholds re-derived for square-grid
@@ -188,6 +199,7 @@ fun DriveModeCard(
                     .homeTileDrag(
                         tileKey = "drive-mode",
                         pickedUp = pickedUp,
+                        isBlocked = { resizeTouchGrabbed },
                         onPickUp = onLongPress,
                         onDrag = { dragAmount ->
                             dragOffsetX += dragAmount.x
@@ -229,8 +241,10 @@ fun DriveModeCard(
                         onResizeLive = { dragSize = it },
                         onResizeEnd = {
                             dragSize = null
+                            if (it != size) pendingSize = it
                             onResize(it)
                         },
+                        onTouchGrabChanged = { resizeTouchGrabbed = it },
                         modifier = Modifier.align(Alignment.BottomEnd)
                     )
                 }
@@ -302,6 +316,7 @@ fun DriveModeCardBody(
     val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val innerControlsReporter = LocalTileInnerControlsReporter.current
+    val homeEditing = editing || LocalHomeEditing.current
     // Bug 7: square-grid row thresholds (see DriveModeCard).
     val small = effectiveSize.heightDp < 120f
     val tiny = effectiveSize.heightDp <= 90f
@@ -352,7 +367,7 @@ fun DriveModeCardBody(
             .fillMaxWidth()
             .height(effectiveSize.heightDp.dp)
             .clip(com.overclocked.launcher.ui.theme.ClusterTuneCardShape)
-            .focusProperties { canFocus = cardIsPrimary && !editing }
+            .focusProperties { canFocus = cardIsPrimary && !homeEditing }
             .then(
                 if (cardRequester != null) {
                     Modifier.focusRequester(cardRequester)
@@ -430,6 +445,7 @@ fun DriveModeCardBody(
                                     else Color.White.copy(alpha = 0.10f),
                                     tileShape
                                 )
+                                .focusProperties { canFocus = ready && !homeEditing }
                                 .then(
                                     if (isPrimaryStop && primaryFocusRequester != null) {
                                         Modifier.focusRequester(primaryFocusRequester)
@@ -439,7 +455,7 @@ fun DriveModeCardBody(
                                     if (isPrimaryStop) primaryFocusReporter(it.isFocused)
                                     if (it.isFocused) onFocused()
                                 }
-                                .clickable(enabled = ready && !editing) {
+                                .clickable(enabled = ready && !homeEditing) {
                                     if (!ui.applying) ui.onApply(mode)
                                 },
                             contentAlignment = Alignment.Center
@@ -475,7 +491,9 @@ fun DriveModeCardBody(
                             val isPrimaryAction = !ready && focusRequester == null
                             TextButton(
                                 onClick = ui.onInstallClusterTune,
+                                enabled = !homeEditing,
                                 modifier = Modifier
+                                    .focusProperties { canFocus = !homeEditing }
                                     .then(
                                         if (isPrimaryAction && primaryFocusRequester != null) {
                                             Modifier.focusRequester(primaryFocusRequester)
@@ -494,7 +512,9 @@ fun DriveModeCardBody(
                             val isPrimaryAction = !ready && !ui.showInstallAction && focusRequester == null
                             TextButton(
                                 onClick = ui.onOpenClusterTune,
+                                enabled = !homeEditing,
                                 modifier = Modifier
+                                    .focusProperties { canFocus = !homeEditing }
                                     .then(
                                         if (isPrimaryAction && primaryFocusRequester != null) {
                                             Modifier.focusRequester(primaryFocusRequester)
