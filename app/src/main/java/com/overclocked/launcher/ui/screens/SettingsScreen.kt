@@ -4305,7 +4305,8 @@ private fun DownloadsEntryContent(
                     uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            com.overclocked.launcher.data.CompatReportStore.setCustomDriverTree(context, uri.toString())
+            com.overclocked.launcher.data.DriverFolders.takeRead(context, uri)
+            com.overclocked.launcher.data.DriverFolders.addLinked(context, uri.toString(), writable = false)
         }
     }
     // Concurrent downloads: DownloadManager owns the queue (3 at
@@ -4687,14 +4688,7 @@ private fun DownloadsEntryContent(
                     color = OverclockedColors.TextMuted,
                     modifier = Modifier.padding(top = 4.dp)
                 )
-                val customTree = com.overclocked.launcher.data.CompatReportStore.customDriverTree(context)
-                DownloadRow(
-                    title = "Linked driver folder",
-                    description = if (customTree == null) "Optional. Read driver zips you downloaded outside Rift" else "Linked. Rift reads names from meta.json and does not move files",
-                    trailing = if (customTree == null) "Pick folder" else "Change",
-                    icon = Icons.Filled.ExitToApp,
-                    onClick = { customDriverFolderPicker.launch(null) }
-                )
+                com.overclocked.launcher.ui.components.DriverFolderSettingsBlock()
             }
     if (driverDetail != null) {
         DriverVersionsDialog(

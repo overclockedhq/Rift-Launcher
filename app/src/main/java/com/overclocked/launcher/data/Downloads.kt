@@ -1384,7 +1384,8 @@ object DownloadsHub {
             staged.delete()
             return@withContext false
         }
-        val committed = RiftStorage.commit(context, RiftStorage.Folder.DRIVERS, fileName, staged) != null
+        val (saved, fellBack) = DriverFolders.commitDownload(context, staged, fileName)
+        val committed = saved != null
         if (committed) {
             // Bug 14 lifecycle (debug only): the completion
             // moment. The Blade notice below fires here, at
@@ -1398,7 +1399,8 @@ object DownloadsHub {
                 kind = RiftToastKind.DOWNLOAD,
                 kicker = "DOWNLOAD COMPLETE",
                 title = fileName,
-                body = "Saved — import it in your emulator's driver manager",
+                body = if (fellBack) "Could not save to the linked folder. Saved to the default driver folder. Import it in your emulator's driver manager"
+                else "Saved. Import it in your emulator's driver manager",
                 target = RiftToastTarget.Downloads,
                 dedupeKey = "download:drv:$fileName",
             )
@@ -1418,6 +1420,7 @@ object DownloadsHub {
         if (assetName.isBlank()) return false
         // 0.5.0: Rift Launcher/Drivers; pre-0.5.0 downloads in Download/Rift still count.
         if (RiftStorage.exists(context, RiftStorage.Folder.DRIVERS, assetName)) return true
+        if (DriverFolders.downloadedInLinked(context, assetName)) return true
         return runCatching {
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,

@@ -1142,6 +1142,8 @@ private fun WizardStepPermissions(
             }
         }
     }
+
+    com.overclocked.launcher.ui.components.SetupDriverFolderCard()
 }
 
 private data class SetupItem(
