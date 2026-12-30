@@ -138,7 +138,9 @@ import com.overclocked.launcher.ui.components.gameMenuOptions
 import com.overclocked.launcher.ui.components.OptionsMenuSheet
 import com.overclocked.launcher.ui.components.rememberArtworkBitmap
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalRiftTheme
 import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.isGlassTheme
 import com.overclocked.launcher.ui.theme.cyberGlitchSafe
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.tileCardColor
@@ -1510,7 +1512,80 @@ fun LibraryScreen(
                     .background(com.overclocked.launcher.ui.components.TopBarScrim)
             )
         }
-        if (!coverDetailOpen && !shelfOpen && overlaySystem == null) {
+        val useCombinedTabs = isGlassTheme(LocalRiftTheme.current)
+        if (!coverDetailOpen && !shelfOpen && overlaySystem == null && useCombinedTabs) {
+            val switcherVisible = subTab == LibrarySubTab.GAMES && games.isNotEmpty()
+            val pickerTargetName = (lastOpenedSystem?.takeIf { it in systemsWithGames }
+                ?: systemsWithGames.firstOrNull())?.name
+            val pickerTargetFocus = remember(pickerTargetName, subTab, coverFlowActive, playlistsActive, systemsWithGames.size) {
+                if (subTab == LibrarySubTab.GAMES && !coverFlowActive && !playlistsActive && systemsWithGames.isNotEmpty()) {
+                    pickerTargetName?.let {
+                        consoleFocusRequesters.getOrPut(it) {
+                            androidx.compose.ui.focus.FocusRequester()
+                        }
+                    }
+                } else null
+            }
+            val viewSelected = when {
+                playlistsView -> 3
+                libraryViewMode == GamesViewMode.LIST -> 1
+                libraryViewMode == GamesViewMode.COVER_FLOW -> 2
+                else -> 0
+            }
+            com.overclocked.launcher.ui.components.LibraryCombinedTabRow(
+                primaryLabels = LibrarySubTab.entries.map { it.label },
+                primarySelected = LibrarySubTab.entries.indexOf(subTab).coerceAtLeast(0),
+                onPrimarySelected = { subTab = LibrarySubTab.entries[it] },
+                viewLabels = listOf("Console", "List", "Cover Flow", "Playlists"),
+                viewSelected = viewSelected,
+                viewVisible = switcherVisible,
+                onViewSelected = { index ->
+                    when (index) {
+                        0 -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        1 -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
+                        2 -> { playlistsView = false; onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
+                        else -> playlistsView = true
+                    }
+                },
+                primaryFocusRequester = gamesPillFocus,
+                viewFocusRequester = consolePillFocus,
+                downTarget = pickerTargetFocus,
+                trailing = if (subTab != LibrarySubTab.GAMES) {
+                    {
+                        val pillAccent = LocalAccentColor.current
+                        Row(
+                            Modifier
+                                .background(pillAccent.copy(alpha = 0.17f), RoundedCornerShape(999.dp))
+                                .border(1.dp, pillAccent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 15.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(Modifier.size(9.dp).background(pillAccent, CircleShape))
+                            Text(
+                                "%,d".format(java.util.Locale.US, headerTotalPoints),
+                                style = com.overclocked.launcher.controlcenter.sans(14f, 800, OverclockedColors.TextPrimary),
+                                maxLines = 1
+                            )
+                            Text(
+                                "Rift points",
+                                style = com.overclocked.launcher.controlcenter.sans(12f, 600, OverclockedColors.TextMuted),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else null,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .fillMaxWidth()
+                    .padding(
+                        start = com.overclocked.launcher.ui.components.canvasPx(572f),
+                        top = com.overclocked.launcher.ui.components.canvasPx(116f),
+                        end = com.overclocked.launcher.ui.components.canvasPx(52f)
+                    )
+            )
+        }
+        if (!coverDetailOpen && !shelfOpen && overlaySystem == null && !useCombinedTabs) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
