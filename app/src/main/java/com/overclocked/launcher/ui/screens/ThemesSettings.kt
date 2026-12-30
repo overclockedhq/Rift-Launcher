@@ -104,11 +104,16 @@ fun ThemesSettingsPage() {
         )
         ThemesPane.COMMUNITY -> CommunityThemesPane(onBack = { pane = ThemesPane.BROWSE })
         ThemesPane.BROWSE -> {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(40f) else 16.dp)) {
+                Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(12f) else 12.dp)) {
                     val skin = hostedSettingsSkin()
+                    if (!redesign) {
                     Text(if (skin == HostedSettingsSkin.Cyber) "tty1 · themes" else "Themes", style = skin.titleStyle(19f))
                     Text("Pick a look for all of Rift, remix your own, or bring in a .rifttheme pack.", style = skin.bodyStyle(12f, 600, skin.textMuted()))
+                    } else {
+                        SettingsRedesignHeader(settingsPageTitle(SettingsPage.THEMES), settingsPageSubtitle(SettingsPage.THEMES))
+                    }
 
                     CurrentThemeCard(active)
 
@@ -215,7 +220,21 @@ fun ThemesSettingsPage() {
                         Text("Test only. This sample uses the focused theme's Blade style.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                     }
                 }
-                LivePreviewPane(preview, accent, Modifier.weight(0.85f))
+                if (redesign) {
+                    SettingsRedesignPreview(
+                        page = SettingsPage.THEMES,
+                        userName = "",
+                        accentName = "",
+                        uiScalePercent = 100,
+                        tileOpacity = 1f,
+                        solidTiles = false,
+                        downloadPreview = null,
+                        themeName = preview.name,
+                        accounts = emptyList(),
+                        radioNote = "",
+                        bottomClearance = 0.dp,
+                    )
+                } else LivePreviewPane(preview, accent, Modifier.weight(0.85f))
             }
         }
     }

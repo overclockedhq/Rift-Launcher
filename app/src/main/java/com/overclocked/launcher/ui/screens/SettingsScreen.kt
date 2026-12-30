@@ -285,17 +285,17 @@ private val ThemesPaletteIcon: ImageVector = ImageVector.Builder(
     addPath(pathData = addPathNodes("M16.8,10.4m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0"), fill = SolidColor(Color.Black))
 }.build()
 
-private enum class SettingsPage(
+internal enum class SettingsPage(
     val title: String,
     val subtitle: String,
     val icon: ImageVector
 ) {
-    APPEARANCE("Appearance", "How Rift looks — you, the theme, the home screen, and the library tiles.", Icons.Filled.Star),
+    DOWNLOADS("Downloads & updates", "Everything that checks GitHub, in one place: Rift itself, emulators, and GPU drivers.", Icons.Filled.ExitToApp),
+    APPEARANCE("Appearance", "How Rift looks: you, the theme, the home screen, and the library tiles.", Icons.Filled.Star),
     THEMES("Themes", "Built-in looks, remixes, and shareable .rifttheme packs.", ThemesPaletteIcon),
-    LIBRARY("Library", "Your games — where they live, how they launch, and how they get their art.", Icons.Filled.List),
-    RADIO("Radio", "Home-screen music by Rios — the station, the tracks, and the download pack.", RadioEqIcon),
-    DOWNLOADS("Downloads & updates", "Everything that checks GitHub, in one place — Rift itself, emulators, and GPU drivers.", Icons.Filled.ExitToApp),
-    OVERLAYS("Overlays & panels", "Everything Rift draws over other apps — and the permissions that let it.", Icons.Filled.Notifications),
+    LIBRARY("Library", "Your games: where they live, how they launch, and how they get their art.", Icons.Filled.List),
+    RADIO("Radio", "Home-screen music by Rios: the station, the tracks, and the download pack.", RadioEqIcon),
+    OVERLAYS("Overlays & panels", "Everything Rift draws over other apps, and the permissions that let it.", Icons.Filled.Notifications),
     ACCOUNTS("Accounts", "The services Rift talks to. All optional, never forced.", Icons.Filled.Person),
     SYSTEM("System", "The controller, the screens, your data, and what build you're on.", Icons.Filled.Settings)
 }
@@ -309,10 +309,10 @@ private fun settingsPageForName(name: String?): SettingsPage = when (name) {
     "OVERLAYS", "CONTROLS", "CONTROL_PANEL", "CONTROL" -> SettingsPage.OVERLAYS
     "ACCOUNTS", "SOCIAL" -> SettingsPage.ACCOUNTS
     "SYSTEM", "DATA", "ABOUT_RIFT" -> SettingsPage.SYSTEM
-    else -> SettingsPage.APPEARANCE
+    else -> SettingsPage.DOWNLOADS
 }
 
-private fun settingsPageTitle(page: SettingsPage): String {
+internal fun settingsPageTitle(page: SettingsPage): String {
     val base = com.overclocked.launcher.ui.theme.themeBaseId()
     return when {
         base == "cyber" && page == SettingsPage.DOWNLOADS -> "Payloads"
@@ -321,7 +321,7 @@ private fun settingsPageTitle(page: SettingsPage): String {
     }
 }
 
-private fun settingsPageSubtitle(page: SettingsPage): String {
+internal fun settingsPageSubtitle(page: SettingsPage): String {
     val cyber = com.overclocked.launcher.ui.theme.themeBaseId() == "cyber"
     return if (cyber && page == SettingsPage.DOWNLOADS) {
         "Emulators and GPU drivers from the same Rift download sources."
@@ -637,6 +637,8 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     /** Preview only: which page opens first. */
     initialPage: String? = null,
+    /** Preview only: Downloads hub tab, "emu", "drv", or "upd". */
+    initialDownloadsTab: String? = null,
     // v0.4.2: Updates section (About page). Null in render tests — the
     // card is hidden there; MainActivity always passes the repository.
     repository: LauncherRepository? = null,
@@ -703,7 +705,8 @@ fun SettingsScreen(
             save = { it.name },
             restore = { name -> settingsPageForName(name) }
         )
-    ) { mutableStateOf(settingsPageForName(initialPage)) }
+    ) { mutableStateOf(if (initialPage == null) SettingsPage.DOWNLOADS else settingsPageForName(initialPage)) }
+    var downloadsTab by rememberSaveable { mutableStateOf(initialDownloadsTab ?: "emu") }
     // Per-page detail-pane scroll, encoded "PAGE=px;PAGE=px" so it
     // survives leaving Settings and coming back.
     var savedDetailScroll by rememberSaveable { mutableStateOf("") }
@@ -741,6 +744,7 @@ fun SettingsScreen(
         if (pageRequestCount > 0 || cyberdeckHosted || y2kHosted) {
             requestedPage?.let { name ->
                 page = settingsPageForName(name)
+                if (name == "ABOUT") downloadsTab = "upd"
             }
         }
     }
@@ -813,7 +817,8 @@ fun SettingsScreen(
     val (ccCfg, ccPerms, ccActions) = rememberCcPanelState()
     val updateAlertsOn by UpdateAlerts.enabled(context).collectAsState(initial = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedEntryId by rememberSaveable { mutableStateOf("accent_color") }
+    var selectedEntryId by rememberSaveable { mutableStateOf("emulators") }
+    var downloadPreview by remember { mutableStateOf<SettingsDownloadPreview?>(null) }
     var flashEntryId by remember { mutableStateOf<String?>(null) }
     var pendingScrollEntryId by remember { mutableStateOf<String?>(null) }
     var menuBarExpanded by rememberSaveable { mutableStateOf(false) }
@@ -882,12 +887,21 @@ fun SettingsScreen(
             "discord" -> discordExpanded = true
             "retroshelf" -> RetroshelfSettingsUiState.expanded = true
             "ochq" -> OchqSettingsUiState.expanded = true
-            "emulators" -> emulatorsExpanded = true
-            "gpu_drivers" -> driversExpanded = true
+            "emulators" -> {
+                emulatorsExpanded = true
+                downloadsTab = "emu"
+            }
+            "gpu_drivers" -> {
+                driversExpanded = true
+                downloadsTab = "drv"
+            }
         }
         if (entry.id == "rom_folders") romFoldersExpanded = true
         if (entry.id == "per_console") perConsoleExpanded = true
         if (entry.id == "about_rift") aboutExpanded = true
+        if (entry.page == SettingsPage.DOWNLOADS && entry.id in listOf("rift_auto_update", "rift_check_now", "rift_test_update_screen", "update_alerts", "daily_check_time")) {
+            downloadsTab = "upd"
+        }
         if (entry.id == "games_apps") gamesAppsOpen = true
         if (entry.id.startsWith("custom_")) {
             customizationExpanded = openCustomizationFold(customizationExpanded, entry.id)
@@ -1008,12 +1022,14 @@ fun SettingsScreen(
         else -> HostedSettingsSkin.None
     }
     CompositionLocalProvider(LocalHostedSettingsSkin provides hostedSkin) {
+    val redesign = hostedSkin == HostedSettingsSkin.None
+    val chrome: @Composable () -> Unit = {
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(hostedSkin.pageBackground())
+            .background(if (redesign) Color.Transparent else hostedSkin.pageBackground())
             .then(
-                if (cyberdeckHosted || y2kHosted) Modifier
+                if (cyberdeckHosted || y2kHosted || redesign) Modifier
                 else Modifier.background(
                     Brush.horizontalGradient(
                         listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.10f), Color.Transparent)
@@ -1021,13 +1037,48 @@ fun SettingsScreen(
                 )
             )
     ) {
-        SettingsSearchBar(
+        if (!redesign) SettingsSearchBar(
             query = searchQuery,
             onQueryChange = { searchQuery = it },
             onClear = { searchQuery = "" }
         )
-        Row(Modifier.fillMaxSize()) {
-            if (!cyberdeckHosted && !y2kHosted) SettingsRail(
+        Row(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (redesign) Modifier.padding(
+                        start = LocalSettingsMetrics.current.px(56f),
+                        top = LocalSettingsMetrics.current.px(72f),
+                        end = LocalSettingsMetrics.current.px(56f),
+                    ) else Modifier
+                )
+        ) {
+            if (!cyberdeckHosted && !y2kHosted && redesign) SettingsRedesignRail(
+                page = page,
+                searching = searching,
+                versionName = versionName,
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                onClear = { searchQuery = "" },
+                downloadsBadge = downloadsBadge,
+                tabFocusRequesters = railTabFocusRequesters,
+                onTabFocusLanded = { landedRailTab = it },
+                bottomClearance = bottomClearance,
+                onSelect = { tab ->
+                    searchQuery = ""
+                    gamesAppsOpen = false
+                    page = tab
+                    selectedEntryId = when (tab) {
+                        SettingsPage.APPEARANCE -> "accent_color"
+                        SettingsPage.THEMES -> "theme_browse"
+                        SettingsPage.RADIO -> "radio_enabled"
+                        SettingsPage.OVERLAYS -> "toasts_over_apps"
+                        SettingsPage.DOWNLOADS -> "emulators"
+                        else -> SETTING_ENTRIES.firstOrNull { it.page == tab }?.id ?: selectedEntryId
+                    }
+                }
+            )
+            else if (!cyberdeckHosted && !y2kHosted) SettingsRail(
                 bottomClearance = bottomClearance,
                 page = page,
                 searching = searching,
@@ -1049,6 +1100,7 @@ fun SettingsScreen(
                     }
                 }
             )
+            if (redesign) Spacer(Modifier.width(LocalSettingsMetrics.current.px(44f)))
             Box(
                 Modifier
                     .weight(1f)
@@ -1065,9 +1117,20 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .verticalScroll(paneScroll)
-                            .padding(start = 18.dp, top = 4.dp, end = 18.dp, bottom = 18.dp + bottomClearance)
+                            .then(if (redesign && page == SettingsPage.DOWNLOADS && !searching && !gamesAppsOpen) Modifier else Modifier.verticalScroll(paneScroll))
+                            .padding(
+                                start = if (redesign) 0.dp else 18.dp,
+                                top = if (redesign) 0.dp else 4.dp,
+                                end = if (redesign) 0.dp else 18.dp,
+                                bottom = if (redesign) bottomClearance else 18.dp + bottomClearance,
+                            )
                     ) {
+                        if (redesign && !searching && !(page == SettingsPage.DOWNLOADS && !gamesAppsOpen) && page != SettingsPage.THEMES) {
+                            SettingsRedesignHeader(settingsPageTitle(page), settingsPageSubtitle(page))
+                        }
+                        if (redesign && searching) {
+                            SettingsRedesignHeader("Search", "Results from every settings page.")
+                        }
                         if (searching) {
                             SettingsSearchResults(
                                 query = searchQuery.trim(),
@@ -1245,6 +1308,187 @@ fun SettingsScreen(
                                 apps = installedApps,
                                 overrides = appGameOverrides,
                                 onSet = onSetAppGame
+                            )
+                        } else if (redesign && page == SettingsPage.DOWNLOADS) {
+                            SettingsDownloadsHubPage(
+                                tab = when (downloadsTab) {
+                                    "drv" -> DownloadsHubTab.DRIVERS
+                                    "upd" -> DownloadsHubTab.UPDATES
+                                    else -> DownloadsHubTab.EMULATORS
+                                },
+                                onTabChange = { next ->
+                                    downloadsTab = when (next) {
+                                        DownloadsHubTab.DRIVERS -> "drv"
+                                        DownloadsHubTab.UPDATES -> "upd"
+                                        DownloadsHubTab.EMULATORS -> "emu"
+                                    }
+                                },
+                                versionName = versionName,
+                                updateUpToDate = true,
+                                onPreview = { downloadPreview = it },
+                                updatesContent = {
+                                    listOf("rift_auto_update", "rift_check_now", "rift_test_update_screen", "update_alerts", "daily_check_time").forEach { id ->
+                                        SettingsEntryContent(
+                                            entry = settingEntry(id),
+                                            inSearch = false,
+                                            selectedEntryId = selectedEntryId,
+                                            flashEntryId = flashEntryId,
+                                            onSelectEntry = { selectedEntryId = it },
+                                            onJump = ::jumpToEntry,
+                                            onRowPositioned = { eid, y -> rowPositions[eid] = y },
+                                            userName = userName,
+                                            uiScale = uiScale,
+                                            accentArgb = accentArgb,
+                                            onAccentChanged = onAccentChanged,
+                                            dockSize = dockSize,
+                                            onDockSizeSelected = onDockSizeSelected,
+                                            dockPosition = dockPosition,
+                                            onDockPositionSelected = onDockPositionSelected,
+                                            homeLayoutMode = homeLayoutMode,
+                                            onHomeLayoutModeSelected = onHomeLayoutModeSelected,
+                                            dockShowLabels = dockShowLabels,
+                                            onDockShowLabelsChanged = onDockShowLabelsChanged,
+                                            batteryDisplay = batteryDisplay,
+                                            onBatteryDisplaySelected = onBatteryDisplaySelected,
+                                            dockAutoHide = dockAutoHide,
+                                            onDockAutoHideSelected = onDockAutoHideSelected,
+                                            clock24Hour = clock24Hour,
+                                            onClock24HourChanged = onClock24HourChanged,
+                                            gridColumns = gridColumns,
+                                            onGridColumnsSelected = onGridColumnsSelected,
+                                            consoleLabelPosition = consoleLabelPosition,
+                                            onConsoleLabelPositionSelected = onConsoleLabelPositionSelected,
+                                            showGameCounts = showGameCounts,
+                                            onShowGameCountsChanged = onShowGameCountsChanged,
+                                            focusOutlineArgb = focusOutlineArgb,
+                                            focusOutlineStyle = focusOutlineStyle,
+                                            dockOpacity = dockOpacity,
+                                            onDockOpacityChanged = onDockOpacityChanged,
+                                            tileOpacity = tileOpacity,
+                                            onTileOpacityChanged = onTileOpacityChanged,
+                                            solidTiles = solidTiles,
+                                            onSolidTilesChanged = onSolidTilesChanged,
+                                            reduceEffects = reduceEffects,
+                                            onReduceEffectsChanged = onReduceEffectsChanged,
+                                            quickSettingsToggles = quickSettingsToggles,
+                                            gamesWidgetStyle = gamesWidgetStyle,
+                                            onGamesWidgetStyleChanged = onGamesWidgetStyleChanged,
+                                            backgroundValue = backgroundValue,
+                                            onProfileDialogOpenChange = { profileDialogOpen = it },
+                                            onUiScaleChanged = onUiScaleChanged,
+                                            uiSizeExpanded = uiSizeExpanded,
+                                            onUiSizeExpandedChange = { uiSizeExpanded = it },
+                                            onAccentCustomDialogOpenChange = { accentCustomDialogOpen = it },
+                                            onBackgroundDialogOpenChange = { backgroundDialogOpen = it },
+                                            onFocusOutlineColorChanged = onFocusOutlineColorChanged,
+                                            onFocusOutlineStyleChanged = onFocusOutlineStyleChanged,
+                                            focusOutlineThickness = focusOutlineThickness,
+                                            onFocusOutlineThicknessChanged = onFocusOutlineThicknessChanged,
+                                            focusOutlineExpanded = focusOutlineExpanded,
+                                            onFocusOutlineExpandedChange = { focusOutlineExpanded = it },
+                                            onQuickSettingsTogglesChanged = onQuickSettingsTogglesChanged,
+                                            quickTogglesExpanded = quickTogglesExpanded,
+                                            onQuickTogglesExpandedChange = { quickTogglesExpanded = it },
+                                            menuBarExpanded = menuBarExpanded,
+                                            onMenuBarExpandedChange = { menuBarExpanded = it },
+                                            consoleDefaultEmulators = consoleDefaultEmulators,
+                                            onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+                                            consoleDriveModes = consoleDriveModes,
+                                            onConsoleDriveModeSelected = onConsoleDriveModeSelected,
+                                            consoleArtwork = consoleArtwork,
+                                            onChangeConsoleArtwork = onChangeConsoleArtwork,
+                                            onScrapeConsoleArtwork = onScrapeConsoleArtwork,
+                                            onRemoveConsoleArtwork = onRemoveConsoleArtwork,
+                                            installedApps = installedApps,
+                                            appGameOverrides = appGameOverrides,
+                                            onOpenPlatforms = onOpenPlatforms,
+                                            romFolders = romFolders,
+                                            parentRomFolder = parentRomFolder,
+                                            parentMatchedSystems = parentMatchedSystems,
+                                            games = games,
+                                            onPickFolder = onPickFolder,
+                                            onUnlinkFolder = onUnlinkFolder,
+                                            onPickParentFolder = onPickParentFolder,
+                                            onUnlinkParentFolder = onUnlinkParentFolder,
+                                            droidDeckFolder = droidDeckFolder,
+                                            droidDeckGameCount = droidDeckGameCount,
+                                            onPickDroidDeckFolder = onPickDroidDeckFolder,
+                                            onRescan = onRescan,
+                                            scanning = scanning,
+                                            accent = accent,
+                                            showPerConsoleLinking = showPerConsoleLinking,
+                                            onShowPerConsoleLinkingChange = { showPerConsoleLinking = it },
+                                            romFoldersExpanded = romFoldersExpanded,
+                                            onRomFoldersExpandedChange = { romFoldersExpanded = it },
+                                            perConsoleExpanded = perConsoleExpanded,
+                                            onPerConsoleExpandedChange = { perConsoleExpanded = it },
+                                            onOpenGamesApps = { gamesAppsOpen = true },
+                                            gamesAppsRowFocus = gamesAppsRowFocus,
+                                            onSetAppGame = onSetAppGame,
+                                            platformsRowFocus = platformsRowFocus,
+                                            onRestorePlatformsFocusChange = { restorePlatformsFocus = it },
+                                            steamGridDbKey = steamGridDbKey,
+                                            keyValid = keyValid,
+                                            metadataCreds = metadataCreds,
+                                            metadataScrapeStatus = metadataScrapeStatus,
+                                            metadataScraping = metadataScraping,
+                                            onScrapeAllMetadata = onScrapeAllMetadata,
+                                            onOpenArtwork = onOpenArtwork,
+                                            onApiKeyDialogOpenChange = { apiKeyDialogOpen = it },
+                                            onMetadataDialogSourceChange = { metadataDialogSource = it },
+                                            metadataSourcesExpanded = metadataSourcesExpanded,
+                                            onMetadataSourcesExpandedChange = { metadataSourcesExpanded = it },
+                                            repository = repository,
+                                            updateAutoDownload = updateAutoDownload,
+                                            onUpdateAutoDownloadConsumed = onUpdateAutoDownloadConsumed,
+                                            onUpdateAvailable = onUpdateAvailable,
+                                            raScope = raScope,
+                                            context = context,
+                                            emulatorsExpanded = emulatorsExpanded,
+                                            onEmulatorsExpandedChange = { emulatorsExpanded = it },
+                                            driversExpanded = driversExpanded,
+                                            onDriversExpandedChange = { driversExpanded = it },
+                                            toastOverlayEnabled = toastOverlayEnabled,
+                                            onToastOverlayChanged = onToastOverlayChanged,
+                                            lockScreenEnabled = lockScreenEnabled,
+                                            onLockScreenChanged = onLockScreenChanged,
+                                            lockScreenWidgets = lockScreenWidgets,
+                                            overlayGranted = overlayGranted,
+                                            notificationAccessGranted = notificationAccessGranted,
+                                            onOpenOverlaySettings = onOpenOverlaySettings,
+                                            onOpenNotificationAccessSettings = onOpenNotificationAccessSettings,
+                                            onLockScreenWidgetsChanged = onLockScreenWidgetsChanged,
+                                            lockWidgetsExpanded = lockWidgetsExpanded,
+                                            onLockWidgetsExpandedChange = { lockWidgetsExpanded = it },
+                                            fingerprintAccessGranted = fingerprintAccessGranted,
+                                            ccCfg = ccCfg,
+                                            ccPerms = ccPerms,
+                                            ccActions = ccActions,
+                                            panelAppearanceExpanded = panelAppearanceExpanded,
+                                            onPanelAppearanceExpandedChange = { panelAppearanceExpanded = it },
+                                            steamId64 = steamId64,
+                                            steamDisplayName = steamDisplayName,
+                                            raUsername = raUsername,
+                                            discordConnected = discordConnected,
+                                            discordResetArmed = discordResetArmed,
+                                            onDiscordResetArmedChange = { discordResetArmed = it },
+                                            onSteamSignInDialogOpenChange = { steamSignInDialogOpen = it },
+                                            onRaSignInDialogOpenChange = { raSignInDialogOpen = it },
+                                            discordExpanded = discordExpanded,
+                                            onDiscordExpandedChange = { discordExpanded = it },
+                                            controllerType = controllerType,
+                                            onControllerTypeSelected = onControllerTypeSelected,
+                                            showControllerHints = showControllerHints,
+                                            onShowControllerHintsChanged = onShowControllerHintsChanged,
+                                            dataFolderUri = dataFolderUri,
+                                            onOpenSetup = onOpenSetup,
+                                            dataFolderPicker = dataFolderPicker,
+                                            aboutExpanded = aboutExpanded,
+                                            onAboutExpandedChange = { aboutExpanded = it },
+                                            versionName = versionName
+                                        )
+                                    }
+                                },
                             )
                         } else {
                             SettingsTabPane(
@@ -1425,7 +1669,28 @@ fun SettingsScreen(
                     }
                 }
             }
-            if (!searching && (page == SettingsPage.APPEARANCE || page == SettingsPage.OVERLAYS)) {
+            if (redesign && !searching && page != SettingsPage.SYSTEM && page != SettingsPage.THEMES) {
+                Spacer(Modifier.width(LocalSettingsMetrics.current.px(40f)))
+                SettingsRedesignPreview(
+                    page = page,
+                    userName = userName,
+                    accentName = accentName,
+                    uiScalePercent = uiDisplayPercent(uiScale),
+                    tileOpacity = tileOpacity,
+                    solidTiles = solidTiles,
+                    downloadPreview = downloadPreview ?: downloadsPreviewFallback(page, downloadsTab),
+                    themeName = activeTheme.name,
+                    accounts = listOf(
+                        "RetroAchievements · ${if (raUsername != null) "Signed in" else "Not signed in"}",
+                        "Steam · ${if (steamId64.isNotBlank() || steamDisplayName.isNotBlank()) "Signed in" else "Not signed in"}",
+                        "Discord · ${if (discordConnected) "Linked" else "Not linked"}",
+                        "Retroshelf · ${if (retroshelfState.linked) "Linked" else "Not linked"}",
+                        "Nexus · ${if (ochqState.linked) "Signed in" else "Not signed in"}",
+                    ),
+                    radioNote = statusLineFor(SettingsPage.RADIO),
+                    bottomClearance = bottomClearance,
+                )
+            } else if (!redesign && !searching && (page == SettingsPage.APPEARANCE || page == SettingsPage.OVERLAYS)) {
                 SettingsPreviewPane(
                     bottomClearance = bottomClearance,
                     page = page,
@@ -1447,6 +1712,8 @@ fun SettingsScreen(
             }
         }
     }
+    }
+    if (redesign) SettingsRedesignHost(reduceEffects) { chrome() } else chrome()
 
     // ---- Dialogs (one per text / slider / multi-choice option) ----
 
@@ -1794,12 +2061,14 @@ private fun SettingsTabPane(
         return
     }
     val skin = hostedSettingsSkin()
-    val pageTitle = when (skin) {
-        HostedSettingsSkin.Cyber -> "tty1 · ${settingsPageTitle(page).lowercase()}"
-        else -> settingsPageTitle(page)
+    if (skin != HostedSettingsSkin.None) {
+        val pageTitle = when (skin) {
+            HostedSettingsSkin.Cyber -> "tty1 · ${settingsPageTitle(page).lowercase()}"
+            else -> settingsPageTitle(page)
+        }
+        Text(pageTitle, style = skin.titleStyle(19f))
+        Text(settingsPageSubtitle(page), style = skin.bodyStyle(12f, 600, skin.textFaint()), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     }
-    Text(pageTitle, style = skin.titleStyle(19f))
-    Text(settingsPageSubtitle(page), style = skin.bodyStyle(12f, 600, skin.textFaint()), modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
     if (page == SettingsPage.OVERLAYS) {
         // Real beta notice retained above the Control center group.
         // The entry renderer draws it in the Control center group.
@@ -1917,6 +2186,18 @@ private fun SettingsSearchResults(
 private fun SettingsGroupHead(text: String) {
     val skin = hostedSettingsSkin()
     val label = if (skin == HostedSettingsSkin.Cyber) "// ${text.uppercase()}" else text.uppercase()
+    if (skin == HostedSettingsSkin.None) {
+        val m = LocalSettingsMetrics.current
+        Row(
+            Modifier.fillMaxWidth().padding(top = m.px(26f), bottom = m.px(4f)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(m.px(14f)),
+        ) {
+            Text(text.uppercase(), style = settingsMono(13f, 600, LocalAccentColor.current))
+            Box(Modifier.weight(1f).height(1.dp).background(SettingsLine))
+        }
+        return
+    }
     Text(
         label,
         style = skin.groupHeadStyle(LocalAccentColor.current),
@@ -1936,6 +2217,10 @@ private fun CustomizationSubhead(text: String) {
 @Composable
 internal fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
     val skin = hostedSettingsSkin()
+    if (skin == HostedSettingsSkin.None) {
+        Column(Modifier.fillMaxWidth(), content = content)
+        return
+    }
     val shape = skin.cardShape()
     Column(
         Modifier
@@ -1999,10 +2284,14 @@ private fun SettingsRowShell(
 ) {
     val accent = LocalAccentColor.current
     val skin = hostedSettingsSkin()
+    val redesign = skin == HostedSettingsSkin.None
+    val m = LocalSettingsMetrics.current
     val entryFocusRequester = if (!child) LocalSettingsEntryFocusRequester.current else null
     val rowTakesFocus = enabled && onClick != null
     var focused by remember { mutableStateOf(false) }
     val bg = when {
+        redesign && (focused || flash) -> Color.White.copy(alpha = 0.035f)
+        redesign -> Color.Transparent
         flash || selected || focused -> skin.selectedRowFill(accent)
         child -> skin.elevated().copy(alpha = 0.45f)
         else -> Color.Transparent
@@ -2012,14 +2301,15 @@ private fun SettingsRowShell(
         skin == HostedSettingsSkin.Y2k && (selected || focused) -> Color(0xFF04203A)
         else -> skin.textPrimary()
     }
-    val descColor = if (skin == HostedSettingsSkin.Y2k && (selected || focused)) Color(0xFF04203A) else skin.textMuted()
+    val descColor = if (skin == HostedSettingsSkin.Y2k && (selected || focused)) Color(0xFF04203A) else if (redesign) SettingsMuted else skin.textMuted()
+    Column(Modifier.fillMaxWidth()) {
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = if (child) 50.dp else 53.dp)
-            .then(if (skin == HostedSettingsSkin.Y2k) Modifier.clip(skin.rowShape()) else Modifier)
+            .heightIn(min = if (redesign) m.px(if (child) 66f else 74f) else if (child) 50.dp else 53.dp)
+            .then(if (skin == HostedSettingsSkin.Y2k) Modifier.clip(skin.rowShape()) else if (redesign) Modifier.clip(RoundedCornerShape(m.px(12f))) else Modifier)
             .background(bg)
-            .then(if (flash) Modifier.border(1.5.dp, accent, if (skin == HostedSettingsSkin.Cyber) ChamferShape(0.dp) else skin.rowShape()) else Modifier)
+            .then(if (flash && !redesign) Modifier.border(1.5.dp, accent, if (skin == HostedSettingsSkin.Cyber) ChamferShape(0.dp) else skin.rowShape()) else Modifier)
             .then(if (skin == HostedSettingsSkin.Cyber && (selected || focused)) Modifier.border(1.dp, Color(0xFF00F0FF)) else Modifier)
             .onGloballyPositioned { onRowPositioned(entry.id, it.positionInRoot().y) }
             .onFocusChanged { focused = it.hasFocus; if (it.hasFocus) onSelectEntry(entry.id) }
@@ -2027,45 +2317,59 @@ private fun SettingsRowShell(
                 if (rowTakesFocus) {
                     Modifier
                         .then(if (entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
-                        .focusOutline(skin.rowFocusRadius())
+                        .focusOutline(if (redesign) m.px(12f) else skin.rowFocusRadius())
                         .clickable { onSelectEntry(entry.id); onClick!!() }
                 } else Modifier
             )
-            .padding(start = if (child) 34.dp else 14.dp, top = 9.dp, end = 14.dp, bottom = 9.dp),
+            .padding(
+                start = if (redesign) m.px(if (child) 44f else 14f) else if (child) 34.dp else 14.dp,
+                top = if (redesign) m.px(12f) else 9.dp,
+                end = if (redesign) m.px(14f) else 14.dp,
+                bottom = if (redesign) m.px(12f) else 9.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (selected || focused) {
+        if (!redesign && (selected || focused)) {
             Box(Modifier.width(3.dp).height(34.dp).background(if (skin == HostedSettingsSkin.Cyber) Color(0xFFFFE14A) else accent))
             Spacer(Modifier.width(11.dp))
         }
         Column(Modifier.weight(1f)) {
             Text(
-                highlightedText(entry.name, tokens, accent),
-                style = skin.bodyStyle(if (child) 12.5f else 13.5f, if (child) 600 else 700, titleColor)
+                highlightedText(settingsCopy(entry.name), tokens, accent),
+                style = if (redesign) settingsTitle(if (child) 19f else 21f, 600, titleColor) else skin.bodyStyle(if (child) 12.5f else 13.5f, if (child) 600 else 700, titleColor)
             )
             if (entry.description.isNotEmpty()) {
                 Text(
-                    highlightedText(entry.description, tokens, accent),
-                    style = skin.bodyStyle(11.5f, 500, descColor)
+                    highlightedText(settingsCopy(entry.description), tokens, accent),
+                    style = if (redesign) settingsBody(15.5f, 500, descColor) else skin.bodyStyle(11.5f, 500, descColor),
+                    modifier = if (redesign) Modifier.padding(top = m.px(5f)) else Modifier,
                 )
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(if (redesign) m.px(24f) else 14.dp))
         androidx.compose.runtime.CompositionLocalProvider(
             LocalSettingsEntryFocusRequester provides if (!rowTakesFocus) entryFocusRequester else null
         ) {
             trailing()
         }
     }
+    if (redesign) Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsLine))
+    }
 }
 
 @Composable
 private fun SettingsValueTrailing(value: String) {
     val skin = hostedSettingsSkin()
+    val redesign = skin == HostedSettingsSkin.None
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(value, style = skin.bodyStyle(12.5f, 700, skin.textMuted()), maxLines = 1)
-        Spacer(Modifier.width(4.dp))
-        Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = skin.textMuted(), modifier = Modifier.size(15.dp))
+        Text(
+            value,
+            style = if (redesign) settingsBody(17f, 600, SettingsSec) else skin.bodyStyle(12.5f, 700, skin.textMuted()),
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(if (redesign) LocalSettingsMetrics.current.px(8f) else 4.dp))
+        if (redesign) Text("›", style = settingsBody(26f, 500, SettingsMuted))
+        else Icon(Icons.Filled.KeyboardArrowRight, contentDescription = null, tint = skin.textMuted(), modifier = Modifier.size(15.dp))
     }
 }
 
@@ -2073,8 +2377,36 @@ private fun SettingsValueTrailing(value: String) {
 internal fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val accent = LocalAccentColor.current
     val skin = hostedSettingsSkin()
-    val shape = skin.controlShape()
     val entryRequester = LocalSettingsEntryFocusRequester.current
+    if (skin == HostedSettingsSkin.None) {
+        val m = LocalSettingsMetrics.current
+        val reduce = LocalSettingsReduceMotion.current
+        val knobX by androidx.compose.animation.core.animateDpAsState(
+            targetValue = if (checked) m.px(26f) else 0.dp,
+            animationSpec = androidx.compose.animation.core.tween(if (reduce) 0 else 240),
+            label = "toggleKnob",
+        )
+        Box(
+            Modifier
+                .width(m.px(58f))
+                .height(m.px(32f))
+                .clip(RoundedCornerShape(99.dp))
+                .background(if (checked) accent else Color.White.copy(alpha = 0.14f))
+                .then(if (entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
+                .focusOutline()
+                .clickable { onCheckedChange(!checked) }
+                .padding(m.px(4f)),
+        ) {
+            Box(
+                Modifier
+                    .offset(x = knobX)
+                    .size(m.px(24f))
+                    .background(Color.White, CircleShape),
+            )
+        }
+        return
+    }
+    val shape = skin.controlShape()
     Box(
         Modifier
             .width(50.dp)
@@ -2101,6 +2433,10 @@ internal fun SettingsToggle(checked: Boolean, onCheckedChange: (Boolean) -> Unit
 internal fun SettingsSegmented(options: List<String>, selected: String, onSelect: (String) -> Unit) {
     val accent = LocalAccentColor.current
     val skin = hostedSettingsSkin()
+    if (skin == HostedSettingsSkin.None) {
+        SettingsOpenSegmented(options, selected, onSelect)
+        return
+    }
     val shape = skin.controlShape()
     val entryRequester = LocalSettingsEntryFocusRequester.current
     Row(
@@ -2458,11 +2794,14 @@ internal fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, w
             currentOnValueChange.value(snapped)
         }
     }
+    val redesignSlider = hostedSettingsSkin() == HostedSettingsSkin.None
+    val sliderMetrics = LocalSettingsMetrics.current
+    val sliderWidth = if (redesignSlider) sliderMetrics.px(272f) else width
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.alpha(if (enabled) 1f else 0.4f)) {
         Box(
             Modifier
-                .width(width)
-                .height(40.dp)
+                .width(sliderWidth)
+                .height(if (redesignSlider) sliderMetrics.px(40f) else 40.dp)
                 .onPreviewKeyEvent { e ->
                     if (!enabled) return@onPreviewKeyEvent false
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -2507,23 +2846,53 @@ internal fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, w
         ) {
             val skin = hostedSettingsSkin()
             val track = if (skin == HostedSettingsSkin.Cyber) ChamferShape(2.dp) else RoundedCornerShape(99.dp)
-            Box(Modifier.fillMaxWidth().height(6.dp).background(skin.elevated(), track))
-            Box(Modifier.fillMaxWidth(fraction).height(6.dp).background(if (skin == HostedSettingsSkin.Y2k) Color(0xFF38E4FF) else accent, track))
+            val trackH = if (redesignSlider) sliderMetrics.px(6f) else 6.dp
+            Box(Modifier.fillMaxWidth().height(trackH).background(if (redesignSlider) Color.White.copy(alpha = 0.12f) else skin.elevated(), track))
+            Box(Modifier.fillMaxWidth(fraction).height(trackH).background(if (skin == HostedSettingsSkin.Y2k) Color(0xFF38E4FF) else accent, track))
             Box(Modifier.fillMaxWidth(fraction.coerceIn(0.08f, 1f)), contentAlignment = Alignment.CenterEnd) {
-                Box(Modifier.size(16.dp).background(Color.White, if (skin == HostedSettingsSkin.Cyber) ChamferShape(3.dp) else CircleShape))
+                Box(Modifier.size(if (redesignSlider) sliderMetrics.px(22f) else 16.dp).background(Color.White, if (skin == HostedSettingsSkin.Cyber) ChamferShape(3.dp) else CircleShape))
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Text("${(shown * 100).toInt()}%", style = com.overclocked.launcher.controlcenter.mono(11f, 700, readoutColor), modifier = Modifier.width(36.dp))
+        Spacer(Modifier.width(if (redesignSlider) sliderMetrics.px(16f) else 8.dp))
+        Text(
+            "${(shown * 100).toInt()}%",
+            style = if (redesignSlider) settingsMono(16f, 600, SettingsSec) else com.overclocked.launcher.controlcenter.mono(11f, 700, readoutColor),
+            modifier = Modifier.width(if (redesignSlider) sliderMetrics.px(58f) else 36.dp),
+        )
     }
 }
 
 @Composable
 private fun SettingsSwatches(accentArgb: Int, onAccentChanged: (Int) -> Unit, onCustomClick: () -> Unit) {
     val entryRequester = LocalSettingsEntryFocusRequester.current
-    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        ACCENT_PRESETS.forEachIndexed { index, (_, argb) ->
-            Box(
+    val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
+    val m = LocalSettingsMetrics.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (redesign) m.px(10f) else 7.dp),
+        modifier = if (redesign) Modifier.horizontalScroll(rememberScrollState()) else Modifier,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ACCENT_PRESETS.forEachIndexed { index, (name, argb) ->
+            if (redesign) {
+                Row(
+                    Modifier
+                        .then(if (index == 0 && entryRequester != null) Modifier.focusRequester(entryRequester) else Modifier)
+                        .focusOutline()
+                        .clickable { onAccentChanged(argb) }
+                        .padding(vertical = m.px(6f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(m.px(8f)),
+                ) {
+                    Box(
+                        Modifier
+                            .size(m.px(16f))
+                            .clip(CircleShape)
+                            .background(Color(argb), CircleShape)
+                            .then(if (argb == accentArgb) Modifier.border(m.px(2f), Color.White, CircleShape) else Modifier),
+                    )
+                    Text(name, style = settingsBody(16f, 600, if (argb == accentArgb) SettingsText else SettingsMuted), maxLines = 1)
+                }
+            } else Box(
                 Modifier
                     .size(24.dp)
                     .clip(RoundedCornerShape(8.dp))
@@ -2551,12 +2920,20 @@ private fun SettingsSwatches(accentArgb: Int, onAccentChanged: (Int) -> Unit, on
 @Composable
 internal fun SettingsFoldTrailing(expanded: Boolean, value: String? = null) {
     val skin = hostedSettingsSkin()
+    val redesign = skin == HostedSettingsSkin.None
+    val m = LocalSettingsMetrics.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (value != null) {
-            Text(value, style = skin.bodyStyle(12.5f, 700, skin.textMuted()), maxLines = 1)
-            Spacer(Modifier.width(4.dp))
+            Text(
+                value,
+                style = if (redesign) settingsBody(17f, 600, SettingsSec) else skin.bodyStyle(12.5f, 700, skin.textMuted()),
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(if (redesign) m.px(8f) else 4.dp))
         }
-        Icon(
+        if (redesign) {
+            Text("›", style = settingsBody(26f, 500, SettingsMuted))
+        } else Icon(
             if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
             contentDescription = null,
             tint = skin.textMuted(),
@@ -3539,7 +3916,30 @@ private fun SettingsEntryContent(
         "home_background" -> row({ onBackgroundDialogOpenChange(true) }) { SettingsValueTrailing(backgroundValue) }
         "accent_color" -> row { SettingsSwatches(accentArgb, onAccentChanged) { onAccentCustomDialogOpenChange(true) } }
         "focus_outline" -> {
-            row({ if (inSearch) onJump(entry) else onFocusOutlineExpandedChange(!focusOutlineExpanded) }) { SettingsFoldTrailing(focusOutlineExpanded, (focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Follows accent") + " · ${focusOutlineStyle.label}") }
+            if (hostedSettingsSkin() == HostedSettingsSkin.None && !inSearch) {
+                row({ onFocusOutlineExpandedChange(!focusOutlineExpanded) }) {
+                    SettingsSegmented(
+                        listOf("Full outline", "Corners only", "Partial", "Underline"),
+                        when (focusOutlineStyle) {
+                            FocusOutlineStyle.CORNERS -> "Corners only"
+                            FocusOutlineStyle.PARTIAL -> "Partial"
+                            FocusOutlineStyle.UNDERLINE -> "Underline"
+                            else -> "Full outline"
+                        },
+                    ) { label ->
+                        onFocusOutlineStyleChanged(
+                            when (label) {
+                                "Corners only" -> FocusOutlineStyle.CORNERS
+                                "Partial" -> FocusOutlineStyle.PARTIAL
+                                "Underline" -> FocusOutlineStyle.UNDERLINE
+                                else -> FocusOutlineStyle.FULL
+                            },
+                        )
+                    }
+                }
+            } else {
+                row({ if (inSearch) onJump(entry) else onFocusOutlineExpandedChange(!focusOutlineExpanded) }) { SettingsFoldTrailing(focusOutlineExpanded, (focusOutlineArgb?.let { "#%06X".format(it and 0xFFFFFF) } ?: "Follows accent") + " · ${focusOutlineStyle.label}") }
+            }
             if (!inSearch && focusOutlineExpanded) {
                 FocusOutlineFold(accentArgb, focusOutlineArgb, onFocusOutlineColorChanged, focusOutlineStyle, onFocusOutlineStyleChanged, focusOutlineThickness, onFocusOutlineThicknessChanged)
             }
@@ -5816,7 +6216,7 @@ private fun SettingValueRow(
 }
 
 /** "3:42 PM" for rate-limit reset times. */
-private fun formatClockTime(epochMs: Long): String =
+internal fun formatClockTime(epochMs: Long): String =
     java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault())
         .format(java.util.Date(epochMs))
 
@@ -5830,7 +6230,7 @@ private fun formatScheduleTime(hour: Int, minute: Int): String {
 }
 
 /** "Updated … ago" for the Downloads refresh status. */
-private fun formatDownloadAgo(fetchedAtMs: Long): String {
+internal fun formatDownloadAgo(fetchedAtMs: Long): String {
     if (fetchedAtMs <= 0L) return "never"
     val mins = (System.currentTimeMillis() - fetchedAtMs) / 60_000L
     return when {
@@ -6013,7 +6413,7 @@ private fun driverFileDisplayName(name: String, sharedPrefix: String): Annotated
 }
 
 @Composable
-private fun DriverVersionsDialog(
+internal fun DriverVersionsDialog(
     driver: DriverEntry,
     siteChecked: String?,
     liveTags: Set<String> = emptySet(),
@@ -6411,7 +6811,7 @@ private fun DriverFileRow(
                 ) {
                     Icon(CcIcons.CheckBold, contentDescription = null, tint = DriverPopupGreen, modifier = Modifier.size((1.15f * u).dp))
                     Text(
-                        "Installed",
+                        "Saved",
                         style = com.overclocked.launcher.controlcenter.sans(1.1f * u, 800, DriverPopupGreen),
                         maxLines = 1
                     )

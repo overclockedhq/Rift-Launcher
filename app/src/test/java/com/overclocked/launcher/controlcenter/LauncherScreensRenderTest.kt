@@ -513,6 +513,51 @@ class LauncherScreensRenderTest {
         }
     }
 
+    @Test fun settingsRedesignDownloads() = shoot("settings-redesign-downloads") {
+        Frame(3) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = "DOWNLOADS", initialDownloadsTab = "emu",
+            )
+        }
+    }
+
+    @Test fun settingsRedesignGpuDrivers() = shoot("settings-redesign-gpu-drivers") {
+        Frame(3) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = "DOWNLOADS", initialDownloadsTab = "drv",
+            )
+        }
+    }
+
+    @Test fun settingsRedesignAppearance() = shoot("settings-redesign-appearance") {
+        Frame(3) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = "APPEARANCE",
+            )
+        }
+    }
+
     @Test fun v042SettingsAbout() = shoot("42a-settings-sidebar-about") {
         Frame(3) {
             SettingsScreen(
