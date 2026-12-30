@@ -5,14 +5,7 @@ import androidx.compose.foundation.combinedClickable as foundationCombinedClicka
 import androidx.compose.foundation.clickable as foundationClickable
 import androidx.compose.foundation.Indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.Role
 
 /**
@@ -26,19 +19,7 @@ import androidx.compose.ui.semantics.Role
  * every clickable in the launcher draws the ring whatever its call site
  * looks like.
  */
-private fun Modifier.focusRingBefore(): Modifier = composed {
-    val color = LocalFocusOutlineColor.current
-    val style = LocalFocusOutlineStyle.current
-    val thicknessDp = LocalFocusOutlineThickness.current
-    val ready = LocalFocusOutlineReady.current
-    var focused by remember { mutableStateOf(false) }
-    this
-        .onFocusChanged { focused = it.isFocused }
-        .drawWithContent {
-            drawContent()
-            if (focused && ready) drawFocusOutline(color, style, thicknessDp)
-        }
-}
+private fun Modifier.focusRingBefore(): Modifier = this.focusOutline()
 
 fun Modifier.clickable(
     enabled: Boolean = true,

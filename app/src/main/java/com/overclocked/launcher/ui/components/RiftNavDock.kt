@@ -136,7 +136,6 @@ fun RiftNavDock(
     dockSize: DockSize,
     dockPosition: DockPosition,
     showShoulders: Boolean,
-    opacity: Float = 1f,
     homeFocusRequester: FocusRequester? = null,
     onHome: () -> Unit,
     onGames: () -> Unit,
@@ -168,47 +167,15 @@ fun RiftNavDock(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
     ) {
         // Scale from this dock's laid-out width. On a device that matches the
         // window. In Paparazzi the window is one quadrant, so view width would
         // shrink the dock even though the scene is the full 1920 canvas.
         val canvas = (maxWidth.value / 1920f).coerceAtLeast(0.2f)
-        val dockWidth = maxWidth
         val s = canvas * mul
         fun px(v: Float): Dp = (v * s).dp
         val tabW = 74f * s
         Box(Modifier.fillMaxWidth().height(px(if (middle) 122f else 114f))) {
-        val shadeW = px(760f)
-        val shadeH = px(180f)
-        val shadeLeft = when (dockPosition) {
-            DockPosition.LEFT -> px(-5f)
-            DockPosition.CENTER -> ((dockWidth - shadeW) / 2)
-            DockPosition.RIGHT -> dockWidth - shadeW + px(5f)
-        }
-        Box(
-            Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = shadeLeft)
-                .size(shadeW, shadeH)
-                .graphicsLayer { }
-        ) {
-            Canvas(Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0f to Color(0xD10A080D),
-                            0.32f to Color(0xBA0A080D),
-                            0.62f to Color(0x6B0A080D),
-                            1f to Color.Transparent,
-                        ),
-                        center = Offset(size.width / 2f, size.height),
-                        radius = size.width * 0.5f,
-                    )
-                )
-            }
-        }
-
         val navAlign = when (dockPosition) {
             DockPosition.LEFT -> Alignment.BottomStart
             DockPosition.CENTER -> Alignment.BottomCenter

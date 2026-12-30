@@ -539,7 +539,7 @@ fun AppDrawerTab(
                         .offset(x = px(112f), y = px(240f))
                         .width(px(1768f))
                         .height(px(716f))
-                        .clip(RoundedCornerShape(0.dp))
+                        .graphicsLayer { clip = false }
                 ) {
                     LazyVerticalGrid(
                         state = gridState,
@@ -607,19 +607,14 @@ fun AppDrawerTab(
                     motionReduced = motionReduced,
                     zoneFocused = zone == AllAppsZone.ALPHA,
                     focusRequester = alphaFocus,
-                    onLetter = { letter, dragging ->
+                    onLetter = { letter, _ ->
                         scrubbing = true
-                        jumpToLetter(letter, keepAlpha = dragging || zone == AllAppsZone.ALPHA, showBubble = true)
+                        jumpToLetter(letter, keepAlpha = false, showBubble = true)
                     },
                     onScrubEnd = {
-                        sliderScope.launch {
-                            delay(500)
-                            if (zone != AllAppsZone.ALPHA) {
-                                scrubbing = false
-                                bubbleLetter = null
-                                scrubLetter = null
-                            }
-                        }
+                        scrubbing = false
+                        bubbleLetter = null
+                        if (zone != AllAppsZone.ALPHA) scrubLetter = null
                     },
                     onBubbleY = { bubbleY = it }
                 )
@@ -857,11 +852,17 @@ private fun AllAppsAlphabetRail(
                 railHeight = it.size.height.toFloat().coerceAtLeast(1f)
             }
             .pointerInput(letters) {
-                detectTapGestures { offset ->
-                    val idx = ((offset.y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
-                    onLetter(letters[idx], false)
-                    onScrubEnd()
-                }
+                detectTapGestures(
+                    onPress = { offset ->
+                        val idx = ((offset.y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        onLetter(letters[idx], false)
+                        try {
+                            awaitRelease()
+                        } finally {
+                            onScrubEnd()
+                        }
+                    }
+                )
             }
             .pointerInput(letters) {
                 detectDragGestures(
@@ -881,11 +882,11 @@ private fun AllAppsAlphabetRail(
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
-                        if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
-                            val y = event.changes.firstOrNull()?.position?.y ?: continue
-                            val idx = ((y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        val change = event.changes.firstOrNull() ?: continue
+                        if (change.pressed && (event.type == PointerEventType.Move || event.type == PointerEventType.Press)) {
+                            val idx = ((change.position.y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
                             onLetter(letters[idx], true)
-                        } else if (event.type == PointerEventType.Exit) {
+                        } else if (!change.pressed && (event.type == PointerEventType.Release || event.type == PointerEventType.Exit)) {
                             onScrubEnd()
                         }
                     }
@@ -910,8 +911,9 @@ private fun AllAppsAlphabetRail(
             letters.forEachIndexed { i, letter ->
                 val d = abs(i - center)
                 val w = if (d <= 3) ((1.0 + cos(PI * d / 4.0)) / 2.0).toFloat() else 0f
-                val targetScale = 1f + (if (scrubbing) 0.9f else 0.55f) * w
-                val targetShift = (if (scrubbing) 25f else 12f) * w * scale
+                val live = scrubbing || zoneFocused
+                val targetScale = if (live) 1f + (if (scrubbing) 0.9f else 0.55f) * w else 1f
+                val targetShift = if (live) (if (scrubbing) 25f else 12f) * w * scale else 0f
                 val animScale by animateFloatAsState(
                     targetScale,
                     tween(if (motionReduced) 0 else 220, easing = AllAppsEase),
@@ -924,7 +926,7 @@ private fun AllAppsAlphabetRail(
                 )
                 val presentLetter = letter in present
                 val color = when {
-                    i == center -> accent
+                    live && i == center -> accent
                     scrubbing && d in 1..2 -> AllAppsText
                     presentLetter -> AllAppsLetter
                     else -> AllAppsLetterMissing.copy(alpha = 0.43f)
@@ -1050,26 +1052,16 @@ private fun GridAppTile(
         animationSpec = tween(if (motionReduced) 0 else 260, easing = AllAppsEase),
         label = "label-y"
     )
-    val outline = remember { Animatable(if (focusedPreview) 1f else 0f) }
-    val pulse = remember { Animatable(0f) }
     val shine = remember { Animatable(0f) }
     LaunchedEffect(focused, motionReduced) {
         if (focused) {
             if (motionReduced) {
-                outline.snapTo(1f)
-                pulse.snapTo(0f)
                 shine.snapTo(0f)
             } else {
-                outline.snapTo(0f)
-                pulse.snapTo(0f)
                 shine.snapTo(0f)
-                launch { outline.animateTo(1f, tween(300, easing = AllAppsEase)) }
-                launch { pulse.animateTo(1f, tween(300, easing = AllAppsEase)) }
-                launch { shine.animateTo(1f, tween(300, easing = AllAppsEase)) }
+                shine.animateTo(1f, tween(300, easing = AllAppsEase))
             }
         } else {
-            outline.snapTo(0f)
-            pulse.snapTo(0f)
             shine.snapTo(0f)
         }
     }
@@ -1123,7 +1115,9 @@ private fun GridAppTile(
                     translationY = liftY
                     scaleX = lift
                     scaleY = lift
+                    clip = false
                 }
+                .focusOutline(cornerRadius = iconRadius, focused = focused, outset = px(8f))
                 .registerResumeTile("app:${app.packageName}"),
             contentAlignment = Alignment.Center
         ) {
@@ -1158,44 +1152,6 @@ private fun GridAppTile(
                 )
                 if (focused) {
                     ResumeChip(Modifier.size(iconSize), compact = true)
-                }
-            }
-            if (focused || outline.value > 0f) {
-                val gap = px(11f)
-                Canvas(Modifier.size(iconSize + gap * 2).offset(x = -gap, y = -gap)) {
-                    val strokePx = px(4f).toPx()
-                    val haloPx = px(8f).toPx()
-                    val inset = haloPx / 2f
-                    val radius = px(39f).toPx()
-                    val path = Path().apply {
-                        addRoundRect(
-                            RoundRect(
-                                left = inset,
-                                top = inset,
-                                right = size.width - inset,
-                                bottom = size.height - inset,
-                                cornerRadius = CornerRadius(radius, radius)
-                            )
-                        )
-                    }
-                    drawPath(path, Color(0xB8121116), style = Stroke(haloPx, cap = StrokeCap.Round))
-                    val measure = PathMeasure()
-                    measure.setPath(path, false)
-                    val drawn = Path()
-                    measure.getSegment(0f, measure.length * outline.value, drawn, true)
-                    drawPath(drawn, accent, style = Stroke(strokePx, cap = StrokeCap.Round))
-                    if (pulse.value < 1f) {
-                        val p = pulse.value
-                        val expand = 0.98f + 0.22f * p
-                        val pulseAlpha = 0.65f * (1f - p)
-                        drawRoundRect(
-                            color = accent.copy(alpha = pulseAlpha),
-                            topLeft = Offset(size.width * (1f - expand) / 2f, size.height * (1f - expand) / 2f),
-                            size = Size(size.width * expand, size.height * expand),
-                            cornerRadius = CornerRadius(px(39f).toPx() * expand),
-                            style = Stroke(px(2f).toPx())
-                        )
-                    }
                 }
             }
         }

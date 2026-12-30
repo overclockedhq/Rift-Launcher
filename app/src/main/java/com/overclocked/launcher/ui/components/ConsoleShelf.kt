@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable as foundationClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -97,6 +98,7 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalRiftTheme
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.isGlassTheme
+import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.combinedClickable
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
@@ -1186,16 +1188,16 @@ private fun pickerHints(): List<ControllerHint> = listOf(
 
 private fun libraryHints(coverFlow: Boolean): List<ControllerHint> = listOf(
     ControllerHint("D-pad", "Navigate", null),
-    ControllerHint("A", if (coverFlow) "Details" else "Launch", MenuSheetColors.Green),
-    ControllerHint("Y", "Game", Color(0xFFF2D38A)),
-    ControllerHint("B", "Back", OverclockedColors.Bad)
+    ControllerHint("A", if (coverFlow) "Details" else "Launch", null),
+    ControllerHint("Y", "Game", null),
+    ControllerHint("B", "Back", null)
 )
 
 private fun optionsHints(): List<ControllerHint> = listOf(
     ControllerHint("D-pad", "Navigate", null),
-    ControllerHint("A", "Select", MenuSheetColors.Green),
-    ControllerHint("Y", "Games", Color(0xFFF2D38A)),
-    ControllerHint("B", "Back", OverclockedColors.Bad)
+    ControllerHint("A", "Select", null),
+    ControllerHint("Y", "Games", null),
+    ControllerHint("B", "Back", null)
 )
 
 /**
@@ -1502,7 +1504,7 @@ internal fun ConsoleShelfDetail(
                     .padding(
                         start = unit * 2.8f,
                         end = unit * 2.6f,
-                        top = if (state == ConsoleShelfState.LANDING) unit * 2.0f else unit * 5.9f,
+                        top = if (state == ConsoleShelfState.LANDING) 52.dp else unit * 5.9f,
                         bottom = unit * 1.6f
                     )
             ) {
@@ -1510,39 +1512,27 @@ internal fun ConsoleShelfDetail(
                     ConsoleShelfState.LANDING -> {
                         // Variant A header: console identity +
                         // stats (games / emulator / last played).
-                        Row(verticalAlignment = Alignment.Top) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "CONSOLE · $short",
-                                    style = mono(uSp * 1.05f, 700, coral2, 0.26f),
-                                    maxLines = 1
-                                )
-                                Spacer(Modifier.height(unit * 0.4f))
-                                Text(
-                                    system.label,
-                                    style = riftTitle(uSp * 3.0f, 800, OverclockedColors.TextPrimary),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(unit * 0.3f))
-                                Text(
-                                    if (isPc) "All games · via $emulatorLabel"
-                                    else "All games · ${folders.size} ROM folder${if (folders.size == 1) "" else "s"} · via $emulatorLabel",
-                                    style = sans(uSp * 1.25f, 600, OverclockedColors.TextMuted),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Spacer(Modifier.width(unit * 2.0f))
-                            Row(horizontalArrangement = Arrangement.spacedBy(unit * 2.2f)) {
-                                ConsoleMetaCell("GAMES", "${games.size}", unit, uSp)
-                                ConsoleMetaCell("EMULATOR", emulatorLabel, unit, uSp)
-                                ConsoleMetaCell(
-                                    "LAST PLAYED",
-                                    lastPlayedShort(consoleLastPlayedMs(games, playtime)) ?: "Never",
-                                    unit, uSp
-                                )
-                            }
+                        Column {
+                            Text(
+                                "CONSOLE · $short",
+                                style = mono(uSp * 1.05f, 700, accent, 0.16f),
+                                maxLines = 1
+                            )
+                            Spacer(Modifier.height(unit * 0.35f))
+                            Text(
+                                system.label,
+                                style = riftTitle(uSp * 3.2f, 700, OverclockedColors.TextPrimary),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(unit * 0.25f))
+                            Text(
+                                if (isPc) "All games · via $emulatorLabel"
+                                else "All games · ${folders.size} ROM folder${if (folders.size == 1) "" else "s"} · via $emulatorLabel",
+                                style = sans(uSp * 1.25f, 500, OverclockedColors.TextMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Spacer(Modifier.height(unit * 1.2f))
                         Row(Modifier.weight(1f)) {
@@ -1564,21 +1554,27 @@ internal fun ConsoleShelfDetail(
                                     // area (77.5% of the panel).
                                     .width(panelWidth * 0.21f)
                                     .fillMaxHeight(),
-                                verticalArrangement = Arrangement.spacedBy(unit * 0.55f)
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
                             ) {
                                 item(key = "rail-setup-label") {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(bottom = unit * 0.55f),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Text(
                                             "CONSOLE SETUP",
-                                            style = mono(uSp * 1.05f, 700, OverclockedColors.TextPrimary, 0.2f),
+                                            style = mono(uSp * 1.05f, 700, accent, 0.16f),
                                             maxLines = 1
                                         )
                                         Spacer(Modifier.weight(1f))
                                         Text(
                                             "$yName to edit",
-                                            style = sans(uSp * 1.1f, 700, ConsoleShelfYellow),
+                                            style = sans(uSp * 1.05f, 500, OverclockedColors.TextMuted),
                                             maxLines = 1
                                         )
+                                    }
+                                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.09f)))
                                     }
                                 }
                                 item(key = "rail-setup-emu") {
@@ -1635,14 +1631,21 @@ internal fun ConsoleShelfDetail(
                                     )
                                 }
                                 item(key = "rail-add-folder") {
-                                    ShelfPill(
-                                        label = if (isPc) "Add PC game" else "Add folder",
-                                        pressed = false,
-                                        unit = unit,
+                                    var addFocused by remember { mutableStateOf(false) }
+                                    Text(
+                                        if (isPc) "+ Add PC game" else "+ Add folder",
+                                        style = sans(uSp * 1.2f, 600, if (addFocused) Color.White else accent),
                                         modifier = Modifier
                                             .focusRequester(addFolderFocus)
-                                            .onFocusChanged { landingEmptyHasFocus = it.hasFocus },
-                                        onClick = { if (isPc) onAddPcGame() else onPickFolder() }
+                                            .onFocusChanged {
+                                                addFocused = it.isFocused
+                                                landingEmptyHasFocus = it.hasFocus
+                                            }
+                                            .foundationClickable(
+                                                indication = null,
+                                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                                            ) { if (isPc) onAddPcGame() else onPickFolder() }
+                                            .padding(vertical = unit * 0.7f)
                                     )
                                 }
                                 item(key = "rail-drivers") { driversContent() }
@@ -1733,38 +1736,26 @@ internal fun ConsoleShelfDetail(
                             verticalArrangement = Arrangement.spacedBy(unit * 0.8f)
                         ) {
                             item(key = "options-header") {
-                                Row(verticalAlignment = Alignment.Top) {
-                                    Column(Modifier.weight(1f)) {
+                                    Column {
                                         Text(
                                             "CONSOLE OPTIONS · $short",
-                                            style = mono(uSp * 1.05f, 700, coral2, 0.26f),
+                                            style = mono(uSp * 1.05f, 700, accent, 0.16f),
                                             maxLines = 1
                                         )
-                                        Spacer(Modifier.height(unit * 0.4f))
+                                        Spacer(Modifier.height(unit * 0.35f))
                                         Text(
                                             system.label,
-                                            style = riftTitle(uSp * 2.6f, 800, OverclockedColors.TextPrimary),
+                                            style = riftTitle(uSp * 2.6f, 700, OverclockedColors.TextPrimary),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(Modifier.height(unit * 0.3f))
+                                        Spacer(Modifier.height(unit * 0.25f))
                                         Text(
-                                            "Setup lives here — the detail stays clean",
-                                            style = sans(uSp * 1.25f, 600, OverclockedColors.TextMuted),
+                                            "Setup lives here. The detail stays clean.",
+                                            style = sans(uSp * 1.25f, 500, OverclockedColors.TextMuted),
                                             maxLines = 1
                                         )
                                     }
-                                    Spacer(Modifier.width(unit * 2.0f))
-                                    Row(horizontalArrangement = Arrangement.spacedBy(unit * 2.2f)) {
-                                        ConsoleMetaCell("GAMES", "${games.size}", unit, uSp)
-                                        ConsoleMetaCell(
-                                            "FOLDERS",
-                                            if (isPc) (if (droidDeckFolderLinked) "Linked" else "None")
-                                            else "${folders.size}",
-                                            unit, uSp
-                                        )
-                                    }
-                                }
                             }
                             item(key = "options-profile") {
                                 ShelfChipRow(
@@ -1930,57 +1921,57 @@ private fun ConsoleSetupRow(
     onYPress: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
-    val lightAccent = lerp(accent, Color.White, 0.72f)
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(unit * 1.0f)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(
-                if (focused) accent.copy(alpha = 0.13f) else Color(0xFF1A1A22).copy(alpha = 0.70f),
-                shape
-            )
-            .border(1.dp, if (focused) accent.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.11f), shape)
-            .clip(shape)
-            .onPreviewKeyEvent { e ->
-                if (e.key != Key.ButtonY) return@onPreviewKeyEvent false
-                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onYPress()
-                true
-            }
-            .onFocusChanged { focused = it.isFocused }
-            .focusOutline()
-            .combinedClickable(onClick = onClick)
-            .padding(horizontal = unit * 1.1f, vertical = unit * 0.8f),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                label,
-                style = sans(uSp * 1.28f, 800, OverclockedColors.TextPrimary),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                sub,
-                style = sans(uSp * 1.05f, 600, OverclockedColors.TextMuted),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(Modifier.width(unit * 0.8f))
-        Box(
+    Column(Modifier.fillMaxWidth()) {
+        Row(
             Modifier
-                .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                .padding(horizontal = unit * 0.8f, vertical = unit * 0.3f)
+                .fillMaxWidth()
+                .onPreviewKeyEvent { e ->
+                    if (e.key != Key.ButtonY) return@onPreviewKeyEvent false
+                    if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onYPress()
+                    true
+                }
+                .onFocusChanged { focused = it.isFocused }
+                .foundationClickable(
+                    indication = null,
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    onClick = onClick
+                )
+                .padding(vertical = unit * 0.85f),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label,
+                    style = sans(uSp * 1.28f, 600, if (focused) Color.White else OverclockedColors.TextPrimary),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    sub,
+                    style = sans(uSp * 1.05f, 500, OverclockedColors.TextMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 chip,
-                style = sans(uSp * 1.1f, 700, lightAccent),
+                style = sans(uSp * 1.15f, 600, accent),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Text(
+                "›",
+                style = sans(uSp * 1.4f, 500, Color(0xFF77757F)),
+                modifier = Modifier.padding(start = unit * 0.45f)
+            )
         }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(Color.White.copy(alpha = 0.07f))
+        )
     }
 }
 

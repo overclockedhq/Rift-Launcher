@@ -171,7 +171,7 @@ fun NexusSocialHub(
         }
     } else {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            Column(Modifier.width(500.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(Modifier.weight(0.32f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 NexusProfileCard(
                     accent = accent,
                     name = profileName,
@@ -197,7 +197,7 @@ fun NexusSocialHub(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Box(Modifier.weight(1f).fillMaxHeight()) {
+            Box(Modifier.weight(0.68f).fillMaxHeight()) {
                 NexusRightPane(
                     accent = accent,
                     section = section,
@@ -613,14 +613,14 @@ private fun FriendsCard(
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Friends", style = riftTitle(21f, 700, Cc.Ink))
+            Text("Friends", style = riftTitle(26f, 700, Cc.Ink))
             Spacer(Modifier.width(8.dp))
-            Text("${friends.size} friends", style = sans(14f, 600, Cc.Muted), modifier = Modifier.weight(1f))
-            Text(if (social.loading) "Refreshing" else "Refresh", style = sans(14f, 700, accent), modifier = Modifier.ccClick { onRefresh() }.padding(4.dp))
+            Text("${friends.size} friends", style = sans(17f, 600, Cc.Muted), modifier = Modifier.weight(1f))
+            Text(if (social.loading) "Refreshing" else "Refresh", style = sans(17f, 700, accent), modifier = Modifier.ccClick { onRefresh() }.padding(4.dp))
         }
         Spacer(Modifier.height(14.dp))
         Row(
-            Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp)).background(SearchBg).border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(14.dp)).background(SearchBg).border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -630,10 +630,10 @@ private fun FriendsCard(
                 onValueChange = { query = it.take(32) },
                 singleLine = true,
                 cursorBrush = SolidColor(accent),
-                textStyle = TextStyle(color = Cc.Ink, fontSize = 15.5.sp),
+                textStyle = TextStyle(color = Cc.Ink, fontSize = 18.sp),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Add friend by name or handle", style = sans(15.5f, 600, Cc.Faint))
+                    if (query.isEmpty()) Text("Add friend by name or handle", style = sans(18f, 600, Cc.Faint))
                     inner()
                 },
             )
@@ -672,7 +672,7 @@ private fun FriendsCard(
                 }
             }
             if (friends.isEmpty() && friendsState.incoming.isEmpty() && query.trim().length < 2 && !social.loading) {
-                item { Text("No Nexus friends yet. Add someone by name or handle.", style = sans(14f, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp)) }
+                item { Text("No Nexus friends yet. Add someone by name or handle.", style = sans(17f, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp)) }
             }
         }
     }
@@ -741,16 +741,16 @@ private fun FriendLine(friend: Ochq.SocialPerson, accent: Color, showDivider: Bo
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box {
-                NexusAvatar(friend.displayName, friend.avatarUrl, accent, 48.dp)
+                NexusAvatar(friend.displayName, friend.avatarUrl, accent, 56.dp)
                 Box(Modifier.align(Alignment.BottomEnd).size(13.dp).clip(CircleShape).background(if (friend.online) Cc.Ok else Color(0xFF5B5768)).border(3.dp, CardBg, CircleShape))
             }
             Column(Modifier.weight(1f)) {
                 Row {
-                    Text(friend.displayName.ifBlank { friend.username }, style = sans(16.5f, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(friend.displayName.ifBlank { friend.username }, style = sans(19f, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val disc = friend.discriminator ?: friend.handle?.substringAfter('#', "")
                     if (!disc.isNullOrBlank()) Text("#$disc", style = sans(13.5f, 600, Cc.Faint), modifier = Modifier.padding(start = 4.dp, top = 2.dp))
                 }
-                Text(subtitle, style = sans(13.5f, 600, if (friend.nowPlaying != null) PlayGreen else Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = sans(16f, 600, if (friend.nowPlaying != null) PlayGreen else Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text("···", style = sans(20f, 700, Cc.Faint), modifier = Modifier.ccClick(onClick = onMenu).padding(horizontal = 6.dp))
         }
@@ -762,30 +762,36 @@ private fun ActivityCard(accent: Color, social: Ochq.SocialState, onSection: (Ne
     Column(
         modifier.clip(RoundedCornerShape(24.dp)).background(CardBg).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp)).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Activity", style = riftTitle(21f, 700, Cc.Ink), modifier = Modifier.weight(1f))
-            Text("See feed", style = sans(14f, 700, accent), modifier = Modifier.ccClick { onSection(NexusSection.FEED) })
-        }
-        Spacer(Modifier.height(8.dp))
-        val events = social.feed.take(4)
-        if (events.isEmpty()) {
-            Text("No recent activity from you or your friends.", style = sans(14f, 600, Cc.Muted), modifier = Modifier.padding(vertical = 12.dp))
-        } else {
-            events.forEachIndexed { index, event ->
-                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.05f)))
-                FeedLine(event, accent)
+        Column(Modifier.weight(1f).fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Activity", style = riftTitle(24f, 700, Cc.Ink), modifier = Modifier.weight(1f))
+                Text("See feed", style = sans(16f, 700, accent), modifier = Modifier.ccClick { onSection(NexusSection.FEED) })
+            }
+            Spacer(Modifier.height(8.dp))
+            val events = social.feed
+            if (events.isEmpty()) {
+                Text("No recent activity from you or your friends.", style = sans(16f, 600, Cc.Muted), modifier = Modifier.padding(vertical = 12.dp))
+            } else {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                    items(events, key = { it.id }) { event ->
+                        FeedLine(event, accent, large = true)
+                    }
+                }
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Text("RECENT CLIPS", style = mono(11.5f, 600, accent, 0.13f))
-        Spacer(Modifier.height(8.dp))
-        val clips = social.clips.take(2)
-        if (clips.isEmpty()) {
-            Text("No clips shared yet.", style = sans(13.5f, 600, Cc.Muted))
-        } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                clips.forEach { clip -> ClipTile(clip, accent, Modifier.weight(1f)) }
-                if (clips.size == 1) Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.weight(1f).fillMaxWidth()) {
+            Text("RECENT CLIPS", style = mono(13f, 600, accent, 0.13f))
+            Spacer(Modifier.height(8.dp))
+            val clips = social.clips
+            if (clips.isEmpty()) {
+                Text("No clips shared yet.", style = sans(16f, 600, Cc.Muted))
+            } else {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(clips, key = { it.id }) { clip ->
+                        ClipTile(clip, accent, Modifier.fillMaxWidth())
+                    }
+                }
             }
         }
     }
@@ -816,15 +822,15 @@ private fun FeedPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> U
 }
 
 @Composable
-private fun FeedLine(event: Ochq.FeedEvent, accent: Color) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        NexusAvatar(event.displayName, event.avatarUrl, accent, 44.dp)
+private fun FeedLine(event: Ochq.FeedEvent, accent: Color, large: Boolean = false) {
+    Row(Modifier.fillMaxWidth().padding(vertical = if (large) 16.dp else 14.dp, horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        NexusAvatar(event.displayName, event.avatarUrl, accent, if (large) 56.dp else 44.dp)
         Column(Modifier.weight(1f)) {
-            Text("${event.displayName} ${event.text}", style = sans(15.5f, 600, SoftInk), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text("${event.displayName} ${event.text}", style = sans(if (large) 18f else 15.5f, 600, SoftInk), maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(5.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(event.type.replaceFirstChar { it.uppercase() }, style = sans(12.5f, 600, accent))
-                Text(agoLabel(event.at), style = sans(12.5f, 600, Cc.Faint))
+                Text(event.type.replaceFirstChar { it.uppercase() }, style = sans(if (large) 14.5f else 12.5f, 600, accent))
+                Text(agoLabel(event.at), style = sans(if (large) 14.5f else 12.5f, 600, Cc.Faint))
             }
         }
     }

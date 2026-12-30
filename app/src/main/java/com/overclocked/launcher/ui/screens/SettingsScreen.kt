@@ -838,7 +838,9 @@ fun SettingsScreen(
     val paneScroll = detailScroll
     val searchTokens = searchQuery.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
     val searching = searchQuery.isNotBlank()
+    val redesignedNav = com.overclocked.launcher.ui.components.usesRiftNavDock()
     val searchResults = if (!searching) emptyList() else SETTING_ENTRIES.filter { entry ->
+        if (entry.id == "dock_transparency" && redesignedNav) return@filter false
         searchTokens.all { token -> token in entry.haystack }
     }
     val accentName = ACCENT_PRESETS.firstOrNull { it.second == accentArgb }?.first ?: "Custom"
@@ -2359,9 +2361,14 @@ private fun SettingsRowShell(
                 highlightedText(settingsCopy(if (entry.id == "about_rift") "Rift ${com.overclocked.launcher.BuildConfig.VERSION_NAME}" else entry.name), tokens, accent),
                 style = if (redesign) settingsTitle(if (child) 19f else 21f, 600, titleColor) else skin.bodyStyle(if (child) 12.5f else 13.5f, if (child) 600 else 700, titleColor)
             )
-            if (entry.description.isNotEmpty()) {
+            val shownDescription = if (entry.id == "menu_bar" && com.overclocked.launcher.ui.components.usesRiftNavDock()) {
+                "Size, position, auto-hide & labels"
+            } else {
+                entry.description
+            }
+            if (shownDescription.isNotEmpty()) {
                 Text(
-                    highlightedText(settingsCopy(entry.description), tokens, accent),
+                    highlightedText(settingsCopy(shownDescription), tokens, accent),
                     style = if (redesign) settingsBody(15.5f, 500, descColor) else skin.bodyStyle(11.5f, 500, descColor),
                     modifier = if (redesign) Modifier.padding(top = m.px(5f)) else Modifier,
                 )
@@ -4021,7 +4028,13 @@ private fun SettingsEntryContent(
         "menu_bar" -> {
             row({ if (inSearch) onJump(entry) else onMenuBarExpandedChange(!menuBarExpanded) }) { SettingsFoldTrailing(menuBarExpanded) }
             if (!inSearch && menuBarExpanded) {
-                SettingsFoldChildren(listOf("menu_bar_size", "menu_bar_position", "menu_bar_auto_hide", "menu_bar_labels", "dock_transparency")) { childId ->
+                SettingsFoldChildren(
+                    if (com.overclocked.launcher.ui.components.usesRiftNavDock()) {
+                        listOf("menu_bar_size", "menu_bar_position", "menu_bar_auto_hide", "menu_bar_labels")
+                    } else {
+                        listOf("menu_bar_size", "menu_bar_position", "menu_bar_auto_hide", "menu_bar_labels", "dock_transparency")
+                    }
+                ) { childId ->
                     SettingsEntryContent(
                         entry = settingEntry(childId), inSearch = false, selectedEntryId = selectedEntryId, flashEntryId = flashEntryId,
                         onSelectEntry = onSelectEntry, onJump = onJump, onRowPositioned = onRowPositioned,
