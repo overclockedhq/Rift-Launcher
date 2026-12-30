@@ -265,7 +265,7 @@ fun RadioSheet() {
                 Text(
                     when (state) {
                         is RiftRadio.State.Downloading -> "Downloading the station…"
-                        is RiftRadio.State.Failed -> "The download didn't finish — retry below."
+                        is RiftRadio.State.Failed -> "The download didn't finish, retry below."
                         is RiftRadio.State.Ready -> ready?.current?.let { RadioDisplay.line(it) } ?: "Pick a track to start."
                         is RiftRadio.State.Off -> "Turn Rift Radio on in Settings → Appearance."
                     },
@@ -954,7 +954,7 @@ fun RadioPackDetail(
         }
         Spacer(Modifier.height(9.dp))
         Text(
-            "Gold = Rios's tier (how often a track surfaces). Green = your stars — unrated tracks keep Rios's tier.",
+            "Gold = Rios's tier (how often a track surfaces). Green = your stars, unrated tracks keep Rios's tier.",
             style = sans(11.5f, 500, RadioPackColors.Muted),
         )
     }
@@ -1070,7 +1070,7 @@ fun RadioMyPackBuilder(
         }
         Spacer(Modifier.height(9.dp))
         Text(
-            "Unrated tracks still ride Rios's tier — rating is never required. Removing a track from My Pack never deletes the file.",
+            "Unrated tracks still ride Rios's tier, rating is never required. Removing a track from My Pack never deletes the file.",
             style = sans(11.5f, 500, RadioPackColors.Muted),
         )
     }

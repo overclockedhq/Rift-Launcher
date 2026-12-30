@@ -115,10 +115,40 @@ fun ThemesSettingsPage() {
                         SettingsRedesignHeader(settingsPageTitle(SettingsPage.THEMES), settingsPageSubtitle(SettingsPage.THEMES))
                     }
 
-                    CurrentThemeCard(active)
+                    if (!redesign) CurrentThemeCard(active)
 
+                    if (redesign) {
+                        SettingsGroupHead("Built-in themes")
+                        Text("Widget-only keeps your Rift Glass layout. Cyberpunk and Y2K Aero can also turn on a full layout.", style = settingsBody(15f, 500, SettingsMuted), modifier = Modifier.padding(top = LocalSettingsMetrics.current.px(8f)))
+                    } else {
                     Text("BUILT-IN THEMES", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
                     Text("Widget-only keeps your Rift Glass layout. Cyberpunk and Y2K Aero can also turn on a full layout.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
+                    }
+                    if (redesign) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = LocalSettingsMetrics.current.px(18f)),
+                            horizontalArrangement = Arrangement.spacedBy(LocalSettingsMetrics.current.px(30f)),
+                        ) {
+                            LayoutModeRow(
+                                themeId = "cyber",
+                                title = "Cyberpunk layout",
+                                widgetLabel = "Option A: widget-only",
+                                fullLabel = "Option B: cyberdeck",
+                                mode = layoutModes["cyber"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
+                                onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "cyber", mode) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                            LayoutModeRow(
+                                themeId = "aero",
+                                title = "Y2K Aero layout",
+                                widgetLabel = "Widget-only",
+                                fullLabel = "Cross media bar",
+                                mode = layoutModes["aero"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
+                                onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "aero", mode) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    } else {
                     LayoutModeRow(
                         themeId = "cyber",
                         title = "Cyberpunk layout",
@@ -135,9 +165,10 @@ fun ThemesSettingsPage() {
                         mode = layoutModes["aero"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
                         onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "aero", mode) } },
                     )
+                    }
                     Y2kExpandedCategoriesRow()
                     BuiltInThemes.all.chunked(3).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(20f) else 10.dp)) {
                             row.forEach { pack ->
                                 ThemePreviewCard(
                                     pack = pack,
@@ -154,7 +185,36 @@ fun ThemesSettingsPage() {
                         }
                     }
 
-                    Text("MY THEMES", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    if (redesign) SettingsGroupHead("My themes")
+                    else Text("MY THEMES", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    if (remixes.isNotEmpty()) {
+                        remixes.chunked(3).forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(20f) else 10.dp)) {
+                                row.forEach { pack ->
+                                    ThemePreviewCard(
+                                        pack = pack,
+                                        active = pack.id == active.id,
+                                        modifier = Modifier.weight(1f),
+                                        onFocus = { focused = pack },
+                                        onApply = {
+                                            scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.switchTo(context, pack) }
+                                            focused = pack
+                                        },
+                                    )
+                                }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                    if (redesign) {
+                        ThemeOpenRow("New remix", "Build a remix from the current theme", "Create") {
+                            builderBase = active
+                            pane = ThemesPane.BUILDER
+                        }
+                        ThemeOpenRow("Theme library", "Built-in themes, remixes, import and export", "Import") {
+                            importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        }
+                    } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         remixes.take(2).forEach { pack ->
                             ThemePreviewCard(
@@ -193,8 +253,25 @@ fun ThemesSettingsPage() {
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
+                    }
 
-                    Text("CREATE AND SHARE", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    if (redesign) SettingsGroupHead("Create and share")
+                    else Text("CREATE AND SHARE", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    if (redesign) {
+                        ThemeOpenRow("Create / Remix", "Open the theme builder", "Create") {
+                            builderBase = active
+                            pane = ThemesPane.BUILDER
+                        }
+                        ThemeOpenRow("Import .rifttheme", "Install a pack from storage", "Import") {
+                            importLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                        }
+                        ThemeOpenRow("Export theme", "Save the current theme as a pack", "Export") {
+                            exportLauncher.launch("${active.name.replace(" ", "-")}.rifttheme")
+                        }
+                        ThemeOpenRow("Community themes", "Browse themes shared by the community. Locked until this is turned on.", "Coming soon") {
+                            pane = ThemesPane.COMMUNITY
+                        }
+                    } else {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         ShareAction("Create / Remix", "Open the theme builder", Modifier.weight(1f)) {
                             builderBase = active
@@ -208,13 +285,19 @@ fun ThemesSettingsPage() {
                         }
                     }
                     CommunityPlaceholderCard(onOpen = { pane = ThemesPane.COMMUNITY })
+                    }
 
-                    Text("TESTING", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    if (redesign) SettingsGroupHead("Testing")
+                    else Text("TESTING", style = mono(10.5f, 800, accent), modifier = Modifier.padding(top = 6.dp))
+                    if (redesign) {
+                        ThemeOpenRow("Test Blade notification", "Shows a sample Blade in the selected theme style", "Test") { testBlade = true }
+                    } else {
                     ShareAction(
                         "Test Blade notification",
                         "Shows a sample Blade in the selected theme style",
                         Modifier.fillMaxWidth(),
                     ) { testBlade = true }
+                    }
                     if (testBlade) {
                         ThemedBladeSample(pack = preview, modifier = Modifier.padding(top = 4.dp))
                         Text("Test only. This sample uses the focused theme's Blade style.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
@@ -275,27 +358,55 @@ private fun ThemePreviewCard(
     onApply: () -> Unit,
 ) {
     val accent = LocalAccentColor.current
+    val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
+    val m = LocalSettingsMetrics.current
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
-            .border(if (active) 2.dp else 1.dp, if (active) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(if (redesign) m.px(20f) else 14.dp))
+            .then(if (redesign) Modifier else Modifier.background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape()))
+            .then(if (redesign) Modifier else Modifier.border(if (active) 2.dp else 1.dp, if (active) accent else Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)))
             .onFocusChanged { if (it.isFocused) onFocus() }
-            .focusOutline(14.dp)
+            .focusOutline(if (redesign) m.px(20f) else 14.dp)
             .clickable(onClick = onApply)
-            .padding(8.dp),
+            .padding(if (redesign) 0.dp else 8.dp),
     ) {
-        MiniThemeArt(pack, Modifier.fillMaxWidth().height(72.dp))
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(pack.name, style = sans(13f, 800, hostedSettingsSkin().textPrimary()), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (active) Text("ACTIVE", style = mono(9f, 800, accent))
-        }
-        Text(pack.subtitle, style = sans(11.5f, 500, hostedSettingsSkin().textMuted()), maxLines = 1)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 6.dp)) {
-            listOf(pack.bg, pack.surface, pack.accent2, 0xFFE05C5C).forEach { c ->
-                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(c)))
+        if (redesign) {
+            Box(
+                Modifier.fillMaxWidth().height(m.px(96f)).clip(RoundedCornerShape(m.px(20f))).background(Color(pack.bg)),
+            ) {
+                Row(
+                    Modifier.align(Alignment.BottomStart).padding(start = m.px(16f), bottom = m.px(14f)),
+                    horizontalArrangement = Arrangement.spacedBy(m.px(8f)),
+                ) {
+                    Box(Modifier.size(width = m.px(34f), height = m.px(22f)).clip(RoundedCornerShape(m.px(6f))).background(Color(pack.accent2)))
+                    Box(Modifier.size(width = m.px(34f), height = m.px(22f)).clip(RoundedCornerShape(m.px(6f))).background(Color.White.copy(alpha = 0.22f)))
+                    Box(Modifier.size(width = m.px(34f), height = m.px(22f)).clip(RoundedCornerShape(m.px(6f))).background(Color.White.copy(alpha = 0.22f)))
+                }
             }
+        } else {
+            MiniThemeArt(pack, Modifier.fillMaxWidth().height(72.dp))
+        }
+        Spacer(Modifier.height(if (redesign) m.px(12f) else 8.dp))
+        Row(
+            Modifier.then(if (redesign) Modifier.padding(horizontal = m.px(16f)) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(pack.name, style = if (redesign) settingsTitle(19f, 600) else sans(13f, 800, hostedSettingsSkin().textPrimary()), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pack.subtitle, style = if (redesign) settingsBody(14f, 500, SettingsMuted) else sans(11.5f, 500, hostedSettingsSkin().textMuted()), maxLines = 1)
+            }
+            if (active) Text("ACTIVE", style = if (redesign) settingsMono(11f, 700, accent) else mono(9f, 800, accent))
+        }
+        if (!redesign) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 6.dp)) {
+                listOf(pack.bg, pack.surface, pack.accent2, 0xFFE05C5C).forEach { c ->
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Color(c)))
+                }
+            }
+        } else if (active) {
+            Box(Modifier.padding(start = m.px(16f), end = m.px(16f), top = m.px(8f)).fillMaxWidth().height(m.px(3f)).clip(RoundedCornerShape(m.px(3f))).background(accent))
+        } else {
+            Spacer(Modifier.height(m.px(11f)))
         }
     }
 }
@@ -602,10 +713,25 @@ private fun LayoutModeRow(
     fullLabel: String,
     mode: com.overclocked.launcher.data.ThemeLayoutMode,
     onMode: (com.overclocked.launcher.data.ThemeLayoutMode) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
+    val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
+    if (redesign) {
+        Column(modifier.fillMaxWidth()) {
+            Text(title, style = settingsTitle(20f, 600))
+            SettingsOpenSegmented(
+                options = listOf(widgetLabel, fullLabel),
+                selected = if (mode == com.overclocked.launcher.data.ThemeLayoutMode.FULL) fullLabel else widgetLabel,
+                onSelect = { label ->
+                    onMode(if (label == fullLabel) com.overclocked.launcher.data.ThemeLayoutMode.FULL else com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY)
+                },
+            )
+        }
+        return
+    }
     Column(
-        Modifier.fillMaxWidth()
+        modifier.fillMaxWidth()
             .background(hostedSettingsSkin().cardColor(), hostedSettingsSkin().cardShape())
             .border(1.dp, hostedSettingsSkin().cardBorder(), hostedSettingsSkin().cardShape())
             .padding(12.dp),
@@ -629,6 +755,28 @@ private fun Y2kExpandedCategoriesRow() {
     val skin = hostedSettingsSkin()
     val prefs = remember { context.getSharedPreferences(Y2K_PREFS, android.content.Context.MODE_PRIVATE) }
     var expanded by remember { mutableStateOf(prefs.getBoolean(Y2K_EXPANDED_CATEGORIES, true)) }
+    fun setExpanded(next: Boolean) {
+        expanded = next
+        prefs.edit().putBoolean(Y2K_EXPANDED_CATEGORIES, next).apply()
+    }
+    if (skin == HostedSettingsSkin.None) {
+        val m = LocalSettingsMetrics.current
+        Row(
+            Modifier.fillMaxWidth()
+                .focusOutline()
+                .clickable { setExpanded(!expanded) }
+                .padding(horizontal = m.px(14f), vertical = m.px(16f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Expanded categories", style = settingsTitle(21f, 600))
+                Text("Shows category names on the Y2K cross media bar. On by default.", style = settingsBody(15f, 500, SettingsMuted), modifier = Modifier.padding(top = m.px(5f)))
+            }
+            SettingsToggle(expanded, ::setExpanded)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsLine))
+        return
+    }
     val shape = skin.cardShape()
     Row(
         Modifier.fillMaxWidth()
@@ -636,10 +784,7 @@ private fun Y2kExpandedCategoriesRow() {
             .background(skin.cardColor(), shape)
             .border(1.dp, skin.cardBorder(), shape)
             .focusOutline()
-            .clickable {
-                expanded = !expanded
-                prefs.edit().putBoolean(Y2K_EXPANDED_CATEGORIES, expanded).apply()
-            }
+            .clickable { setExpanded(!expanded) }
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -649,6 +794,26 @@ private fun Y2kExpandedCategoriesRow() {
         }
         Text(if (expanded) "On" else "Off", style = skin.bodyStyle(12.5f, 800, LocalAccentColor.current))
     }
+}
+
+@Composable
+private fun ThemeOpenRow(title: String, subtitle: String, action: String, onClick: () -> Unit) {
+    val m = LocalSettingsMetrics.current
+    val accent = LocalAccentColor.current
+    Row(
+        Modifier.fillMaxWidth()
+            .focusOutline()
+            .clickable(onClick = onClick)
+            .padding(horizontal = m.px(14f), vertical = m.px(16f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = settingsTitle(21f, 600))
+            Text(subtitle, style = settingsBody(15f, 500, SettingsMuted), modifier = Modifier.padding(top = m.px(5f)))
+        }
+        Text(action, style = settingsBody(17f, 600, accent))
+    }
+    Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsLine))
 }
 
 @Composable

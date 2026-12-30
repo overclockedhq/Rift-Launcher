@@ -91,6 +91,11 @@ internal fun emulatorSystemType(entry: EmulatorEntry): String {
     }
 }
 
+/** First-frame driver catalog for Paparazzi renders. Null in the real app. */
+internal object SettingsDownloadsPreview {
+    var drivers: DriversCache? = null
+}
+
 internal fun downloadsPreviewFallback(page: SettingsPage, downloadsTab: String): SettingsDownloadPreview? {
     if (page != SettingsPage.DOWNLOADS) return null
     if (downloadsTab == "drv") {
@@ -132,7 +137,8 @@ internal fun SettingsDownloadsHubPage(
     val m = LocalSettingsMetrics.current
     val accent = LocalAccentColor.current
     val emuStates by DownloadsHub.emulatorStates(context).collectAsState(initial = emptyMap())
-    val driversCache by DownloadsHub.drivers(context).collectAsState(initial = DriversCache(null, null, 0L, false))
+    val liveDriversCache by DownloadsHub.drivers(context).collectAsState(initial = SettingsDownloadsPreview.drivers ?: DriversCache(null, null, 0L, false))
+    val driversCache = SettingsDownloadsPreview.drivers ?: liveDriversCache
     val gpuFilterKey by DownloadsHub.gpuFilter(context).collectAsState(initial = GpuChip.THIS_DEVICE.key)
     val downloadTasks by DownloadManager.tasks.collectAsState()
     val updateAlertEntries by UpdateAlerts.entries(context).collectAsState(initial = emptyList())
