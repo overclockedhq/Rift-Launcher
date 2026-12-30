@@ -1221,7 +1221,7 @@ private fun WizardStepAccounts() {
             } else {
                 SteamQrSignIn(
                     onSignedIn = { _, _ -> steamTokens = SteamAuth.loadTokens(context) },
-                    qrSizeDp = 180.dp
+                    qrSizeDp = 140.dp
                 )
             }
         }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,7 +48,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.controlcenter.Cc
@@ -77,6 +80,11 @@ private enum class NexusInvitePane { PITCH, LINK, SIGNUP }
  * One-time invite for existing users to get or link an Overclocked HQ
  * account for Nexus. [preview] skips persistence so a tester can
  * reopen it, including while already linked.
+ *
+ * Dialog windows use device density. On an Odin 3 that is about
+ * 925x520 dp, so this prompt scales from the dialog pixel size the
+ * same way the Social hub does, instead of treating mockup pixels
+ * as device dp.
  */
 @Composable
 fun NexusOnboardingPrompt(
@@ -125,56 +133,67 @@ fun NexusOnboardingPrompt(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            val compact = maxWidth < 980.dp || maxHeight < 640.dp
-            val cardMax = if (compact) 560.dp else 860.dp
-            Column(
-                Modifier
-                    .padding(if (compact) 16.dp else 28.dp)
-                    .widthIn(max = cardMax)
-                    .fillMaxWidth()
-                    .heightIn(max = maxHeight - if (compact) 24.dp else 40.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(ProfileBg)
-                    .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.linearGradient(
-                                colors = listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.08f), Color.Transparent),
-                                start = Offset.Zero,
-                                end = Offset(size.width * 0.75f, size.height),
-                            ),
-                        )
-                    }
-                    .verticalScroll(rememberScrollState())
-                    .padding(if (compact) 18.dp else 26.dp),
+            val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val mockupScale = minOf(widthPx / 1920f, heightPx / 1080f).coerceIn(0.42f, 1.35f)
+            val stacked = widthPx / heightPx < 1.35f || widthPx < 1100f
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = mockupScale, fontScale = 1f),
             ) {
-                when (pane) {
-                    NexusInvitePane.PITCH -> PitchPane(
-                        accent = accent,
-                        compact = compact,
-                        linked = link.linked,
-                        username = link.username,
-                        preview = preview,
-                        linkFocus = linkFocus,
-                        onLinkNow = { pane = NexusInvitePane.LINK },
-                        onSignup = { pane = NexusInvitePane.SIGNUP },
-                        onLater = ::later,
-                    )
-                    NexusInvitePane.LINK -> LinkPane(
-                        accent = accent,
-                        linked = link.linked,
-                        username = link.username,
-                        linkFocus = linkFocus,
-                        onLinked = onDismiss,
-                        onBack = { pane = NexusInvitePane.PITCH },
-                    )
-                    NexusInvitePane.SIGNUP -> SignupPane(
-                        accent = accent,
-                        compact = compact,
-                        linkFocus = linkFocus,
-                        onHaveAccount = { pane = NexusInvitePane.LINK },
-                        onBack = { pane = NexusInvitePane.PITCH },
-                    )
+                BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val compact = stacked
+                    val cardMax = if (compact) 920.dp else 1280.dp
+                    Column(
+                        Modifier
+                            .padding(horizontal = 28.dp, vertical = 20.dp)
+                            .widthIn(max = cardMax)
+                            .fillMaxWidth()
+                            .heightIn(max = maxHeight - 24.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(ProfileBg)
+                            .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(24.dp))
+                            .drawBehind {
+                                drawRect(
+                                    brush = Brush.linearGradient(
+                                        colors = listOf(accent.copy(alpha = 0.30f), accent.copy(alpha = 0.08f), Color.Transparent),
+                                        start = Offset.Zero,
+                                        end = Offset(size.width * 0.75f, size.height),
+                                    ),
+                                )
+                            }
+                            .verticalScroll(rememberScrollState())
+                            .padding(if (compact) 18.dp else 26.dp),
+                    ) {
+                        when (pane) {
+                            NexusInvitePane.PITCH -> PitchPane(
+                                accent = accent,
+                                compact = compact,
+                                linked = link.linked,
+                                username = link.username,
+                                preview = preview,
+                                linkFocus = linkFocus,
+                                onLinkNow = { pane = NexusInvitePane.LINK },
+                                onSignup = { pane = NexusInvitePane.SIGNUP },
+                                onLater = ::later,
+                            )
+                            NexusInvitePane.LINK -> LinkPane(
+                                accent = accent,
+                                compact = compact,
+                                linked = link.linked,
+                                username = link.username,
+                                linkFocus = linkFocus,
+                                onLinked = onDismiss,
+                                onBack = { pane = NexusInvitePane.PITCH },
+                            )
+                            NexusInvitePane.SIGNUP -> SignupPane(
+                                accent = accent,
+                                compact = compact,
+                                linkFocus = linkFocus,
+                                onHaveAccount = { pane = NexusInvitePane.LINK },
+                                onBack = { pane = NexusInvitePane.PITCH },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -199,25 +218,25 @@ private fun PitchPane(
     ) {
         Box(
             Modifier
-                .size(if (compact) 48.dp else 56.dp)
+                .size(if (compact) 44.dp else 56.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(CardBg)
                 .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            NexusLogo(tint = accent, size = if (compact) 30.dp else 34.dp)
+            NexusLogo(tint = accent, size = if (compact) 28.dp else 34.dp)
         }
         Column(Modifier.weight(1f)) {
             Text("Nexus", style = riftTitle(if (compact) 22f else 26f, 800, Cc.Ink))
             Text("Uses your Overclocked HQ account", style = sans(13f, 600, Cc.Muted))
         }
     }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
     Text(
         "Get or link an Overclocked HQ account to bring Nexus to this handheld.",
         style = riftTitle(if (compact) 16f else 18f, 700, Cc.Ink),
     )
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
     val benefits = listOf(
         "Stats and Rift Score synced across handhelds",
         "Your Gamer Card",
@@ -227,7 +246,7 @@ private fun PitchPane(
     )
     benefits.forEach { line ->
         Row(
-            Modifier.padding(bottom = 6.dp),
+            Modifier.padding(bottom = if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -248,7 +267,7 @@ private fun PitchPane(
             style = sans(12.5f, 600, PlayGreen),
         )
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
     if (compact) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             InviteButton("Link now", accent, filled = true, modifier = Modifier.fillMaxWidth().focusRequester(linkFocus), onClick = onLinkNow)
@@ -267,6 +286,7 @@ private fun PitchPane(
 @Composable
 private fun LinkPane(
     accent: Color,
+    compact: Boolean,
     linked: Boolean,
     username: String?,
     linkFocus: FocusRequester,
@@ -279,7 +299,7 @@ private fun LinkPane(
         "Scan the QR code, or open the Nexus link page and enter the code.",
         style = sans(13.5f, 600, Cc.Muted),
     )
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
     if (linked) {
         Text(
             if (!username.isNullOrBlank()) "Signed in as $username" else "Signed in to Nexus",
@@ -288,8 +308,8 @@ private fun LinkPane(
         Spacer(Modifier.height(16.dp))
         InviteButton("Done", accent, filled = true, modifier = Modifier.focusRequester(linkFocus), onClick = onLinked)
     } else {
-        OchqLinkFlow(onLinked = onLinked)
-        Spacer(Modifier.height(16.dp))
+        OchqLinkFlow(onLinked = onLinked, compact = compact)
+        Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
         InviteButton("Back", accent, filled = false, modifier = Modifier.focusRequester(linkFocus), onClick = onBack)
     }
 }
@@ -312,51 +332,63 @@ private fun SignupPane(
         "Scan the QR code, or open the signup page on a phone or computer. Then come back and link this handheld.",
         style = sans(13.5f, 600, Cc.Muted),
     )
-    Spacer(Modifier.height(14.dp))
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        qr?.let { bitmap ->
-            Image(
-                bitmap = bitmap,
-                contentDescription = "Overclocked HQ signup QR code",
-                modifier = Modifier
-                    .size(if (compact) 160.dp else 196.dp)
-                    .background(Color.White, RoundedCornerShape(12.dp))
-                    .padding(8.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-        }
-        Text(
-            NEXUS_SIGNUP_URL.removePrefix("https://"),
-            style = sans(13f, 700, accent),
-            textAlign = TextAlign.Center,
-        )
-    }
-    Spacer(Modifier.height(16.dp))
-    if (compact) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            InviteButton(
-                "Open signup page",
-                accent,
-                filled = true,
-                modifier = Modifier.fillMaxWidth().focusRequester(linkFocus),
-            ) {
-                openSignup(context)
+    Spacer(Modifier.height(if (compact) 10.dp else 14.dp))
+    val qrBlock = @Composable {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            qr?.let { bitmap ->
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Overclocked HQ signup QR code",
+                    modifier = Modifier
+                        .size(if (compact) 132.dp else 196.dp)
+                        .background(Color.White, RoundedCornerShape(12.dp))
+                        .padding(8.dp),
+                )
+                Spacer(Modifier.height(8.dp))
             }
-            InviteButton("I have an account", accent, filled = false, modifier = Modifier.fillMaxWidth(), onClick = onHaveAccount)
-            InviteButton("Back", accent, filled = false, modifier = Modifier.fillMaxWidth(), onClick = onBack)
+            Text(
+                NEXUS_SIGNUP_URL.removePrefix("https://"),
+                style = sans(13f, 700, accent),
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+    if (compact) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            qrBlock()
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                InviteButton(
+                    "Open signup page",
+                    accent,
+                    filled = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(linkFocus),
+                ) {
+                    openSignup(context)
+                }
+                InviteButton("I have an account", accent, filled = false, modifier = Modifier.fillMaxWidth(), onClick = onHaveAccount)
+                InviteButton("Back", accent, filled = false, modifier = Modifier.fillMaxWidth(), onClick = onBack)
+            }
         }
     } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InviteButton(
-                "Open signup page",
-                accent,
-                filled = true,
-                modifier = Modifier.focusRequester(linkFocus),
-            ) {
-                openSignup(context)
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            qrBlock()
+            Spacer(Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InviteButton(
+                    "Open signup page",
+                    accent,
+                    filled = true,
+                    modifier = Modifier.focusRequester(linkFocus),
+                ) {
+                    openSignup(context)
+                }
+                InviteButton("I have an account", accent, filled = false, onClick = onHaveAccount)
+                InviteButton("Back", accent, filled = false, onClick = onBack)
             }
-            InviteButton("I have an account", accent, filled = false, onClick = onHaveAccount)
-            InviteButton("Back", accent, filled = false, onClick = onBack)
         }
     }
 }
