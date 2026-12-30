@@ -288,8 +288,11 @@ fun StatusBarContent(
     modifier: Modifier = Modifier,
     /** Kept for call site compatibility. Status bar battery fill now uses charge-level colors. */
     batteryAccent: androidx.compose.ui.graphics.Color? = null,
+    /** Control Center uses the 1920-wide B1 sizes; home uses the 960-wide sizes. */
+    controlCenter: Boolean = false,
 ) {
     val context = LocalContext.current
+    LaunchedEffect(context) { com.overclocked.launcher.data.StatusBarChrome.init(context) }
     // v0.2.1, item 25: refresh the Bluetooth check the moment a
     // device connects/disconnects, instead of only on the 1s clock
     // tick above — a broadcast bumps [bluetoothTick], which re-runs
@@ -354,16 +357,56 @@ fun StatusBarContent(
     val wifiSignal = status.wifi
     val bluetoothDeviceConnected = status.bluetooth
     val dndOn = status.dnd
+    val accent = com.overclocked.launcher.ui.theme.LocalAccentColor.current
+    val radio by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+    val gap = if (controlCenter) WhisperCc.clusterGap else WhisperHome.clusterGap
+    val icon = if (controlCenter) WhisperCc.icon else WhisperHome.icon
+    val ink = WhisperInk
+    val batteryPaint = if (batteryLevel >= 0) rememberWhisperBatteryPaint(batteryLevel) else null
     Row(
         modifier = modifier.focusable(false),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(gap)
     ) {
+        when (val radioState = radio) {
+            is com.overclocked.launcher.data.RiftRadio.State.Off -> {}
+            else -> {
+                val playing = (radioState as? com.overclocked.launcher.data.RiftRadio.State.Ready)?.playing == true
+                WhisperEqualizer(
+                    playing = playing,
+                    accent = accent,
+                    height = if (controlCenter) WhisperCc.eqHeight else WhisperHome.eqHeight,
+                    gap = if (controlCenter) WhisperCc.eqGap else WhisperHome.eqGap,
+                    barWidth = if (controlCenter) WhisperCc.eqBar else WhisperHome.eqBar,
+                    modifier = Modifier.pointerInput(Unit) {
+                        detectTapGestures(onTap = { com.overclocked.launcher.data.RiftRadio.openSheet() })
+                    },
+                )
+            }
+        }
+        MinuteClockText(
+            use24Hour = use24Hour,
+            sizeSp = if (controlCenter) WhisperCc.clockSp else WhisperHome.clockSp,
+            color = ink,
+        )
+        WifiGlyph(
+            connected = wifiSignal != null,
+            signalLevel = wifiSignal?.level,
+            standardLabel = wifiSignal?.standardLabel,
+            monochrome = ink,
+            glyphSize = icon,
+        )
+        BluetoothGlyph(
+            connected = bluetoothDeviceConnected,
+            monochrome = ink,
+            glyphSize = icon,
+        )
+        if (dndOn) DndGlyph(color = ink, glyphSize = icon)
         if (batteryLevel >= 0 && batteryDisplay != BatteryDisplayMode.PERCENT_ONLY) {
-            BatteryGlyph(
+            StatusBatteryGlyph(
                 percent = batteryLevel,
-                accentOverride = batteryAccent,
                 insideNumber = batteryDisplay == BatteryDisplayMode.INSIDE_PERCENT,
+                controlCenter = controlCenter,
             )
         }
         if (batteryLevel >= 0 &&
@@ -371,30 +414,14 @@ fun StatusBarContent(
                 batteryDisplay == BatteryDisplayMode.ICON_AND_PERCENT)
         ) {
             Text(
-                text = "$batteryLevel%",
-                style = OverclockedTypography.titleMedium,
-                color = OverclockedColors.TextPrimary
+                text = if (batteryDisplay == BatteryDisplayMode.PERCENT_ONLY) "$batteryLevel%" else "$batteryLevel%",
+                style = com.overclocked.launcher.controlcenter.sans(
+                    if (controlCenter) WhisperCc.batteryPctSp else WhisperHome.batteryPctSp,
+                    700,
+                    batteryPaint?.percent ?: ink,
+                ),
             )
-            Spacer(modifier = Modifier.width(4.dp))
         }
-        // v0.2.2, item 27: both icons ALWAYS show now — colored by
-        // state, never hidden. Wi-Fi green with real bars when
-        // connected (gray when not); Bluetooth blue when a device is
-        // connected, gray when not.
-        // v0.2.3, bug 35: the generation digit now overlays the glyph
-        // (Android style) instead of sitting beside it.
-        WifiGlyph(
-            connected = wifiSignal != null,
-            signalLevel = wifiSignal?.level,
-            standardLabel = wifiSignal?.standardLabel
-        )
-        if (wifiSignal?.standardLabel != null) Spacer(Modifier.width(5.dp))
-        BluetoothGlyph(connected = bluetoothDeviceConnected)
-        // v0.2.3, bug 47: DND indicator next to Bluetooth, only when on;
-        // spacedBy collapses the gap when it is absent.
-        if (dndOn) DndGlyph()
-        Spacer(modifier = Modifier.width(4.dp))
-        MinuteClockText(use24Hour)
     }
 }
 
@@ -413,7 +440,11 @@ internal fun millisToNextMinute(nowMillis: Long): Long = 60_000L - (nowMillis % 
 
 /** The status clock. It shows hours and minutes, so it wakes once a minute (was every second) and only it recomposes. */
 @Composable
-private fun MinuteClockText(use24Hour: Boolean) {
+private fun MinuteClockText(
+    use24Hour: Boolean,
+    sizeSp: Float = 19f,
+    color: Color = WhisperInk,
+) {
     var now by remember { mutableStateOf(LocalDateTime.now()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -423,8 +454,14 @@ private fun MinuteClockText(use24Hour: Boolean) {
     }
     Text(
         text = now.format(DateTimeFormatter.ofPattern(if (use24Hour) "HH:mm" else "h:mm a")),
-        style = OverclockedTypography.titleMedium,
-        color = OverclockedColors.TextMuted
+        style = com.overclocked.launcher.controlcenter.sans(sizeSp, 700, color).copy(
+            letterSpacing = (-0.2f).sp,
+            shadow = androidx.compose.ui.graphics.Shadow(
+                color = Color.Black.copy(alpha = 0.35f),
+                offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                blurRadius = 10f,
+            ),
+        ),
     )
 }
 
@@ -604,14 +641,16 @@ fun WifiGlyph(
     connected: Boolean,
     signalLevel: Int?,
     modifier: Modifier = Modifier,
-    standardLabel: String? = null
+    standardLabel: String? = null,
+    monochrome: Color? = null,
+    glyphSize: androidx.compose.ui.unit.Dp = 20.dp,
 ) {
-  Box(modifier = modifier.size(20.dp, 16.dp)) {
+  Box(modifier = modifier.size(glyphSize)) {
     // v0.2.0, item 8: green when on (the mockup's "ok" green — the
     // accent against the black/purple theme); muted when off.
-    val lit = OverclockedColors.Ok
-    val unlit = OverclockedColors.Ok.copy(alpha = 0.25f)
-    val off = OverclockedColors.TextMuted
+    val lit = monochrome ?: OverclockedColors.Ok
+    val unlit = (monochrome ?: OverclockedColors.Ok).copy(alpha = 0.25f)
+    val off = monochrome?.copy(alpha = 0.45f) ?: OverclockedColors.TextMuted
     // Arcs, innermost first: lit count is level + 1 (level 0 = one
     // arc, level 3 = all three); unknown strength lights them all.
     val litArcs = when {
@@ -656,7 +695,7 @@ fun WifiGlyph(
                 .offset(x = 6.dp, y = 2.dp)
                 .background(Color(0xFF121116), RoundedCornerShape(4.dp))
                 .padding(1.dp)
-                .background(OverclockedColors.Ok, RoundedCornerShape(3.dp))
+                .background(monochrome ?: OverclockedColors.Ok, RoundedCornerShape(3.dp))
                 .padding(horizontal = 2.5.dp, vertical = 0.5.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -691,9 +730,12 @@ fun isDndOn(context: Context): Boolean = runCatching {
  * a horizontal minus bar, same stroke style as [WifiGlyph], TextPrimary.
  */
 @Composable
-fun DndGlyph(modifier: Modifier = Modifier) {
-    val color = OverclockedColors.TextPrimary
-    androidx.compose.foundation.Canvas(modifier = modifier.size(16.dp)) {
+fun DndGlyph(
+    modifier: Modifier = Modifier,
+    color: Color = OverclockedColors.TextPrimary,
+    glyphSize: androidx.compose.ui.unit.Dp = 16.dp,
+) {
+    androidx.compose.foundation.Canvas(modifier = modifier.size(glyphSize)) {
         val stroke = 1.6.dp.toPx()
         val r = size.minDimension / 2f - stroke
         val c = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
@@ -725,15 +767,22 @@ fun DndGlyph(modifier: Modifier = Modifier) {
  * blue when a device is connected, gray when not.
  */
 @Composable
-fun BluetoothGlyph(connected: Boolean, modifier: Modifier = Modifier) {
+fun BluetoothGlyph(
+    connected: Boolean,
+    modifier: Modifier = Modifier,
+    monochrome: Color? = null,
+    glyphSize: androidx.compose.ui.unit.Dp = 16.dp,
+) {
     Icon(
         painter = painterResource(R.drawable.ic_bluetooth),
         contentDescription = null,
-        // Bluetooth blue when a device is connected, muted gray when
-        // not — the same always-visible, colored-by-state treatment
-        // as the Wi-Fi glyph.
-        tint = if (connected) Color(0xFF5B9BF5) else OverclockedColors.TextMuted,
-        modifier = modifier.size(16.dp)
+        tint = when {
+            monochrome != null && connected -> monochrome
+            monochrome != null -> monochrome.copy(alpha = 0.45f)
+            connected -> Color(0xFF5B9BF5)
+            else -> OverclockedColors.TextMuted
+        },
+        modifier = modifier.size(glyphSize)
     )
 }
 

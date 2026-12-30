@@ -92,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.heightIn
@@ -305,7 +306,9 @@ private fun Clock(clock: String, accent: Color) {
 private fun androidx.compose.foundation.layout.ColumnScope.OpenView(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val cfg = ui.config
-    OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 12.dp), compact = false)
+    if (cfg.hidden(CcSection.HEADER)) {
+        OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 14.dp), compact = false)
+    }
     // Dec 16: every control is a movable module in the saved order.
     FreeLayout(ui, a, edit = false)
     ui.message?.let {
@@ -805,19 +808,19 @@ internal fun OverlayOptionsMenuButton(accent: Color) {
     val open by CcPanelState.overlayMenuOpenFlow.collectAsState()
     val report = LocalCcOverlayMenuAnchor.current
     Box(
-        Modifier.padding(top = 2.dp).size(48.dp)
+        Modifier.size(46.dp)
             .onGloballyPositioned { report(it.boundsInRoot()) }
             .ccClick(999.dp) { CcPanelState.overlayMenuOpen = !open }
             .semantics { contentDescription = if (open) "Hide overlay options" else "Overlay options" },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(38.dp)
-                .background(Cc.Card2.copy(alpha = 0.55f), CircleShape)
-                .border(1.5.dp, if (open) accent else Cc.Line, CircleShape),
+            Modifier.size(46.dp)
+                .background(Cc.Card2.copy(alpha = 0.70f), CircleShape)
+                .border(1.5.dp, if (open) accent else Color.White.copy(alpha = 0.10f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            CcIcon(CcIcons.Sliders, if (open) accent else Cc.Muted, 16.dp)
+            CcIcon(CcIcons.Sliders, if (open) accent else Color(0xFFC9C6D2), 21.dp)
         }
     }
 }
@@ -1687,18 +1690,21 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
         highlighted = ui.editHighlight == key, picked = ui.pickedSection == sec,
     ) {
         when (sec) {
-            CcSection.HEADER -> Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CcSection.HEADER -> Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(58.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
                         if (edit) "Arrange" else "Control Center",
-                        style = riftTitle(29f, 800, Cc.Ink, 1.1f),
+                        style = riftTitle(36f, 700, Cc.Ink).copy(letterSpacing = (-0.6f).sp),
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (LocalCcShowStatusPill.current) {
                         CcStatusPill(accent)
-                        Spacer(Modifier.width(6.dp))
                     }
                     if (!ui.config.hidden(CcSection.OVERLAY_TOGGLE)) {
                         OverlayAbbrevToggle(ui.config.overlayOn, accent, edit) { if (!edit) a.tile(TileId.FPS) }
@@ -1711,6 +1717,9 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
                         "A picks a tile up, the D-pad moves it, A drops it. X removes it, Start saves.",
                         style = sans(14f, 700, Cc.Muted),
                     )
+                } else if (ui.view == CcView.OPEN) {
+                    Spacer(Modifier.height(14.dp))
+                    OverlayRuntime.host().GamerCardStrip(accent, Modifier, compact = false)
                 }
             }
             CcSection.PRESETS -> Presets(ui, a)
@@ -1935,18 +1944,18 @@ private fun meterKeyOf(m: CcMeter) = when (m) {
 @Composable
 internal fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTap: () -> Unit) {
     Box(
-        Modifier.padding(top = 2.dp).size(48.dp)
+        Modifier.size(46.dp)
             .then(if (edit) Modifier else Modifier.ccClick(999.dp) { onTap() })
             .semantics { contentDescription = "Overlay on/off" },
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(38.dp)
-                .background(Cc.Card2.copy(alpha = 0.55f), CircleShape)
-                .border(1.5.dp, if (on) accent else Cc.Line, CircleShape),
+            Modifier.size(46.dp)
+                .background(Cc.Card2.copy(alpha = 0.70f), CircleShape)
+                .border(1.5.dp, if (on) accent else Color.White.copy(alpha = 0.10f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text("OVL", style = mono(12f, 700, if (on) accent else Cc.Muted, 0.06f), maxLines = 1)
+            Text("OVL", style = mono(14f, 700, if (on) accent else Cc.Muted, 0.06f), maxLines = 1)
         }
     }
 }
@@ -1958,17 +1967,8 @@ internal fun OverlayAbbrevToggle(on: Boolean, accent: Color, edit: Boolean, onTa
  */
 @Composable
 private fun CcStatusPill(accent: Color) {
-    val shape = Pill
-    Box {
-        Box(
-            Modifier.matchParentSize()
-                .glow(accent.copy(alpha = 0.32f), 10.dp, shape)
-                .background(GlassFill, shape)
-                .border(1.dp, accent.copy(alpha = 0.55f), shape)
-        )
-        OverlayRuntime.host().StatusBar(
-            accent = accent,
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
-        )
-    }
+    OverlayRuntime.host().StatusBar(
+        accent = accent,
+        modifier = Modifier,
+    )
 }

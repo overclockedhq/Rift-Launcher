@@ -206,6 +206,7 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
             batteryDisplay = batteryDisplay,
             modifier = modifier,
             batteryAccent = accent,
+            controlCenter = true,
         )
     }
 
@@ -216,6 +217,7 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
             modifier = modifier,
             compact = compact,
             inControlCenter = true,
+            controlCenterStyle = true,
         )
     }
 

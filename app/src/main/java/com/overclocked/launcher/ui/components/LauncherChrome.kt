@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.overclocked.launcher.R
 import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.glow
@@ -141,22 +142,9 @@ fun StatusPill(
         modifier
             .onGloballyPositioned { anchor?.bounds = it.boundsInRoot() }
     ) {
-        if (!chromeless) {
-            key(density.density, density.fontScale) {
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .glow(accent.copy(alpha = 0.32f), 14.dp, shape)
-                        .background(GlassFill, shape)
-                        .border(borderWidth, accent.copy(alpha = 0.55f), shape)
-                )
-            }
-        }
         StatusPillContent(
             use24Hour, batteryDisplay,
-            Modifier
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-                .onGloballyPositioned { anchor?.contentBounds = it.boundsInRoot() }
+            Modifier.onGloballyPositioned { anchor?.contentBounds = it.boundsInRoot() }
         )
     }
 }
@@ -167,19 +155,13 @@ fun StatusPillContent(use24Hour: Boolean, batteryDisplay: BatteryDisplayMode, mo
     val accent = LocalAccentColor.current
     val notifications by com.overclocked.launcher.services.LauncherNotificationListener.notifications.collectAsState()
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        // Rift Radio (0.6.0 track): when the radio is on, the pill
-        // extends leftward with the equalizer + scrolling track
-        // line. The segment animates its own width; off = the pill
-        // is exactly as before.
-        RadioPillSegment()
         if (notifications.isNotEmpty()) {
             Box(
                 Modifier
                     .size(7.dp)
-                    .glow(accent.copy(alpha = 0.7f), 6.dp, androidx.compose.foundation.shape.CircleShape)
-                    .background(accent, androidx.compose.foundation.shape.CircleShape)
+                    .background(WhisperInk, androidx.compose.foundation.shape.CircleShape)
             )
-            Spacer(Modifier.width(9.dp))
+            Spacer(Modifier.width(WhisperHome.clusterGap))
         }
         StatusBarContent(use24Hour = use24Hour, batteryDisplay = batteryDisplay)
     }
@@ -249,7 +231,9 @@ fun ControlCenterGrip(onOpen: () -> Unit, rightSide: Boolean = true, modifier: M
 }
 
 /** Soft top fade behind the pinned greeting + status pill, so scrolling tiles stay readable. */
-val TopBarScrim = Brush.verticalGradient(listOf(Color(0xE6121116), Color(0x99121116), Color.Transparent))
+val TopBarScrim = Brush.verticalGradient(
+    listOf(Color(0x8C08070B), Color.Transparent),
+)
 
 /**
  * Bottom dock: a glass pill with a solid accent pill for the active
@@ -352,11 +336,19 @@ fun LauncherTopBar(
     /** Home refresh: muted line under the greeting (date · Home · Page x of y). */
     greetingSubline: String? = null,
 ) {
+    Box(modifier.fillMaxWidth()) {
+        if (scrim) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .background(TopBarScrim)
+            )
+        }
     Row(
-        modifier
+        Modifier
             .fillMaxWidth()
-            .then(if (scrim) Modifier.background(TopBarScrim) else Modifier)
-            .padding(start = 22.dp, end = 18.dp, top = 8.dp, bottom = 14.dp),
+            .padding(start = 34.dp, end = 34.dp, top = 22.dp, bottom = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -374,16 +366,7 @@ fun LauncherTopBar(
                 // subline ("Sunday, Dec 20 · Home · Page 1
                 // of 2") is gone — page dots already carry
                 // the page position.
-                Text(greeting, style = riftTitle(20f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    greetingSubline ?: java.time.LocalDate.now().format(
-                        java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d")
-                    ),
-                    style = sans(12.5f, 600, OverclockedColors.TextMuted),
-                    maxLines = 1,
-                    modifier = Modifier.padding(bottom = 3.dp)
-                )
+                HomeGreetingOrTrack(greeting = greeting, greetingSubline = greetingSubline)
             }
         } else if (title != null) {
             // 0.5.6 library polish (mockup B): one swapping title
@@ -430,6 +413,67 @@ fun LauncherTopBar(
             Spacer(Modifier.weight(1f))
         }
         if (showStatusPill) StatusPill(use24Hour = use24Hour, batteryDisplay = batteryDisplay)
+    }
+    }
+}
+
+@Composable
+private fun HomeGreetingOrTrack(greeting: String, greetingSubline: String?) {
+    val accent = LocalAccentColor.current
+    val radio by com.overclocked.launcher.data.RiftRadio.state.collectAsState()
+    val track = (radio as? com.overclocked.launcher.data.RiftRadio.State.Ready)?.current
+    val trackId = track?.id
+    var lastTrackId by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(trackId) }
+    var flashLine by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(trackId) {
+        val current = track
+        if (trackId != null && lastTrackId != null && trackId != lastTrackId && current != null) {
+            flashLine = com.overclocked.launcher.data.RadioDisplay.title(current) +
+                " · music by " +
+                com.overclocked.launcher.data.RadioDisplay.artist(current)
+            kotlinx.coroutines.delay(3_000)
+            flashLine = null
+        }
+        lastTrackId = trackId
+    }
+    val shadow = androidx.compose.ui.graphics.Shadow(
+        color = Color.Black.copy(alpha = 0.35f),
+        offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+        blurRadius = 10f,
+    )
+    val line = flashLine
+    if (line != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "♪",
+                style = sans(WhisperHome.trackNoteSp, 700, accent).copy(shadow = shadow),
+            )
+            Spacer(Modifier.width(WhisperHome.trackGap))
+            Text(
+                line,
+                style = riftTitle(WhisperHome.trackSp, 700, Color.White).copy(shadow = shadow),
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        Text(
+            greeting,
+            style = riftTitle(WhisperHome.greetSp, 700, Color.White).copy(
+                letterSpacing = (-0.6f).sp,
+                shadow = shadow,
+            ),
+            maxLines = 1,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            greetingSubline ?: java.time.LocalDate.now().format(
+                java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d")
+            ),
+            style = sans(12.5f, 600, OverclockedColors.TextMuted),
+            maxLines = 1,
+            modifier = Modifier.padding(bottom = 3.dp)
+        )
     }
 }
 
