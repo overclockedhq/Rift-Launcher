@@ -2329,7 +2329,7 @@ private fun SettingsRowShell(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = if (redesign) m.px(if (child) 66f else 74f) else if (child) 50.dp else 53.dp)
+            .heightIn(min = if (redesign) m.px(if (child) 80f else 90f) else if (child) 50.dp else 53.dp)
             .then(if (skin == HostedSettingsSkin.Y2k) Modifier.clip(skin.rowShape()) else if (redesign) Modifier.clip(RoundedCornerShape(m.px(12f))) else Modifier)
             .background(bg)
             .then(if (flash && !redesign) Modifier.border(1.5.dp, accent, if (skin == HostedSettingsSkin.Cyber) ChamferShape(0.dp) else skin.rowShape()) else Modifier)
@@ -2893,7 +2893,7 @@ internal fun SettingsSlider(value: Float, min: Float, max: Float, step: Float, w
         Text(
             readout?.invoke(shown) ?: "${(shown * 100).toInt()}%",
             style = if (redesignSlider) settingsMono(16f, 600, SettingsSec) else com.overclocked.launcher.controlcenter.mono(11f, 700, readoutColor),
-            modifier = Modifier.width(if (redesignSlider) sliderMetrics.px(58f) else 36.dp),
+            modifier = Modifier.width(if (redesignSlider) sliderMetrics.px(78f) else 36.dp),
         )
     }
 }

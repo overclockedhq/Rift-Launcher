@@ -253,11 +253,19 @@ private fun SetupGrantBurst(accent: Color) {
     }
 }
 
+/** Small captions grow most; large headings stay put. */
+private fun setupTypeScale(size: Float): Float = when {
+    size <= 16f -> 1.30f
+    size <= 26f -> 1.20f
+    size <= 36f -> 1.08f
+    else -> 1f
+}
+
 internal fun setupSans(size: Float, weight: Int, color: Color, line: Float? = null) =
-    com.overclocked.launcher.controlcenter.sans(size, weight, color, line)
+    com.overclocked.launcher.controlcenter.sans(size * setupTypeScale(size), weight, color, line)
 
 internal fun setupTitle(size: Float, weight: Int, color: Color, line: Float? = null) =
-    com.overclocked.launcher.controlcenter.riftTitle(size, weight, color, line)
+    com.overclocked.launcher.controlcenter.riftTitle(size * setupTypeScale(size), weight, color, line)
 
 internal fun setupMono(size: Float, color: Color) =
-    com.overclocked.launcher.controlcenter.mono(size, 600, color, 0.1f)
+    com.overclocked.launcher.controlcenter.mono(size * 1.30f, 600, color, 0.1f)

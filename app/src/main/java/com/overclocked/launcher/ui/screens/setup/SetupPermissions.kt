@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -242,11 +243,11 @@ internal fun SetupPermissionsPage(
         }
         val scroll = rememberScrollState()
         LaunchedEffect(selected) {
-            val tile = 280
+            val tile = 310
             scroll.animateScrollTo((selected * tile - 40).coerceAtLeast(0))
         }
         Row(
-            Modifier.fillMaxWidth().height(190.dp).horizontalScroll(scroll).padding(horizontal = 80.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().height(210.dp).horizontalScroll(scroll).padding(horizontal = 80.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items.forEachIndexed { index, item ->
@@ -255,7 +256,7 @@ internal fun SetupPermissionsPage(
                     state = stateOf(item),
                     selected = index == selected,
                     onClick = { selectedId = item.id },
-                    modifier = Modifier.width(280.dp).height(150.dp),
+                    modifier = Modifier.width(310.dp).height(168.dp),
                 )
             }
         }
@@ -300,7 +301,10 @@ private fun PermissionDetails(
         state == PermState.Skipped -> "skipped"
         else -> ""
     }
-    Column(modifier.padding(top = 8.dp), verticalArrangement = Arrangement.Center) {
+    Column(
+        modifier.padding(top = 8.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.Center,
+    ) {
         AnimatedContent(item.id, label = "perm-copy") { _ ->
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -422,7 +426,7 @@ private fun DestChoice(title: String, sub: String, selected: Boolean, modifier: 
     val accent = LocalAccentColor.current
     Row(
         modifier
-            .height(76.dp)
+            .height(92.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), SetupCard)) else Brush.horizontalGradient(listOf(SetupCard, SetupCard)))
             .border(1.dp, if (selected) accent else Color.White.copy(alpha = 0.11f), RoundedCornerShape(16.dp))
