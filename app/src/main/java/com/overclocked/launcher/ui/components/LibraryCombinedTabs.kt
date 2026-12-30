@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,15 +69,36 @@ private val TabActive = Color(0xFFF2F0F5)
 private val TabInactive = Color(0xFFA9A7B5)
 
 /**
+ * Laid-out canvas scale for the 1920x1080 mockup. LibraryScreen
+ * provides this from its own size so Paparazzi's 1920.dp frame and
+ * the Odin's real dp size both map mockup pixels the same way.
+ */
+val LocalCanvasScale = compositionLocalOf<Float?> { null }
+
+@Composable
+fun canvasScale(): Float {
+    LocalCanvasScale.current?.let { return it }
+    val config = LocalConfiguration.current
+    return min(config.screenWidthDp / CanvasWidthPx, config.screenHeightDp / CanvasHeightPx)
+}
+
+/**
+ * Two columns on any landscape handheld, including every 16:9
+ * device at any UI scale. One column only when the window is
+ * genuinely narrow, such as portrait.
+ */
+@Composable
+fun useTwoColumnConsoleShelf(): Boolean {
+    val config = LocalConfiguration.current
+    return config.screenWidthDp >= config.screenHeightDp * 1.5f
+}
+
+/**
  * Scale a 1920x1080 canvas pixel onto the current screen.
  * Odin 3 is about 925x520 dp, so 28 px becomes about 13.5 dp.
  */
 @Composable
-fun canvasPx(px: Float): Dp {
-    val config = LocalConfiguration.current
-    val scale = min(config.screenWidthDp / CanvasWidthPx, config.screenHeightDp / CanvasHeightPx)
-    return (px * scale).dp
-}
+fun canvasPx(px: Float): Dp = (px * canvasScale()).dp
 
 @Composable
 fun canvasPxValue(px: Float): Float {
@@ -200,6 +222,10 @@ private fun PrimaryTabGroup(
     val markerWidth = remember { Animatable(0f) }
     var placed by remember { mutableStateOf(false) }
     val target = geoms.getOrNull(selected)
+    // Draw from the measured label immediately. Paparazzi captures
+    // the first frame, before LaunchedEffect can snap the marker.
+    val drawLeft = if (placed) markerLeft.value else (target?.left ?: 0f)
+    val drawWidth = if (placed) markerWidth.value else (target?.width ?: 0f)
     LaunchedEffect(selected, target?.left, target?.width, placed) {
         val geom = target ?: return@LaunchedEffect
         if (geom.width <= 0f) return@LaunchedEffect
@@ -240,12 +266,12 @@ private fun PrimaryTabGroup(
                 )
             }
         }
-        if (markerWidth.value > 0f) {
+        if (drawWidth > 0f) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
-                    .offset { IntOffset(markerLeft.value.roundToInt(), -underlineBottom.roundToPx()) }
-                    .width(with(LocalDensity.current) { markerWidth.value.toDp() })
+                    .offset { IntOffset(drawLeft.roundToInt(), -underlineBottom.roundToPx()) }
+                    .width(with(LocalDensity.current) { drawWidth.toDp() })
                     .height(underlineH)
                     .drawBehind {
                         drawRoundRect(
@@ -286,6 +312,9 @@ private fun ViewTabGroup(
     val target = geoms.getOrNull(selected)
     val dot = canvasPx(8f)
     val dotPx = canvasPxValue(8f)
+    val restingDotLeft = target?.let { it.left + it.width / 2f - dotPx / 2f } ?: 0f
+    val drawDotLeft = if (placed) markerLeft.value else restingDotLeft
+    val dotReady = (target?.width ?: 0f) > 0f
     LaunchedEffect(selected, target?.left, target?.width, placed) {
         val geom = target ?: return@LaunchedEffect
         if (geom.width <= 0f) return@LaunchedEffect
@@ -351,13 +380,13 @@ private fun ViewTabGroup(
                 )
             }
         }
-        if (placed) {
+        if (dotReady) {
             Box(
                 Modifier
                     .align(Alignment.BottomStart)
                     .offset {
                         IntOffset(
-                            markerLeft.value.roundToInt(),
+                            drawDotLeft.roundToInt(),
                             (-dotBottom.roundToPx() + hopY.value.roundToInt())
                         )
                     }
@@ -443,7 +472,7 @@ private fun CombinedTabLabel(
                 if (clampRight) right = FocusRequester.Cancel
                 canFocus = enabled
             }
-            .focusOutline(8.dp)
+            .focusOutline(canvasPx(12f))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = canvasPx(8f))
     )

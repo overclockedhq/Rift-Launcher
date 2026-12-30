@@ -731,17 +731,21 @@ internal fun ConsoleShelfPicker(
                         maxLines = 1
                     )
                 }
-                Spacer(Modifier.height(unit * 1.0f))
+                // Mockup grid starts at canvas y 300; the heading stays put.
+                Spacer(
+                    Modifier.height(
+                        if (useTwoColumnCards) unit * 1.0f + canvasPx(18f) else unit * 1.0f
+                    )
+                )
                 if (useTwoColumnCards) {
                     BoxWithConstraints(
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
-                        // Two columns on the Odin and any similarly wide
-                        // shelf. One column only when the panel is genuinely
-                        // narrow, using the mockup's one-column card metrics.
-                        val columns = if (maxWidth < 640.dp) 1 else 2
+                        // Aspect ratio, not a dp cutoff: a 16:9 handheld
+                        // stays two columns at 90% or 100% UI scale.
+                        val columns = if (useTwoColumnConsoleShelf()) 2 else 1
                         val gap = canvasPx(28f)
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),

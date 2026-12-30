@@ -70,6 +70,7 @@ import com.overclocked.launcher.ui.components.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.focus.focusRequester
 import com.overclocked.launcher.ui.components.dashedBorder
 import androidx.compose.ui.focus.focusProperties
@@ -132,6 +133,7 @@ import com.overclocked.launcher.ui.components.controllerKeyName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.min
 import kotlin.math.roundToInt
 import com.overclocked.launcher.ui.components.Kicker
 import com.overclocked.launcher.ui.components.gameMenuOptions
@@ -822,7 +824,7 @@ fun LibraryScreen(
     val favGameIds = com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current
     val favAppPkgs = com.overclocked.launcher.ui.components.LocalFavoriteAppPackages.current
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             // 0.5.9 Shelf Shift: while the detail is open the
@@ -868,6 +870,8 @@ fun LibraryScreen(
                 )
             }
     ) {
+        val canvasScale = min(maxWidth.value / 1920f, maxHeight.value / 1080f)
+        CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides canvasScale) {
         // Note 9: the topmost layer owns focus. While a
         // console, collection, game detail or menu sits
         // above, the library beneath (tabs, picker, grids)
@@ -2041,6 +2045,7 @@ fun LibraryScreen(
             onDismiss = { fullDetailGame = null }
         )
     }
+        }
 }
 
 /**
