@@ -8,6 +8,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -130,7 +132,7 @@ fun NexusSocialHub(
     val unread = social.unreadTotal
 
     if (compact) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             NexusProfileCard(
                 accent = accent,
                 name = profileName,
@@ -313,24 +315,10 @@ private fun NexusProfileCard(
             if (device.isNotBlank()) add(device to false)
         }
         if (badges.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                badges.forEach { (label, gold) ->
-                    Text(
-                        label,
-                        style = sans(13f, 700, if (gold) Gold else accent.copy(alpha = 0.92f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(if (gold) Gold.copy(alpha = 0.08f) else accent.copy(alpha = 0.08f))
-                            .border(1.dp, if (gold) Gold.copy(alpha = 0.55f) else accent.copy(alpha = 0.45f), RoundedCornerShape(99.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Spacer(Modifier.height(if (compact) 10.dp else 16.dp))
+            BadgeRow(badges = badges, accent = accent)
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(if (compact) 12.dp else 18.dp))
         Row(
             Modifier
                 .fillMaxWidth()
@@ -343,6 +331,29 @@ private fun NexusProfileCard(
         ) {
             Text("Open my Gamer Card", style = sans(15f, 700, Cc.Ink), modifier = Modifier.weight(1f))
             Icon(NexusHubIcons.Chevron, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BadgeRow(badges: List<Pair<String, Boolean>>, accent: Color) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        badges.forEach { (label, gold) ->
+            Text(
+                label,
+                style = sans(13f, 700, if (gold) Gold else accent.copy(alpha = 0.92f)),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(if (gold) Gold.copy(alpha = 0.08f) else accent.copy(alpha = 0.08f))
+                    .border(1.dp, if (gold) Gold.copy(alpha = 0.55f) else accent.copy(alpha = 0.45f), RoundedCornerShape(99.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -390,11 +401,11 @@ private fun NexusNav(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("NEXUS", style = mono(11.5f, 600, Cc.Faint, 0.14f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        NavRow("Friends", section == NexusSection.FRIENDS, accent, firstFocus, trailing = if (online > 0) "$online online" else null) { onSelect(NexusSection.FRIENDS) }
-        NavRow("Feed", section == NexusSection.FEED, accent) { onSelect(NexusSection.FEED) }
-        NavRow("Messages", section == NexusSection.MESSAGES, accent, badge = unread.takeIf { it > 0 }) { onSelect(NexusSection.MESSAGES) }
-        NavRow("Clips", section == NexusSection.CLIPS, accent) { onSelect(NexusSection.CLIPS) }
-        NavRow("Leaderboards", section == NexusSection.BOARDS, accent, trailing = rank) { onSelect(NexusSection.BOARDS) }
+        NavRow("Friends", section == NexusSection.FRIENDS, accent, firstFocus, trailing = if (online > 0) "$online online" else null, compact = compact) { onSelect(NexusSection.FRIENDS) }
+        NavRow("Feed", section == NexusSection.FEED, accent, compact = compact) { onSelect(NexusSection.FEED) }
+        NavRow("Messages", section == NexusSection.MESSAGES, accent, badge = unread.takeIf { it > 0 }, compact = compact) { onSelect(NexusSection.MESSAGES) }
+        NavRow("Clips", section == NexusSection.CLIPS, accent, compact = compact) { onSelect(NexusSection.CLIPS) }
+        NavRow("Leaderboards", section == NexusSection.BOARDS, accent, trailing = rank, compact = compact) { onSelect(NexusSection.BOARDS) }
         if (!compact) Spacer(Modifier.weight(1f))
     }
 }
@@ -407,12 +418,13 @@ private fun NavRow(
     focus: FocusRequester? = null,
     trailing: String? = null,
     badge: Int? = null,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(62.dp)
+            .height(if (compact) 46.dp else 62.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
             .then(if (selected) Modifier.border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)) else Modifier)
