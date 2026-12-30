@@ -256,6 +256,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN_UPDATES = "com.overclocked.launcher.OPEN_UPDATES"
         const val EXTRA_AUTO_DOWNLOAD_UPDATE = "com.overclocked.launcher.AUTO_DOWNLOAD_UPDATE"
         const val EXTRA_OPEN_ACCOUNTS = "com.overclocked.launcher.OPEN_ACCOUNTS"
+        const val EXTRA_PREVIEW_NEXUS_INVITE = "com.overclocked.launcher.PREVIEW_NEXUS_INVITE"
     }
 
     /** Game id handed off from the lock screen, waiting to launch. */
@@ -265,6 +266,7 @@ class MainActivity : ComponentActivity() {
     private val openUpdatesRequests = MutableStateFlow(0)
     private val autoDownloadUpdateRequests = MutableStateFlow(0)
     private val openAccountsRequests = MutableStateFlow(0)
+    private val previewNexusInviteRequests = MutableStateFlow(0)
 
     private fun handleUpdateIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_OPEN_UPDATES, false) != true) return
@@ -280,6 +282,12 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(EXTRA_OPEN_ACCOUNTS, false) != true) return
         intent.removeExtra(EXTRA_OPEN_ACCOUNTS)
         openAccountsRequests.value += 1
+    }
+
+    private fun handleNexusInvitePreviewIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_PREVIEW_NEXUS_INVITE, false) != true) return
+        intent.removeExtra(EXTRA_PREVIEW_NEXUS_INVITE)
+        previewNexusInviteRequests.value += 1
     }
 
     private fun handleLockIntent(intent: Intent?) {
@@ -444,6 +452,7 @@ class MainActivity : ComponentActivity() {
         // launcher straight into Settings > About (the Updates section).
         handleUpdateIntent(intent)
         handleAccountsIntent(intent)
+        handleNexusInvitePreviewIntent(intent)
     }
 
     /**
@@ -556,6 +565,7 @@ class MainActivity : ComponentActivity() {
         handleDiscordIntent(intent)
         handleUpdateIntent(intent)
         handleAccountsIntent(intent)
+        handleNexusInvitePreviewIntent(intent)
         runCatching {
             registerReceiver(
                 userPresentReceiver,
@@ -571,6 +581,7 @@ class MainActivity : ComponentActivity() {
                 openUpdatesRequests = openUpdatesRequests,
                 autoDownloadUpdateRequests = autoDownloadUpdateRequests,
                 openAccountsRequests = openAccountsRequests,
+                previewNexusInviteRequests = previewNexusInviteRequests,
                 onNotificationsOpenChanged = { notificationsPanelOpen = it },
             )
         }
@@ -705,6 +716,7 @@ fun LauncherApp(
     openUpdatesRequests: MutableStateFlow<Int> = MutableStateFlow(0),
     autoDownloadUpdateRequests: MutableStateFlow<Int> = MutableStateFlow(0),
     openAccountsRequests: MutableStateFlow<Int> = MutableStateFlow(0),
+    previewNexusInviteRequests: MutableStateFlow<Int> = MutableStateFlow(0),
     onNotificationsOpenChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -1294,6 +1306,9 @@ fun LauncherApp(
         }
     }
     val riftFolderPromptShown by repository.riftFolderPromptShown.collectAsState(initial = true)
+    // Initial true so the Nexus invite never flashes before DataStore loads.
+    val nexusOnboardingShown by repository.nexusOnboardingShown.collectAsState(initial = true)
+    val ochqLink by com.overclocked.launcher.data.Ochq.state.collectAsState()
     val languageCode by repository.languageCode.collectAsState(initial = AppLanguages.ENGLISH)
     val gameArtworkFit by repository.gameArtworkFit.collectAsState(initial = emptyMap())
     val consoleArtworkFit by repository.consoleArtworkFit.collectAsState(initial = emptyMap())
@@ -1943,6 +1958,12 @@ fun LauncherApp(
         }
     }
     val openAccountsCount by openAccountsRequests.collectAsState()
+    val previewNexusInviteCount by previewNexusInviteRequests.collectAsState()
+    LaunchedEffect(previewNexusInviteCount) {
+        if (previewNexusInviteCount > 0) {
+            com.overclocked.launcher.ui.components.NexusInvitePreview.requested = true
+        }
+    }
     LaunchedEffect(openAccountsCount) {
         if (openAccountsCount > 0) {
             settingsInitialPage = "ACCOUNTS"
@@ -5509,6 +5530,43 @@ fun LauncherApp(
         )
     }
 
+    // 0.6.0: one-time Nexus invite for existing users. Fresh installs
+    // that finish the wizard mark this shown. Already-linked users
+    // never see it. Preview skips those gates so a tester can reopen
+    // it. Waits behind setup, the folder prompt, and the update prompt.
+    val riftFolderPromptVisible = setupCompleted && !riftFolderPromptShown && dataFolderUri == null
+    val nexusInvitePreview = com.overclocked.launcher.ui.components.NexusInvitePreview.requested
+    var nexusInviteOpen by rememberSaveable { mutableStateOf(false) }
+    var nexusInvitePreviewSession by rememberSaveable { mutableStateOf(false) }
+    val startupDialogsClear = !setupOpen && updatePrompt == null && !riftFolderPromptVisible
+    val nexusInviteEligible = setupCompleted &&
+        !nexusOnboardingShown &&
+        !ochqLink.linked
+    LaunchedEffect(startupDialogsClear, nexusInviteEligible, nexusInvitePreview) {
+        if (!startupDialogsClear || nexusInviteOpen) return@LaunchedEffect
+        if (nexusInvitePreview) {
+            nexusInviteOpen = true
+            nexusInvitePreviewSession = true
+        } else if (nexusInviteEligible) {
+            nexusInviteOpen = true
+            nexusInvitePreviewSession = false
+            repository.setNexusOnboardingShown()
+        }
+    }
+    if (nexusInviteOpen) {
+        com.overclocked.launcher.ui.components.NexusOnboardingPrompt(
+            preview = nexusInvitePreviewSession,
+            onDismiss = {
+                nexusInviteOpen = false
+                com.overclocked.launcher.ui.components.NexusInvitePreview.requested = false
+                if (!nexusInvitePreviewSession) {
+                    scope.launch { repository.setNexusOnboardingShown() }
+                }
+                nexusInvitePreviewSession = false
+            }
+        )
+    }
+
     // Shared home-item edit callbacks (v0.1.3, items 2, 3, 6): the same
     // remove / move / resize handling on all three home styles.
     // Removals never happen on tap alone — the minus badge opens a
@@ -8597,7 +8655,12 @@ fun LauncherApp(
                     isFirstRun = !setupCompleted,
                     onDone = {
                         setupOpen = false
-                        scope.launch { repository.setSetupCompleted(true) }
+                        scope.launch {
+                            // First-run completion counts as seeing Nexus
+                            // in the wizard, so the update popup stays off.
+                            if (!setupCompleted) repository.setNexusOnboardingShown()
+                            repository.setSetupCompleted(true)
+                        }
                     },
                     onRequestBluetoothPermission = ::requestBluetoothPermission,
                     onRequestHomeRole = ::requestHomeRole,

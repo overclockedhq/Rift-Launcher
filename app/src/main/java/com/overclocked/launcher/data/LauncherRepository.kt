@@ -357,6 +357,10 @@ class LauncherRepository(private val context: Context) {
     private val updatePromptDismissedTagKey = stringPreferencesKey("update_prompt_dismissed_tag")
     private val notificationPermissionAskedKey = booleanPreferencesKey("notification_permission_asked")
     private val riftFolderPromptShownKey = booleanPreferencesKey("rift_folder_prompt_shown")
+    // 0.6.0: one-time Nexus invite after updating. Fresh installs
+    // that finish the setup wizard mark this shown so the popup
+    // never appears for them.
+    private val nexusOnboardingShownKey = booleanPreferencesKey("nexus_onboarding_shown")
 
     /**
      * v0.1.4 size migration: tile sizes used to be stepped S / M / L
@@ -983,6 +987,15 @@ class LauncherRepository(private val context: Context) {
 
     suspend fun setRiftFolderPromptShown() {
         context.launcherDataStore.edit { it[riftFolderPromptShownKey] = true }
+    }
+
+    /** True once the one-time Nexus invite has been shown or skipped via first-run setup. */
+    val nexusOnboardingShown: Flow<Boolean> = context.launcherDataStore.data.map { prefs ->
+        prefs[nexusOnboardingShownKey] ?: false
+    }
+
+    suspend fun setNexusOnboardingShown() {
+        context.launcherDataStore.edit { it[nexusOnboardingShownKey] = true }
     }
 
     suspend fun setNotificationPermissionAsked() {
