@@ -1,6 +1,8 @@
 package com.overclocked.launcher.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -15,12 +17,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -223,6 +227,7 @@ fun UnifiedHomeScreen(
     // directional handler (see HomeWidgetsSection).
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
     onRegisterDirectionHandler: (((FocusDirection) -> Boolean)?) -> Unit = {},
+    onRegisterEditFallback: ((() -> Boolean)?) -> Unit = {},
     // Bug 17: tile to re-focus when the section (re)composes
     // after a tab round-trip — the origin tile, restored.
     restoreTileId: String? = null,
@@ -233,6 +238,11 @@ fun UnifiedHomeScreen(
     // across the old page seams with normal tile spacing.
     gridColumns: Int = HOME_GRID_COLUMNS,
     canvasWidth: Dp? = null,
+    isPageSettled: Boolean = LocalHomePageSettled.current,
+    carriedTileIds: Set<String> = emptySet(),
+    onStepPage: ((step: Int, currentRow: Int, spanCols: Int, spanRows: Int, maxRowCount: Int) -> Unit)? = null,
+    onHorizontalMoveTarget: ((leftPx: Float, rightPx: Float, seq: Int) -> Unit)? = null,
+    externalVerticalScrollState: ScrollState? = null,
     modifier: Modifier = Modifier
 ) {
     // Drop geometry (v0.1.7, item 7): section tops in root coordinates,
@@ -242,6 +252,7 @@ fun UnifiedHomeScreen(
     var stripTopY by remember { mutableStateOf(0f) }
     var stripBottomY by remember { mutableStateOf(0f) }
     var widgetsTopY by remember { mutableStateOf(0f) }
+    var widgetsPositioned by remember { mutableStateOf(false) }
     // Square cells (Note 16): the row height is the cell width,
     // measured from the real column width inside BoxWithConstraints
     // below (grid width = viewport minus the 20dp side padding).
@@ -292,8 +303,8 @@ fun UnifiedHomeScreen(
     // cell exactly like any other tile. Synthetic ids
     // ("pinned:<package>") route a merged tile's callbacks back to
     // the pinned handlers; real widgets keep the widget handlers.
-    val displayWidgets = remember(widgets, pinnedItems, gridColumns) {
-        mergePinnedIntoFlow(widgets, pinnedItems, gridColumns)
+    val displayWidgets = remember(widgets, pinnedItems, gridColumns, pickedUpPinned) {
+        mergePinnedIntoFlow(widgets, pinnedItems, gridColumns, pickedUpPinned)
     }
     val pinnedById = remember(pinnedItems) {
         pinnedItems.associateBy { "pinned:${it.packageName}" }
@@ -310,45 +321,11 @@ fun UnifiedHomeScreen(
         val pinned = pinnedById[widget.id]
         if (pinned != null) onResizePinned(pinned, size) else onResizeWidget(widget, size)
     }
-    // Cross-list swap (v0.2.2, item 26): the two stored lists share
-    // one visual grid now, but each repository move only swaps
-    // within its own list — so a drop onto a cell covered by the
-    // OTHER list swaps that tile to the dragged tile's old cell
-    // here, at the UI layer, before the dragged tile's own move
-    // runs. The two moves touch different DataStore keys, so they
-    // cannot clobber each other; only one other-list tile moves per
-    // drop — the most-overlapped, mirroring the repository's own
-    // swap rule — so no two moves ever race on the same list.
-    // (Multi-overlap — a wide tile dropped across two small
-    // other-list tiles — still leaves the lesser-overlapped one in
-    // place; fixing that needs one merged move transaction in the
-    // repository, which owns the lists. It is a visible overlap the
-    // user clears with one drag, not a lock.)
+    // LauncherRepository.moveHomeWidgetToGrid and movePinnedItemToGrid
+    // execute cross-list swaps and de-overlap atomically in one DataStore edit.
     val onMoveWidgetInFlow: (HomeWidget, Int, Int) -> Unit = { widget, col, row ->
-        val span = widget.size.spanCols()
-        val rows = widget.size.gridRows()
-        val oldCol = widget.gridCol.coerceAtLeast(0)
-        val oldRow = widget.gridRow.coerceAtLeast(0)
         val pinned = pinnedById[widget.id]
-        if (pinned != null) {
-            // A pinned app dropped in the shared flow: swap the
-            // most-overlapped widget to this app's old cell.
-            widgets.filter { it.gridCol >= 0 && it.gridRow >= 0 }
-                .filter { overlapArea(col, row, span, rows, it.gridCol, it.gridRow, it.size.spanCols(), it.size.gridRows()) > 0 }
-                .maxByOrNull { overlapArea(col, row, span, rows, it.gridCol, it.gridRow, it.size.spanCols(), it.size.gridRows()) }
-                ?.let { other -> onMoveWidget(other, oldCol, oldRow) }
-            onMovePinned(pinned, col, row)
-        } else {
-            // A widget dropped in the shared flow: swap the
-            // most-overlapped pinned app — by DISPLAY cell, since a
-            // stored pinned cell can still collide with a widget
-            // cell until the app is moved — to this widget's old cell.
-            displayWidgets.filter { it.id in pinnedById }
-                .filter { overlapArea(col, row, span, rows, it.gridCol, it.gridRow, it.size.spanCols(), it.size.gridRows()) > 0 }
-                .maxByOrNull { overlapArea(col, row, span, rows, it.gridCol, it.gridRow, it.size.spanCols(), it.size.gridRows()) }
-                ?.let { other -> pinnedById[other.id]?.let { item -> onMovePinned(item, oldCol, oldRow) } }
-            onMoveWidget(widget, col, row)
-        }
+        if (pinned != null) onMovePinned(pinned, col, row) else onMoveWidget(widget, col, row)
     }
     // v0.2.2, item 26: a STAT widget returns to the strip only when
     // dragged clear up ONTO the strip itself — its top edge above
@@ -370,7 +347,17 @@ fun UnifiedHomeScreen(
     val gapBoost by animateDpAsState(
         targetValue = if (dockHidden) 8.dp else 0.dp, label = "dockGapBoost"
     )
-    BoxWithConstraints(modifier = modifier) {
+    var viewportTopY by remember { mutableStateOf(0f) }
+    var controllerMoveSeq by remember { mutableIntStateOf(0) }
+    var lastControllerMove by remember { mutableStateOf<ControllerMoveBounds?>(null) }
+    LaunchedEffect(dragInProgress, editing) {
+        if (!dragInProgress || !editing) {
+            lastControllerMove = null
+        }
+    }
+    BoxWithConstraints(
+        modifier = modifier.onGloballyPositioned { viewportTopY = it.boundsInRoot().top }
+    ) {
         val viewportHeightPx = with(density) { maxHeight.toPx() }
         // Fixed-height modes: drag drops clamp to the rows that
         // fit the page, same bound the add-widget preview uses —
@@ -403,7 +390,39 @@ fun UnifiedHomeScreen(
         // A large initial value is clamped to the real max once the
         // column is measured, so Paparazzi can show the last row
         // without waiting on a LaunchedEffect.
-        val scrollState = rememberScrollState(if (previewScrollToEnd) 100_000 else 0)
+        val scrollState = externalVerticalScrollState ?: rememberScrollState(if (previewScrollToEnd) 100_000 else 0)
+        // Controller move-in-place viewport tracking (SCROLL_DOWN):
+        // smoothly scrolls the column when a picked-up tile moves near
+        // or past the top/bottom edges of the viewport.
+        LaunchedEffect(lastControllerMove, scrollState.maxValue, verticalScrollEnabled, widgetsPositioned) {
+            val move = lastControllerMove ?: return@LaunchedEffect
+            if (!verticalScrollEnabled || viewportHeightPx <= 0f || !widgetsPositioned) return@LaunchedEffect
+            val widgetsOffsetInScroll = (widgetsTopY - viewportTopY) + scrollState.value
+            val tileTopInScroll = widgetsOffsetInScroll + move.row * measuredCellPx
+            val tileBottomInScroll = widgetsOffsetInScroll + (move.row + move.spanRows) * measuredCellPx
+            val tileHeight = (tileBottomInScroll - tileTopInScroll).coerceAtLeast(0f)
+            val topMarginPx = with(density) { 24.dp.toPx() }
+            val bottomMarginPx = with(density) { maxOf(bottomClearance.value + 16f, 84f).dp.toPx() }
+            val availHeight = (viewportHeightPx - topMarginPx - bottomMarginPx).coerceAtLeast(0f)
+            val visibleTop = scrollState.value + topMarginPx
+            val visibleBottom = scrollState.value + viewportHeightPx - bottomMarginPx
+            val desired = when {
+                tileHeight >= availHeight ->
+                    (tileTopInScroll - topMarginPx).roundToInt().coerceIn(0, scrollState.maxValue)
+                tileBottomInScroll > visibleBottom ->
+                    (tileBottomInScroll - (viewportHeightPx - bottomMarginPx)).roundToInt()
+                        .coerceIn(0, scrollState.maxValue)
+                tileTopInScroll < visibleTop ->
+                    (tileTopInScroll - topMarginPx).roundToInt().coerceIn(0, scrollState.maxValue)
+                else -> scrollState.value
+            }
+            if (desired != scrollState.value) {
+                scrollState.animateScrollTo(
+                    desired,
+                    animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing)
+                )
+            }
+        }
         // Edge auto-scroll (v0.1.12): while a drag is in progress,
         // hold the tile near the top or bottom edge and the column
         // scrolls under it. The scrolled distance is banked into
@@ -614,7 +633,32 @@ fun UnifiedHomeScreen(
                 restoreTileId = restoreTileId,
                 onRegisterEntryClaim = onRegisterEntryClaim,
                 onRegisterDirectionHandler = onRegisterDirectionHandler,
-                modifier = Modifier.onGloballyPositioned { widgetsTopY = it.boundsInRoot().top }
+                onRegisterEditFallback = onRegisterEditFallback,
+                isPageSettled = isPageSettled,
+                carriedTileIds = carriedTileIds,
+                onControllerMoveTarget = { col, row, spanCols, spanRows ->
+                    autoScroll.reset()
+                    val seq = ++controllerMoveSeq
+                    lastControllerMove = ControllerMoveBounds(col, row, spanCols, spanRows, seq)
+                    if (!verticalScrollEnabled && canvasWidth != null) {
+                        val startPadPx = with(density) { 20.dp.toPx() }
+                        val sectionAvailPx = with(density) { (canvasWidth - 40.dp).toPx() }
+                        val gridWidthPx = measuredCellPx * gridColumns
+                        val gridLeftPx = ((sectionAvailPx - gridWidthPx) / 2f).coerceAtLeast(0f)
+                        val leftPx = startPadPx + gridLeftPx + col * measuredCellPx
+                        val rightPx = startPadPx + gridLeftPx + (col + spanCols) * measuredCellPx
+                        onHorizontalMoveTarget?.invoke(leftPx, rightPx, seq)
+                    }
+                },
+                onStepPage = onStepPage?.let { cb ->
+                    { step, currentRow, spanCols, spanRows ->
+                        cb(step, currentRow, spanCols, spanRows, maxGridRow)
+                    }
+                },
+                modifier = Modifier.onGloballyPositioned {
+                    widgetsTopY = it.boundsInRoot().top
+                    widgetsPositioned = true
+                }
             )
 
             if (driveModeVisible && !driveModeAtTop) {
@@ -687,10 +731,19 @@ fun UnifiedHomeScreen(
  * stored cell untouched, so an existing saved layout looks the
  * same — the pinned apps just share the flow now.
  */
+private data class ControllerMoveBounds(
+    val col: Int,
+    val row: Int,
+    val spanCols: Int,
+    val spanRows: Int,
+    val seq: Int
+)
+
 private fun mergePinnedIntoFlow(
     widgets: List<HomeWidget>,
     pinnedItems: List<PinnedItem>,
-    gridColumns: Int = HOME_GRID_COLUMNS
+    gridColumns: Int = HOME_GRID_COLUMNS,
+    pickedUpPinned: String? = null
 ): List<HomeWidget> {
     // Widget display cells, derived exactly like
     // HomeWidgetsSection's `placed`: the stored cell, or — for a
@@ -719,7 +772,10 @@ private fun mergePinnedIntoFlow(
         } else {
             0 to 0
         }
-        val cell = if (footprintFree(stored.first, stored.second, span, spanRows, occupied, gridColumns)) {
+        val cell = if (
+            item.packageName == pickedUpPinned ||
+            footprintFree(stored.first, stored.second, span, spanRows, occupied, gridColumns)
+        ) {
             stored
         } else {
             firstFreeCell(stored.first, stored.second, span, spanRows, occupied, gridColumns)
@@ -737,18 +793,6 @@ private fun mergePinnedIntoFlow(
         )
     }
     return widgets + pinnedWidgets
-}
-
-/** How many grid cells two footprints share (0 = no overlap). */
-private fun overlapArea(
-    col1: Int, row1: Int, spanCols1: Int, spanRows1: Int,
-    col2: Int, row2: Int, spanCols2: Int, spanRows2: Int
-): Int {
-    val cols = (minOf(col1 + spanCols1, col2 + spanCols2) -
-        maxOf(col1, col2)).coerceAtLeast(0)
-    val rows = (minOf(row1 + spanRows1, row2 + spanRows2) -
-        maxOf(row1, row2)).coerceAtLeast(0)
-    return cols * rows
 }
 
 /** Whether a footprint fits at (col, row) without covering an occupied cell. */

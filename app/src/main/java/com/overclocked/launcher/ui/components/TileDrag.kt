@@ -95,6 +95,7 @@ fun Modifier.homeTileDrag(
     tileKey: Any?,
     pickedUp: Boolean,
     enabled: Boolean = true,
+    isBlocked: () -> Boolean = { false },
     longPressTimeoutMs: Long = 300L,
     onPickUp: () -> Unit,
     onDrag: (dragAmount: Offset) -> Unit,
@@ -103,6 +104,7 @@ fun Modifier.homeTileDrag(
 ): Modifier {
     if (!enabled) return this
     val latestPickedUp by rememberUpdatedState(pickedUp)
+    val latestIsBlocked by rememberUpdatedState(isBlocked)
     val latestPickUp by rememberUpdatedState(onPickUp)
     val latestDrag by rememberUpdatedState(onDrag)
     val latestEnd by rememberUpdatedState(onDragEnd)
@@ -113,6 +115,17 @@ fun Modifier.homeTileDrag(
                 // `requireUnconsumed = false`: the inner clickable
                 // consumed this down already — we still need to see it.
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (latestIsBlocked()) {
+                    // Wait until this pointer releases without triggering
+                    // a pickup or body drag (e.g. ResizeHandle grabbed it).
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes
+                            .firstOrNull { it.id == down.id } ?: continue
+                        if (!change.pressed) break
+                    }
+                    continue
+                }
                 if (!latestPickedUp) {
                     // Wait for a long-press without consuming
                     // anything, so a tap or a scroll is untouched.
@@ -123,20 +136,22 @@ fun Modifier.homeTileDrag(
                             val event = awaitPointerEvent()
                             val change = event.changes
                                 .firstOrNull { it.id == down.id } ?: continue
-                            if (!change.pressed) return@withTimeoutOrNull true
+                            if (!change.pressed || latestIsBlocked()) {
+                                return@withTimeoutOrNull true
+                            }
                             if ((change.position - down.position).getDistance() >
                                 viewConfiguration.touchSlop
                             ) return@withTimeoutOrNull true
                         }
                     }
                     // null = timed out = long-press fired; true = the
-                    // finger lifted or scrolled before the timeout.
-                    if (longPressCancelled == true) continue
+                    // finger lifted, scrolled, or got blocked before timeout.
+                    if (longPressCancelled == true || latestIsBlocked()) continue
                     latestPickUp()
                 }
                 // Dragging: follow the pointer until it lifts. Moves
                 // another detector already consumed (resize handle)
-                // are skipped, never applied.
+                // or a blocked session are skipped, never applied.
                 var moved = false
                 while (true) {
                     val event = awaitPointerEvent()
@@ -152,7 +167,7 @@ fun Modifier.homeTileDrag(
                         }
                         break
                     }
-                    if (change.isConsumed) continue
+                    if (latestIsBlocked() || change.isConsumed) continue
                     val delta = change.positionChange()
                     if (delta == Offset.Zero) continue
                     moved = true

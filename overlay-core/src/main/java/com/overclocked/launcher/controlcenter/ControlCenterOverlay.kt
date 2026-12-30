@@ -95,7 +95,7 @@ object ControlCenterOverlay {
         if (Build.VERSION.SDK_INT >= 28) i.longVersionCode else @Suppress("DEPRECATION") i.versionCode.toLong()
     }.getOrDefault(0L)
 
-    internal fun disabledByGuard(c: Context): Boolean = runCatching {
+    fun disabledByGuard(c: Context): Boolean = runCatching {
         val p = guardPrefs(c)
         val v = versionCode(c)
         if (p.getBoolean("pending", false)) {

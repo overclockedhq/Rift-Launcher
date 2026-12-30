@@ -25,7 +25,7 @@ object ThermalsTracker {
     }
 
     /** Test hook: forget the recorded peak. */
-    internal fun reset() {
+    fun reset() {
         peakCpuTemp = null
     }
 }
