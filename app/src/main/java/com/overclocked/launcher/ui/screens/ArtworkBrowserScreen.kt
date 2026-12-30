@@ -707,7 +707,7 @@ Column {
                                 Text(
                                     when (source) {
                                         ArtSource.STEAMGRIDDB -> "Add your SteamGridDB API key first. Browsing needs it, just like scraping."
-                                        ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. This build has no shared credentials — add your own dev ID and password in Settings, Artwork, ScreenScraper."
+                                        ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. This build has no shared credentials, add your own dev ID and password in Settings, Artwork, ScreenScraper."
                                         ArtSource.THEGAMESDB -> "TheGamesDB is not set up yet. Add its API key in Settings, Artwork, TheGamesDB API key."
                                         else -> "IGDB is not set up yet. Add the Twitch client ID and secret in Settings, Artwork, IGDB."
                                     },

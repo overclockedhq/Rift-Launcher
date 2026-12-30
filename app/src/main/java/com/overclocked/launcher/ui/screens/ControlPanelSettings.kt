@@ -284,22 +284,24 @@ private fun CpSlider(title: String, description: String, value: Float, onChange:
 @Composable
 fun CcBetaNotice(actions: CcPanelActions) {
     val accent = LocalAccentColor.current
-    val shape = RoundedCornerShape(16.dp)
+    val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
+    val m = LocalSettingsMetrics.current
+    val shape = RoundedCornerShape(if (redesign) m.px(12f) else 16.dp)
     Row(
-        Modifier.fillMaxWidth().padding(bottom = 12.dp)
-            .background(accent.copy(alpha = 0.10f), shape)
-            .border(1.dp, accent.copy(alpha = 0.45f), shape)
+        Modifier.fillMaxWidth().padding(bottom = if (redesign) m.px(8f) else 12.dp)
+            .then(if (redesign) Modifier else Modifier.background(accent.copy(alpha = 0.10f), shape).border(1.dp, accent.copy(alpha = 0.45f), shape))
             .then(if (RiftCc.DISCORD_INVITE_URL.isNotBlank()) Modifier.clip(shape).clickable { actions.openDiscord() }.focusOutline() else Modifier)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = if (redesign) m.px(4f) else 16.dp, vertical = if (redesign) m.px(14f) else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(4.dp).height(40.dp).background(accent, RoundedCornerShape(2.dp)))
-        Spacer(Modifier.width(12.dp))
+        Box(Modifier.width(if (redesign) m.px(3f) else 4.dp).height(if (redesign) m.px(40f) else 40.dp).background(accent, RoundedCornerShape(2.dp)))
+        Spacer(Modifier.width(if (redesign) m.px(16f) else 12.dp))
         Column {
-            Text("BETA", style = sans(11f, 800, accent))
-            Text(RiftCc.BETA_NOTICE, style = sans(13f, 600, OverclockedColors.TextPrimary))
+            Text("BETA", style = if (redesign) settingsMono(12f, 600, accent) else sans(11f, 800, accent))
+            Text(RiftCc.BETA_NOTICE, style = if (redesign) settingsBody(15f, 500, SettingsSec) else sans(13f, 600, OverclockedColors.TextPrimary))
         }
     }
+    if (redesign) Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsLine))
 }
 
 @Composable

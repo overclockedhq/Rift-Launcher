@@ -185,7 +185,7 @@ fun PlatformsScreen(
                 )
             }
             Text(
-                "Every linked platform, its folders, and its games. $linkedCount linked — rescan or re-scrape one platform without touching the rest.",
+                "Every linked platform, its folders, and its games. $linkedCount linked, rescan or re-scrape one platform without touching the rest.",
                 style = OverclockedTypography.bodyMedium,
                 color = OverclockedColors.TextMuted
             )
@@ -209,7 +209,7 @@ fun PlatformsScreen(
                             color = OverclockedColors.TextPrimary
                         )
                         Text(
-                            "Pick a platform, then its folder. Folders can be anywhere — internal storage, SD card, or an external SSD.",
+                            "Pick a platform, then its folder. Folders can be anywhere, internal storage, SD card, or an external SSD.",
                             style = OverclockedTypography.bodyMedium,
                             color = OverclockedColors.TextMuted
                         )

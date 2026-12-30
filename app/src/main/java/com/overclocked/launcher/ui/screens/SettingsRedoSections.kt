@@ -378,7 +378,7 @@ internal fun UiSizeFold(
     val accent = LocalAccentColor.current
     val percent = uiDisplayPercent(uiScale)
     RedoFoldContainer {
-        RedoSubRow("Size", "Quick stops — 100% is the stock scale", stacked = true) {
+        RedoSubRow("Size", "Quick stops, 100% is the stock scale", stacked = true) {
             SegmentedPill(
                 options = UI_SIZE_QUICK_STOPS.map { "$it%" },
                 selected = if (percent in UI_SIZE_QUICK_STOPS) "$percent%" else "",
@@ -682,7 +682,7 @@ internal fun GamesAppsSettingsPage(
     val resetFooter: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Changes apply immediately — no Done button. ROM entries are always games and aren't listed here.",
+                "Changes apply immediately, no Done button. ROM entries are always games and aren't listed here.",
                 style = sans(11.5f, 500, OverclockedColors.TextMuted),
                 modifier = Modifier.weight(1f)
             )
@@ -702,7 +702,7 @@ internal fun GamesAppsSettingsPage(
 
     Text("Games & apps", style = sans(19f, 800, OverclockedColors.TextPrimary))
     Text(
-        "Playtime only counts games. ROM entries are always games — switch on the installed apps that are games.",
+        "Playtime only counts games. ROM entries are always games, switch on the installed apps that are games.",
         style = sans(12f, 600, SettingsFaint),
         modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
     )
@@ -768,7 +768,7 @@ internal fun GamesAppsSettingsPage(
         if (showAppsCard) {
             GamesAppsCard(
                 title = "Apps",
-                subtitle = "Everything else installed — never counted as playtime",
+                subtitle = "Everything else installed, never counted as playtime",
                 badgeText = "$appCount apps",
                 badgeIcon = CcIcons.GridIcon,
                 badgeAccent = false,

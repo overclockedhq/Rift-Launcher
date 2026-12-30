@@ -31,6 +31,8 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
+import androidx.datastore.preferences.core.edit
+import com.overclocked.launcher.data.downloadsDataStore
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.ScreenOrientation
@@ -90,13 +92,25 @@ class LauncherScreensRenderTest {
     }
 
     @Composable
-    fun Frame(tab: Int, greeting: String? = null, hints: Boolean = true, content: @Composable () -> Unit) {
+    fun Frame(tab: Int, greeting: String? = null, hints: Boolean = true, riftNav: Boolean = false, content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             if (tab == 3) com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
             else HomeBackgroundLayer(HomeBackground(), Modifier.fillMaxSize(), previewImage = painterResource(R.drawable.cc_preview_wallpaper), readabilityVeil = tab != 2)
             content()
             Box(Modifier.align(Alignment.TopCenter)) { LauncherTopBar(greeting, false, BatteryDisplayMode.ICON_AND_PERCENT, scrim = tab != 3) }
-            LauncherDock(tab, DockSize.STANDARD, onHome = {}, onGames = {}, onApps = {}, onSettings = {}, modifier = Modifier.align(Alignment.BottomStart))
+            if (riftNav) {
+                com.overclocked.launcher.ui.components.RiftNavDock(
+                    selectedTab = tab,
+                    dockSize = DockSize.STANDARD,
+                    dockPosition = DockPosition.LEFT,
+                    showShoulders = hints,
+                    onHome = {}, onGames = {}, onApps = {}, onSettings = {},
+                    onPrev = {}, onNext = {},
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
+            } else {
+                LauncherDock(tab, DockSize.STANDARD, onHome = {}, onGames = {}, onApps = {}, onSettings = {}, modifier = Modifier.align(Alignment.BottomStart))
+            }
             if (hints) Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 10.dp).height(DockSize.STANDARD.barHeight), contentAlignment = Alignment.Center) {
                 ControllerHintBar(tabHints(tab))
             }
@@ -511,6 +525,168 @@ class LauncherScreensRenderTest {
                 onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp, initialPage = "CONTROL_PANEL",
             )
         }
+    }
+
+    fun settingsShoot(name: String, scene: @Composable () -> Unit) = (0..3).forEach { q ->
+        paparazzi.snapshot("$name-q$q") {
+            Box(Modifier.fillMaxSize().wrapContentSize(Alignment.TopStart, unbounded = true)) {
+                Box(Modifier.requiredSize(1920.dp, 1080.dp).offset(x = (-960 * (q % 2)).dp, y = (-540 * (q / 2)).dp)) {
+                    CompositionLocalProvider(
+                        LocalDensity provides odin,
+                        LocalAccentColor provides androidx.compose.ui.graphics.Color(0xFFE05C5C),
+                        LocalActivityResultRegistryOwner provides fakeRegistry,
+                        com.overclocked.launcher.ui.components.LocalPreviewArtwork provides mapOf(Fake.keyart to androidx.compose.ui.graphics.ImageBitmap.imageResource(R.drawable.preview_keyart)),
+                    ) {
+                        MaterialTheme(colorScheme = overclockedColorScheme(androidx.compose.ui.graphics.Color(0xFFE05C5C)), typography = OverclockedTypography) {
+                            Box(Modifier.fillMaxSize()) { scene() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun seedDriverCatalog() {
+        val body = runCatching {
+            java.net.URL("https://overclockedhq.com/drivers.json").openStream().bufferedReader().use { it.readText() }
+        }.getOrElse {
+            """{"checked":"2026-12-28","drivers":[{"id":"winnative","name":"WinNative Turnip (WN-Turnip)","maintainer":"WinNative","type":"turnip","gens":["8xx"],"latest":[{"tag":"v1.19"}]},{"id":"stevenmxz","name":"Adreno-Tools-Drivers","maintainer":"StevenMXZ","type":"turnip","gens":["8xx"],"latest":[{"tag":"latest"}]},{"id":"gungnir","name":"Gungnir","maintainer":"portaps","type":"turnip","gens":["8xx"],"latest":[{"tag":"alpha"}]}]}"""
+        }
+        kotlinx.coroutines.runBlocking {
+            paparazzi.context.downloadsDataStore.edit { prefs ->
+                prefs[androidx.datastore.preferences.core.stringPreferencesKey("drivers_json")] = body
+                prefs[androidx.datastore.preferences.core.longPreferencesKey("drivers_fetched_at")] = System.currentTimeMillis()
+                prefs[androidx.datastore.preferences.core.booleanPreferencesKey("drivers_error")] = false
+            }
+        }
+        val file = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; explicitNulls = false }
+            .decodeFromString(com.overclocked.launcher.data.DriversFile.serializer(), body)
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.drivers = DriversCache(
+            drivers = file.drivers,
+            checked = file.checked.ifBlank { null },
+            fetchedAt = System.currentTimeMillis(),
+            error = false,
+        )
+    }
+
+    @Test fun settingsRedesignDownloads() = settingsShoot("settings-redesign-downloads") {
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        seedDriverCatalog()
+        Frame(3, riftNav = true) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = "DOWNLOADS", initialDownloadsTab = "emu",
+            )
+        }
+    }
+
+    @Test fun settingsRedesignGpuDrivers() = settingsShoot("settings-redesign-gpu-drivers") {
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        seedDriverCatalog()
+        Frame(3, riftNav = true) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = "DOWNLOADS", initialDownloadsTab = "drv",
+            )
+        }
+    }
+
+    @Test fun settingsRedesignAppearance() = settingsShoot("settings-redesign-appearance") {
+        Frame(3, riftNav = true) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = "APPEARANCE",
+            )
+        }
+    }
+
+    private fun settingsRender(page: String, downloadsTab: String? = null): @Composable () -> Unit = {
+        if (page != "DOWNLOADS") {
+            com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+            com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        }
+        Frame(3, riftNav = true) {
+            SettingsScreen(
+                userName = "Player One", onUserNameChanged = {},
+                uiScale = 0.9f, onUiScaleChanged = {}, accentArgb = 0xFFE05C5C.toInt(), onAccentChanged = {},
+                dockSize = DockSize.STANDARD, onDockSizeSelected = {}, dockPosition = DockPosition.LEFT, onDockPositionSelected = {},
+                gridColumns = 5, onGridColumnsSelected = {}, homeBackground = HomeBackground(),
+                onBuiltInBackgroundSelected = {}, onPickBackgroundImage = {}, onRemoveCustomBackground = {},
+                romFolders = Fake.romFolders, parentRomFolder = "/storage/emulated/0/ROMs", onPickFolder = {}, onUnlinkFolder = { _, _ -> },
+                onPickParentFolder = {}, onUnlinkParentFolder = {}, onRescan = {}, scanning = false, bottomClearance = 72.dp,
+                initialPage = page, initialDownloadsTab = downloadsTab,
+            )
+        }
+    }
+
+    @Test fun settingsRedesignThemes() = settingsShoot("settings-redesign-themes") { settingsRender("THEMES")() }
+    @Test fun settingsRedesignLibrary() = settingsShoot("settings-redesign-library") { settingsRender("LIBRARY")() }
+    @Test fun settingsRedesignRadio() = settingsShoot("settings-redesign-radio") { settingsRender("RADIO")() }
+    @Test fun settingsRedesignOverlays() = settingsShoot("settings-redesign-overlays") { settingsRender("OVERLAYS")() }
+    @Test fun settingsRedesignAccounts() = settingsShoot("settings-redesign-accounts") { settingsRender("ACCOUNTS")() }
+    @Test fun settingsRedesignSystem() = settingsShoot("settings-redesign-system") { settingsRender("SYSTEM")() }
+
+    @Test fun settingsRedesignDownloadingRing() = settingsShoot("settings-redesign-downloading-ring") {
+        seedDriverCatalog()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        val entry = EmulatorCatalog.byId("azahar") ?: EmulatorCatalog.entries.first()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview =
+            com.overclocked.launcher.ui.screens.SettingsDownloadPreview(
+                name = entry.name,
+                subtitle = entry.systems,
+                logoRes = entry.logoRes,
+                driver = false,
+                progress = 0.62f,
+                installed = false,
+                downloading = true,
+                stepInstall = "Install with the system installer",
+            )
+        settingsRender("DOWNLOADS", "emu")()
+    }
+
+    @Test fun settingsRedesignGpuDriverFolders() = settingsShoot("settings-redesign-gpu-driver-folders") {
+        seedDriverCatalog()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = true
+        settingsRender("DOWNLOADS", "drv")()
+    }
+
+    @Test fun settingsRedesignInstalledRing() = settingsShoot("settings-redesign-installed-ring") {
+        seedDriverCatalog()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        val entry = EmulatorCatalog.byId("azahar") ?: EmulatorCatalog.entries.first()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview =
+            com.overclocked.launcher.ui.screens.SettingsDownloadPreview(
+                name = entry.name,
+                subtitle = entry.systems + " · 2127.1.1",
+                logoRes = entry.logoRes,
+                driver = false,
+                progress = 1f,
+                installed = true,
+                downloading = false,
+                stepInstall = "Install with the system installer",
+            )
+        settingsRender("DOWNLOADS", "emu")()
     }
 
     @Test fun v042SettingsAbout() = shoot("42a-settings-sidebar-about") {
