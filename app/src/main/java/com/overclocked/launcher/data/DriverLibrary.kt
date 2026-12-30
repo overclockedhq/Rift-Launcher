@@ -34,10 +34,12 @@ object DriverLibrary {
         return runCatching { scanTree(context, Uri.parse(treeUri)) }.getOrDefault(emptyList())
     }
 
-    fun all(context: Context, customTree: String?): List<DriverPackage> {
+    fun all(context: Context, customTree: String? = null): List<DriverPackage> {
         val seen = linkedSetOf<String>()
         val out = mutableListOf<DriverPackage>()
-        for (pkg in riftDownloads(context) + customFolder(context, customTree)) {
+        val linked = DriverFolders.linkedUris(context).ifEmpty { listOfNotNull(customTree) }
+        val extras = linked.flatMap { customFolder(context, it) }
+        for (pkg in riftDownloads(context) + extras) {
             val key = pkg.label.lowercase()
             if (seen.add(key)) out += pkg
         }

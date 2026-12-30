@@ -3237,7 +3237,10 @@ fun LauncherApp(
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             when (kind) {
-                "drivers" -> com.overclocked.launcher.data.CompatReportStore.setCustomDriverTree(context, uri.toString())
+                "drivers" -> {
+                    com.overclocked.launcher.data.DriverFolders.takeRead(context, uri)
+                    com.overclocked.launcher.data.DriverFolders.addLinked(context, uri.toString(), writable = false)
+                }
                 "ppsspp" -> com.overclocked.launcher.data.CompatReportStore.setPpssppTree(context, uri.toString())
                 "azahar" -> com.overclocked.launcher.data.CompatReportStore.setAzaharTree(context, uri.toString())
             }

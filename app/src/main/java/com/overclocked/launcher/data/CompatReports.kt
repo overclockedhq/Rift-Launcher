@@ -160,7 +160,7 @@ object CompatReports {
         val snap = DeviceInfo.snapshot(context)
         val deviceAccess = deviceAccessEnabled
         val read = EmulatorSettingsReader.read(context, draft.emulatorLabel, draft.packageName, draft.fileUri, deviceAccess)
-        val drivers = DriverLibrary.all(context, CompatReportStore.customDriverTree(context))
+        val drivers = DriverLibrary.all(context)
         val hint = read.driverHint
         val last = CompatReportStore.lastDriver(context, read.siteEmulator)
         val recent = DriverLibrary.mostRecentRift(context)?.label
