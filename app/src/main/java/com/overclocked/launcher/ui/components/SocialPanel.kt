@@ -47,10 +47,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.overclocked.launcher.R
@@ -115,7 +117,7 @@ fun SocialPanel(
         SocialTab.OCHQ -> ochqFirstFocus
     }
     val overlay = rememberOverlayChrome()
-    val shape = RoundedCornerShape(32.dp)
+    val shape = RoundedCornerShape(28.dp)
 
     val anim = remember { Animatable(if (embedded) 1f else 0f) }
     LaunchedEffect(visible, embedded) {
@@ -223,9 +225,22 @@ fun SocialPanel(
                     )
                 }
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val compact = embedded || maxWidth < 1100.dp || maxHeight < 700.dp
-                    val panelW = if (embedded) maxWidth else minOf(1540.dp, maxWidth - 48.dp)
-                    val panelH = if (embedded) maxHeight else minOf(888.dp, maxHeight - 48.dp)
+                    // Dialog windows use the device density, not the launcher's
+                    // mockup density. On an Odin 3 that is about 925x520 dp at
+                    // the 90% UI scale, so a 1100x700 dp breakpoint collapsed
+                    // the hub and treated mockup pixels as device dp.
+                    val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                    val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                    val mockupScale = minOf(widthPx / 1920f, heightPx / 1080f).coerceIn(0.42f, 1.35f)
+                    val aspect = widthPx / heightPx
+                    val stacked = aspect < 1.35f || widthPx < 1100f
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalDensity provides Density(density = mockupScale, fontScale = 1f),
+                    ) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val compact = stacked
+                    val panelW = if (embedded) maxWidth else minOf(1680.dp, maxWidth - 36.dp)
+                    val panelH = if (embedded) maxHeight else minOf(980.dp, maxHeight - 28.dp)
                     Column(
                         Modifier
                             .align(if (embedded) Alignment.TopStart else Alignment.Center)
@@ -259,10 +274,9 @@ fun SocialPanel(
                             tab = tab,
                             steamCount = steamUnread.takeIf { it > 0 },
                             discordCount = discordOnline.takeIf { it > 0 } ?: discordFriends.size.takeIf { it > 0 },
-                            compact = compact,
                             onTabSelected = onTabSelected,
                         )
-                        Box(Modifier.fillMaxWidth().weight(1f).padding(start = 30.dp, end = 30.dp, top = 24.dp, bottom = 26.dp)) {
+                        Box(Modifier.fillMaxWidth().weight(1f).padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 16.dp)) {
                             when (tab) {
                                 SocialTab.OCHQ -> NexusSocialHub(
                                     accent = accent,
@@ -324,6 +338,8 @@ fun SocialPanel(
                             }
                         }
                     }
+                    }
+                    }
                 }
             }
             friendCardUsername?.let { username ->
@@ -356,7 +372,6 @@ private fun SocialTopBar(
     tab: SocialTab,
     steamCount: Int?,
     discordCount: Int?,
-    compact: Boolean,
     onTabSelected: (SocialTab) -> Unit,
 ) {
     Box(
@@ -365,23 +380,21 @@ private fun SocialTopBar(
             .drawBehind {
                 drawRect(
                     brush = Brush.horizontalGradient(
-                        colors = listOf(accent.copy(alpha = 0.13f), Color.Transparent),
-                        startX = 0f,
-                        endX = 520.dp.toPx(),
+                        colorStops = arrayOf(
+                            0f to accent.copy(alpha = 0.16f),
+                            0.28f to accent.copy(alpha = 0.07f),
+                            0.62f to Color.Transparent,
+                            1f to Color.Transparent,
+                        ),
                     ),
                 )
             }
-            .border(width = 0.dp, color = Color.Transparent)
-            .padding(horizontal = 30.dp, vertical = 22.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                NexusLogo(tint = accent, size = if (compact) 36.dp else 46.dp)
-                Column {
-                    Text("Social", style = riftTitle(if (compact) 24f else 30f, 700, Cc.Ink, 1f))
-                    Spacer(Modifier.height(4.dp))
-                    Text("Nexus, Steam and Discord in one place", style = sans(13f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NexusLogo(tint = accent, size = 26.dp)
+                Text("Social", style = riftTitle(18f, 600, Cc.Ink, 1f))
             }
             Spacer(Modifier.weight(1f))
             Row(
@@ -389,8 +402,8 @@ private fun SocialTopBar(
                     .clip(RoundedCornerShape(99.dp))
                     .background(Cc.SegBg)
                     .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(99.dp))
-                    .padding(5.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ServiceSeg(
@@ -400,7 +413,7 @@ private fun SocialTopBar(
                     count = null,
                     onClick = { onTabSelected(SocialTab.OCHQ) },
                 ) {
-                    NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = 24.dp)
+                    NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = 16.dp)
                 }
                 ServiceSeg(
                     selected = tab == SocialTab.STEAM,
@@ -414,7 +427,7 @@ private fun SocialTopBar(
                         painter = painterResource(R.drawable.ic_logo_steam),
                         contentDescription = "Steam",
                         tint = if (tab == SocialTab.STEAM) Color.White else Color(0xFFC9C6D2),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
                 ServiceSeg(
@@ -429,7 +442,7 @@ private fun SocialTopBar(
                         painter = painterResource(R.drawable.ic_logo_discord),
                         contentDescription = "Discord",
                         tint = if (tab == SocialTab.DISCORD) Color.White else Color(0xFF8B93F8),
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
@@ -450,26 +463,23 @@ private fun ServiceSeg(
 ) {
     Row(
         Modifier
-            .height(46.dp)
+            .height(32.dp)
             .clip(RoundedCornerShape(99.dp))
             .background(if (selected) accent else Color.Transparent)
-            .then(if (selected) Modifier.drawBehind {
-                // soft selected glow matching the mockup shadow
-            } else Modifier)
             .clickable { onClick() }
-            .padding(horizontal = 22.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         icon()
-        Text(label, style = sans(16f, 700, if (selected) Color.White else idleColor))
+        Text(label, style = sans(13f, 700, if (selected) Color.White else idleColor))
         if (count != null) {
             Box(
                 Modifier
-                    .height(22.dp)
+                    .height(18.dp)
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color.White.copy(alpha = 0.08f))
-                    .padding(horizontal = 6.dp),
+                    .padding(horizontal = 5.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("$count", style = mono(12f, 600, if (selected) Color.White else Cc.Muted))
