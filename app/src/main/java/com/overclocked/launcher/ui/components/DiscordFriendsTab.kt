@@ -1,5 +1,6 @@
 package com.overclocked.launcher.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -8,12 +9,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -37,11 +43,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -65,6 +75,9 @@ import com.overclocked.launcher.data.DiscordInvites
 import com.overclocked.launcher.data.DiscordLinkState
 import com.overclocked.launcher.data.DiscordMessage
 import com.overclocked.launcher.data.DiscordStatus
+import com.overclocked.launcher.data.RemoteImageCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.overclocked.launcher.ui.theme.themedOverlayCard
 import com.overclocked.launcher.ui.theme.tileCardColor
 
@@ -152,6 +165,7 @@ fun DiscordFriendsTab(
     // on that row's requester (a direct requestFocus at Back-press
     // time would hit a row that isn't attached yet).
     var pendingFocusUserId by remember { mutableStateOf<String?>(null) }
+    var friendQuery by remember { mutableStateOf("") }
     val context = LocalContext.current
     val callState by DiscordCalls.state.collectAsState()
     val inviteNotice by DiscordInvites.incoming.collectAsState()
@@ -243,9 +257,9 @@ fun DiscordFriendsTab(
                 ResetLink { resetArmed = true }
             }
             is DiscordLinkState.Error -> {
-                Text("Discord couldn't load", style = riftTitle(16f, 800))
+                Text("Discord couldn't load", style = riftTitle(SocialType.body, 800))
                 Spacer(Modifier.height(4.dp))
-                Text(linkState.message, style = sans(13f, 600, Cc.Muted))
+                Text(linkState.message, style = sans(SocialType.secondary, 600, Cc.Muted))
                 Spacer(Modifier.height(16.dp))
                 AccentButton("Try again", entryFocusMod, onRefresh)
                 Spacer(Modifier.height(12.dp))
@@ -293,26 +307,56 @@ fun DiscordFriendsTab(
                         )
                     }
                 } else {
+                    val onlineCount = friends.count { it.status.isOnline }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Kicker("LINKED AS ${linkState.username.uppercase()}", Cc.Bad, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(linkState.username, style = riftTitle(SocialType.title, 700, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("$onlineCount online", style = sans(SocialType.secondary, 600, Cc.Muted))
+                        }
                         // B63: while the list is still loading there is
                         // no row to focus and the header shows
                         // "Refreshing…" (not a target) — the Reset link
                         // is the in-tab target until the load resolves
                         // (the retry effect above places focus on it,
                         // then on the first row / EmptyCard Refresh).
-                        ResetLink(
-                            modifier = if (friends.isEmpty() && isLoading) entryFocusMod else Modifier,
-                            onClick = { resetArmed = true },
+                        Text(
+                            "Reset Discord",
+                            style = sans(SocialType.body, 700, Cc.Bad),
+                            modifier = (if (friends.isEmpty() && isLoading) entryFocusMod else Modifier)
+                                .ccClick(10.dp, onClick = { resetArmed = true })
+                                .padding(horizontal = SocialType.buttonPadH, vertical = SocialType.buttonPadV),
                         )
                         if (isLoading) {
-                            Text("Refreshing…", style = mono(11f, 600, Cc.Muted, 0.1f))
+                            Text("Refreshing", style = sans(SocialType.body, 700, Cc.Muted), modifier = Modifier.padding(start = 12.dp))
                         } else {
                             Text(
-                                "Refresh", style = sans(12.5f, 700, Cc.Bad),
-                                modifier = Modifier.ccClick(8.dp, onClick = onRefresh).padding(4.dp),
+                                "Refresh", style = sans(SocialType.body, 700, Cc.Bad),
+                                modifier = Modifier.ccClick(10.dp, onClick = onRefresh).padding(horizontal = SocialType.buttonPadH, vertical = SocialType.buttonPadV),
                             )
                         }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(SocialType.input)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Cc.Card)
+                            .border(1.dp, Cc.Line, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicTextField(
+                            value = friendQuery,
+                            onValueChange = { friendQuery = it },
+                            singleLine = true,
+                            textStyle = sans(SocialType.body, 600, Cc.Ink),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                if (friendQuery.isEmpty()) Text("Search friends", style = sans(SocialType.body, 600, Cc.Faint))
+                                inner()
+                            },
+                        )
                     }
                     Spacer(Modifier.height(12.dp))
                     if (ownActivity != null) {
@@ -371,40 +415,61 @@ fun DiscordFriendsTab(
                             // empty/loading/error states carry the
                             // tab's firstRowFocus on their primary
                             // action, so focus always lands in-tab.
-                            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                var first = true
-                                items(friends, key = { it.userId }) { friend ->
-                                    val isFirstRow = first
-                                    first = false
-                                    // B63: the remember key includes
-                                    // isFirstRow — the old key (userId
-                                    // only) cached the requester from
-                                    // when the row was NOT first, so
-                                    // after a presence re-sort the new
-                                    // first row kept an orphan
-                                    // requester instead of the tab's
-                                    // firstRowFocus.
-                                    val rowFr = remember(friend.userId, isFirstRow) {
-                                        if (isFirstRow) firstRowFocus else FocusRequester()
+                            val visibleFriends = friends.filter {
+                                friendQuery.isBlank() || it.username.contains(friendQuery, ignoreCase = true)
+                            }
+                            val onlineFriends = visibleFriends.filter { it.status.isOnline }
+                            val offlineFriends = visibleFriends.filter { !it.status.isOnline }
+                            val firstVisibleId = onlineFriends.firstOrNull()?.userId ?: offlineFriends.firstOrNull()?.userId
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                if (onlineFriends.isNotEmpty()) {
+                                    item(span = { GridItemSpan(3) }) {
+                                        Text("Online  ${onlineFriends.size}", style = sans(SocialType.body, 700, Cc.Ink), modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
                                     }
-                                    val rowMod = (if (rowFr != null) Modifier.focusRequester(rowFr) else Modifier)
-                                        .onPlaced {
-                                            if (pendingFocusUserId == friend.userId) {
-                                                pendingFocusUserId = null
-                                                runCatching { rowFr?.requestFocus() }
-                                            } else if (isFirstRow && !listFocused) {
-                                                listFocused = true
-                                                runCatching { rowFr?.requestFocus() }
-                                            }
-                                        }
-                                    FriendRow(
-                                        friend,
-                                        rowMod,
-                                        onOpenMenu = {
+                                }
+                                items(onlineFriends, key = { it.userId }) { friend ->
+                                    DiscordFriendCardSlot(
+                                        friend = friend,
+                                        isFirstRow = friend.userId == firstVisibleId,
+                                        firstRowFocus = firstRowFocus,
+                                        listFocused = listFocused,
+                                        pendingFocusUserId = pendingFocusUserId,
+                                        onListFocused = { listFocused = true },
+                                        onPendingConsumed = { pendingFocusUserId = null },
+                                        onOpenMenu = { rowFr ->
                                             menuFriend = friend
                                             menuReturnFocus = rowFr
                                         },
                                     )
+                                }
+                                if (offlineFriends.isNotEmpty()) {
+                                    item(span = { GridItemSpan(3) }) {
+                                        Text("Offline  ${offlineFriends.size}", style = sans(SocialType.body, 700, Cc.Muted), modifier = Modifier.padding(top = 8.dp, bottom = 2.dp))
+                                    }
+                                }
+                                items(offlineFriends, key = { it.userId }) { friend ->
+                                    DiscordFriendCardSlot(
+                                        friend = friend,
+                                        isFirstRow = friend.userId == firstVisibleId,
+                                        firstRowFocus = firstRowFocus,
+                                        listFocused = listFocused,
+                                        pendingFocusUserId = pendingFocusUserId,
+                                        onListFocused = { listFocused = true },
+                                        onPendingConsumed = { pendingFocusUserId = null },
+                                        onOpenMenu = { rowFr ->
+                                            menuFriend = friend
+                                            menuReturnFocus = rowFr
+                                        },
+                                    )
+                                }
+                                if (visibleFriends.isEmpty()) {
+                                    item(span = { GridItemSpan(3) }) {
+                                        Text("No friends match that name.", style = sans(SocialType.body, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
+                                    }
                                 }
                             }
                         }
@@ -498,24 +563,24 @@ private fun DiscordCallAndInviteBars(
                 .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Bad.copy(alpha = 0.45f))
                 .padding(12.dp)
         ) {
-            Text(callState.friendName ?: "Discord call", style = sans(15f, 800))
+            Text(callState.friendName ?: "Discord call", style = sans(SocialType.body, 800))
             Text(
                 callState.message ?: callState.sdkStatus,
-                style = sans(12.5f, 600, Cc.Muted),
+                style = sans(SocialType.secondary, 600, Cc.Muted),
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (callState.phase) {
                     DiscordCallPhase.RINGING_IN -> {
                         AccentButton("Answer", onClick = onAnswer)
-                        Text("Decline", style = sans(13f, 800, Cc.Muted), modifier = Modifier.ccClick(8.dp, onClick = onDecline).padding(8.dp))
+                        Text("Decline", style = sans(SocialType.secondary, 800, Cc.Muted), modifier = Modifier.ccClick(8.dp, onClick = onDecline).padding(8.dp))
                     }
                     DiscordCallPhase.FAILED -> {
-                        Text("Dismiss", style = sans(13f, 800, Cc.Bad), modifier = Modifier.ccClick(8.dp, onClick = onDecline).padding(8.dp))
+                        Text("Dismiss", style = sans(SocialType.secondary, 800, Cc.Bad), modifier = Modifier.ccClick(8.dp, onClick = onDecline).padding(8.dp))
                     }
                     else -> {
                         AccentButton(if (callState.muted) "Unmute" else "Mute", onClick = onMute)
-                        Text("End call", style = sans(13f, 800, Cc.Bad), modifier = Modifier.ccClick(8.dp, onClick = onHangUp).padding(8.dp))
+                        Text("End call", style = sans(SocialType.secondary, 800, Cc.Bad), modifier = Modifier.ccClick(8.dp, onClick = onHangUp).padding(8.dp))
                     }
                 }
             }
@@ -528,19 +593,19 @@ private fun DiscordCallAndInviteBars(
                 .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
                 .padding(12.dp)
         ) {
-            Text("Game invite: $inviteTitle", style = sans(15f, 800))
+            Text("Game invite: $inviteTitle", style = sans(SocialType.body, 800))
             if (!inviteNote.isNullOrBlank()) {
-                Text(inviteNote, style = sans(12.5f, 600, Cc.Muted))
+                Text(inviteNote, style = sans(SocialType.secondary, 600, Cc.Muted))
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AccentButton("Accept", onClick = onAcceptInvite)
-                Text("Dismiss", style = sans(13f, 800, Cc.Muted), modifier = Modifier.ccClick(8.dp, onClick = onDismissInvite).padding(8.dp))
+                Text("Dismiss", style = sans(SocialType.secondary, 800, Cc.Muted), modifier = Modifier.ccClick(8.dp, onClick = onDismissInvite).padding(8.dp))
             }
         }
         Spacer(Modifier.height(12.dp))
     } else if (!inviteStatus.isNullOrBlank()) {
-        Text(inviteStatus, style = sans(12.5f, 600, Cc.Muted))
+        Text(inviteStatus, style = sans(SocialType.secondary, 600, Cc.Muted))
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -553,11 +618,11 @@ private fun SetupStepsCard(onOpenSetupGuide: () -> Unit, focusModifier: Modifier
             .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
-        Text("Discord isn't set up yet", style = riftTitle(16f, 800))
+        Text("Discord isn't set up yet", style = riftTitle(SocialType.body, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             "Discord friends need a Discord app first. The launcher can't talk to Discord until one exists and the Social SDK terms are accepted for it.",
-            style = sans(13f, 600, Cc.Muted),
+            style = sans(SocialType.secondary, 600, Cc.Muted),
         )
         Spacer(Modifier.height(12.dp))
         listOf(
@@ -568,7 +633,7 @@ private fun SetupStepsCard(onOpenSetupGuide: () -> Unit, focusModifier: Modifier
             // there is no client ID to paste any more.
             "4. Rift's own Discord app is built in. Just link below",
         ).forEach { step ->
-            Text(step, style = sans(13f, 600), modifier = Modifier.padding(vertical = 2.dp))
+            Text(step, style = sans(SocialType.secondary, 600), modifier = Modifier.padding(vertical = 2.dp))
         }
         Spacer(Modifier.height(16.dp))
         AccentButton("See the setup steps", focusModifier, onOpenSetupGuide)
@@ -583,14 +648,14 @@ private fun LinkCard(onLinkDiscord: () -> Unit, focusModifier: Modifier = Modifi
             .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
-        Text("Link your Discord account", style = riftTitle(16f, 800))
+        Text("Link your Discord account", style = riftTitle(SocialType.body, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             // Copy stays on the full Social SDK link. The tab must
             // not read DiscordSocial.sdkAvailable to pick copy,
             // because that getter loads the native library.
             "See your Discord friends here with live status. Linking opens the Discord app so you can approve Rift with the Social SDK.",
-            style = sans(13f, 600, Cc.Muted),
+            style = sans(SocialType.secondary, 600, Cc.Muted),
         )
         Spacer(Modifier.height(16.dp))
         AccentButton("Link Discord", focusModifier, onLinkDiscord)
@@ -602,7 +667,7 @@ private fun LinkCard(onLinkDiscord: () -> Unit, focusModifier: Modifier = Modifi
 @Composable
 private fun ResetLink(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(
-        "Reset Discord", style = sans(12.5f, 700, Cc.Muted),
+        "Reset Discord", style = sans(SocialType.secondary, 700, Cc.Muted),
         modifier = modifier.ccClick(8.dp, onClick = onClick).padding(4.dp),
     )
 }
@@ -621,17 +686,17 @@ private fun ResetConfirmCard(
             .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Bad.copy(alpha = 0.5f))
             .padding(16.dp)
     ) {
-        Text("Clear saved Discord data?", style = sans(15f, 800))
+        Text("Clear saved Discord data?", style = sans(SocialType.body, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             "This clears Rift's saved Discord login, tokens and friends list so you can link over from scratch. It doesn't change your Discord account.",
-            style = sans(13f, 600, Cc.Muted),
+            style = sans(SocialType.secondary, 600, Cc.Muted),
         )
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             AccentButton("Confirm reset", onClick = onConfirm)
             Text(
-                "Cancel", style = sans(13f, 800, Cc.Muted),
+                "Cancel", style = sans(SocialType.secondary, 800, Cc.Muted),
                 modifier = Modifier.ccClick(8.dp, onClick = onCancel).padding(horizontal = 8.dp, vertical = 10.dp),
             )
         }
@@ -648,9 +713,9 @@ private fun OwnPresenceCard(activity: DiscordActivity) {
     ) {
         Kicker("PLAYING ON RIFT", Cc.Bad)
         Spacer(Modifier.height(6.dp))
-        Text(activity.details, style = sans(15f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(activity.details, style = sans(SocialType.body, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (activity.state.isNotBlank()) {
-            Text(activity.state, style = sans(13f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(activity.state, style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -661,9 +726,9 @@ private fun EmptyCard(onRefresh: () -> Unit, focusModifier: Modifier = Modifier)
         Modifier.fillMaxWidth().padding(vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("No Discord friends to show yet", style = sans(15f, 800))
+        Text("No Discord friends to show yet", style = sans(SocialType.body, 800))
         Spacer(Modifier.height(4.dp))
-        Text("Your friends list will show here once it syncs.", style = sans(12.5f, 600, Cc.Muted))
+        Text("Your friends list will show here once it syncs.", style = sans(SocialType.secondary, 600, Cc.Muted))
         Spacer(Modifier.height(16.dp))
         AccentButton("Refresh", focusModifier, onRefresh)
     }
@@ -678,53 +743,83 @@ private fun EmptyCard(onRefresh: () -> Unit, focusModifier: Modifier = Modifier)
  * every row pass.
  */
 @Composable
-private fun FriendRow(
+private fun DiscordFriendCardSlot(
+    friend: DiscordFriend,
+    isFirstRow: Boolean,
+    firstRowFocus: FocusRequester?,
+    listFocused: Boolean,
+    pendingFocusUserId: String?,
+    onListFocused: () -> Unit,
+    onPendingConsumed: () -> Unit,
+    onOpenMenu: (FocusRequester?) -> Unit,
+) {
+    val rowFr = remember(friend.userId, isFirstRow) {
+        if (isFirstRow) firstRowFocus else FocusRequester()
+    }
+    val rowMod = (if (rowFr != null) Modifier.focusRequester(rowFr) else Modifier)
+        .onPlaced {
+            if (pendingFocusUserId == friend.userId) {
+                onPendingConsumed()
+                runCatching { rowFr?.requestFocus() }
+            } else if (isFirstRow && !listFocused) {
+                onListFocused()
+                runCatching { rowFr?.requestFocus() }
+            }
+        }
+    FriendCard(friend, rowMod, onOpenMenu = { onOpenMenu(rowFr) })
+}
+
+@Composable
+private fun FriendCard(
     friend: DiscordFriend,
     modifier: Modifier = Modifier,
     onOpenMenu: () -> Unit = {},
 ) {
-    Row(
-        modifier.fillMaxWidth()
-            // B62: friend rows follow the tile transparency setting
-            // (tileCardColor — the same background the home tiles
-            // use, at the same slider position).
-            .themedOverlayCard(14.dp, tileCardColor(), Cc.Line)
-            .ccClick(14.dp, onClick = onOpenMenu)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val context = LocalContext.current
+    var avatar by remember(friend.avatarUrl) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(friend.avatarUrl) {
+        val url = friend.avatarUrl
+        avatar = if (url.isNullOrBlank()) null else withContext(Dispatchers.IO) {
+            RemoteImageCache.bitmap(context, url, 184)?.asImageBitmap()
+        }
+    }
+    val statusText = buildString {
+        append(friend.status.label)
+        if (friend.activityName != null) {
+            append(" · ").append(friend.activityName)
+            if (!friend.activityDetails.isNullOrBlank()) append(" · ").append(friend.activityDetails)
+        }
+    }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .themedOverlayCard(18.dp, tileCardColor(), Cc.Line)
+            .ccClick(18.dp, onClick = onOpenMenu)
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(40.dp).background(Cc.OrbOff, CircleShape),
+            Modifier.size(SocialType.avatarLarge).clip(CircleShape).background(Cc.OrbOff, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                friend.username.firstOrNull()?.uppercase().orEmpty(),
-                style = riftTitle(16f, 800, Cc.Ink),
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(friend.username, style = sans(15f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(8.dp)
-                        .background(statusColor(friend.status), CircleShape)
-                )
-                Spacer(Modifier.width(6.dp))
-                val statusText = buildString {
-                    append(friend.status.label)
-                    if (friend.activityName != null) {
-                        append(" · Playing ").append(friend.activityName)
-                        if (friend.activityDetails != null) append(" · ").append(friend.activityDetails)
-                    }
-                }
-                Text(
-                    statusText,
-                    style = sans(12.5f, 600, if (friend.activityName != null) Cc.Bad else Cc.Muted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            if (avatar != null) {
+                Image(avatar!!, friend.username, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Text(friend.username.firstOrNull()?.uppercase().orEmpty(), style = riftTitle(SocialType.body, 800, Cc.Ink))
             }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(friend.username, style = sans(SocialType.name, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(statusColor(friend.status), CircleShape))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                statusText,
+                style = sans(SocialType.secondary, 600, if (friend.activityName != null) Cc.Bad else Cc.Muted),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -766,7 +861,7 @@ private fun DmThread(
     Column(Modifier.fillMaxWidth().fillMaxHeight()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "‹ Back", style = sans(13f, 800, Cc.Bad),
+                "‹ Back", style = sans(SocialType.secondary, 800, Cc.Bad),
                 modifier = Modifier
                     .focusRequester(backFocus)
                     .onPlaced {
@@ -780,11 +875,11 @@ private fun DmThread(
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(friend.username, style = riftTitle(16f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(friend.status.label, style = sans(12.5f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(friend.username, style = riftTitle(SocialType.body, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(friend.status.label, style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
-                "Call", style = sans(13f, 800, Cc.Bad),
+                "Call", style = sans(SocialType.secondary, 800, Cc.Bad),
                 modifier = Modifier.ccClick(8.dp, onClick = onCall).padding(4.dp),
             )
             Spacer(Modifier.width(8.dp))
@@ -814,7 +909,7 @@ private fun DmThread(
                         Modifier.fillMaxWidth().weight(1f),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text("No messages yet. Say hello.", style = sans(13.5f, 600, Cc.Muted))
+                        Text("No messages yet. Say hello.", style = sans(SocialType.secondary, 600, Cc.Muted))
                     }
                 }
                 else -> {
@@ -831,7 +926,7 @@ private fun DmThread(
             }
             if (error != null) {
                 Spacer(Modifier.height(8.dp))
-                Text(error, style = sans(12.5f, 600, Cc.Bad))
+                Text(error, style = sans(SocialType.secondary, 600, Cc.Bad))
             }
             Spacer(Modifier.height(12.dp))
             DmSendBox(
@@ -862,11 +957,11 @@ private fun SdkRequiredCard(onResetDiscord: () -> Unit) {
             .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
-        Text("Messaging needs the SDK link", style = sans(15f, 800))
+        Text("Messaging needs the SDK link", style = sans(SocialType.body, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             "This account is linked with the lite sign-in, which can't send Discord messages. Reset Discord, then tap Link Discord again. The SDK link unlocks messaging.",
-            style = sans(13f, 600, Cc.Muted),
+            style = sans(SocialType.secondary, 600, Cc.Muted),
         )
         Spacer(Modifier.height(16.dp))
         AccentButton("Reset Discord", onClick = onResetDiscord)
@@ -887,11 +982,11 @@ private fun RelinkRequiredCard(onRelinkDiscord: () -> Unit) {
             .themedOverlayCard(16.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
             .padding(16.dp)
     ) {
-        Text("Re-link Discord to message", style = sans(15f, 800))
+        Text("Re-link Discord to message", style = sans(SocialType.body, 800))
         Spacer(Modifier.height(4.dp))
         Text(
             "This account was linked before messaging was added, so its Discord login can't send messages yet. Re-linking takes a moment. Your friends list stays as it is.",
-            style = sans(13f, 600, Cc.Muted),
+            style = sans(SocialType.secondary, 600, Cc.Muted),
         )
         Spacer(Modifier.height(16.dp))
         AccentButton("Re-link Discord", onClick = onRelinkDiscord)
@@ -905,7 +1000,7 @@ private fun DmMessageRow(msg: DiscordMessage) {
     if (msg.disclosure) {
         Text(
             msg.content,
-            style = sans(12f, 600, Cc.Muted),
+            style = sans(SocialType.secondary, 600, Cc.Muted),
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         )
@@ -926,23 +1021,23 @@ private fun DmMessageRow(msg: DiscordMessage) {
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             if (!own) {
-                Text(msg.authorName, style = sans(11.5f, 800, Cc.Bad), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(msg.authorName, style = sans(SocialType.secondary, 800, Cc.Bad), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(2.dp))
             }
-            Text(msg.content, style = sans(13.5f, 600, if (own) Color.White else Cc.Ink))
+            Text(msg.content, style = sans(SocialType.secondary, 600, if (own) Color.White else Cc.Ink))
             Spacer(Modifier.height(2.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val time = formatDmTime(msg.timestampMs)
                 if (time.isNotBlank()) {
                     Text(
                         time,
-                        style = mono(10f, 600, if (own) Color.White.copy(alpha = 0.7f) else Cc.Muted),
+                        style = mono(SocialType.secondary, 600, if (own) Color.White.copy(alpha = 0.7f) else Cc.Muted),
                     )
                 }
                 if (msg.sentFromGame) {
                     Text(
                         "· via Rift",
-                        style = mono(10f, 600, if (own) Color.White.copy(alpha = 0.7f) else Cc.Muted),
+                        style = mono(SocialType.secondary, 600, if (own) Color.White.copy(alpha = 0.7f) else Cc.Muted),
                     )
                 }
             }
@@ -970,13 +1065,13 @@ private fun DmSendBox(
                 value = draft,
                 onValueChange = onDraftChange,
                 modifier = Modifier.fillMaxWidth().ccFocus(12.dp),
-                textStyle = sans(14f, 600).copy(color = Cc.Ink),
+                textStyle = sans(SocialType.body, 600).copy(color = Cc.Ink),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { onSend() }),
                 decorationBox = { inner ->
                     if (draft.isEmpty()) {
-                        Text("Message…", style = sans(14f, 600, Cc.Muted))
+                        Text("Message…", style = sans(SocialType.body, 600, Cc.Muted))
                     }
                     inner()
                 },
@@ -1011,7 +1106,7 @@ private fun statusColor(status: DiscordStatus) = when (status) {
 @Composable
 private fun AccentButton(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Text(
-        label, style = sans(13f, 800, androidx.compose.ui.graphics.Color.White),
+        label, style = sans(SocialType.secondary, 800, androidx.compose.ui.graphics.Color.White),
         modifier = modifier
             .glow(Cc.Bad.copy(alpha = 0.45f), 18.dp, Pill)
             .background(Cc.Bad, Pill)

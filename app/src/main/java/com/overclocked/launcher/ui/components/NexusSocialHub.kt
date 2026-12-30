@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -93,6 +100,7 @@ fun NexusSocialHub(
     onOpenFriendCard: (String) -> Unit,
     onOpenGamerCard: () -> Unit,
     onOpenSettings: () -> Unit,
+    onContentFocusChanged: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val link by Ochq.state.collectAsState()
@@ -101,6 +109,12 @@ fun NexusSocialHub(
     val card by Ochq.card.collectAsState()
     var section by remember { mutableStateOf(NexusSection.FRIENDS) }
     val scope = rememberCoroutineScope()
+    val contentFocus = remember { FocusRequester() }
+    val menuFocus = remember(firstFocus) {
+        NexusSection.entries.associateWith { sectionKey ->
+            if (sectionKey == NexusSection.FRIENDS) firstFocus else FocusRequester()
+        }
+    }
 
     LaunchedEffect(Unit) { Ochq.init(context) }
     LaunchedEffect(link.linked) {
@@ -153,16 +167,33 @@ fun NexusSocialHub(
                 unread = unread,
                 rank = friendsRank,
                 firstFocus = firstFocus,
+                menuFocus = menuFocus,
+                contentFocus = contentFocus,
                 compact = true,
                 onSelect = { section = it },
             )
-            Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .onFocusChanged { onContentFocusChanged(it.hasFocus) }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionLeft || event.key == Key.ButtonB)
+                        ) {
+                            onContentFocusChanged(false)
+                            runCatching { (menuFocus[section] ?: firstFocus).requestFocus() }
+                            true
+                        } else false
+                    }
+            ) {
                 NexusRightPane(
                     accent = accent,
                     section = section,
                     social = social,
                     friendsState = friendsState,
                     compact = true,
+                    contentFocus = contentFocus,
                     onSection = { section = it },
                     onOpenFriendCard = onOpenFriendCard,
                     onRefresh = { scope.launch { Ochq.refreshSocial(context) } },
@@ -192,18 +223,35 @@ fun NexusSocialHub(
                     unread = unread,
                     rank = friendsRank,
                     firstFocus = firstFocus,
+                    menuFocus = menuFocus,
+                    contentFocus = contentFocus,
                     compact = false,
                     onSelect = { section = it },
                     modifier = Modifier.weight(1f),
                 )
             }
-            Box(Modifier.weight(0.68f).fillMaxHeight()) {
+            Box(
+                Modifier
+                    .weight(0.68f)
+                    .fillMaxHeight()
+                    .onFocusChanged { onContentFocusChanged(it.hasFocus) }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown &&
+                            (event.key == Key.DirectionLeft || event.key == Key.ButtonB)
+                        ) {
+                            onContentFocusChanged(false)
+                            runCatching { (menuFocus[section] ?: firstFocus).requestFocus() }
+                            true
+                        } else false
+                    }
+            ) {
                 NexusRightPane(
                     accent = accent,
                     section = section,
                     social = social,
                     friendsState = friendsState,
                     compact = false,
+                    contentFocus = contentFocus,
                     onSection = { section = it },
                     onOpenFriendCard = onOpenFriendCard,
                     onRefresh = { scope.launch { Ochq.refreshSocial(context) } },
@@ -233,17 +281,17 @@ private fun NexusSignedOut(
     ) {
         NexusLogo(tint = accent, size = 56.dp)
         Spacer(Modifier.height(16.dp))
-        Text("Sign in to Nexus", style = riftTitle(24f, 700, Cc.Ink))
+        Text("Sign in to Nexus", style = riftTitle(SocialType.title, 700, Cc.Ink))
         Spacer(Modifier.height(8.dp))
         Text(
             if (needsRelink) "The saved sign-in expired. Open Settings, Accounts, Nexus to sign in again."
             else "Sign in to see friends, messages, clips, and leaderboards.",
-            style = sans(15f, 600, Cc.Muted),
+            style = sans(SocialType.body, 600, Cc.Muted),
         )
         Spacer(Modifier.height(18.dp))
         Text(
             "Open Accounts",
-            style = sans(15f, 800, Color.White),
+            style = sans(SocialType.body, 800, Color.White),
             modifier = Modifier
                 .focusRequester(firstFocus)
                 .clip(RoundedCornerShape(14.dp))
@@ -290,18 +338,18 @@ private fun NexusProfileCard(
                     ),
                 )
             }
-            .padding(if (compact) 16.dp else 24.dp),
+            .padding(if (compact) 16.dp else 18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            NexusAvatar(name = name, url = avatarUrl, accent = accent, size = if (compact) 64.dp else 84.dp, hero = true)
+            NexusAvatar(name = name, url = avatarUrl, accent = accent, size = if (compact) SocialType.avatar else SocialType.avatarLarge, hero = true)
             Column(Modifier.weight(1f)) {
-                Text(name, style = riftTitle(if (compact) 24f else 30f, 700, Cc.Ink, 1.05f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(name, style = riftTitle(SocialType.name, 700, Cc.Ink, 1.05f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(5.dp))
-                Text(handle, style = sans(15f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(handle, style = sans(SocialType.body, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(9.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.size(9.dp).clip(CircleShape).background(if (synced) Cc.Ok else Cc.Faint))
-                    Text(if (synced) "Nexus Synced" else "Not linked", style = sans(14f, 600, SoftInk))
+                    Text(if (synced) "Nexus Synced" else "Not linked", style = sans(SocialType.body, 600, SoftInk))
                 }
             }
         }
@@ -329,7 +377,7 @@ private fun NexusProfileCard(
                 .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Open my Gamer Card", style = sans(15f, 700, Cc.Ink), modifier = Modifier.weight(1f))
+            Text("Open my Gamer Card", style = sans(SocialType.body, 700, Cc.Ink), modifier = Modifier.weight(1f))
             Icon(NexusHubIcons.Chevron, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
         }
     }
@@ -345,7 +393,7 @@ private fun BadgeRow(badges: List<Pair<String, Boolean>>, accent: Color) {
         badges.forEach { (label, gold) ->
             Text(
                 label,
-                style = sans(13f, 700, if (gold) Gold else accent.copy(alpha = 0.92f)),
+                style = sans(SocialType.secondary, 700, if (gold) Gold else accent.copy(alpha = 0.92f)),
                 modifier = Modifier
                     .clip(RoundedCornerShape(99.dp))
                     .background(if (gold) Gold.copy(alpha = 0.08f) else accent.copy(alpha = 0.08f))
@@ -369,12 +417,12 @@ private fun StatTile(label: String, value: String, unit: String, accent: Color, 
             .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Text(label, style = sans(12f, 700, Cc.Muted))
+        Text(label, style = sans(SocialType.secondary, 700, Cc.Muted))
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, style = riftTitle(28f, 700, Cc.Ink))
+            Text(value, style = riftTitle(SocialType.title, 700, Cc.Ink))
             Spacer(Modifier.width(3.dp))
-            Text(unit, style = sans(14f, 600, SoftInk), modifier = Modifier.padding(bottom = 4.dp))
+            Text(unit, style = sans(SocialType.body, 600, SoftInk), modifier = Modifier.padding(bottom = 4.dp))
         }
     }
 }
@@ -387,31 +435,40 @@ private fun NexusNav(
     unread: Int,
     rank: String?,
     firstFocus: FocusRequester,
+    menuFocus: Map<NexusSection, FocusRequester>,
+    contentFocus: FocusRequester,
     compact: Boolean,
     onSelect: (NexusSection) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val order = NexusSection.entries
+    fun move(from: NexusSection, delta: Int): Boolean {
+        val next = order.getOrNull(order.indexOf(from) + delta) ?: return false
+        onSelect(next)
+        runCatching { menuFocus.getValue(next).requestFocus() }
+        return true
+    }
     Column(
         modifier
             .fillMaxWidth()
+            .then(if (compact) Modifier else Modifier.fillMaxHeight())
             .clip(RoundedCornerShape(24.dp))
             .background(CardBg)
             .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp))
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("NEXUS", style = mono(11.5f, 600, Cc.Faint, 0.14f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        NavRow("Friends", section == NexusSection.FRIENDS, accent, firstFocus, trailing = if (online > 0) "$online online" else null, compact = compact) { onSelect(NexusSection.FRIENDS) }
-        NavRow("Feed", section == NexusSection.FEED, accent, compact = compact) { onSelect(NexusSection.FEED) }
-        NavRow("Messages", section == NexusSection.MESSAGES, accent, badge = unread.takeIf { it > 0 }, compact = compact) { onSelect(NexusSection.MESSAGES) }
-        NavRow("Clips", section == NexusSection.CLIPS, accent, compact = compact) { onSelect(NexusSection.CLIPS) }
-        NavRow("Leaderboards", section == NexusSection.BOARDS, accent, trailing = rank, compact = compact) { onSelect(NexusSection.BOARDS) }
-        if (!compact) Spacer(Modifier.weight(1f))
+        Text("NEXUS", style = mono(SocialType.secondary, 600, Cc.Faint, 0.14f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        NavRow("Friends", section == NexusSection.FRIENDS, accent, menuFocus.getValue(NexusSection.FRIENDS), trailing = if (online > 0) "$online online" else null, compact = compact, fill = !compact, onMove = { move(NexusSection.FRIENDS, it) }, onEnter = { runCatching { contentFocus.requestFocus() } }) { onSelect(NexusSection.FRIENDS) }
+        NavRow("Feed", section == NexusSection.FEED, accent, menuFocus.getValue(NexusSection.FEED), compact = compact, fill = !compact, onMove = { move(NexusSection.FEED, it) }, onEnter = { runCatching { contentFocus.requestFocus() } }) { onSelect(NexusSection.FEED) }
+        NavRow("Messages", section == NexusSection.MESSAGES, accent, menuFocus.getValue(NexusSection.MESSAGES), badge = unread.takeIf { it > 0 }, compact = compact, fill = !compact, onMove = { move(NexusSection.MESSAGES, it) }, onEnter = { runCatching { contentFocus.requestFocus() } }) { onSelect(NexusSection.MESSAGES) }
+        NavRow("Clips", section == NexusSection.CLIPS, accent, menuFocus.getValue(NexusSection.CLIPS), compact = compact, fill = !compact, onMove = { move(NexusSection.CLIPS, it) }, onEnter = { runCatching { contentFocus.requestFocus() } }) { onSelect(NexusSection.CLIPS) }
+        NavRow("Leaderboards", section == NexusSection.BOARDS, accent, menuFocus.getValue(NexusSection.BOARDS), trailing = rank, compact = compact, fill = !compact, onMove = { move(NexusSection.BOARDS, it) }, onEnter = { runCatching { contentFocus.requestFocus() } }) { onSelect(NexusSection.BOARDS) }
     }
 }
 
 @Composable
-private fun NavRow(
+private fun ColumnScope.NavRow(
     label: String,
     selected: Boolean,
     accent: Color,
@@ -419,16 +476,28 @@ private fun NavRow(
     trailing: String? = null,
     badge: Int? = null,
     compact: Boolean = false,
+    fill: Boolean = false,
+    onMove: (Int) -> Boolean = { false },
+    onEnter: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(if (compact) 46.dp else 62.dp)
+            .then(if (fill) Modifier.weight(1f) else Modifier.height(if (compact) SocialType.rowMin else SocialType.dp(36f)))
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
             .then(if (selected) Modifier.border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)) else Modifier)
             .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionDown -> onMove(1)
+                    Key.DirectionUp -> onMove(-1)
+                    Key.DirectionRight -> { onEnter(); true }
+                    else -> false
+                }
+            }
             .ccClick { onClick() }
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -436,12 +505,12 @@ private fun NavRow(
     ) {
         Box(
             Modifier
-                .size(40.dp)
+                .size(SocialType.avatar)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (selected) accent else Cc.Card2),
             contentAlignment = Alignment.Center,
         ) {
-            if (label == "Friends") NexusLogo(tint = if (selected) Color.White else accent, size = 21.dp)
+            if (label == "Friends") NexusLogo(tint = if (selected) Color.White else accent, size = SocialType.icon)
             else Icon(
                 when (label) {
                     "Feed" -> NexusHubIcons.Feed
@@ -451,17 +520,17 @@ private fun NavRow(
                 },
                 contentDescription = null,
                 tint = if (selected) Color.White else accent,
-                modifier = Modifier.size(21.dp),
+                modifier = Modifier.size(SocialType.icon),
             )
         }
-        Text(label, style = sans(17f, 700, if (selected) Color.White else SoftInk), modifier = Modifier.weight(1f))
+        Text(label, style = sans(SocialType.body, 700, if (selected) Color.White else SoftInk), modifier = Modifier.weight(1f))
         if (badge != null) {
             Box(
                 Modifier.height(24.dp).clip(RoundedCornerShape(99.dp)).background(accent).padding(horizontal = 7.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text("$badge", style = mono(12.5f, 600, Color.White)) }
+            ) { Text("$badge", style = mono(SocialType.secondary, 600, Color.White)) }
         }
-        if (!trailing.isNullOrBlank()) Text(trailing, style = sans(13.5f, 600, Cc.Muted))
+        if (!trailing.isNullOrBlank()) Text(trailing, style = sans(SocialType.secondary, 600, Cc.Muted))
         Icon(NexusHubIcons.Chevron, contentDescription = null, tint = Cc.Faint, modifier = Modifier.size(18.dp))
     }
 }
@@ -473,23 +542,24 @@ private fun NexusRightPane(
     social: Ochq.SocialState,
     friendsState: Ochq.FriendsState,
     compact: Boolean,
+    contentFocus: FocusRequester,
     onSection: (NexusSection) -> Unit,
     onOpenFriendCard: (String) -> Unit,
     onRefresh: () -> Unit,
 ) {
     when {
-        social.loading && social.me == null && social.friends.isEmpty() -> StatusCard("Loading Nexus", accent, loading = true)
-        social.error != null && social.me == null -> StatusCard(social.error ?: "Could not load Nexus", accent, action = "Retry", onAction = onRefresh)
-        section == NexusSection.FRIENDS -> FriendsHome(accent, social, friendsState, compact, onSection, onOpenFriendCard, onRefresh)
-        section == NexusSection.FEED -> FeedPane(accent, social, onRefresh)
-        section == NexusSection.MESSAGES -> MessagesPane(accent, social)
-        section == NexusSection.CLIPS -> ClipsPane(accent, social, onRefresh)
-        else -> BoardsPane(accent, social)
+        social.loading && social.me == null && social.friends.isEmpty() -> StatusCard("Loading Nexus", accent, loading = true, focus = contentFocus)
+        social.error != null && social.me == null -> StatusCard(social.error ?: "Could not load Nexus", accent, action = "Retry", onAction = onRefresh, focus = contentFocus)
+        section == NexusSection.FRIENDS -> FriendsHome(accent, social, friendsState, compact, contentFocus, onSection, onOpenFriendCard, onRefresh)
+        section == NexusSection.FEED -> FeedPane(accent, social, contentFocus, onRefresh)
+        section == NexusSection.MESSAGES -> MessagesPane(accent, social, contentFocus)
+        section == NexusSection.CLIPS -> ClipsPane(accent, social, contentFocus, onRefresh)
+        else -> BoardsPane(accent, social, contentFocus)
     }
 }
 
 @Composable
-private fun StatusCard(text: String, accent: Color, loading: Boolean = false, action: String? = null, onAction: () -> Unit = {}) {
+private fun StatusCard(text: String, accent: Color, loading: Boolean = false, action: String? = null, focus: FocusRequester? = null, onAction: () -> Unit = {}) {
     Column(
         Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(CardBg).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp)),
         verticalArrangement = Arrangement.Center,
@@ -497,10 +567,14 @@ private fun StatusCard(text: String, accent: Color, loading: Boolean = false, ac
     ) {
         if (loading) CircularProgressIndicator(color = accent, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
         Spacer(Modifier.height(12.dp))
-        Text(text, style = sans(15f, 700, Cc.Muted))
+        Text(
+            text,
+            style = sans(SocialType.body, 700, Cc.Muted),
+            modifier = if (action == null && focus != null) Modifier.focusRequester(focus).ccClick { } else Modifier,
+        )
         if (action != null) {
             Spacer(Modifier.height(12.dp))
-            Text(action, style = sans(14f, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick(onClick = onAction).padding(horizontal = 14.dp, vertical = 8.dp))
+            Text(action, style = sans(SocialType.body, 800, Color.White), modifier = Modifier.then(if (focus != null) Modifier.focusRequester(focus) else Modifier).clip(RoundedCornerShape(10.dp)).background(accent).ccClick(onClick = onAction).padding(horizontal = 14.dp, vertical = 8.dp))
         }
     }
 }
@@ -511,6 +585,7 @@ private fun FriendsHome(
     social: Ochq.SocialState,
     friendsState: Ochq.FriendsState,
     compact: Boolean,
+    contentFocus: FocusRequester,
     onSection: (NexusSection) -> Unit,
     onOpenFriendCard: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -524,12 +599,12 @@ private fun FriendsHome(
         }
         if (compact) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FriendsCard(accent, social, friendsState, onOpenFriendCard, onRefresh, Modifier.weight(1f))
+                FriendsCard(accent, social, friendsState, contentFocus, onOpenFriendCard, onRefresh, Modifier.weight(1f))
                 ActivityCard(accent, social, onSection, Modifier.weight(1f))
             }
         } else {
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                FriendsCard(accent, social, friendsState, onOpenFriendCard, onRefresh, Modifier.weight(1.08f).fillMaxHeight())
+                FriendsCard(accent, social, friendsState, contentFocus, onOpenFriendCard, onRefresh, Modifier.weight(1.08f).fillMaxHeight())
                 ActivityCard(accent, social, onSection, Modifier.weight(0.92f).fillMaxHeight())
             }
         }
@@ -551,8 +626,8 @@ private fun MiniStat(value: String, label: String, accent: Color, icon: androidx
             Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
         }
         Column {
-            Text(value, style = riftTitle(22f, 700, Cc.Ink, 1.1f), maxLines = 1)
-            Text(label, style = sans(13f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(value, style = riftTitle(SocialType.body, 700, Cc.Ink, 1.1f), maxLines = 1)
+            Text(label, style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -562,6 +637,7 @@ private fun FriendsCard(
     accent: Color,
     social: Ochq.SocialState,
     friendsState: Ochq.FriendsState,
+    contentFocus: FocusRequester,
     onOpenFriendCard: (String) -> Unit,
     onRefresh: () -> Unit,
     modifier: Modifier,
@@ -613,14 +689,14 @@ private fun FriendsCard(
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Friends", style = riftTitle(26f, 700, Cc.Ink))
+            Text("Friends", style = riftTitle(SocialType.title, 700, Cc.Ink))
             Spacer(Modifier.width(8.dp))
-            Text("${friends.size} friends", style = sans(17f, 600, Cc.Muted), modifier = Modifier.weight(1f))
-            Text(if (social.loading) "Refreshing" else "Refresh", style = sans(17f, 700, accent), modifier = Modifier.ccClick { onRefresh() }.padding(4.dp))
+            Text("${friends.size} friends", style = sans(SocialType.body, 600, Cc.Muted), modifier = Modifier.weight(1f))
+            Text(if (social.loading) "Refreshing" else "Refresh", style = sans(SocialType.body, 700, accent), modifier = Modifier.focusRequester(contentFocus).ccClick { onRefresh() }.padding(4.dp))
         }
         Spacer(Modifier.height(14.dp))
         Row(
-            Modifier.fillMaxWidth().height(58.dp).clip(RoundedCornerShape(14.dp)).background(SearchBg).border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().height(SocialType.input).clip(RoundedCornerShape(14.dp)).background(SearchBg).border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -630,16 +706,16 @@ private fun FriendsCard(
                 onValueChange = { query = it.take(32) },
                 singleLine = true,
                 cursorBrush = SolidColor(accent),
-                textStyle = TextStyle(color = Cc.Ink, fontSize = 18.sp),
+                textStyle = TextStyle(color = Cc.Ink, fontSize = SocialType.body.sp),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Add friend by name or handle", style = sans(18f, 600, Cc.Faint))
+                    if (query.isEmpty()) Text("Add friend by name or handle", style = sans(SocialType.body, 600, Cc.Faint))
                     inner()
                 },
             )
         }
-        if (searchError != null) Text(searchError ?: "", style = sans(12.5f, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
-        if (actionError != null) Text(actionError ?: "", style = sans(12.5f, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
+        if (searchError != null) Text(searchError ?: "", style = sans(SocialType.secondary, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
+        if (actionError != null) Text(actionError ?: "", style = sans(SocialType.secondary, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(14.dp))
         LazyColumn(Modifier.weight(1f)) {
             if (query.trim().length >= 2) {
@@ -660,19 +736,19 @@ private fun FriendsCard(
                 })
             }
             if (online.isNotEmpty()) {
-                item { Text("ONLINE", style = mono(11.5f, 600, accent, 0.13f), modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)) }
+                item { Text("ONLINE", style = mono(SocialType.secondary, 600, accent, 0.13f), modifier = Modifier.padding(top = 2.dp, bottom = 8.dp)) }
                 itemsIndexed(online, key = { _, f -> "on-${f.username}" }) { index, friend ->
                     FriendLine(friend, accent, showDivider = index > 0, onOpen = { onOpenFriendCard(friend.username) }, onMenu = { menu = friend })
                 }
             }
             if (offline.isNotEmpty()) {
-                item { Text("OFFLINE", style = mono(11.5f, 600, accent, 0.13f), modifier = Modifier.padding(top = 10.dp, bottom = 8.dp)) }
+                item { Text("OFFLINE", style = mono(SocialType.secondary, 600, accent, 0.13f), modifier = Modifier.padding(top = 10.dp, bottom = 8.dp)) }
                 itemsIndexed(offline, key = { _, f -> "off-${f.username}" }) { index, friend ->
                     FriendLine(friend, accent, showDivider = index > 0, onOpen = { onOpenFriendCard(friend.username) }, onMenu = { menu = friend })
                 }
             }
             if (friends.isEmpty() && friendsState.incoming.isEmpty() && query.trim().length < 2 && !social.loading) {
-                item { Text("No Nexus friends yet. Add someone by name or handle.", style = sans(17f, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp)) }
+                item { Text("No Nexus friends yet. Add someone by name or handle.", style = sans(SocialType.body, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp)) }
             }
         }
     }
@@ -699,13 +775,13 @@ private fun SearchFriendRow(user: Ochq.SearchUser, accent: Color, onSend: () -> 
         NexusAvatar(user.displayName, user.avatarUrl, accent, 38.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(user.displayName, style = sans(15f, 800, Cc.Ink), maxLines = 1)
-            Text(user.handleLabel(), style = sans(13f, 600, Cc.Muted), maxLines = 1)
+            Text(user.displayName, style = sans(SocialType.body, 800, Cc.Ink), maxLines = 1)
+            Text(user.handleLabel(), style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1)
         }
         val canSend = user.relationship == "none" || user.relationship.isBlank()
         Text(
             if (canSend) "Send request" else user.relationship.replaceFirstChar { it.uppercase() },
-            style = sans(13.5f, 800, if (canSend) Color.White else Cc.Muted),
+            style = sans(SocialType.secondary, 800, if (canSend) Color.White else Cc.Muted),
             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (canSend) accent else Color.White.copy(alpha = 0.06f)).then(if (canSend) Modifier.ccClick(onClick = onSend) else Modifier).padding(horizontal = 13.dp, vertical = 7.dp),
         )
     }
@@ -719,9 +795,9 @@ private fun RequestBanner(item: Ochq.FriendLite, accent: Color, onAccept: () -> 
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         NexusAvatar(item.displayName, item.avatarUrl, accent, 38.dp)
-        Text("${item.handleLabel()} sent you a friend request", style = sans(14.5f, 600, Cc.Ink), modifier = Modifier.weight(1f), maxLines = 2)
-        Text("Accept", style = sans(13.5f, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick(onClick = onAccept).padding(horizontal = 13.dp, vertical = 7.dp))
-        Text("Decline", style = sans(13.5f, 800, SoftInk), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f)).ccClick(onClick = onDecline).padding(horizontal = 13.dp, vertical = 7.dp))
+        Text("${item.handleLabel()} sent you a friend request", style = sans(SocialType.body, 600, Cc.Ink), modifier = Modifier.weight(1f), maxLines = 2)
+        Text("Accept", style = sans(SocialType.secondary, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick(onClick = onAccept).padding(horizontal = 13.dp, vertical = 7.dp))
+        Text("Decline", style = sans(SocialType.secondary, 800, SoftInk), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.06f)).ccClick(onClick = onDecline).padding(horizontal = 13.dp, vertical = 7.dp))
     }
     Spacer(Modifier.height(14.dp))
 }
@@ -741,18 +817,18 @@ private fun FriendLine(friend: Ochq.SocialPerson, accent: Color, showDivider: Bo
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box {
-                NexusAvatar(friend.displayName, friend.avatarUrl, accent, 56.dp)
+                NexusAvatar(friend.displayName, friend.avatarUrl, accent, SocialType.avatar)
                 Box(Modifier.align(Alignment.BottomEnd).size(13.dp).clip(CircleShape).background(if (friend.online) Cc.Ok else Color(0xFF5B5768)).border(3.dp, CardBg, CircleShape))
             }
             Column(Modifier.weight(1f)) {
                 Row {
-                    Text(friend.displayName.ifBlank { friend.username }, style = sans(19f, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(friend.displayName.ifBlank { friend.username }, style = sans(SocialType.body, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val disc = friend.discriminator ?: friend.handle?.substringAfter('#', "")
-                    if (!disc.isNullOrBlank()) Text("#$disc", style = sans(13.5f, 600, Cc.Faint), modifier = Modifier.padding(start = 4.dp, top = 2.dp))
+                    if (!disc.isNullOrBlank()) Text("#$disc", style = sans(SocialType.secondary, 600, Cc.Faint), modifier = Modifier.padding(start = 4.dp, top = 2.dp))
                 }
-                Text(subtitle, style = sans(16f, 600, if (friend.nowPlaying != null) PlayGreen else Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = sans(SocialType.body, 600, if (friend.nowPlaying != null) PlayGreen else Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text("···", style = sans(20f, 700, Cc.Faint), modifier = Modifier.ccClick(onClick = onMenu).padding(horizontal = 6.dp))
+            Text("···", style = sans(SocialType.body, 700, Cc.Faint), modifier = Modifier.ccClick(onClick = onMenu).padding(horizontal = 6.dp))
         }
     }
 }
@@ -764,13 +840,13 @@ private fun ActivityCard(accent: Color, social: Ochq.SocialState, onSection: (Ne
     ) {
         Column(Modifier.weight(1f).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Activity", style = riftTitle(24f, 700, Cc.Ink), modifier = Modifier.weight(1f))
-                Text("See feed", style = sans(16f, 700, accent), modifier = Modifier.ccClick { onSection(NexusSection.FEED) })
+                Text("Activity", style = riftTitle(SocialType.title, 700, Cc.Ink), modifier = Modifier.weight(1f))
+                Text("See feed", style = sans(SocialType.body, 700, accent), modifier = Modifier.ccClick { onSection(NexusSection.FEED) })
             }
             Spacer(Modifier.height(8.dp))
             val events = social.feed
             if (events.isEmpty()) {
-                Text("No recent activity from you or your friends.", style = sans(16f, 600, Cc.Muted), modifier = Modifier.padding(vertical = 12.dp))
+                Text("No recent activity from you or your friends.", style = sans(SocialType.body, 600, Cc.Muted), modifier = Modifier.padding(vertical = 12.dp))
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     items(events, key = { it.id }) { event ->
@@ -781,11 +857,11 @@ private fun ActivityCard(accent: Color, social: Ochq.SocialState, onSection: (Ne
         }
         Spacer(Modifier.height(12.dp))
         Column(Modifier.weight(1f).fillMaxWidth()) {
-            Text("RECENT CLIPS", style = mono(13f, 600, accent, 0.13f))
+            Text("RECENT CLIPS", style = mono(SocialType.secondary, 600, accent, 0.13f))
             Spacer(Modifier.height(8.dp))
             val clips = social.clips
             if (clips.isEmpty()) {
-                Text("No clips shared yet.", style = sans(16f, 600, Cc.Muted))
+                Text("No clips shared yet.", style = sans(SocialType.body, 600, Cc.Muted))
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(clips, key = { it.id }) { clip ->
@@ -798,21 +874,21 @@ private fun ActivityCard(accent: Color, social: Ochq.SocialState, onSection: (Ne
 }
 
 @Composable
-private fun FeedPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> Unit) {
+private fun FeedPane(accent: Color, social: Ochq.SocialState, contentFocus: FocusRequester, onRefresh: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(CardBg).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp)).padding(20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Feed", style = riftTitle(21f, 700, Cc.Ink), modifier = Modifier.weight(1f))
-            Text("Refresh", style = sans(14f, 700, accent), modifier = Modifier.ccClick { onRefresh() })
+            Text("Feed", style = riftTitle(SocialType.body, 700, Cc.Ink), modifier = Modifier.weight(1f))
+            Text("Refresh", style = sans(SocialType.body, 700, accent), modifier = Modifier.focusRequester(contentFocus).ccClick { onRefresh() })
         }
         Spacer(Modifier.height(12.dp))
-        if (social.feed.isEmpty()) Text("No activity yet. Playing a game or sharing a recent session will show up here.", style = sans(14f, 600, Cc.Muted))
+        if (social.feed.isEmpty()) Text("No activity yet. Playing a game or sharing a recent session will show up here.", style = sans(SocialType.body, 600, Cc.Muted))
         else LazyColumn {
             items(social.feed, key = { it.id }) { event ->
                 FeedLine(event, accent)
                 Row(Modifier.padding(start = 58.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (event.liked) "Liked ${event.likes}" else "Like ${event.likes}", style = sans(13f, 700, accent), modifier = Modifier.ccClick {
+                    Text(if (event.liked) "Liked ${event.likes}" else "Like ${event.likes}", style = sans(SocialType.secondary, 700, accent), modifier = Modifier.ccClick {
                         scope.launch { Ochq.likeFeedEvent(context, event.id) }
                     })
                 }
@@ -824,7 +900,7 @@ private fun FeedPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> U
 @Composable
 private fun FeedLine(event: Ochq.FeedEvent, accent: Color, large: Boolean = false) {
     Row(Modifier.fillMaxWidth().padding(vertical = if (large) 16.dp else 14.dp, horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        NexusAvatar(event.displayName, event.avatarUrl, accent, if (large) 56.dp else 44.dp)
+        NexusAvatar(event.displayName, event.avatarUrl, accent, SocialType.avatar)
         Column(Modifier.weight(1f)) {
             Text("${event.displayName} ${event.text}", style = sans(if (large) 18f else 15.5f, 600, SoftInk), maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(5.dp))
@@ -837,7 +913,7 @@ private fun FeedLine(event: Ochq.FeedEvent, accent: Color, large: Boolean = fals
 }
 
 @Composable
-private fun MessagesPane(accent: Color, social: Ochq.SocialState) {
+private fun MessagesPane(accent: Color, social: Ochq.SocialState, contentFocus: FocusRequester) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var open by remember { mutableStateOf<Ochq.MessageThread?>(null) }
@@ -848,9 +924,9 @@ private fun MessagesPane(accent: Color, social: Ochq.SocialState) {
     val thread = open
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(CardBg).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp)).padding(20.dp)) {
         if (thread == null) {
-            Text("Messages", style = riftTitle(21f, 700, Cc.Ink))
+            Text("Messages", style = riftTitle(SocialType.title, 700, Cc.Ink), modifier = Modifier.focusRequester(contentFocus).ccClick { })
             Spacer(Modifier.height(12.dp))
-            if (social.threads.isEmpty()) Text("No conversations yet. Message an accepted friend.", style = sans(14f, 600, Cc.Muted))
+            if (social.threads.isEmpty()) Text("No conversations yet. Message an accepted friend.", style = sans(SocialType.body, 600, Cc.Muted))
             LazyColumn {
                 items(social.threads, key = { it.username }) { item ->
                     Row(Modifier.fillMaxWidth().ccClick {
@@ -867,35 +943,35 @@ private fun MessagesPane(accent: Color, social: Ochq.SocialState) {
                         NexusAvatar(item.displayName, item.avatarUrl, accent, 44.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(item.displayName, style = sans(16f, 800, Cc.Ink))
-                            Text(item.lastText ?: "No messages yet", style = sans(13.5f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.displayName, style = sans(SocialType.body, 800, Cc.Ink))
+                            Text(item.lastText ?: "No messages yet", style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (item.unread > 0) Text("${item.unread}", style = mono(12.5f, 700, Color.White), modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(accent).padding(horizontal = 8.dp, vertical = 4.dp))
+                        if (item.unread > 0) Text("${item.unread}", style = mono(SocialType.secondary, 700, Color.White), modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(accent).padding(horizontal = 8.dp, vertical = 4.dp))
                     }
                 }
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Back", style = sans(14f, 700, accent), modifier = Modifier.ccClick { open = null; messages = emptyList() })
+                Text("Back", style = sans(SocialType.body, 700, accent), modifier = Modifier.ccClick { open = null; messages = emptyList() })
                 Spacer(Modifier.width(12.dp))
-                Text(thread.displayName, style = riftTitle(21f, 700, Cc.Ink), modifier = Modifier.weight(1f))
+                Text(thread.displayName, style = riftTitle(SocialType.body, 700, Cc.Ink), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(12.dp))
             if (loading) CircularProgressIndicator(color = accent, modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-            if (error != null) Text(error ?: "", style = sans(13f, 600, Cc.Muted))
+            if (error != null) Text(error ?: "", style = sans(SocialType.secondary, 600, Cc.Muted))
             LazyColumn(Modifier.weight(1f)) {
                 items(messages, key = { it.id.ifBlank { it.at + it.text } }) { msg ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = if (msg.mine) Arrangement.End else Arrangement.Start) {
                         Column(
                             Modifier.clip(RoundedCornerShape(14.dp)).background(if (msg.mine) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f)).padding(10.dp),
                         ) {
-                            Text(msg.text, style = sans(14.5f, 600, Cc.Ink))
+                            Text(msg.text, style = sans(SocialType.body, 600, Cc.Ink))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(agoLabel(msg.at), style = sans(11.5f, 600, Cc.Faint))
-                                if (!msg.mine) Text("Report", style = sans(11.5f, 700, accent), modifier = Modifier.ccClick {
+                                Text(agoLabel(msg.at), style = sans(SocialType.secondary, 600, Cc.Faint))
+                                if (!msg.mine) Text("Report", style = sans(SocialType.secondary, 700, accent), modifier = Modifier.ccClick {
                                     scope.launch { Ochq.reportSocial(context, "message", msg.id) }
                                 })
-                                if (msg.mine) Text("Delete", style = sans(11.5f, 700, accent), modifier = Modifier.ccClick {
+                                if (msg.mine) Text("Delete", style = sans(SocialType.secondary, 700, accent), modifier = Modifier.ccClick {
                                     scope.launch {
                                         Ochq.deleteMessage(context, thread.handle ?: thread.username, msg.id)
                                         Ochq.fetchMessages(context, thread.handle ?: thread.username).onSuccess { messages = it.second }
@@ -910,16 +986,16 @@ private fun MessagesPane(accent: Color, social: Ochq.SocialState) {
                 BasicTextField(
                     value = draft,
                     onValueChange = { draft = it.take(1000) },
-                    textStyle = TextStyle(color = Cc.Ink, fontSize = 15.sp),
+                    textStyle = TextStyle(color = Cc.Ink, fontSize = SocialType.body.sp),
                     cursorBrush = SolidColor(accent),
                     modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(SearchBg).padding(12.dp),
                     decorationBox = { inner ->
-                        if (draft.isEmpty()) Text("Write a message", style = sans(15f, 600, Cc.Faint))
+                        if (draft.isEmpty()) Text("Write a message", style = sans(SocialType.body, 600, Cc.Faint))
                         inner()
                     },
                 )
                 Spacer(Modifier.width(10.dp))
-                Text("Send", style = sans(14f, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick {
+                Text("Send", style = sans(SocialType.body, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick {
                     val text = draft.trim()
                     if (text.isEmpty()) return@ccClick
                     scope.launch {
@@ -938,7 +1014,7 @@ private fun MessagesPane(accent: Color, social: Ochq.SocialState) {
 }
 
 @Composable
-private fun ClipsPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> Unit) {
+private fun ClipsPane(accent: Color, social: Ochq.SocialState, contentFocus: FocusRequester, onRefresh: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var title by remember { mutableStateOf("") }
@@ -947,8 +1023,8 @@ private fun ClipsPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> 
     var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(CardBg).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp)).padding(20.dp).verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Clips", style = riftTitle(21f, 700, Cc.Ink), modifier = Modifier.weight(1f))
-            Text("Refresh", style = sans(14f, 700, accent), modifier = Modifier.ccClick { onRefresh() })
+            Text("Clips", style = riftTitle(SocialType.body, 700, Cc.Ink), modifier = Modifier.weight(1f))
+            Text("Refresh", style = sans(SocialType.body, 700, accent), modifier = Modifier.focusRequester(contentFocus).ccClick { onRefresh() })
         }
         Spacer(Modifier.height(12.dp))
         ClipField("Title", title, accent) { title = it }
@@ -957,7 +1033,7 @@ private fun ClipsPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> 
         Spacer(Modifier.height(8.dp))
         ClipField("YouTube, Instagram, Twitch or X link", url, accent) { url = it }
         Spacer(Modifier.height(8.dp))
-        Text("Share clip", style = sans(14f, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick {
+        Text("Share clip", style = sans(SocialType.body, 800, Color.White), modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(accent).ccClick {
             scope.launch {
                 Ochq.shareClip(context, title, game, url).fold(
                     onSuccess = { title = ""; game = ""; url = ""; error = null },
@@ -965,17 +1041,17 @@ private fun ClipsPane(accent: Color, social: Ochq.SocialState, onRefresh: () -> 
                 )
             }
         }.padding(horizontal = 14.dp, vertical = 8.dp))
-        if (error != null) Text(error ?: "", style = sans(13f, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
+        if (error != null) Text(error ?: "", style = sans(SocialType.secondary, 600, Cc.Muted), modifier = Modifier.padding(top = 8.dp))
         Spacer(Modifier.height(16.dp))
-        if (social.clips.isEmpty()) Text("No clips yet. Share a YouTube, Instagram, Twitch or X link.", style = sans(14f, 600, Cc.Muted))
+        if (social.clips.isEmpty()) Text("No clips yet. Share a YouTube, Instagram, Twitch or X link.", style = sans(SocialType.body, 600, Cc.Muted))
         social.clips.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { clip ->
                     Column(Modifier.weight(1f)) {
                         ClipTile(clip, accent, Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                            if (clip.mine) Text("Delete", style = sans(12.5f, 700, accent), modifier = Modifier.ccClick { scope.launch { Ochq.deleteClip(context, clip.id) } })
-                            Text("Report", style = sans(12.5f, 700, accent), modifier = Modifier.ccClick { scope.launch { Ochq.reportSocial(context, "clip", clip.id) } })
+                            if (clip.mine) Text("Delete", style = sans(SocialType.secondary, 700, accent), modifier = Modifier.ccClick { scope.launch { Ochq.deleteClip(context, clip.id) } })
+                            Text("Report", style = sans(SocialType.secondary, 700, accent), modifier = Modifier.ccClick { scope.launch { Ochq.reportSocial(context, "clip", clip.id) } })
                         }
                     }
                 }
@@ -991,11 +1067,11 @@ private fun ClipField(placeholder: String, value: String, accent: Color, onChang
         value = value,
         onValueChange = onChange,
         singleLine = true,
-        textStyle = TextStyle(color = Cc.Ink, fontSize = 14.sp),
+        textStyle = TextStyle(color = Cc.Ink, fontSize = SocialType.body.sp),
         cursorBrush = SolidColor(accent),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(SearchBg).border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(12.dp),
         decorationBox = { inner ->
-            if (value.isEmpty()) Text(placeholder, style = sans(14f, 600, Cc.Faint))
+            if (value.isEmpty()) Text(placeholder, style = sans(SocialType.body, 600, Cc.Faint))
             inner()
         },
     )
@@ -1010,19 +1086,19 @@ private fun ClipTile(clip: Ochq.SocialClip, accent: Color, modifier: Modifier) {
             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clip.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         },
     ) {
-        Box(Modifier.fillMaxWidth().height(96.dp).background(Brush.linearGradient(listOf(accent.copy(alpha = 0.45f), Color(0xFF1D1A2A)))), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(SocialType.dp(72f)).background(Brush.linearGradient(listOf(accent.copy(alpha = 0.45f), Color(0xFF1D1A2A)))), contentAlignment = Alignment.Center) {
             if (thumb != null) RemoteThumb(thumb)
-            Text("▶", style = sans(22f, 800, Color.White))
+            Text("▶", style = sans(SocialType.body, 800, Color.White))
         }
         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(clip.title.ifBlank { "Clip" }, style = sans(14f, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(clip.username.takeIf { it.isNotBlank() }, clip.game.takeIf { it.isNotBlank() }, clip.host.takeIf { it.isNotBlank() }).joinToString(" · "), style = sans(12.5f, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(clip.title.ifBlank { "Clip" }, style = sans(SocialType.body, 800, Cc.Ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(clip.username.takeIf { it.isNotBlank() }, clip.game.takeIf { it.isNotBlank() }, clip.host.takeIf { it.isNotBlank() }).joinToString(" · "), style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun BoardsPane(accent: Color, social: Ochq.SocialState) {
+private fun BoardsPane(accent: Color, social: Ochq.SocialState, contentFocus: FocusRequester) {
     var scopeFriends by remember { mutableStateOf(true) }
     var metric by remember { mutableStateOf("score") }
     val people = if (scopeFriends) listOfNotNull(social.me) + social.friends else social.global
@@ -1035,7 +1111,7 @@ private fun BoardsPane(accent: Color, social: Ochq.SocialState) {
         }
     }
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(CardBg).border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(24.dp)).padding(20.dp)) {
-        Text("Leaderboards", style = riftTitle(21f, 700, Cc.Ink))
+        Text("Leaderboards", style = riftTitle(SocialType.title, 700, Cc.Ink), modifier = Modifier.focusRequester(contentFocus).ccClick { })
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BoardChip("Friends", scopeFriends, accent) { scopeFriends = true }
@@ -1049,7 +1125,7 @@ private fun BoardsPane(accent: Color, social: Ochq.SocialState) {
             BoardChip("Achievements", metric == "ra", accent) { metric = "ra" }
         }
         Spacer(Modifier.height(12.dp))
-        if (ranked.isEmpty()) Text(if (scopeFriends) "Add friends to fill this board." else "The public directory is empty right now.", style = sans(14f, 600, Cc.Muted))
+        if (ranked.isEmpty()) Text(if (scopeFriends) "Add friends to fill this board." else "The public directory is empty right now.", style = sans(SocialType.body, 600, Cc.Muted))
         LazyColumn {
             itemsIndexed(ranked, key = { _, p -> p.username }) { index, person ->
                 val value = when (metric) {
@@ -1059,14 +1135,14 @@ private fun BoardsPane(accent: Color, social: Ochq.SocialState) {
                     else -> "%,d RP".format(person.riftScore)
                 }
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("#${index + 1}", style = mono(14f, 700, accent), modifier = Modifier.width(48.dp))
+                    Text("#${index + 1}", style = mono(SocialType.body, 700, accent), modifier = Modifier.width(48.dp))
                     NexusAvatar(person.displayName, person.avatarUrl, accent, 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(person.displayName, style = sans(16f, 800, Cc.Ink), maxLines = 1)
-                        Text(person.handleLabel(), style = sans(13f, 600, Cc.Muted), maxLines = 1)
+                        Text(person.displayName, style = sans(SocialType.body, 800, Cc.Ink), maxLines = 1)
+                        Text(person.handleLabel(), style = sans(SocialType.secondary, 600, Cc.Muted), maxLines = 1)
                     }
-                    Text(value, style = sans(14f, 800, Cc.Ink))
+                    Text(value, style = sans(SocialType.body, 800, Cc.Ink))
                 }
             }
         }
@@ -1077,7 +1153,7 @@ private fun BoardsPane(accent: Color, social: Ochq.SocialState) {
 private fun BoardChip(label: String, selected: Boolean, accent: Color, onClick: () -> Unit) {
     Text(
         label,
-        style = sans(13f, 700, if (selected) Color.White else SoftInk),
+        style = sans(SocialType.secondary, 700, if (selected) Color.White else SoftInk),
         modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(if (selected) accent else Color.White.copy(alpha = 0.06f)).ccClick(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
     )
 }

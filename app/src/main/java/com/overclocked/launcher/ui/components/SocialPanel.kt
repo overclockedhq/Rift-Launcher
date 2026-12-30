@@ -111,6 +111,7 @@ fun SocialPanel(
     var friendCardUsername by remember { mutableStateOf<String?>(null) }
     var panelHasFocus by remember { mutableStateOf(false) }
     var containerFocused by remember { mutableStateOf(false) }
+    var nexusContentFocused by remember { mutableStateOf(false) }
     fun activeFirstFocus(): FocusRequester = when (tab) {
         SocialTab.STEAM -> steamFirstFocus
         SocialTab.DISCORD -> discordFirstFocus
@@ -179,8 +180,6 @@ fun SocialPanel(
                 val placed = if (threadOpen) false
                     else runCatching { activeFirstFocus().requestFocus(); true }.getOrDefault(false)
                 if (!placed) runCatching { panelFocus.requestFocus() }
-            } else if (containerFocused && !threadOpen) {
-                runCatching { activeFirstFocus().requestFocus() }
             }
         }
     }
@@ -194,9 +193,18 @@ fun SocialPanel(
                 Modifier.fillMaxSize()
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        val direction = e.key == Key.DirectionUp || e.key == Key.DirectionDown ||
+                            e.key == Key.DirectionLeft || e.key == Key.DirectionRight
+                        if (containerFocused && direction) {
+                            runCatching { activeFirstFocus().requestFocus() }
+                            return@onPreviewKeyEvent true
+                        }
                         when (e.key) {
                             Key.ButtonB, Key.Back, Key.Escape -> {
-                                if (friendCardUsername != null) {
+                                if (tab == SocialTab.OCHQ && nexusContentFocused) {
+                                    nexusContentFocused = false
+                                    runCatching { ochqFirstFocus.requestFocus() }
+                                } else if (friendCardUsername != null) {
                                     friendCardUsername = null
                                 } else if (com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen) {
                                     com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = false
@@ -285,6 +293,7 @@ fun SocialPanel(
                                     onOpenFriendCard = { friendCardUsername = it },
                                     onOpenGamerCard = onOpenGamerCard,
                                     onOpenSettings = onOpenSettings,
+                                    onContentFocusChanged = { nexusContentFocused = it },
                                 )
                                 SocialTab.STEAM -> SteamFriendsTab(
                                     onLaunchSteamGame = onLaunchSteamGame,
@@ -389,12 +398,12 @@ private fun SocialTopBar(
                     ),
                 )
             }
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NexusLogo(tint = accent, size = 30.dp)
-                Text("Social", style = riftTitle(22f, 600, Cc.Ink, 1f))
+                NexusLogo(tint = accent, size = SocialType.dp(18f))
+                Text("Social", style = riftTitle(SocialType.title, 600, Cc.Ink, 1f))
             }
             Spacer(Modifier.weight(1f))
             Row(
@@ -402,7 +411,7 @@ private fun SocialTopBar(
                     .clip(RoundedCornerShape(99.dp))
                     .background(Cc.SegBg)
                     .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(99.dp))
-                    .padding(3.dp),
+                    .padding(5.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -413,7 +422,7 @@ private fun SocialTopBar(
                     count = null,
                     onClick = { onTabSelected(SocialTab.OCHQ) },
                 ) {
-                    NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = 20.dp)
+                    NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = SocialType.switcherIcon)
                 }
                 ServiceSeg(
                     selected = tab == SocialTab.STEAM,
@@ -427,7 +436,7 @@ private fun SocialTopBar(
                         painter = painterResource(R.drawable.ic_logo_steam),
                         contentDescription = "Steam",
                         tint = if (tab == SocialTab.STEAM) Color.White else Color(0xFFC9C6D2),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(SocialType.switcherIcon),
                     )
                 }
                 ServiceSeg(
@@ -442,7 +451,7 @@ private fun SocialTopBar(
                         painter = painterResource(R.drawable.ic_logo_discord),
                         contentDescription = "Discord",
                         tint = if (tab == SocialTab.DISCORD) Color.White else Color(0xFF8B93F8),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(SocialType.switcherIcon),
                     )
                 }
             }
@@ -463,26 +472,26 @@ private fun ServiceSeg(
 ) {
     Row(
         Modifier
-            .height(40.dp)
+            .height(SocialType.switcherHeight)
             .clip(RoundedCornerShape(99.dp))
             .background(if (selected) accent else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = SocialType.dp(10f)),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(SocialType.dp(5f)),
     ) {
         icon()
-        Text(label, style = sans(16f, 700, if (selected) Color.White else idleColor))
+        Text(label, style = sans(SocialType.body, 700, if (selected) Color.White else idleColor))
         if (count != null) {
             Box(
                 Modifier
-                    .height(22.dp)
+                    .height(SocialType.dp(16f))
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .padding(horizontal = 5.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("$count", style = mono(12f, 600, if (selected) Color.White else Cc.Muted))
+                Text("$count", style = mono(SocialType.secondary, 600, if (selected) Color.White else Cc.Muted))
             }
         }
     }

@@ -161,15 +161,15 @@ fun SteamFriendsTab(
             Modifier.fillMaxWidth().padding(bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Steam friends", style = riftTitle(18f, 800, Cc.Ink), modifier = Modifier.weight(1f))
+            Text("Steam friends", style = riftTitle(SocialType.body, 800, Cc.Ink), modifier = Modifier.weight(1f))
             val online = (result as? SteamFriendsResult.Ok)?.friends?.count { it.isOnline } ?: 0
             if (result is SteamFriendsResult.Ok) {
-                Text("$online online", style = mono(11f, 600, Cc.Muted, 0.08f))
+                Text("$online online", style = mono(SocialType.secondary, 600, Cc.Muted, 0.08f))
                 Spacer(Modifier.width(12.dp))
             }
             if (tokens != null) {
                 Text(
-                    "Refresh", style = sans(12.5f, 700, accent),
+                    "Refresh", style = sans(SocialType.secondary, 700, accent),
                     modifier = Modifier.ccClick(8.dp) { refreshTick++ }.padding(4.dp),
                 )
             }
@@ -190,7 +190,7 @@ fun SteamFriendsTab(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = accent, modifier = Modifier.size(32.dp))
                         Spacer(Modifier.height(12.dp))
-                        Text("Loading Steam friends…", style = sans(13f, 600, Cc.Muted))
+                        Text("Loading Steam friends…", style = sans(SocialType.secondary, 600, Cc.Muted))
                     }
                 }
             }
@@ -298,15 +298,15 @@ private fun androidx.compose.foundation.layout.ColumnScope.SteamEmptyState(
 ) {
     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, style = riftTitle(16f, 800))
+            Text(title, style = riftTitle(SocialType.body, 800))
             Spacer(Modifier.height(6.dp))
             Text(
-                body, style = sans(12.5f, 600, Cc.Muted),
+                body, style = sans(SocialType.secondary, 600, Cc.Muted),
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
             Spacer(Modifier.height(16.dp))
             Text(
-                buttonText, style = sans(13f, 800, Color.White),
+                buttonText, style = sans(SocialType.secondary, 800, Color.White),
                 modifier = (if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                     .background(LocalAccentColor.current, Pill).ccClick(onClick = onButton)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -336,19 +336,19 @@ private fun SteamFriendRow(
         SteamAvatar(friend)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(friend.name, style = sans(15f, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(friend.name, style = sans(SocialType.body, 800), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.size(8.dp).background(statusDotColor(friend.personaState), CircleShape),
                 )
                 Spacer(Modifier.width(6.dp))
-                Text(friend.statusLabel, style = sans(12.5f, 600, Cc.Muted))
+                Text(friend.statusLabel, style = sans(SocialType.secondary, 600, Cc.Muted))
                 if (friend.isInGame) {
-                    Text(" · Playing ", style = sans(12.5f, 600, Cc.Muted))
+                    Text(" · Playing ", style = sans(SocialType.secondary, 600, Cc.Muted))
                     Text(
                         friend.gameName ?: "a game",
-                        style = sans(12.5f, 700, LocalAccentColor.current),
+                        style = sans(SocialType.secondary, 700, LocalAccentColor.current),
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -358,7 +358,7 @@ private fun SteamFriendRow(
             Spacer(Modifier.width(8.dp))
             Text(
                 if (unreadCount > 99) "99+" else unreadCount.toString(),
-                style = sans(11.5f, 800, Color.White),
+                style = sans(SocialType.secondary, 800, Color.White),
                 modifier = Modifier
                     .background(LocalAccentColor.current, Pill)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -385,7 +385,7 @@ private fun SteamAvatar(friend: SteamApi.SteamFriend) {
         bitmap = SteamApi.avatarBitmap(context, friend.avatarUrl, friend.steamId)
     }
     Box(
-        Modifier.size(40.dp).clip(CircleShape).background(Cc.Card),
+        Modifier.size(SocialType.avatar).clip(CircleShape).background(Cc.Card),
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null) {
@@ -393,12 +393,12 @@ private fun SteamAvatar(friend: SteamApi.SteamFriend) {
                 bitmap = bitmap!!,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(40.dp).clip(CircleShape),
+                modifier = Modifier.size(SocialType.avatar).clip(CircleShape),
             )
         } else {
             Text(
                 friend.name.firstOrNull()?.uppercase() ?: "?",
-                style = riftTitle(16f, 800, Cc.Muted),
+                style = riftTitle(SocialType.body, 800, Cc.Muted),
             )
         }
     }

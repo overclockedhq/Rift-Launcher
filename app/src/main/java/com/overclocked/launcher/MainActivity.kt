@@ -6071,12 +6071,18 @@ fun LauncherApp(
                 // applies to the home screen, the Games tab and the
                 // Apps tab (v0.1.11: the drawer is a tab now).
                 // Every other screen keeps the default dark background.
-                if (screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS) {
-                    HomeBackgroundLayer(
-                        background = homeBackground,
-                        modifier = Modifier.fillMaxSize(),
-                        readabilityVeil = screen != Screen.APPS
-                    )
+                // Keep the wallpaper layer composed on Settings too. Tearing it
+                // down disposes the animated GIF, and coming back rebuilds it
+                // from an empty first frame. Settings still covers it with its
+                // own opaque background, so the page looks the same.
+                val homeWallpaperVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS
+                HomeBackgroundLayer(
+                    background = homeBackground,
+                    modifier = Modifier.fillMaxSize(),
+                    readabilityVeil = homeWallpaperVisible && screen != Screen.APPS,
+                    playing = homeWallpaperVisible,
+                )
+                if (homeWallpaperVisible) {
                     com.overclocked.launcher.ui.theme.ThemeBackdropLayer(Modifier.fillMaxSize())
                 } else {
                     // v0.3.1: Settings and its pages (Artwork, Platforms) get a plain
