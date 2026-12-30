@@ -553,6 +553,26 @@ class LauncherScreensRenderTest {
         )
     }
 
+    private fun setupStep(step: Int, name: String) = shoot(name) {
+        com.overclocked.launcher.ui.screens.SetupScreen(
+            isFirstRun = true, onDone = {}, onRequestBluetoothPermission = {}, onRequestHomeRole = {},
+            userName = "TournamentChris",
+            parentRomFolder = if (step == 4) "content://roms/Games" else null,
+            parentMatchedSystems = if (step == 4) setOf("PS2", "PSP", "SWITCH", "GAMECUBE", "WII", "PS1", "N64", "GBA") else emptySet(),
+            dataFolderUri = if (step == 5) "content://data/Rift Launcher" else null,
+            initialStep = step,
+        )
+    }
+
+    @Test fun setupRedesign0() = setupStep(0, "setup-redesign-0-permissions")
+    @Test fun setupRedesign1() = setupStep(1, "setup-redesign-1-control-center")
+    @Test fun setupRedesign2() = setupStep(2, "setup-redesign-2-language")
+    @Test fun setupRedesign3() = setupStep(3, "setup-redesign-3-profile")
+    @Test fun setupRedesign4() = setupStep(4, "setup-redesign-4-rom")
+    @Test fun setupRedesign5() = setupStep(5, "setup-redesign-5-data")
+    @Test fun setupRedesign6() = setupStep(6, "setup-redesign-6-scrapers")
+    @Test fun setupRedesign7() = setupStep(7, "setup-redesign-7-accounts")
+
     @Test fun v041AllGamesGrid() = shoot("41c-all-games-grid") {
         Frame(0, "Hello, TournamentChris") { HomeTab(free = true, gamesWidget = true) }
         com.overclocked.launcher.ui.components.GamesDetailSheet(
