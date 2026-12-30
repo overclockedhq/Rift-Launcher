@@ -6008,7 +6008,11 @@ fun LauncherApp(
                 // Apps tab (v0.1.11: the drawer is a tab now).
                 // Every other screen keeps the default dark background.
                 if (screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS) {
-                    HomeBackgroundLayer(background = homeBackground, modifier = Modifier.fillMaxSize())
+                    HomeBackgroundLayer(
+                        background = homeBackground,
+                        modifier = Modifier.fillMaxSize(),
+                        readabilityVeil = screen != Screen.APPS
+                    )
                     com.overclocked.launcher.ui.theme.ThemeBackdropLayer(Modifier.fillMaxSize())
                 } else {
                     // v0.3.1: Settings and its pages (Artwork, Platforms) get a plain
@@ -6752,6 +6756,7 @@ fun LauncherApp(
                                 Toast.makeText(context, "Icon reset", Toast.LENGTH_SHORT).show()
                             },
                             yPressRequests = if (screen == Screen.APPS) yPressRequests.collectAsState().value else 0,
+                            xPressRequests = if (screen == Screen.APPS) xPressRequests.collectAsState().value else 0,
                             favoriteAppPackages = favoriteAppPackages,
                             onToggleFavoriteApp = { app ->
                                 scope.launch { repository.setAppFavorite(app.packageName, app.packageName !in favoriteAppPackages) }
