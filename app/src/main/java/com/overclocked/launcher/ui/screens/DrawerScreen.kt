@@ -1,16 +1,25 @@
 package com.overclocked.launcher.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import com.overclocked.launcher.ui.theme.combinedClickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,56 +33,85 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import com.overclocked.launcher.ui.components.ModalBottomSheet
+import androidx.compose.foundation.combinedClickable as foundationCombinedClickable
+import androidx.compose.foundation.clickable as foundationClickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.overclocked.launcher.controlcenter.mono
+import com.overclocked.launcher.controlcenter.riftTitle
+import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.data.AppCategory
 import com.overclocked.launcher.data.ControllerType
 import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.isGame
+import com.overclocked.launcher.ui.components.AppIconTile
+import com.overclocked.launcher.ui.components.LocalResumeUi
+import com.overclocked.launcher.ui.components.ResumeChip
+import com.overclocked.launcher.ui.components.RunningIndicator
 import com.overclocked.launcher.ui.components.registerResumeTile
-import com.overclocked.launcher.ui.components.Kicker
-import com.overclocked.launcher.ui.components.MenuOption
-import com.overclocked.launcher.ui.components.OptionsMenuSheet
+import com.overclocked.launcher.ui.components.rememberResumeMotionReduced
 import com.overclocked.launcher.ui.theme.LocalAccentColor
-import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.focusOutline
-import com.overclocked.launcher.ui.theme.OverclockedTypography
-import com.overclocked.launcher.ui.theme.darker
-import com.overclocked.launcher.ui.theme.readableOn
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
-/** The filters shown in the drawer — the four named categories, plus All. */
+/** The filters shown in the drawer: the four named categories, plus All. */
 private val DRAWER_FILTERS = listOf(
     AppCategory.ALL,
     AppCategory.EMULATORS,
@@ -82,96 +120,85 @@ private val DRAWER_FILTERS = listOf(
     AppCategory.TOOLS
 )
 
+private val ALL_APPS_LETTERS = ('A'..'Z').toList()
+private val AllAppsEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+private val AllAppsText = Color(0xFFF2F0F5)
+private val AllAppsSecondary = Color(0xFFC9C6D2)
+private val AllAppsMuted = Color(0xFF9A98A6)
+private val AllAppsLabel = Color(0xFFE5E2EB)
+private val AllAppsLetter = Color(0xFFD0CDD8)
+private val AllAppsLetterMissing = Color(0xFFB8B5C2)
+private val AllAppsCount = Color(0xFFB5B2C0)
+private val AllAppsCard = Color(0xFF1C1B21)
+
+private enum class AllAppsZone { GRID, FILTERS, ALPHA }
+
 /**
- * App drawer as a full-screen TAB (v0.1.11): it used to be a
- * bottom-sheet overlay that slid up over the home screen (X /
- * swipe-down to dismiss). It is now a real tab navigated to like
- * the Games tab — tap Apps in the dock (or RB/LB through it) and
- * it fills the screen: A–Z, category filters (Emulators /
- * Game Apps / Media / Tools), real icons, long-press to set a
- * category. The sheet, its slide-up animation, the drag-handle
- * pill, the overscroll-to-dismiss and the X-only dismiss are all
- * gone; Home / dock navigation takes you back, like any tab.
+ * App drawer as a full-screen tab. Default Rift look follows the approved
+ * All Apps redesign: text category tabs, a six-column icon grid, and the
+ * A-Z rail. Custom theme full layouts and the dual-screen Apps grid stay
+ * on their own screens.
  *
- * The category filters sit in the header row, right of the title
- * (v0.2.2, item 31 — the search bar that used to sit there is
- * gone, and the filters no longer collapse on scroll).
- *
- * v0.2.0, item 6 — grid only: the layout switcher (List / Grid /
- * Compact) is gone, along with the List and Compact rendering paths.
- * The grid is the only layout. The [layout] / [onLayoutSelected]
- * parameters are kept (unused) so the call site in MainActivity still
- * compiles — the choice is simply no longer offered anywhere in the
- * UI. [DrawerLayout] itself stays too: it is persisted in DataStore
- * (the `drawer_layout` key, decoded with a GRID fallback) and the
- * same enum drives the Games tab's console-games layout, so deleting
- * it would break stored values and another screen.
- *
- * v0.2.0, item 6 — space reclaimed: the bottom footer strip (hairline
- * divider + status/hints row) is gone and bottom padding is tightened,
- * so roughly one more row of apps fits. The filtered count the footer
- * used to show now lives in the header subtitle instead.
- *
- * Tapping an app launches it. The whole list scrolls inside the
- * tab, so no app stays hidden behind UI chrome. The category
- * filters sit on the RIGHT of the header, with the A–Z list below.
- * Every app shows its REAL icon (loaded via PackageManager).
- *
- * v0.1.12, item 4 — Apps tab overhaul: bigger Cocoon-style grid
- * tiles (8 columns, 72dp icons, 12sp labels), an A–Z fast-scroll
- * slider on the LEFT edge (drag with a finger, a bubble shows the
- * letter, the list jumps to the first app with that initial), and
- * minimal padding so the content runs to the edges (10dp sides;
- * bottom tightened to 4dp in v0.2.0, item 6).
- *
- * Long-press an app for an options menu (open, pin to home, set
- * category, app info, uninstall). "Set category" opens the category
- * picker — the choice persists and beats the automatic guess, which
- * stays the default for everything else.
+ * Existing actions stay: tap to launch, long-press or Y for the options
+ * menu, category filters, hidden-app lists supplied by the caller, A-Z
+ * sort, icon packs and custom artwork through [AppIconTile]. Search is
+ * not on this tab; category filters remain the way to narrow the list.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun AppDrawerTab(
     apps: List<InstalledApp>,
-    // v0.2.0, item 6: grid is the only layout now — these two are
-    // kept (unused) for call-site compatibility only; the layout
-    // choice is no longer offered anywhere in the UI.
     @Suppress("UNUSED_PARAMETER") layout: DrawerLayout,
     @Suppress("UNUSED_PARAMETER") onLayoutSelected: (DrawerLayout) -> Unit,
     controllerType: ControllerType = ControllerType.XBOX_360,
     onLaunchApp: (InstalledApp) -> Unit,
     onPinApp: (InstalledApp) -> Unit,
     onSetCategory: (InstalledApp, AppCategory?) -> Unit,
-    // v0.3.3: Game-vs-App classification (playtime counts games only).
     appGameOverrides: Map<String, Boolean> = emptyMap(),
     onSetAppGame: (InstalledApp, Boolean) -> Unit = { _, _ -> },
     onAppInfo: (InstalledApp) -> Unit,
     onUninstall: (InstalledApp) -> Unit,
-    /** Build 35: pick a SteamGridDB picture for an app's icon. */
     onEditAppArtwork: (InstalledApp) -> Unit = {},
     onResetAppArtwork: (InstalledApp) -> Unit = {},
     yPressRequests: Int = 0,
+    xPressRequests: Int = 0,
     favoriteAppPackages: Set<String> = emptySet(),
     onToggleFavoriteApp: (InstalledApp) -> Unit = {},
-    // Round 2: the All Apps sheet's Pin button shows its pressed
-    // state, so the drawer needs to know what's pinned.
     pinnedAppPackages: Set<String> = emptySet(),
     onEditAppMetadata: (InstalledApp) -> Unit = {},
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
-    bottomClearance: Dp = 0.dp,
+    @Suppress("UNUSED_PARAMETER") bottomClearance: Dp = 0.dp,
+    /** Null keeps the mockup default of 6 columns, reduced on narrower screens. */
+    gridColumns: Int? = null,
+    /** Null keeps the mockup 128 px icon, scaled with the 1920 canvas. */
+    iconSizePx: Float? = null,
+    /** Render-test hook: settle the first app in the focused look. */
+    previewFocusFirst: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    // v0.2.2, item 31: search is gone entirely — no query state,
-    // no search bar, no search predicate. Filtering is by category
-    // only; the filters live in the header row (below).
+    @Suppress("UNUSED_VARIABLE")
+    val unusedController = controllerType
     var category by remember { mutableStateOf(AppCategory.ALL) }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
     var focusedApp by remember { mutableStateOf<InstalledApp?>(null) }
     var lastMenuPkg by remember { mutableStateOf<String?>(null) }
-    val appFocusRequesters = remember {
-        mutableMapOf<String, FocusRequester>()
-    }
+    val appFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val emptyFocus = remember { FocusRequester() }
+    val filterFocus = remember { FocusRequester() }
+    val alphaFocus = remember { FocusRequester() }
+    var zone by remember { mutableStateOf(AllAppsZone.GRID) }
+    var filterEpoch by remember { mutableIntStateOf(0) }
+    var filterDir by remember { mutableIntStateOf(1) }
+    var focusedIndex by remember { mutableIntStateOf(0) }
+
+    val filtered = remember(apps, category) {
+        apps.filter { app -> category == AppCategory.ALL || app.category == category }
+    }
+    val counts = remember(apps) {
+        DRAWER_FILTERS.associateWith { cat ->
+            if (cat == AppCategory.ALL) apps.size else apps.count { it.category == cat }
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(yPressRequests) {
         if (yPressRequests > 0 && focusedApp != null) {
@@ -179,7 +206,6 @@ fun AppDrawerTab(
         }
     }
 
-    // Restore focus to the app whose options menu just closed.
     androidx.compose.runtime.LaunchedEffect(menuApp) {
         val current = menuApp
         if (current != null) {
@@ -192,11 +218,6 @@ fun AppDrawerTab(
         }
     }
 
-    val filtered = apps.filter { app ->
-        category == AppCategory.ALL || app.category == category
-    }
-
-    // Scroll state for the (only) grid.
     val gridState: LazyGridState = rememberLazyGridState()
     val sliderScope = rememberCoroutineScope()
     val currentFiltered by rememberUpdatedState(filtered)
@@ -221,261 +242,405 @@ fun AppDrawerTab(
         onDispose { onRegisterEntryClaim(null) }
     }
 
-    // A–Z fast-scroll (v0.1.12, item 4): the first index in the
-    // filtered list for each initial ('#' = starts with a digit or
-    // symbol, and sorts first). Letters with no apps are still
-    // shown, muted — dragging to one jumps to the nearest letter
-    // that has apps.
-    val sliderLetters = remember { listOf('#') + ('A'..'Z').toList() }
     val firstIndexForLetter: Map<Char, Int> = remember(filtered) {
         val map = mutableMapOf<Char, Int>()
         filtered.forEachIndexed { index, app ->
-            val initial = app.label.firstOrNull()?.uppercaseChar() ?: '#'
-            val key = if (initial in 'A'..'Z') initial else '#'
-            map.putIfAbsent(key, index)
+            val initial = app.label.firstOrNull()?.uppercaseChar() ?: return@forEachIndexed
+            if (initial in 'A'..'Z') map.putIfAbsent(initial, index)
         }
         map
     }
-    var dragLetter by remember { mutableStateOf<Char?>(null) }
-    fun jumpToLetter(letter: Char) {
-        dragLetter = letter
-        val target = when (letter) {
-            '#' -> firstIndexForLetter['#'] ?: 0
-            else -> (letter..'Z').firstNotNullOfOrNull { firstIndexForLetter[it] }
-                ?: ('A'..letter).reversed().firstNotNullOfOrNull { firstIndexForLetter[it] }
-                ?: firstIndexForLetter['#']
-        }
-        if (target != null) {
-            sliderScope.launch {
-                gridState.scrollToItem(target)
-            }
-        }
+    fun resolveLetter(letter: Char): Int {
+        firstIndexForLetter[letter]?.let { return it }
+        for (c in (letter + 1)..'Z') firstIndexForLetter[c]?.let { return it }
+        for (c in (letter - 1) downTo 'A') firstIndexForLetter[c]?.let { return it }
+        return 0
     }
 
-    // Tab root: full-screen content like the Games tab — clears the
-    // fixed status bar (48dp) and the floating dock (bottomClearance,
-    // added as a spacer at the end). v0.1.12: minimal padding so the
-    // content runs to the edges (10dp sides); v0.2.0, item 6: bottom
-    // padding tightened to 4dp so roughly one more row of apps fits.
-    // The left 30dp strip belongs to the A–Z slider, so the content
-    // starts after it.
-    Box(modifier = modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 34.dp, end = 10.dp, top = 48.dp, bottom = 4.dp)
-    ) {
-        // Header: "All Apps" title, live installed count + A–Z
-        // label, and the category filters on the right. No X button
-        // — this is a tab now; Home / dock navigation takes you back.
-        // v0.2.2, item 31: the search bar that sat here is gone; the
-        // category filters moved up into its row, so the space shows
-        // filters instead and the list starts higher. The filters no
-        // longer collapse on scroll — they are the header now.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text(
-                    text = "All Apps",
-                    style = OverclockedTypography.titleLarge.copy(
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    ),
-                    color = OverclockedColors.TextPrimary
-                )
-                // v0.2.0, item 6: the footer strip is gone, so the
-                // filtered count it used to show lives here instead.
-                Text(
-                    text = if (category != AppCategory.ALL) {
-                        "Showing ${filtered.size} of ${apps.size} apps · Sorted A–Z"
-                    } else {
-                        "${apps.size} installed · Sorted A–Z"
-                    },
-                    style = OverclockedTypography.bodyMedium.copy(
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = OverclockedColors.TextMuted
-                )
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubLetter by remember { mutableStateOf<Char?>(null) }
+    var bubbleLetter by remember { mutableStateOf<Char?>(null) }
+    var bubbleApp by remember { mutableStateOf<InstalledApp?>(null) }
+    var bubbleCount by remember { mutableIntStateOf(0) }
+    var bubbleActual by remember { mutableStateOf('A') }
+    var bubbleY by remember { mutableStateOf(0.dp) }
+    val motionReduced = rememberResumeMotionReduced()
+
+    fun letterOf(app: InstalledApp?): Char {
+        val initial = app?.label?.firstOrNull()?.uppercaseChar()
+        return if (initial != null && initial in 'A'..'Z') initial else 'A'
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val scale = maxWidth.value / 1920f
+        fun px(v: Float): Dp = (v * scale).dp
+        fun sp(v: Float): TextUnit = with(density) { (v * scale).dp.toSp() }
+        val iconPx = iconSizePx ?: 128f
+        val iconSize = px(iconPx)
+        val iconRadius = px(iconPx * 30f / 128f)
+        val rowHeight = px(232f)
+        val defaultColumns = gridColumns ?: run {
+            val viewport = (maxWidth - px(112f) - px(40f)).value
+            val cell = (iconSize + px(48f)).value
+            (viewport / cell).toInt().coerceIn(3, 6)
+        }
+        val columns = (gridColumns ?: defaultColumns).coerceIn(3, 8)
+
+        fun setFilter(next: AppCategory, animate: Boolean) {
+            val from = DRAWER_FILTERS.indexOf(category).coerceAtLeast(0)
+            val to = DRAWER_FILTERS.indexOf(next).coerceAtLeast(0)
+            if (to == from) return
+            filterDir = if (to >= from) 1 else -1
+            category = next
+            focusedIndex = 0
+            if (animate) filterEpoch += 1
+            sliderScope.launch { gridState.scrollToItem(0) }
+        }
+
+        fun jumpToLetter(letter: Char, keepAlpha: Boolean, showBubble: Boolean) {
+            if (filtered.isEmpty()) return
+            val idx = resolveLetter(letter).coerceIn(0, filtered.lastIndex)
+            val app = filtered[idx]
+            val actual = letterOf(app)
+            focusedIndex = idx
+            focusedApp = app
+            scrubLetter = letter
+            if (showBubble) {
+                bubbleLetter = letter
+                bubbleApp = app
+                bubbleActual = actual
+                bubbleCount = filtered.count { letterOf(it) == actual }
             }
-            // Category filters (item 8): mockup pills — transparent,
-            // hairline border, selected = light pill with dark text.
-            // A horizontal row that scrolls if the five pills ever
-            // outgrow the space beside the title.
-            // v0.3.0: the redesign's segmented pill track.
-            Box(Modifier.weight(1f)) {
-                com.overclocked.launcher.ui.components.SegTrack {
-                    DRAWER_FILTERS.forEach { cat ->
-                        com.overclocked.launcher.ui.components.SegPill(cat.label, cat == category, onClick = { category = cat })
+            sliderScope.launch {
+                val row = idx / columns
+                gridState.scrollToItem(row * columns)
+                runCatching { appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }.requestFocus() }
+                if (keepAlpha) {
+                    zone = AllAppsZone.ALPHA
+                    runCatching { alphaFocus.requestFocus() }
+                } else {
+                    zone = AllAppsZone.GRID
+                }
+            }
+        }
+
+        androidx.compose.runtime.LaunchedEffect(xPressRequests) {
+            if (xPressRequests > 0 && filtered.isNotEmpty() && menuApp == null) {
+                val letter = scrubLetter ?: letterOf(focusedApp ?: filtered.getOrNull(focusedIndex))
+                jumpToLetter(letter, keepAlpha = true, showBubble = true)
+                scrubbing = true
+            }
+        }
+
+        androidx.compose.runtime.LaunchedEffect(previewFocusFirst, filtered) {
+            if (previewFocusFirst && filtered.isNotEmpty()) {
+                val first = filtered.first()
+                focusedApp = first
+                focusedIndex = 0
+                delay(40)
+                runCatching { appFocusRequesters.getOrPut(first.packageName) { FocusRequester() }.requestFocus() }
+            }
+        }
+
+        val currentLetter = scrubLetter ?: letterOf(focusedApp ?: filtered.getOrNull(focusedIndex))
+
+        LaunchedEffect(focusedIndex, columns, motionReduced, filtered.size) {
+            if (filtered.isEmpty()) return@LaunchedEffect
+            val target = focusedIndex.coerceIn(0, filtered.lastIndex)
+            gridState.scrollRowsAnimated(target, columns, motionReduced)
+        }
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                .onPreviewKeyEvent { event ->
+                    if (menuApp != null) return@onPreviewKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val key = event.key
+                    val repeat = event.nativeKeyEvent.repeatCount
+                    fun cycleFilter(step: Int) {
+                        val i = DRAWER_FILTERS.indexOf(category).coerceAtLeast(0)
+                        val next = (i + step).coerceIn(0, DRAWER_FILTERS.lastIndex)
+                        setFilter(DRAWER_FILTERS[next], animate = true)
+                    }
+                    when (key) {
+                        Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight -> {
+                            if (zone == AllAppsZone.FILTERS) {
+                                when (key) {
+                                    Key.DirectionLeft -> cycleFilter(-1)
+                                    Key.DirectionRight -> cycleFilter(1)
+                                    Key.DirectionDown -> {
+                                        zone = AllAppsZone.GRID
+                                        filtered.getOrNull(focusedIndex)?.let { app ->
+                                            runCatching {
+                                                appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }.requestFocus()
+                                            }
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                                true
+                            } else if (zone == AllAppsZone.ALPHA) {
+                                val i = ALL_APPS_LETTERS.indexOf(scrubLetter ?: currentLetter).coerceAtLeast(0)
+                                when (key) {
+                                    Key.DirectionUp -> jumpToLetter(ALL_APPS_LETTERS[(i - 1).coerceAtLeast(0)], true, true)
+                                    Key.DirectionDown -> jumpToLetter(ALL_APPS_LETTERS[(i + 1).coerceAtMost(25)], true, true)
+                                    Key.DirectionRight, Key.DirectionLeft -> {
+                                        scrubbing = false
+                                        bubbleLetter = null
+                                        zone = AllAppsZone.GRID
+                                        filtered.getOrNull(focusedIndex)?.let { app ->
+                                            runCatching {
+                                                appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }.requestFocus()
+                                            }
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                                true
+                            } else if (key == Key.DirectionUp && focusedIndex < columns) {
+                                zone = AllAppsZone.FILTERS
+                                runCatching { filterFocus.requestFocus() }
+                                true
+                            } else if (key == Key.DirectionLeft && focusedIndex % columns == 0 && filtered.isNotEmpty()) {
+                                jumpToLetter(letterOf(filtered.getOrNull(focusedIndex)), keepAlpha = true, showBubble = true)
+                                scrubbing = true
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Key.ButtonB, Key.Back, Key.Escape -> {
+                            if (zone == AllAppsZone.ALPHA || zone == AllAppsZone.FILTERS) {
+                                scrubbing = false
+                                bubbleLetter = null
+                                zone = AllAppsZone.GRID
+                                filtered.getOrNull(focusedIndex)?.let { app ->
+                                    runCatching {
+                                        appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }.requestFocus()
+                                    }
+                                }
+                                true
+                            } else false
+                        }
+                        Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                            if (zone == AllAppsZone.ALPHA || zone == AllAppsZone.FILTERS) {
+                                scrubbing = false
+                                bubbleLetter = null
+                                zone = AllAppsZone.GRID
+                                filtered.getOrNull(focusedIndex)?.let { app ->
+                                    runCatching {
+                                        appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }.requestFocus()
+                                    }
+                                }
+                                true
+                            } else false
+                        }
+                        Key.LeftBracket -> { if (repeat == 0) cycleFilter(-1); true }
+                        Key.RightBracket -> { if (repeat == 0) cycleFilter(1); true }
+                        else -> {
+                            val ch = event.nativeKeyEvent.unicodeChar.toChar().uppercaseChar()
+                            if (ch in 'A'..'Z' && repeat == 0) {
+                                jumpToLetter(ch, keepAlpha = false, showBubble = true)
+                                scrubbing = true
+                                sliderScope.launch {
+                                    delay(900)
+                                    if (zone != AllAppsZone.ALPHA) {
+                                        scrubbing = false
+                                        bubbleLetter = null
+                                        scrubLetter = null
+                                    }
+                                }
+                                true
+                            } else false
+                        }
                     }
                 }
-            }
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // The app list itself — grid only (v0.2.0, item 6): the
-        // mockup's 8-column icon grid. Empty state matches the
-        // mockup's centered note.
-        if (filtered.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .focusRequester(emptyFocus)
-                        .focusOutline(16.dp)
-                        .focusable()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        "No apps in this category yet.",
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
-                }
-            }
-        } else {
-            // The app grid itself (v0.1.12, item 4): 8 columns
-            // of bigger Cocoon-style tiles — 72dp icons, 12sp
-            // labels — so each app has more presence and more
-            // apps fit across a landscape screen.
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Fixed(6),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(filtered, key = { it.packageName }, contentType = { "app" }) { app ->
-                    GridAppTile(
-                        app = app,
-                        onClick = { onLaunchApp(app) },
-                        onLongClick = { menuApp = app },
-                        modifier = Modifier
-                            .focusRequester(
-                                appFocusRequesters.getOrPut(app.packageName) {
-                                    FocusRequester()
-                                }
-                            )
-                            .onFocusChanged {
-                                if (it.isFocused) {
-                                    focusedApp = app
-                                } else if (focusedApp?.packageName == app.packageName) {
-                                    focusedApp = null
-                                }
-                            }
-                    )
-                }
-            }
-        }
-
-        // v0.2.0, item 6: the footer strip is gone — no hairline
-        // divider at the bottom of the list, no status/hints row —
-        // so that space goes to showing more apps. The filtered
-        // count now lives in the header subtitle; the tab hints
-        // (tap to open, long-press for options) are covered by the
-        // same hints on the Games tab.
-        // Clearance so the last content scrolls above the floating dock.
-        Spacer(modifier = Modifier.height(bottomClearance))
-    }
-
-    // A–Z fast-scroll slider (v0.1.12, item 4): a narrow strip on
-    // the LEFT edge, letters top to bottom ('#' first, then A–Z).
-    // Drag with a finger — the letter under the finger shows in a
-    // bubble and the list jumps to the first app with that initial.
-    // Letters present in the list are accent; the rest are muted.
-    if (filtered.isNotEmpty()) {
-        val accent = LocalAccentColor.current
-        // v0.2.1, item 24: the rail used to fill the whole height, so
-        // '#' and 'A' slid up under the pinned 48dp status bar. It is
-        // now padded clear of the bar (60dp top, 8dp bottom) so every
-        // letter sits fully below it. The padding insets the Column,
-        // so the drag detector lives on the Column itself — its
-        // size.height is the letters' own span, which is what the
-        // letter mapping divides by (padding on the outer Box alone
-        // would leave the Box's size.height at full height and shift
-        // every letter's hit zone down by the top inset).
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxHeight()
-                .padding(top = 60.dp, bottom = 8.dp)
-                .width(30.dp)
         ) {
-            Column(
+            AllAppsScrim()
+
+            // Header: title, live count, text tabs. Bounds follow the 1920 canvas.
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(filtered) {
-                        var dragY = 0f
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                dragY = offset.y
-                                val idx = ((dragY / size.height) * sliderLetters.size)
-                                    .toInt().coerceIn(0, sliderLetters.size - 1)
-                                jumpToLetter(sliderLetters[idx])
-                            },
-                            onDrag = { _, dragAmount ->
-                                dragY = (dragY + dragAmount.y)
-                                    .coerceIn(0f, size.height.toFloat())
-                                val idx = ((dragY / size.height) * sliderLetters.size)
-                                    .toInt().coerceIn(0, sliderLetters.size - 1)
-                                jumpToLetter(sliderLetters[idx])
-                            },
-                            onDragEnd = { dragLetter = null },
-                            onDragCancel = { dragLetter = null }
+                    .offset(x = px(148f), y = px(82f))
+                    .width(px(1680f))
+                    .height(px(142f))
+                    .drawWithContent {
+                        drawContent()
+                        drawLine(
+                            color = AllAppsText.copy(alpha = 0.18f),
+                            start = Offset(0f, size.height),
+                            end = Offset(size.width, size.height),
+                            strokeWidth = px(1f).toPx()
                         )
                     },
-                verticalArrangement = Arrangement.SpaceEvenly,
-                horizontalAlignment = Alignment.CenterHorizontally
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                sliderLetters.forEach { letter ->
-                    val present = firstIndexForLetter.containsKey(letter)
+                Column(Modifier.weight(1f)) {
                     Text(
-                        text = letter.toString(),
-                        style = OverclockedTypography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = if (present) FontWeight.Bold else FontWeight.Normal
-                        ),
-                        color = if (present) accent
-                        else OverclockedColors.TextMuted.copy(alpha = 0.45f)
+                        text = "All Apps",
+                        style = riftTitle(sp(60f).value, 600, AllAppsText).copy(
+                            letterSpacing = with(density) { px(-2f).toSp() },
+                            lineHeight = sp(60f)
+                        )
+                    )
+                    Spacer(Modifier.height(px(12f)))
+                    Text(
+                        text = if (category != AppCategory.ALL) {
+                            "Showing ${filtered.size} of ${apps.size} apps · Sorted A-Z"
+                        } else {
+                            "${apps.size} installed · Sorted A-Z"
+                        },
+                        style = sans(sp(19f).value, 500, AllAppsSecondary)
                     )
                 }
+                AllAppsFilterTabs(
+                    selected = category,
+                    counts = counts,
+                    zoneFocused = zone == AllAppsZone.FILTERS,
+                    focusRequester = filterFocus,
+                    scale = scale,
+                    density = density,
+                    motionReduced = motionReduced,
+                    onSelect = { cat ->
+                        zone = AllAppsZone.GRID
+                        setFilter(cat, animate = true)
+                    },
+                    onFocused = { zone = AllAppsZone.FILTERS }
+                )
             }
-            // Letter bubble while dragging — sits just right of the
-            // slider so the finger never covers it.
-            dragLetter?.let { letter ->
+
+            if (filtered.isEmpty()) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = 34.dp)
-                        .size(44.dp)
-                        .background(accent, CircleShape),
+                        .offset(x = px(112f), y = px(240f))
+                        .width(px(1768f))
+                        .height(px(716f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = letter.toString(),
-                        style = OverclockedTypography.titleLarge,
-                        color = accent.readableOn()
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(px(16f)))
+                            .focusRequester(emptyFocus)
+                            .focusOutline(px(16f))
+                            .focusable()
+                            .padding(horizontal = px(20f), vertical = px(14f))
+                    ) {
+                        Text(
+                            "No apps in this category yet.",
+                            style = sans(sp(24f).value, 500, AllAppsSecondary)
+                        )
+                    }
                 }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .offset(x = px(112f), y = px(240f))
+                        .width(px(1768f))
+                        .height(px(716f))
+                        .clip(RoundedCornerShape(0.dp))
+                ) {
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(columns),
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = px(20f),
+                            end = px(20f),
+                            top = px(8f),
+                            bottom = px(12f)
+                        )
+                    ) {
+                        itemsIndexed(
+                            filtered,
+                            key = { _, app -> app.packageName },
+                            contentType = { _, _ -> "app" }
+                        ) { index, app ->
+                            GridAppTile(
+                                app = app,
+                                index = index,
+                                columns = columns,
+                                iconSize = iconSize,
+                                iconRadius = iconRadius,
+                                rowHeight = rowHeight,
+                                labelSize = sp(21f),
+                                scale = scale,
+                                focusedPreview = previewFocusFirst && index == 0,
+                                motionReduced = motionReduced,
+                                filterEpoch = filterEpoch,
+                                filterDir = filterDir,
+                                onClick = { onLaunchApp(app) },
+                                onLongClick = { menuApp = app },
+                                onFocused = {
+                                    focusedApp = app
+                                    focusedIndex = index
+                                    zone = AllAppsZone.GRID
+                                    if (!scrubbing) scrubLetter = null
+                                },
+                                onHoverFocus = {
+                                    sliderScope.launch {
+                                        runCatching {
+                                            appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }.requestFocus()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .focusRequester(
+                                        appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }
+                                    )
+                            )
+                        }
+                    }
+                    AllAppsViewportFade(scale)
+                }
+            }
+
+            if (filtered.isNotEmpty()) {
+                AllAppsAlphabetRail(
+                    letters = ALL_APPS_LETTERS,
+                    present = firstIndexForLetter.keys,
+                    current = currentLetter,
+                    scrubbing = scrubbing,
+                    scale = scale,
+                    density = density,
+                    motionReduced = motionReduced,
+                    zoneFocused = zone == AllAppsZone.ALPHA,
+                    focusRequester = alphaFocus,
+                    onLetter = { letter, dragging ->
+                        scrubbing = true
+                        jumpToLetter(letter, keepAlpha = dragging || zone == AllAppsZone.ALPHA, showBubble = true)
+                    },
+                    onScrubEnd = {
+                        sliderScope.launch {
+                            delay(500)
+                            if (zone != AllAppsZone.ALPHA) {
+                                scrubbing = false
+                                bubbleLetter = null
+                                scrubLetter = null
+                            }
+                        }
+                    },
+                    onBubbleY = { bubbleY = it }
+                )
+            }
+
+            val shownLetter = bubbleLetter
+            val shownApp = bubbleApp
+            if (shownLetter != null && shownApp != null) {
+                AllAppsLetterBubble(
+                    letter = shownLetter,
+                    appName = shownApp.label,
+                    count = bubbleCount,
+                    actual = bubbleActual,
+                    scale = scale,
+                    density = density,
+                    modifier = Modifier.offset(x = px(132f), y = bubbleY)
+                )
             }
         }
     }
-    }
 
-    // Round 2: the All Apps Y / long-press menu as the approved
-    // wide sheet — Launch/Favorite/Pin first, Edit expanded inline
-    // (category pills included, so the old Edit submenu and
-    // category picker are folded in), App info/Uninstall last.
     menuApp?.let { target ->
         val isFav = target.packageName in favoriteAppPackages
         val customArt = com.overclocked.launcher.ui.components.LocalAppArtwork.current[target.packageName]
@@ -500,65 +665,586 @@ fun AppDrawerTab(
     }
 }
 
-/**
- * Square grid tile (v0.1.12, item 4 — bigger Cocoon-style tiles):
- * borderless and transparent — just the real icon (72dp, 18dp
- * corners) and the name underneath, 12sp semibold. Tap launches;
- * long-press opens the options menu (open, pin, set category, app
- * info, uninstall) — pinning lives there, not on the tile.
- */
+@Composable
+private fun AllAppsScrim() {
+    Canvas(Modifier.fillMaxSize()) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                0f to Color(0xB8121116),
+                0.22f to Color(0x94121116),
+                0.58f to Color(0xA3121116),
+                0.86f to Color(0xC2121116),
+                1f to Color(0xEB121116)
+            )
+        )
+        drawRect(
+            brush = Brush.horizontalGradient(
+                0f to Color(0x80121116),
+                0.14f to Color.Transparent,
+                0.85f to Color.Transparent,
+                1f to Color(0x4D121116)
+            )
+        )
+    }
+}
+
+@Composable
+private fun AllAppsViewportFade(scale: Float) {
+    val top = (12f * scale).dp
+    val bottom = (18f * scale).dp
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(top)
+                .align(Alignment.TopCenter)
+                .background(Brush.verticalGradient(listOf(Color(0xCC121116), Color.Transparent)))
+        )
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(bottom)
+                .align(Alignment.BottomCenter)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC121116))))
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GridAppTile(
-    app: InstalledApp,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun AllAppsFilterTabs(
+    selected: AppCategory,
+    counts: Map<AppCategory, Int>,
+    zoneFocused: Boolean,
+    focusRequester: FocusRequester,
+    scale: Float,
+    density: Density,
+    motionReduced: Boolean,
+    onSelect: (AppCategory) -> Unit,
+    onFocused: () -> Unit
 ) {
-    // Layout A (0.5.5): squircle icon on a tile back that follows
-    // the tile-transparency setting, apps front and center.
-    // Rift Resume: cracked edge over the icon when this app is
-    // the running session; chip while focused.
-    val resumeUi = com.overclocked.launcher.ui.components.LocalResumeUi.current
-    val resumeIndicator = resumeUi?.indicatorVisible(null, app.packageName) == true
-    var resumeFocused by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(com.overclocked.launcher.ui.theme.tileCardColor())
-            .onFocusChanged { resumeFocused = it.isFocused }
-            .focusOutline()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 8.dp, vertical = 14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+    fun px(v: Float) = (v * scale).dp
+    fun sp(v: Float) = with(density) { (v * scale).dp.toSp() }
+    val accent = LocalAccentColor.current
+    var rowWidth by remember { mutableIntStateOf(0) }
+    var rowRootX by remember { mutableStateOf(0f) }
+    var indicatorX by remember { mutableStateOf(0f) }
+    var indicatorW by remember { mutableStateOf(0f) }
+    val animX by animateFloatAsState(
+        targetValue = indicatorX,
+        animationSpec = tween(if (motionReduced) 0 else 260, easing = AllAppsEase),
+        label = "filter-x"
+    )
+    val animW by animateFloatAsState(
+        targetValue = indicatorW,
+        animationSpec = tween(if (motionReduced) 0 else 260, easing = AllAppsEase),
+        label = "filter-w"
+    )
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .onGloballyPositioned {
+                rowWidth = it.size.width
+                rowRootX = it.positionInRoot().x
+            }
+            .focusRequester(focusRequester)
+            .onFocusChanged { if (it.isFocused) onFocused() }
+            .focusable()
     ) {
-        Box(
-            modifier = Modifier.registerResumeTile("app:${app.packageName}"),
+        Row(
+            Modifier.fillMaxHeight().padding(top = px(24f)),
+            horizontalArrangement = Arrangement.spacedBy(px(12f)),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            com.overclocked.launcher.ui.components.AppIconTile(app.label, app.icon, 72.dp, packageName = app.packageName)
-            if (resumeIndicator && resumeUi != null) {
-                com.overclocked.launcher.ui.components.RunningIndicator(
+            DRAWER_FILTERS.forEach { cat ->
+                val active = cat == selected
+                val interaction = remember { MutableInteractionSource() }
+                Column(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(18.dp)),
-                    sealStartMs = resumeUi.sealStartFor(null, app.packageName),
-                )
-                if (resumeFocused) {
-                    com.overclocked.launcher.ui.components.ResumeChip(Modifier.size(72.dp), compact = true)
+                        .fillMaxHeight()
+                        .foundationClickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = { onSelect(cat) }
+                        )
+                        .onGloballyPositioned { coords ->
+                            if (active) {
+                                val pad = with(density) { px(24f).toPx() }
+                                indicatorX = coords.positionInRoot().x - rowRootX + pad
+                                indicatorW = (coords.size.width.toFloat() - pad * 2f).coerceAtLeast(pad)
+                            }
+                        }
+                        .padding(horizontal = px(24f)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(px(11f))
+                    ) {
+                        Text(
+                            cat.label,
+                            style = riftTitle(
+                                sp(28f).value,
+                                if (active) 600 else 500,
+                                if (active) AllAppsText else AllAppsSecondary
+                            ).copy(letterSpacing = with(density) { px(-0.4f).toSp() })
+                        )
+                        Text(
+                            (counts[cat] ?: 0).toString(),
+                            style = mono(
+                                sp(15f).value,
+                                400,
+                                if (active) accent.copy(alpha = 0.92f) else AllAppsCount
+                            )
+                        )
+                    }
                 }
             }
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        if (zoneFocused) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(vertical = px(17f))
+                    .width(with(density) { rowWidth.toDp() })
+                    .fillMaxHeight()
+                    .border(px(2f), AllAppsText, RoundedCornerShape(px(10f)))
+            )
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset { IntOffset(animX.roundToInt(), 0) }
+                .width(with(density) { animW.toDp().coerceAtLeast(px(24f)) })
+                .height(px(4f))
+                .background(accent, RoundedCornerShape(topStart = px(2f), topEnd = px(2f)))
+        )
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun AllAppsAlphabetRail(
+    letters: List<Char>,
+    present: Set<Char>,
+    current: Char,
+    scrubbing: Boolean,
+    scale: Float,
+    density: Density,
+    motionReduced: Boolean,
+    zoneFocused: Boolean,
+    focusRequester: FocusRequester,
+    onLetter: (Char, Boolean) -> Unit,
+    onScrubEnd: () -> Unit,
+    onBubbleY: (Dp) -> Unit
+) {
+    fun px(v: Float) = (v * scale).dp
+    fun sp(v: Float) = with(density) { (v * scale).dp.toSp() }
+    val accent = LocalAccentColor.current
+    val center = letters.indexOf(current).coerceAtLeast(0)
+    var railTop by remember { mutableStateOf(0f) }
+    var railHeight by remember { mutableStateOf(1f) }
+    Box(
+        modifier = Modifier
+            .offset(x = px(26f), y = px(244f))
+            .width(px(66f))
+            .height(px(704f))
+            .focusRequester(focusRequester)
+            .focusable()
+            .onGloballyPositioned {
+                railTop = it.positionInRoot().y
+                railHeight = it.size.height.toFloat().coerceAtLeast(1f)
+            }
+            .pointerInput(letters) {
+                detectTapGestures { offset ->
+                    val idx = ((offset.y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                    onLetter(letters[idx], false)
+                    onScrubEnd()
+                }
+            }
+            .pointerInput(letters) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        val idx = ((offset.y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        onLetter(letters[idx], true)
+                    },
+                    onDrag = { change, _ ->
+                        val idx = ((change.position.y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                        onLetter(letters[idx], true)
+                    },
+                    onDragEnd = onScrubEnd,
+                    onDragCancel = onScrubEnd
+                )
+            }
+            .pointerInput(letters) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Move || event.type == PointerEventType.Enter) {
+                            val y = event.changes.firstOrNull()?.position?.y ?: continue
+                            val idx = ((y / size.height) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+                            onLetter(letters[idx], true)
+                        } else if (event.type == PointerEventType.Exit) {
+                            onScrubEnd()
+                        }
+                    }
+                }
+            }
+    ) {
+        if (zoneFocused) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = px(-10f))
+                    .width(px(3f))
+                    .fillMaxHeight()
+                    .background(AllAppsText.copy(alpha = 0.16f), RoundedCornerShape(px(2f)))
+            )
+        }
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceEvenly,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            letters.forEachIndexed { i, letter ->
+                val d = abs(i - center)
+                val w = if (d <= 3) ((1.0 + cos(PI * d / 4.0)) / 2.0).toFloat() else 0f
+                val targetScale = 1f + (if (scrubbing) 0.9f else 0.55f) * w
+                val targetShift = (if (scrubbing) 25f else 12f) * w * scale
+                val animScale by animateFloatAsState(
+                    targetScale,
+                    tween(if (motionReduced) 0 else 220, easing = AllAppsEase),
+                    label = "az-scale-$letter"
+                )
+                val animShift by animateFloatAsState(
+                    targetShift,
+                    tween(if (motionReduced) 0 else 220, easing = AllAppsEase),
+                    label = "az-shift-$letter"
+                )
+                val presentLetter = letter in present
+                val color = when {
+                    i == center -> accent
+                    scrubbing && d in 1..2 -> AllAppsText
+                    presentLetter -> AllAppsLetter
+                    else -> AllAppsLetterMissing.copy(alpha = 0.43f)
+                }
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .onGloballyPositioned { coords ->
+                            if (i == center) {
+                                val y = coords.positionInRoot().y + coords.size.height / 2f - railTop
+                                onBubbleY(with(density) { (px(244f).toPx() + y - px(52f).toPx()).toDp() })
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = letter.toString(),
+                        style = mono(sp(16f).value, if (i == center) 700 else 500, color),
+                        modifier = Modifier.graphicsLayer {
+                            translationX = animShift
+                            scaleX = animScale
+                            scaleY = animScale
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllAppsLetterBubble(
+    letter: Char,
+    appName: String,
+    count: Int,
+    actual: Char,
+    scale: Float,
+    density: Density,
+    modifier: Modifier = Modifier
+) {
+    fun px(v: Float) = (v * scale).dp
+    fun sp(v: Float) = with(density) { (v * scale).dp.toSp() }
+    val accent = LocalAccentColor.current
+    Row(
+        modifier
+            .background(AllAppsCard.copy(alpha = 0.96f), RoundedCornerShape(px(24f)))
+            .border(px(1f), AllAppsText.copy(alpha = 0.15f), RoundedCornerShape(px(24f)))
+            .padding(start = px(24f), end = px(30f), top = px(14f), bottom = px(14f)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(px(20f))
+    ) {
         Text(
-            text = app.label,
-            style = OverclockedTypography.bodyMedium.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            ),
-            color = OverclockedColors.TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
+            letter.toString(),
+            style = riftTitle(sp(62f).value, 600, accent),
+            modifier = Modifier.width(px(48f)),
             textAlign = TextAlign.Center
         )
+        Box(Modifier.width(px(1f)).height(px(48f)).background(AllAppsText.copy(alpha = 0.16f)))
+        Column {
+            Text(appName, style = sans(sp(22f).value, 600, AllAppsText), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(px(5f)))
+            Text(
+                if (letter == actual) {
+                    "$count ${if (count == 1) "app" else "apps"} starting with $actual"
+                } else {
+                    "No $letter apps · showing $actual"
+                },
+                style = mono(sp(14f).value, 400, AllAppsSecondary)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+@Composable
+private fun GridAppTile(
+    app: InstalledApp,
+    index: Int,
+    columns: Int,
+    iconSize: Dp,
+    iconRadius: Dp,
+    rowHeight: Dp,
+    labelSize: TextUnit,
+    scale: Float,
+    focusedPreview: Boolean,
+    motionReduced: Boolean,
+    filterEpoch: Int,
+    filterDir: Int,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onFocused: () -> Unit,
+    onHoverFocus: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    fun px(v: Float) = (v * scale).dp
+    val accent = LocalAccentColor.current
+    val resumeUi = LocalResumeUi.current
+    val resumeIndicator = resumeUi?.indicatorVisible(null, app.packageName) == true
+    var focused by remember { mutableStateOf(focusedPreview) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val lift by animateFloatAsState(
+        targetValue = when {
+            pressed -> 0.96f
+            focused -> 1.10f
+            else -> 1f
+        },
+        animationSpec = tween(if (motionReduced) 0 else if (pressed) 200 else 260, easing = AllAppsEase),
+        label = "icon-scale"
+    )
+    val liftY by animateFloatAsState(
+        targetValue = when {
+            pressed -> -2f * scale
+            focused -> -6f * scale
+            else -> 0f
+        },
+        animationSpec = tween(if (motionReduced) 0 else 260, easing = AllAppsEase),
+        label = "icon-lift"
+    )
+    val labelY by animateFloatAsState(
+        targetValue = if (focused) 7f * scale else 0f,
+        animationSpec = tween(if (motionReduced) 0 else 260, easing = AllAppsEase),
+        label = "label-y"
+    )
+    val outline = remember { Animatable(if (focusedPreview) 1f else 0f) }
+    val pulse = remember { Animatable(0f) }
+    val shine = remember { Animatable(0f) }
+    LaunchedEffect(focused, motionReduced) {
+        if (focused) {
+            if (motionReduced) {
+                outline.snapTo(1f)
+                pulse.snapTo(0f)
+                shine.snapTo(0f)
+            } else {
+                outline.snapTo(0f)
+                pulse.snapTo(0f)
+                shine.snapTo(0f)
+                launch { outline.animateTo(1f, tween(300, easing = AllAppsEase)) }
+                launch { pulse.animateTo(1f, tween(300, easing = AllAppsEase)) }
+                launch { shine.animateTo(1f, tween(300, easing = AllAppsEase)) }
+            }
+        } else {
+            outline.snapTo(0f)
+            pulse.snapTo(0f)
+            shine.snapTo(0f)
+        }
+    }
+    val row = index / columns
+    val enter = remember(filterEpoch) { Animatable(if (filterEpoch == 0 || motionReduced || row > 3) 1f else 0f) }
+    LaunchedEffect(filterEpoch, motionReduced) {
+        if (filterEpoch == 0 || motionReduced || row > 3) {
+            enter.snapTo(1f)
+        } else {
+            enter.snapTo(0f)
+            delay(min(row, 3) * 20L)
+            enter.animateTo(1f, tween(240, easing = AllAppsEase))
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .height(rowHeight)
+            .graphicsLayer {
+                alpha = enter.value
+                translationX = (1f - enter.value) * filterDir * 32f * scale
+                translationY = (1f - enter.value) * 10f * scale
+            }
+            .onFocusChanged {
+                focused = it.isFocused || focusedPreview
+                if (it.isFocused) onFocused()
+            }
+            .pointerInput(app.packageName) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Enter) {
+                            onHoverFocus()
+                        }
+                    }
+                }
+            }
+            .foundationCombinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .padding(top = px(30f)),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(iconSize)
+                .graphicsLayer {
+                    translationY = liftY
+                    scaleX = lift
+                    scaleY = lift
+                }
+                .registerResumeTile("app:${app.packageName}"),
+            contentAlignment = Alignment.Center
+        ) {
+            val shape = RoundedCornerShape(iconRadius)
+            Box(Modifier.size(iconSize).clip(shape)) {
+                AppIconTile(app.label, app.icon, iconSize, packageName = app.packageName)
+                if (focused && shine.value > 0f && shine.value < 1f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                translationX = (-0.9f + shine.value * 2.2f) * iconSize.toPx()
+                                rotationZ = 25f
+                                alpha = when {
+                                    shine.value < 0.25f -> shine.value / 0.25f
+                                    shine.value > 0.7f -> (1f - shine.value) / 0.3f
+                                    else -> 1f
+                                }
+                            }
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, Color.White.copy(alpha = 0.4f), Color.Transparent)
+                                )
+                            )
+                    )
+                }
+            }
+            if (resumeIndicator && resumeUi != null) {
+                RunningIndicator(
+                    modifier = Modifier.size(iconSize).clip(shape),
+                    sealStartMs = resumeUi.sealStartFor(null, app.packageName),
+                )
+                if (focused) {
+                    ResumeChip(Modifier.size(iconSize), compact = true)
+                }
+            }
+            if (focused || outline.value > 0f) {
+                val gap = px(11f)
+                Canvas(Modifier.size(iconSize + gap * 2).offset(x = -gap, y = -gap)) {
+                    val strokePx = px(4f).toPx()
+                    val haloPx = px(8f).toPx()
+                    val inset = haloPx / 2f
+                    val radius = px(39f).toPx()
+                    val path = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = inset,
+                                top = inset,
+                                right = size.width - inset,
+                                bottom = size.height - inset,
+                                cornerRadius = CornerRadius(radius, radius)
+                            )
+                        )
+                    }
+                    drawPath(path, Color(0xB8121116), style = Stroke(haloPx, cap = StrokeCap.Round))
+                    val measure = PathMeasure()
+                    measure.setPath(path, false)
+                    val drawn = Path()
+                    measure.getSegment(0f, measure.length * outline.value, drawn, true)
+                    drawPath(drawn, accent, style = Stroke(strokePx, cap = StrokeCap.Round))
+                    if (pulse.value < 1f) {
+                        val p = pulse.value
+                        val expand = 0.98f + 0.22f * p
+                        val pulseAlpha = 0.65f * (1f - p)
+                        drawRoundRect(
+                            color = accent.copy(alpha = pulseAlpha),
+                            topLeft = Offset(size.width * (1f - expand) / 2f, size.height * (1f - expand) / 2f),
+                            size = Size(size.width * expand, size.height * expand),
+                            cornerRadius = CornerRadius(px(39f).toPx() * expand),
+                            style = Stroke(px(2f).toPx())
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(px(22f)))
+        Text(
+            text = app.label,
+            style = sans(
+                labelSize.value,
+                if (focused) 700 else 500,
+                if (focused) Color.White else AllAppsLabel
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .padding(horizontal = px(8f))
+                .graphicsLayer { translationY = labelY }
+        )
+    }
+}
+
+private suspend fun LazyGridState.scrollRowsAnimated(
+    targetIndex: Int,
+    columns: Int,
+    motionReduced: Boolean
+) {
+    if (motionReduced) {
+        scrollToItem(targetIndex)
+        return
+    }
+    val visible = layoutInfo.visibleItemsInfo
+    val target = visible.find { it.index == targetIndex }
+    if (target != null) {
+        val top = target.offset.y
+        val bottom = top + target.size.height
+        val start = layoutInfo.viewportStartOffset
+        val end = layoutInfo.viewportEndOffset
+        val delta = when {
+            top < start -> (top - start).toFloat()
+            bottom > end -> (bottom - end).toFloat()
+            else -> 0f
+        }
+        if (delta != 0f) animateScrollBy(delta, tween(280, easing = AllAppsEase))
+    } else {
+        val rowH = visible.firstOrNull()?.size?.height?.toFloat()
+        if (rowH != null && rowH > 0f) {
+            val rowDelta = targetIndex / columns - firstVisibleItemIndex / columns
+            animateScrollBy(rowDelta * rowH, tween(280, easing = AllAppsEase))
+        }
+        scrollToItem(targetIndex)
     }
 }

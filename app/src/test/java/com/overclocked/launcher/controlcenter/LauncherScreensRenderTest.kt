@@ -93,7 +93,7 @@ class LauncherScreensRenderTest {
     fun Frame(tab: Int, greeting: String? = null, hints: Boolean = true, content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             if (tab == 3) com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
-            else HomeBackgroundLayer(HomeBackground(), Modifier.fillMaxSize(), previewImage = painterResource(R.drawable.cc_preview_wallpaper))
+            else HomeBackgroundLayer(HomeBackground(), Modifier.fillMaxSize(), previewImage = painterResource(R.drawable.cc_preview_wallpaper), readabilityVeil = tab != 2)
             content()
             Box(Modifier.align(Alignment.TopCenter)) { LauncherTopBar(greeting, false, BatteryDisplayMode.ICON_AND_PERCENT, scrim = tab != 3) }
             LauncherDock(tab, DockSize.STANDARD, onHome = {}, onGames = {}, onApps = {}, onSettings = {}, modifier = Modifier.align(Alignment.BottomStart))
@@ -466,7 +466,7 @@ class LauncherScreensRenderTest {
     @Test fun apps() = shoot("12-apps") {
         Frame(2) {
             AppDrawerTab(Fake.apps, DrawerLayout.GRID, {}, onLaunchApp = {}, onPinApp = {}, onSetCategory = { _, _ -> },
-                onAppInfo = {}, onUninstall = {}, bottomClearance = 72.dp)
+                onAppInfo = {}, onUninstall = {}, bottomClearance = 72.dp, previewFocusFirst = true)
         }
     }
 

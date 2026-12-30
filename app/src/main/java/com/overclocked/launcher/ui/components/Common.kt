@@ -1721,6 +1721,8 @@ fun HomeBackgroundLayer(
     modifier: Modifier = Modifier,
     /** Render-test hook: draws this instead of the user's image. */
     previewImage: androidx.compose.ui.graphics.painter.Painter? = null,
+    /** All Apps draws its own dark gradient, so the default veil stays off there. */
+    readabilityVeil: Boolean = true,
 ) {
     val context = LocalContext.current
     val customBitmap = background.customImageUri?.let { rememberPhotoBitmap(context, it) }
@@ -1752,7 +1754,7 @@ fun HomeBackgroundLayer(
             // 0.5.0: a stock wallpaper that is not downloaded (never, or
             // deleted): its bundled still preview, with a small prompt.
             StockWallpaperStill(stockId, Modifier.fillMaxSize())
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
+            if (readabilityVeil) Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
             Text(
                 "Live wallpaper not downloaded. Download it in Settings, Home background.",
                 style = com.overclocked.launcher.controlcenter.mono(10f, 500, Color.White.copy(alpha = 0.7f)),
@@ -1780,7 +1782,7 @@ fun HomeBackgroundLayer(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
+            if (readabilityVeil) Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.3f))
@@ -1798,14 +1800,14 @@ fun HomeBackgroundLayer(
             }
             // v0.3.0: the redesign's dark veil (darker toward the dock)
             // instead of a flat 30% black, so glass tiles read cleanly.
-            Box(
+            if (readabilityVeil) Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(Color(0x66121116), Color(0xA8121116))))
             )
         }
         // v0.3.0: the redesign's soft accent wash from the top-left corner.
-        Box(
+        if (readabilityVeil) Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
