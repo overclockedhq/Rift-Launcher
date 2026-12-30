@@ -570,6 +570,8 @@ class LauncherScreensRenderTest {
     }
 
     @Test fun settingsRedesignDownloads() = settingsShoot("settings-redesign-downloads") {
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
         seedDriverCatalog()
         Frame(3, riftNav = true) {
             SettingsScreen(
@@ -586,6 +588,8 @@ class LauncherScreensRenderTest {
     }
 
     @Test fun settingsRedesignGpuDrivers() = settingsShoot("settings-redesign-gpu-drivers") {
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
         seedDriverCatalog()
         Frame(3, riftNav = true) {
             SettingsScreen(
@@ -617,6 +621,10 @@ class LauncherScreensRenderTest {
     }
 
     private fun settingsRender(page: String, downloadsTab: String? = null): @Composable () -> Unit = {
+        if (page != "DOWNLOADS") {
+            com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+            com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        }
         Frame(3, riftNav = true) {
             SettingsScreen(
                 userName = "Player One", onUserNameChanged = {},
@@ -637,6 +645,49 @@ class LauncherScreensRenderTest {
     @Test fun settingsRedesignOverlays() = settingsShoot("settings-redesign-overlays") { settingsRender("OVERLAYS")() }
     @Test fun settingsRedesignAccounts() = settingsShoot("settings-redesign-accounts") { settingsRender("ACCOUNTS")() }
     @Test fun settingsRedesignSystem() = settingsShoot("settings-redesign-system") { settingsRender("SYSTEM")() }
+
+    @Test fun settingsRedesignDownloadingRing() = settingsShoot("settings-redesign-downloading-ring") {
+        seedDriverCatalog()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        val entry = EmulatorCatalog.byId("azahar") ?: EmulatorCatalog.entries.first()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview =
+            com.overclocked.launcher.ui.screens.SettingsDownloadPreview(
+                name = entry.name,
+                subtitle = entry.systems,
+                logoRes = entry.logoRes,
+                driver = false,
+                progress = 0.62f,
+                installed = false,
+                downloading = true,
+                stepInstall = "Install with the system installer",
+            )
+        settingsRender("DOWNLOADS", "emu")()
+    }
+
+    @Test fun settingsRedesignGpuDriverFolders() = settingsShoot("settings-redesign-gpu-driver-folders") {
+        seedDriverCatalog()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview = null
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = true
+        settingsRender("DOWNLOADS", "drv")()
+    }
+
+    @Test fun settingsRedesignInstalledRing() = settingsShoot("settings-redesign-installed-ring") {
+        seedDriverCatalog()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.scrollToEnd = false
+        val entry = EmulatorCatalog.byId("azahar") ?: EmulatorCatalog.entries.first()
+        com.overclocked.launcher.ui.screens.SettingsDownloadsPreview.ringPreview =
+            com.overclocked.launcher.ui.screens.SettingsDownloadPreview(
+                name = entry.name,
+                subtitle = entry.systems + " · 2127.1.1",
+                logoRes = entry.logoRes,
+                driver = false,
+                progress = 1f,
+                installed = true,
+                downloading = false,
+                stepInstall = "Install with the system installer",
+            )
+        settingsRender("DOWNLOADS", "emu")()
+    }
 
     @Test fun v042SettingsAbout() = shoot("42a-settings-sidebar-about") {
         Frame(3) {

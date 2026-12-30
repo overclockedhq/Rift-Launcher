@@ -370,22 +370,7 @@ private fun ThemePreviewCard(
             .clickable(onClick = onApply)
             .padding(if (redesign) 0.dp else 8.dp),
     ) {
-        if (redesign) {
-            Box(
-                Modifier.fillMaxWidth().height(m.px(96f)).clip(RoundedCornerShape(m.px(20f))).background(Color(pack.bg)),
-            ) {
-                Row(
-                    Modifier.align(Alignment.BottomStart).padding(start = m.px(16f), bottom = m.px(14f)),
-                    horizontalArrangement = Arrangement.spacedBy(m.px(8f)),
-                ) {
-                    Box(Modifier.size(width = m.px(34f), height = m.px(22f)).clip(RoundedCornerShape(m.px(6f))).background(Color(pack.accent2)))
-                    Box(Modifier.size(width = m.px(34f), height = m.px(22f)).clip(RoundedCornerShape(m.px(6f))).background(Color.White.copy(alpha = 0.22f)))
-                    Box(Modifier.size(width = m.px(34f), height = m.px(22f)).clip(RoundedCornerShape(m.px(6f))).background(Color.White.copy(alpha = 0.22f)))
-                }
-            }
-        } else {
-            MiniThemeArt(pack, Modifier.fillMaxWidth().height(72.dp))
-        }
+        MiniThemeArt(pack, Modifier.fillMaxWidth().height(if (redesign) m.px(96f) else 72.dp))
         Spacer(Modifier.height(if (redesign) m.px(12f) else 8.dp))
         Row(
             Modifier.then(if (redesign) Modifier.padding(horizontal = m.px(16f)) else Modifier),

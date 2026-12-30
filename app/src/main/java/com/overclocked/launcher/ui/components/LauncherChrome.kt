@@ -672,20 +672,24 @@ fun PillButton(
 fun SettingsBackground(modifier: Modifier = Modifier) {
     val accent = LocalAccentColor.current
     val pack = com.overclocked.launcher.data.RiftThemeLive.pack
-    val base = if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) Color(0xFF0E0D12) else Color(pack.bg)
+    val glass = pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID
+    val base = if (glass) Color(0xFF121116) else Color(pack.bg)
     Box(
         modifier
             .background(base)
             .background(
                 androidx.compose.ui.graphics.Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.20f), Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(0f, 0f), radius = 1500f
+                    listOf(accent.copy(alpha = if (glass) 0.12f else 0.20f), Color.Transparent),
+                    center = androidx.compose.ui.geometry.Offset(0f, 0f),
+                    radius = if (glass) 900f else 1500f,
                 )
             )
-            .background(
-                androidx.compose.ui.graphics.Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.09f), Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY), radius = 1300f
+            .then(
+                if (glass) Modifier else Modifier.background(
+                    androidx.compose.ui.graphics.Brush.radialGradient(
+                        listOf(accent.copy(alpha = 0.09f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY), radius = 1300f
+                    )
                 )
             )
     )

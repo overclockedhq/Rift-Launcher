@@ -146,10 +146,7 @@ fun RiftNavDock(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val canvas = riftNavCanvasScale()
     val mul = dockSize.navMul()
-    val s = canvas * mul
-    fun px(v: Float): Dp = (v * s).dp
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current
     val context = LocalContext.current
@@ -161,7 +158,6 @@ fun RiftNavDock(
     val motionOff = reduce ||
         animatorScale == 0f ||
         RiftCustomizationStore.motionDurationMs(300, reduce) == 0
-    val tabW = 74f * s
     val clicks = listOf(onHome, onGames, onApps, onSettings)
     val middle = dockPosition == DockPosition.CENTER
     val navH = if (middle) 110f else 92f
@@ -172,15 +168,23 @@ fun RiftNavDock(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(px(if (middle) 122f else 114f))
             .graphicsLayer { alpha = opacity.coerceIn(0f, 1f) }
     ) {
+        // Scale from this dock's laid-out width. On a device that matches the
+        // window. In Paparazzi the window is one quadrant, so view width would
+        // shrink the dock even though the scene is the full 1920 canvas.
+        val canvas = (maxWidth.value / 1920f).coerceAtLeast(0.2f)
+        val dockWidth = maxWidth
+        val s = canvas * mul
+        fun px(v: Float): Dp = (v * s).dp
+        val tabW = 74f * s
+        Box(Modifier.fillMaxWidth().height(px(if (middle) 122f else 114f))) {
         val shadeW = px(760f)
         val shadeH = px(180f)
         val shadeLeft = when (dockPosition) {
             DockPosition.LEFT -> px(-5f)
-            DockPosition.CENTER -> ((maxWidth - shadeW) / 2)
-            DockPosition.RIGHT -> maxWidth - shadeW + px(5f)
+            DockPosition.CENTER -> ((dockWidth - shadeW) / 2)
+            DockPosition.RIGHT -> dockWidth - shadeW + px(5f)
         }
         Box(
             Modifier
@@ -280,6 +284,7 @@ fun RiftNavDock(
                     }
                 }
             }
+        }
         }
     }
 }

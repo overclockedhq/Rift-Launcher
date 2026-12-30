@@ -323,9 +323,11 @@ internal fun settingsPageTitle(page: SettingsPage): String {
 
 internal fun settingsPageSubtitle(page: SettingsPage): String {
     val cyber = com.overclocked.launcher.ui.theme.themeBaseId() == "cyber"
-    return if (cyber && page == SettingsPage.DOWNLOADS) {
-        "Emulators and GPU drivers from the same Rift download sources."
-    } else page.subtitle
+    return settingsCopy(
+        if (cyber && page == SettingsPage.DOWNLOADS) {
+            "Emulators and GPU drivers from the same Rift download sources."
+        } else page.subtitle,
+    )
 }
 
 private data class SettingEntry(
@@ -475,7 +477,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("data_folder", SettingsPage.SYSTEM, "Data & setup", name = "Launcher data folder", description = "Where scraped images and files live", keywords = "internal storage folder"),
     SettingEntry("share_setup", SettingsPage.THEMES, "Library", name = "Share setup", description = "Export or import theme, home layout, widgets, overlay tiles, and customization layers as one file", keywords = "setup share import export rifttheme"),
     SettingEntry("backup_restore", SettingsPage.SYSTEM, "Data & setup", name = "Backup and restore", description = "Save Rift settings, layouts, playlists, milestones, themes, and per-game profiles. Login tokens stay out.", keywords = "backup restore"),
-    SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift 0.5.7", description = "Version & info · update checks live in Downloads & updates", keywords = "about version")
+    SettingEntry("about_rift", SettingsPage.SYSTEM, "About", name = "Rift", description = "Version and info. Update checks live in Downloads and updates", keywords = "about version")
 ).filter { com.overclocked.launcher.data.DualScreenPrefs.DUAL_SCREEN_SHIPPED || !it.id.startsWith("dual_screen") }
 
 private fun settingEntry(id: String): SettingEntry = SETTING_ENTRIES.first { it.id == id }
@@ -813,7 +815,8 @@ fun SettingsScreen(
     // 220dp rail, grouped pane, and a 252dp live preview on
     // Appearance + Overlays only. MainActivity still provides the
     // status bar and dock chrome around this screen.
-    val versionName = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0.5.7"
+    val versionName = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: com.overclocked.launcher.BuildConfig.VERSION_NAME
     val (ccCfg, ccPerms, ccActions) = rememberCcPanelState()
     val updateAlertsOn by UpdateAlerts.enabled(context).collectAsState(initial = true)
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -1050,6 +1053,7 @@ fun SettingsScreen(
                         start = LocalSettingsMetrics.current.px(56f),
                         top = LocalSettingsMetrics.current.px(72f),
                         end = LocalSettingsMetrics.current.px(56f),
+                        bottom = maxOf(bottomClearance, LocalSettingsMetrics.current.px(130f)),
                     ) else Modifier
                 )
         ) {
@@ -1063,7 +1067,7 @@ fun SettingsScreen(
                 downloadsBadge = downloadsBadge,
                 tabFocusRequesters = railTabFocusRequesters,
                 onTabFocusLanded = { landedRailTab = it },
-                bottomClearance = bottomClearance,
+                bottomClearance = 0.dp,
                 onSelect = { tab ->
                     searchQuery = ""
                     gamesAppsOpen = false
@@ -1122,7 +1126,7 @@ fun SettingsScreen(
                                 start = if (redesign) 0.dp else 18.dp,
                                 top = if (redesign) 0.dp else 4.dp,
                                 end = if (redesign) 0.dp else 18.dp,
-                                bottom = if (redesign) bottomClearance else 18.dp + bottomClearance,
+                                bottom = if (redesign) LocalSettingsMetrics.current.px(30f) else 18.dp + bottomClearance,
                             )
                     ) {
                         if (redesign && !searching && !(page == SettingsPage.DOWNLOADS && !gamesAppsOpen) && page != SettingsPage.THEMES) {
@@ -1668,6 +1672,20 @@ fun SettingsScreen(
                     }
                     }
                 }
+                if (redesign) {
+                    val fadeH = LocalSettingsMetrics.current.px(46f)
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(fadeH)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color(0xFF121116)),
+                                ),
+                            ),
+                    )
+                }
             }
             if (redesign && !searching && page != SettingsPage.SYSTEM && page != SettingsPage.THEMES) {
                 Spacer(Modifier.width(LocalSettingsMetrics.current.px(40f)))
@@ -1678,7 +1696,9 @@ fun SettingsScreen(
                     uiScalePercent = uiDisplayPercent(uiScale),
                     tileOpacity = tileOpacity,
                     solidTiles = solidTiles,
-                    downloadPreview = downloadPreview ?: downloadsPreviewFallback(page, downloadsTab),
+                    downloadPreview = SettingsDownloadsPreview.ringPreview
+                        ?: downloadPreview
+                        ?: downloadsPreviewFallback(page, downloadsTab),
                     themeName = activeTheme.name,
                     accounts = listOf(
                         "RetroAchievements · ${if (raUsername != null) "Signed in" else "Not signed in"}",
@@ -1688,7 +1708,7 @@ fun SettingsScreen(
                         "Nexus · ${if (ochqState.linked) "Signed in" else "Not signed in"}",
                     ),
                     radioNote = statusLineFor(SettingsPage.RADIO),
-                    bottomClearance = bottomClearance,
+                    bottomClearance = 0.dp,
                 )
             } else if (!redesign && !searching && (page == SettingsPage.APPEARANCE || page == SettingsPage.OVERLAYS)) {
                 SettingsPreviewPane(
@@ -2322,9 +2342,9 @@ private fun SettingsRowShell(
                 } else Modifier
             )
             .padding(
-                start = if (redesign) m.px(if (child) 44f else 14f) else if (child) 34.dp else 14.dp,
+                start = if (redesign) m.px(if (child) 30f else 0f) else if (child) 34.dp else 14.dp,
                 top = if (redesign) m.px(12f) else 9.dp,
-                end = if (redesign) m.px(14f) else 14.dp,
+                end = if (redesign) m.px(0f) else 14.dp,
                 bottom = if (redesign) m.px(12f) else 9.dp,
             ),
         verticalAlignment = Alignment.CenterVertically
@@ -2335,7 +2355,7 @@ private fun SettingsRowShell(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                highlightedText(settingsCopy(entry.name), tokens, accent),
+                highlightedText(settingsCopy(if (entry.id == "about_rift") "Rift ${com.overclocked.launcher.BuildConfig.VERSION_NAME}" else entry.name), tokens, accent),
                 style = if (redesign) settingsTitle(if (child) 19f else 21f, 600, titleColor) else skin.bodyStyle(if (child) 12.5f else 13.5f, if (child) 600 else 700, titleColor)
             )
             if (entry.description.isNotEmpty()) {

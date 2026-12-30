@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,7 +48,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,14 +98,17 @@ internal fun emulatorSystemType(entry: EmulatorEntry): String {
 /** First-frame driver catalog for Paparazzi renders. Null in the real app. */
 internal object SettingsDownloadsPreview {
     var drivers: DriversCache? = null
+    var ringPreview: SettingsDownloadPreview? = null
+    var scrollToEnd: Boolean = false
 }
 
 internal fun downloadsPreviewFallback(page: SettingsPage, downloadsTab: String): SettingsDownloadPreview? {
     if (page != SettingsPage.DOWNLOADS) return null
     if (downloadsTab == "drv") {
+        val driver = SettingsDownloadsPreview.drivers?.drivers?.firstOrNull()
         return SettingsDownloadPreview(
-            name = "GPU drivers",
-            subtitle = "GPU driver",
+            name = driver?.name ?: "GPU drivers",
+            subtitle = driver?.let { "GPU driver · ${it.maintainer}" } ?: "GPU driver",
             logoRes = null,
             driver = true,
             progress = 0f,
@@ -258,7 +265,7 @@ internal fun SettingsDownloadsHubPage(
     val previewDriver = focusedDriver ?: visibleDrivers.firstOrNull()
     androidx.compose.runtime.SideEffect {
         onPreview(
-            when (tab) {
+            SettingsDownloadsPreview.ringPreview ?: when (tab) {
                 DownloadsHubTab.DRIVERS -> previewDriver?.let { driver ->
                     val latest = driver.latest.firstOrNull()?.zips?.firstOrNull()
                     val task = latest?.let { downloadTasks[DownloadManager.driverTaskId(it.url)] }
@@ -316,9 +323,29 @@ internal fun SettingsDownloadsHubPage(
             DownloadsHubTab.DRIVERS -> "GPU drivers"
             DownloadsHubTab.UPDATES -> "Updates & alerts"
         }
+        val selectedTabIndex = tabLabels.indexOf(selectedTab).coerceAtLeast(0)
+        val density = LocalDensity.current
+        val tabPad = with(density) { m.px(16f).toPx() }
+        val tabGap = with(density) { m.px(6f).toPx() }
+        val countGap = with(density) { m.px(8f).toPx() }
+        val countStyle = settingsMono(13f, 600, SettingsMuted)
+        val measurer = rememberTextMeasurer()
+        val tabExtras = tabCounts.map { count ->
+            if (count.isEmpty()) 0f else countGap + measurer.measure(count, countStyle, maxLines = 1).size.width.toFloat()
+        }
+        val (tabUnderlineWidth, tabUnderlineX) = rememberSettingsLabelUnderline(
+            labels = tabLabels,
+            selectedIndex = selectedTabIndex,
+            style = settingsTitle(20f, 600, SettingsText),
+            padPx = tabPad,
+            gapPx = tabGap,
+            extras = tabExtras,
+        )
+        Box(Modifier.fillMaxWidth().padding(top = m.px(22f))) {
         Row(
-            Modifier.fillMaxWidth().padding(top = m.px(22f)),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(m.px(6f)),
         ) {
             tabLabels.forEachIndexed { index, label ->
                 val on = label == selectedTab
@@ -344,13 +371,31 @@ internal fun SettingsDownloadsHubPage(
                 }
             }
         }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = with(density) { tabUnderlineX.toDp() })
+                .width(with(density) { tabUnderlineWidth.toDp() })
+                .height(m.px(3f))
+                .clip(RoundedCornerShape(m.px(3f)))
+                .background(accent),
+        )
+        }
         Box(Modifier.fillMaxWidth().height(1.dp).background(SettingsLine))
 
+        val hubScroll = rememberScrollState(
+            initial = if (SettingsDownloadsPreview.scrollToEnd) Int.MAX_VALUE else 0,
+        )
+        LaunchedEffect(hubScroll.maxValue, tab) {
+            if (SettingsDownloadsPreview.scrollToEnd && hubScroll.maxValue > 0) {
+                hubScroll.scrollTo(hubScroll.maxValue)
+            }
+        }
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = m.px(18f)),
+                .verticalScroll(hubScroll)
+                .padding(bottom = m.px(30f)),
         ) {
             when (tab) {
                 DownloadsHubTab.EMULATORS -> {
@@ -430,12 +475,14 @@ internal fun SettingsDownloadsHubPage(
                             val selectedGpu = GpuChip.entries.firstOrNull { it.key == gpuFilterKey }?.let {
                                 if (it == GpuChip.THIS_DEVICE) thisDeviceLabel else it.label
                             } ?: thisDeviceLabel
-                            SettingsOpenSegmented(gpuLabels, selectedGpu, { label ->
-                                val chip = gpuChips.firstOrNull {
-                                    (if (it == GpuChip.THIS_DEVICE) thisDeviceLabel else it.label) == label
-                                } ?: GpuChip.THIS_DEVICE
-                                scope.launch { DownloadsHub.setGpuFilter(context, chip.key) }
-                            }, compact = true)
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                SettingsOpenSegmented(gpuLabels, selectedGpu, { label ->
+                                    val chip = gpuChips.firstOrNull {
+                                        (if (it == GpuChip.THIS_DEVICE) thisDeviceLabel else it.label) == label
+                                    } ?: GpuChip.THIS_DEVICE
+                                    scope.launch { DownloadsHub.setGpuFilter(context, chip.key) }
+                                }, compact = true)
+                            }
                         }
                         RefreshAction(refreshing) {
                             if (!refreshing) scope.launch {
@@ -672,7 +719,7 @@ private fun DriverHubRow(
                     .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.30f), Color(0xFF222027)))),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Settings, contentDescription = null, tint = Color.White, modifier = Modifier.size(m.px(32f)))
+                Icon(SettingsChipIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(m.px(32f)))
             }
         }
         Column(Modifier.weight(1f)) {

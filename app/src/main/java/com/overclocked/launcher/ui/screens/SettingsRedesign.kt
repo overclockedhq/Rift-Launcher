@@ -28,13 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,8 +44,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -64,6 +57,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -296,6 +291,7 @@ internal fun SettingsRedesignRail(
                             .fillMaxWidth()
                             .height(m.px(66f))
                             .clip(RoundedCornerShape(m.px(14f)))
+                            .background(if (selected) Color.White.copy(alpha = 0.05f) else Color.Transparent)
                             .focusRequester(tabFocusRequesters.getOrPut(tab.name) { FocusRequester() })
                             .onFocusChanged { if (it.isFocused) onTabFocusLanded(tab.name) }
                             .focusOutline()
@@ -337,14 +333,14 @@ internal fun SettingsRedesignRail(
 }
 
 internal fun settingsPageIcon(page: SettingsPage): ImageVector = when (page) {
-    SettingsPage.DOWNLOADS -> Icons.Filled.KeyboardArrowDown
-    SettingsPage.APPEARANCE -> Icons.Filled.Star
-    SettingsPage.THEMES -> Icons.Filled.Star
-    SettingsPage.LIBRARY -> Icons.Filled.List
-    SettingsPage.RADIO -> Icons.Filled.Notifications
-    SettingsPage.OVERLAYS -> Icons.Filled.Notifications
-    SettingsPage.ACCOUNTS -> Icons.Filled.Person
-    SettingsPage.SYSTEM -> Icons.Filled.Settings
+    SettingsPage.DOWNLOADS -> SettingsDownloadIcon
+    SettingsPage.APPEARANCE -> SettingsPaletteIcon
+    SettingsPage.THEMES -> SettingsBrushIcon
+    SettingsPage.LIBRARY -> SettingsLibraryIcon
+    SettingsPage.RADIO -> SettingsRadioIcon
+    SettingsPage.OVERLAYS -> SettingsLayersIcon
+    SettingsPage.ACCOUNTS -> SettingsPersonIcon
+    SettingsPage.SYSTEM -> SettingsGearIcon
 }
 
 @Composable
@@ -384,6 +380,32 @@ internal fun SettingsRedesignHeader(
 }
 
 @Composable
+internal fun rememberSettingsLabelUnderline(
+    labels: List<String>,
+    selectedIndex: Int,
+    style: TextStyle,
+    padPx: Float,
+    gapPx: Float,
+    extras: List<Float> = List(labels.size) { 0f },
+): Pair<Float, Float> {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val minW = with(density) { LocalSettingsMetrics.current.px(18f).toPx() }
+    val labelWidths = labels.mapIndexed { index, label ->
+        measurer.measure(text = label, style = style, maxLines = 1).size.width.toFloat() + extras.getOrElse(index) { 0f }
+    }
+    var cursor = 0f
+    val offsets = labelWidths.map { width ->
+        val left = cursor
+        cursor += width + padPx * 2f + gapPx
+        left
+    }
+    val underlineWidth = labelWidths.getOrElse(selectedIndex) { minW }.coerceAtLeast(minW)
+    val underlineX = offsets.getOrElse(selectedIndex) { 0f } + padPx
+    return underlineWidth to underlineX
+}
+
+@Composable
 internal fun SettingsOpenSegmented(
     options: List<String>,
     selected: String,
@@ -394,15 +416,24 @@ internal fun SettingsOpenSegmented(
     val accent = LocalAccentColor.current
     val reduce = LocalSettingsReduceMotion.current
     val selectedIndex = options.indexOf(selected).coerceAtLeast(0)
-    var widths by remember(options) { mutableStateOf(List(options.size) { 0f }) }
-    var offsets by remember(options) { mutableStateOf(List(options.size) { 0f }) }
+    val density = LocalDensity.current
+    val padPx = with(density) { m.px(if (compact) 8f else 14f).toPx() }
+    val gapPx = with(density) { m.px(if (compact) 0f else 4f).toPx() }
+    val measureStyle = settingsBody(if (compact) 16f else 17f, 600, SettingsText)
+    val (targetWidth, targetX) = rememberSettingsLabelUnderline(
+        labels = options,
+        selectedIndex = selectedIndex,
+        style = measureStyle,
+        padPx = padPx,
+        gapPx = gapPx,
+    )
     val underlineWidth by animateFloatAsState(
-        targetValue = ((widths.getOrNull(selectedIndex) ?: 0f) - m.px(24f).value).coerceAtLeast(18f),
+        targetValue = targetWidth,
         animationSpec = tween(if (reduce) 0 else 280, easing = SettingsEase),
         label = "segWidth",
     )
     val underlineX by animateFloatAsState(
-        targetValue = (offsets.getOrNull(selectedIndex) ?: 0f) + m.px(12f).value,
+        targetValue = targetX,
         animationSpec = tween(if (reduce) 0 else 280, easing = SettingsEase),
         label = "segX",
     )
@@ -415,16 +446,6 @@ internal fun SettingsOpenSegmented(
                     style = settingsBody(if (compact) 16f else 17f, 600, if (on) SettingsText else SettingsMuted),
                     maxLines = 1,
                     modifier = Modifier
-                        .onGloballyPositioned { coords ->
-                            val nextW = widths.toMutableList()
-                            val nextX = offsets.toMutableList()
-                            if (index < nextW.size) {
-                                nextW[index] = coords.size.width.toFloat()
-                                nextX[index] = coords.positionInParent().x
-                                widths = nextW
-                                offsets = nextX
-                            }
-                        }
                         .focusOutline()
                         .clickable { onSelect(option) }
                         .padding(
@@ -436,7 +457,6 @@ internal fun SettingsOpenSegmented(
                 )
             }
         }
-        val density = LocalDensity.current
         Box(
             Modifier
                 .align(Alignment.BottomStart)
@@ -470,7 +490,7 @@ internal fun SettingsRedesignPreview(
         Modifier
             .width(m.px(380f))
             .fillMaxHeight()
-            .padding(top = m.px(28f), bottom = bottomClearance),
+            .padding(top = m.px(48f), bottom = if (bottomClearance > 0.dp) bottomClearance else 0.dp),
     ) {
         Text("LIVE PREVIEW", style = settingsMono(12f, 600, accent))
         Spacer(Modifier.height(m.px(16f)))
@@ -494,7 +514,7 @@ internal fun SettingsRedesignPreview(
             )
             page == SettingsPage.THEMES -> SettingsPhonePreview(
                 greet = "Hello, ${userName.ifBlank { "Player One" }}",
-                note = "Move focus to a theme to preview it here. Press A to apply.",
+                note = "Move focus to a theme to preview it here.\nPress A to apply.",
                 badge = themeName,
             )
             page == SettingsPage.RADIO -> SettingsPhonePreview(
@@ -540,32 +560,71 @@ private fun SettingsDownloadPreviewPane(preview: SettingsDownloadPreview) {
                 progress = pct / 100f,
                 done = preview.installed,
                 modifier = Modifier.fillMaxSize(),
-                stroke = m.px(3f),
+                stroke = m.px(5f),
             )
-            if (preview.logoRes != null) {
-                androidx.compose.foundation.Image(
-                    painter = androidx.compose.ui.res.painterResource(preview.logoRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(m.px(180f)).clip(RoundedCornerShape(m.px(44f))),
-                )
-            } else {
+            Box(Modifier.size(m.px(156f)), contentAlignment = Alignment.Center) {
+                if (preview.logoRes != null) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(preview.logoRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(m.px(156f)).clip(RoundedCornerShape(m.px(38f))),
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .size(m.px(156f))
+                            .clip(RoundedCornerShape(m.px(38f)))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(accent.copy(alpha = 0.30f).compositeOverDark(), Color(0xFF222027)),
+                                ),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(SettingsChipIcon, contentDescription = null, tint = Color.White, modifier = Modifier.size(m.px(70f)))
+                    }
+                }
+                if (preview.downloading) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(m.px(38f)))
+                            .background(Color(0x8C0A090D)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("$pct%", style = settingsMono(22f, 700, Color.White))
+                    }
+                }
+            }
+            if (preview.installed) {
                 Box(
                     Modifier
-                        .size(m.px(180f))
-                        .clip(RoundedCornerShape(m.px(44f)))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(accent.copy(alpha = 0.30f).compositeOverDark(), Color(0xFF222027)),
-                            ),
-                        ),
+                        .align(Alignment.BottomEnd)
+                        .padding(end = m.px(10f), bottom = m.px(10f))
+                        .size(m.px(34f))
+                        .clip(CircleShape)
+                        .background(SettingsOk)
+                        .border(m.px(3f), Color(0xFF121116), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("GPU", style = settingsTitle(28f, 700, Color.White))
+                    Icon(Icons.Filled.Check, contentDescription = "Installed", tint = Color(0xFF0F1A14), modifier = Modifier.size(m.px(18f)))
                 }
             }
         }
-        Text(preview.name, style = settingsTitle(26f, 600), modifier = Modifier.padding(top = m.px(34f)))
-        Text(preview.subtitle, style = settingsBody(16f, 500, SettingsMuted), modifier = Modifier.padding(top = m.px(8f)))
+        Text(
+            preview.name,
+            style = settingsTitle(26f, 600),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = m.px(34f)).fillMaxWidth(),
+        )
+        Text(
+            preview.subtitle,
+            style = settingsBody(16f, 500, SettingsMuted),
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = m.px(8f)).fillMaxWidth(),
+        )
         Box(
             Modifier
                 .padding(top = m.px(22f))
@@ -701,7 +760,11 @@ private fun SettingsPhonePreview(
                 }
             }
         }
-        Text(note, style = settingsBody(15f, 500, SettingsMuted), modifier = Modifier.padding(top = m.px(16f)))
+        Text(
+            note,
+            style = settingsBody(15f, 500, SettingsMuted).copy(lineHeight = m.sp(22f)),
+            modifier = Modifier.fillMaxWidth().padding(top = m.px(16f), start = m.px(2f), end = m.px(2f)),
+        )
     }
 }
 
