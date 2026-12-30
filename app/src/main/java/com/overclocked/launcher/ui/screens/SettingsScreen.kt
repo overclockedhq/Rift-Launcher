@@ -1709,6 +1709,7 @@ fun SettingsScreen(
                     ),
                     radioNote = statusLineFor(SettingsPage.RADIO),
                     bottomClearance = 0.dp,
+                    clock24Hour = clock24Hour,
                 )
             } else if (!redesign && !searching && (page == SettingsPage.APPEARANCE || page == SettingsPage.OVERLAYS)) {
                 SettingsPreviewPane(

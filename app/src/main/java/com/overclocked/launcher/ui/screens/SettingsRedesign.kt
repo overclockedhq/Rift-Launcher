@@ -483,9 +483,14 @@ internal fun SettingsRedesignPreview(
     accounts: List<String>,
     radioNote: String,
     bottomClearance: Dp,
+    clock24Hour: Boolean = false,
 ) {
     val m = LocalSettingsMetrics.current
     val accent = LocalAccentColor.current
+    val clock = remember(clock24Hour) {
+        val pattern = if (clock24Hour) "HH:mm" else "h:mm a"
+        java.text.SimpleDateFormat(pattern, java.util.Locale.getDefault()).format(java.util.Date())
+    }
     Column(
         Modifier
             .width(m.px(380f))
@@ -520,15 +525,21 @@ internal fun SettingsRedesignPreview(
             page == SettingsPage.RADIO -> SettingsPhonePreview(
                 greet = "Rift Radio",
                 note = radioNote,
+                badge = clock,
+                badgeMono = true,
             )
             page == SettingsPage.OVERLAYS -> SettingsPhonePreview(
                 greet = "Control center",
                 note = "Accent $accentName · UI size $uiScalePercent%",
+                badge = clock,
+                badgeMono = true,
             )
             else -> SettingsPhonePreview(
                 greet = "Hello, ${userName.ifBlank { "Player One" }}",
                 note = "Accent $accentName · UI size $uiScalePercent%",
                 tileOpacity = if (solidTiles) 1f else tileOpacity,
+                badge = clock,
+                badgeMono = true,
             )
         }
     }
@@ -684,6 +695,7 @@ private fun SettingsPhonePreview(
     tileOpacity: Float = 0.8f,
     lines: List<String> = emptyList(),
     badge: String? = null,
+    badgeMono: Boolean = false,
 ) {
     val m = LocalSettingsMetrics.current
     val accent = LocalAccentColor.current
@@ -707,7 +719,11 @@ private fun SettingsPhonePreview(
                     ),
             )
             if (badge != null) {
-                Text(badge, style = settingsTitle(13f, 700), modifier = Modifier.align(Alignment.TopEnd).padding(m.px(18f)))
+                Text(
+                    badge,
+                    style = if (badgeMono) settingsMono(11f, 700, SettingsText) else settingsTitle(13f, 700),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = m.px(18f), end = m.px(20f)),
+                )
             }
             Text(
                 greet,
