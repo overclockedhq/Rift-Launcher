@@ -239,8 +239,8 @@ fun SocialPanel(
                     ) {
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                     val compact = stacked
-                    val panelW = if (embedded) maxWidth else minOf(1680.dp, maxWidth - 36.dp)
-                    val panelH = if (embedded) maxHeight else minOf(980.dp, maxHeight - 28.dp)
+                    val panelW = if (embedded) maxWidth else maxWidth - 16.dp
+                    val panelH = if (embedded) maxHeight else maxHeight - 12.dp
                     Column(
                         Modifier
                             .align(if (embedded) Alignment.TopStart else Alignment.Center)
@@ -389,12 +389,12 @@ private fun SocialTopBar(
                     ),
                 )
             }
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                NexusLogo(tint = accent, size = 26.dp)
-                Text("Social", style = riftTitle(18f, 600, Cc.Ink, 1f))
+                NexusLogo(tint = accent, size = 30.dp)
+                Text("Social", style = riftTitle(22f, 600, Cc.Ink, 1f))
             }
             Spacer(Modifier.weight(1f))
             Row(
@@ -413,7 +413,7 @@ private fun SocialTopBar(
                     count = null,
                     onClick = { onTabSelected(SocialTab.OCHQ) },
                 ) {
-                    NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = 16.dp)
+                    NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = 20.dp)
                 }
                 ServiceSeg(
                     selected = tab == SocialTab.STEAM,
@@ -427,7 +427,7 @@ private fun SocialTopBar(
                         painter = painterResource(R.drawable.ic_logo_steam),
                         contentDescription = "Steam",
                         tint = if (tab == SocialTab.STEAM) Color.White else Color(0xFFC9C6D2),
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 ServiceSeg(
@@ -442,7 +442,7 @@ private fun SocialTopBar(
                         painter = painterResource(R.drawable.ic_logo_discord),
                         contentDescription = "Discord",
                         tint = if (tab == SocialTab.DISCORD) Color.White else Color(0xFF8B93F8),
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -463,20 +463,20 @@ private fun ServiceSeg(
 ) {
     Row(
         Modifier
-            .height(32.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(99.dp))
             .background(if (selected) accent else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         icon()
-        Text(label, style = sans(13f, 700, if (selected) Color.White else idleColor))
+        Text(label, style = sans(16f, 700, if (selected) Color.White else idleColor))
         if (count != null) {
             Box(
                 Modifier
-                    .height(18.dp)
+                    .height(22.dp)
                     .clip(RoundedCornerShape(99.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .padding(horizontal = 5.dp),

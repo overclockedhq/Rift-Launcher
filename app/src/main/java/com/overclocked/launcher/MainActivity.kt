@@ -7866,7 +7866,6 @@ fun LauncherApp(
                             dockSize = dockSize,
                             dockPosition = dockPosition,
                             showShoulders = showControllerHints,
-                            opacity = dockOpacity,
                             homeFocusRequester = homeFocusRequester,
                             modifier = dockFocusMod,
                             onHome = { goHome() },

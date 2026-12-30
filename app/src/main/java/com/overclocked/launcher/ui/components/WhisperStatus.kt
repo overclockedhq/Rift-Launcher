@@ -20,31 +20,37 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 
-/** Home mockup sizes from the 960-wide B1 Whisper EQ canvas. */
+/**
+ * Compact home status-bar sizes. On the Odin 1080 canvas these sit with
+ * the cluster center near y=42 and about 44px from the screen edge.
+ */
 object WhisperHome {
-    val clusterGap = 14.dp
-    val icon = 22.dp
-    val clockSp = 19f
-    val eqHeight = 18.dp
-    val eqGap = 3.5.dp
-    val eqBar = 4.dp
-    val batteryInsideW = 40.dp
-    val batteryInsideH = 22.dp
-    val batteryInsideR = 6.dp
-    val batteryBesideW = 30.dp
-    val batteryBesideH = 16.dp
-    val batteryBesideR = 4.5.dp
-    val batteryBorder = 1.8.dp
-    val batteryNubW = 3.dp
-    val batteryNubH = 8.dp
-    val batteryNubHBeside = 6.dp
-    val batteryInsideSp = 12.5f
-    val batteryPctSp = 18f
-    val batteryPctGap = 7.dp
-    val greetSp = 30f
-    val trackSp = 24f
-    val trackNoteSp = 22f
-    val trackGap = 10.dp
+    val clusterGap = 11.dp
+    val icon = 18.dp
+    val clockSp = 16f
+    val eqHeight = 15.dp
+    val eqGap = 3.dp
+    val eqBar = 3.5.dp
+    val batteryInsideW = 34.dp
+    val batteryInsideH = 18.dp
+    val batteryInsideR = 5.dp
+    val batteryBesideW = 26.dp
+    val batteryBesideH = 14.dp
+    val batteryBesideR = 4.dp
+    val batteryBorder = 1.6.dp
+    val batteryNubW = 2.5.dp
+    val batteryNubH = 7.dp
+    val batteryNubHBeside = 5.5.dp
+    val batteryInsideSp = 11f
+    val batteryPctSp = 15f
+    val batteryPctGap = 6.dp
+    val greetSp = 17f
+    val dateSp = 12f
+    val trackSp = 16f
+    val trackNoteSp = 15f
+    val trackGap = 8.dp
+    val barHeight = 40.dp
+    val edgeInset = 22.dp
 }
 
 /** Control Center mockup sizes from the 1920-wide B1 Whisper EQ canvas. */

@@ -1,9 +1,13 @@
 package com.overclocked.launcher.ui.theme
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.interaction.FocusInteraction
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.material3.ripple
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,23 +19,28 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DelegatingNode
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.FocusOutlineStyle
 import kotlinx.coroutines.launch
 import kotlin.math.min
+
+private val FocusTraceEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
 /**
  * The stick-focus indicator (v0.1.8, item 2): an OUTLINE around the
@@ -95,24 +104,50 @@ private class FocusOutlineNode(
     }
 
     private var focused by mutableStateOf(false)
+    private val trace = Animatable(0f)
+    private val pulse = Animatable(0f)
 
     override fun onAttach() {
         coroutineScope.launch {
             interactionSource.interactions.collect { interaction ->
                 when (interaction) {
-                    is FocusInteraction.Focus -> focused = true
-                    is FocusInteraction.Unfocus -> focused = false
+                    is FocusInteraction.Focus -> {
+                        focused = true
+                        startTrace()
+                    }
+                    is FocusInteraction.Unfocus -> {
+                        focused = false
+                        coroutineScope.launch {
+                            trace.snapTo(0f)
+                            pulse.snapTo(0f)
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    private fun startTrace() {
+        coroutineScope.launch {
+            val reduce = currentValueOf(LocalReduceEffects)
+            if (reduce) {
+                trace.snapTo(1f)
+                pulse.snapTo(1f)
+            } else {
+                trace.snapTo(0f)
+                pulse.snapTo(0f)
+                launch { trace.animateTo(1f, tween(300, easing = FocusTraceEase)) }
+                launch { pulse.animateTo(1f, tween(300, easing = FocusTraceEase)) }
             }
         }
     }
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        if (focused && currentValueOf(LocalFocusOutlineReady)) {
+        if (focused && currentValueOf(LocalFocusOutlineReady) && trace.value > 0f) {
             val pack = com.overclocked.launcher.data.RiftThemeLive.pack
             if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
-                drawFocusOutline(color, style, thicknessDp)
+                drawSharedFocusOutline(color, style, thicknessDp, 16.dp.toPx(), 3.dp.toPx(), trace.value, pulse.value)
             } else {
                 drawThemedFocus(pack, color, thicknessDp, 16.dp.toPx())
             }
@@ -151,25 +186,119 @@ val LocalFocusOutlineReady = staticCompositionLocalOf { true }
  * they are not focus targets, and adding it would create a spurious
  * focus stop.
  */
-fun Modifier.focusOutline(cornerRadius: androidx.compose.ui.unit.Dp = 16.dp): Modifier = composed {
+fun Modifier.focusOutline(
+    cornerRadius: Dp = 16.dp,
+    focused: Boolean? = null,
+    outset: Dp = 3.dp,
+): Modifier = composed {
     val color = LocalFocusOutlineColor.current
     val style = LocalFocusOutlineStyle.current
     val thicknessDp = LocalFocusOutlineThickness.current
     val ready = LocalFocusOutlineReady.current
-    var focused by remember { mutableStateOf(false) }
+    val reduce = LocalReduceEffects.current
+    var ownFocused by remember { mutableStateOf(false) }
+    val focusedNow = focused ?: ownFocused
+    val trace = remember { Animatable(0f) }
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(focusedNow, reduce) {
+        if (focusedNow) {
+            if (reduce) {
+                trace.snapTo(1f)
+                pulse.snapTo(1f)
+            } else {
+                trace.snapTo(0f)
+                pulse.snapTo(0f)
+                launch { trace.animateTo(1f, tween(300, easing = FocusTraceEase)) }
+                launch { pulse.animateTo(1f, tween(300, easing = FocusTraceEase)) }
+            }
+        } else {
+            trace.snapTo(0f)
+            pulse.snapTo(0f)
+        }
+    }
     this
-        .onFocusChanged { focused = it.isFocused }
+        .then(if (focused == null) Modifier.onFocusChanged { ownFocused = it.isFocused } else Modifier)
+        .graphicsLayer { clip = false }
         .drawWithContent {
             drawContent()
-            if (focused && ready) {
+            if (ready && trace.value > 0f) {
                 val pack = com.overclocked.launcher.data.RiftThemeLive.pack
                 if (pack.id == com.overclocked.launcher.data.RiftThemePack.GLASS_ID) {
-                    drawFocusOutline(color, style, thicknessDp, cornerRadius.toPx())
+                    drawSharedFocusOutline(
+                        color, style, thicknessDp, cornerRadius.toPx(), outset.toPx(),
+                        trace.value, pulse.value
+                    )
                 } else {
                     drawThemedFocus(pack, color, thicknessDp, cornerRadius.toPx())
                 }
             }
         }
+}
+
+/** Glass focus mark. FULL traces the All Apps ring; other user styles stay as chosen. */
+internal fun DrawScope.drawSharedFocusOutline(
+    color: Color,
+    style: FocusOutlineStyle,
+    thicknessDp: Float,
+    cornerRadiusPx: Float,
+    outsetPx: Float,
+    trace: Float,
+    pulse: Float,
+) {
+    if (style == FocusOutlineStyle.FULL) {
+        drawTracingFocusOutline(color, thicknessDp, cornerRadiusPx, outsetPx, trace, pulse)
+    } else {
+        drawFocusOutline(color, style, thicknessDp, cornerRadiusPx)
+    }
+}
+
+/** All Apps trace: dark halo, accent stroke that draws around the shape, short pulse. */
+internal fun DrawScope.drawTracingFocusOutline(
+    color: Color,
+    thicknessDp: Float,
+    cornerRadiusPx: Float,
+    outsetPx: Float,
+    trace: Float,
+    pulse: Float,
+) {
+    val strokePx = thicknessDp.dp.toPx()
+    val haloPx = strokePx * 2f
+    val gap = outsetPx.coerceAtLeast(strokePx)
+    val left = -gap
+    val top = -gap
+    val right = size.width + gap
+    val bottom = size.height + gap
+    val radius = (cornerRadiusPx + gap).coerceAtMost(min(right - left, bottom - top) / 2f)
+    val path = Path().apply {
+        addRoundRect(
+            RoundRect(
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+                cornerRadius = CornerRadius(radius, radius)
+            )
+        )
+    }
+    drawPath(path, Color(0xB8121116), style = Stroke(haloPx, cap = StrokeCap.Round))
+    val measure = PathMeasure()
+    measure.setPath(path, false)
+    val drawn = Path()
+    measure.getSegment(0f, measure.length * trace.coerceIn(0f, 1f), drawn, true)
+    drawPath(drawn, color, style = Stroke(strokePx, cap = StrokeCap.Round))
+    if (pulse < 1f) {
+        val expand = 0.98f + 0.22f * pulse
+        val pulseAlpha = 0.65f * (1f - pulse)
+        val w = (right - left) * expand
+        val h = (bottom - top) * expand
+        drawRoundRect(
+            color = color.copy(alpha = pulseAlpha),
+            topLeft = Offset(left + (right - left - w) / 2f, top + (bottom - top - h) / 2f),
+            size = Size(w, h),
+            cornerRadius = CornerRadius(radius * expand, radius * expand),
+            style = Stroke(strokePx * 0.5f)
+        )
+    }
 }
 
 /** Draw the outline for [style] inside the item's bounds. Shared by

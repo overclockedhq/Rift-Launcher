@@ -341,14 +341,15 @@ fun LauncherTopBar(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .height(120.dp)
+                    .height(88.dp)
                     .background(TopBarScrim)
             )
         }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 34.dp, end = 34.dp, top = 22.dp, bottom = 14.dp),
+            .height(WhisperHome.barHeight)
+            .padding(start = WhisperHome.edgeInset, end = WhisperHome.edgeInset),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -356,16 +357,11 @@ fun LauncherTopBar(
             Row(
                 Modifier
                     .weight(1f, fill = false)
+                    .fillMaxHeight()
                     .focusProperties { canFocus = false }
                     .pointerInput(Unit) { detectTapGestures(onLongPress = { onLongPressGreeting() }) },
-                verticalAlignment = Alignment.Bottom
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // R2 Bug 8 (Dec 20): one-line header. The
-                // date sits inline after the name in muted
-                // type on the greeting's baseline; the old
-                // subline ("Sunday, Dec 20 · Home · Page 1
-                // of 2") is gone — page dots already carry
-                // the page position.
                 HomeGreetingOrTrack(greeting = greeting, greetingSubline = greetingSubline)
             }
         } else if (title != null) {
@@ -460,19 +456,18 @@ private fun HomeGreetingOrTrack(greeting: String, greetingSubline: String?) {
         Text(
             greeting,
             style = riftTitle(WhisperHome.greetSp, 700, Color.White).copy(
-                letterSpacing = (-0.6f).sp,
+                letterSpacing = (-0.3f).sp,
                 shadow = shadow,
             ),
             maxLines = 1,
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             greetingSubline ?: java.time.LocalDate.now().format(
                 java.time.format.DateTimeFormatter.ofPattern("EEEE, MMM d")
             ),
-            style = sans(12.5f, 600, OverclockedColors.TextMuted),
+            style = sans(WhisperHome.dateSp, 600, OverclockedColors.TextMuted),
             maxLines = 1,
-            modifier = Modifier.padding(bottom = 3.dp)
         )
     }
 }

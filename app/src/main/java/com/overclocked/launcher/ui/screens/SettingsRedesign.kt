@@ -37,6 +37,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -178,9 +182,18 @@ internal fun SettingsRedesignRail(
     val containerFocus = remember { FocusRequester() }
     val fieldFocus = remember { FocusRequester() }
     val pages = SettingsPage.entries
-    val selectedIndex = pages.indexOf(page).coerceAtLeast(0)
+    val density = LocalDensity.current
+    var railTop by remember { mutableFloatStateOf(0f) }
+    val titleCenters = remember { mutableStateMapOf<SettingsPage, Float>() }
+    val barHeightPx = with(density) { m.px(34f).toPx() }
+    val measuredCenter = titleCenters[page]
+    val markTarget = if (measuredCenter != null && railTop > 0f) {
+        with(density) { (measuredCenter - railTop - barHeightPx / 2f).toDp() }
+    } else {
+        m.px(22f + pages.indexOf(page).coerceAtLeast(0) * 66f + 16f)
+    }
     val markY by animateDpAsState(
-        targetValue = m.px(22f + selectedIndex * 66f + 16f),
+        targetValue = markTarget,
         animationSpec = tween(if (reduce) 0 else 300, easing = SettingsEase),
         label = "settingsCatMark",
     )
@@ -263,7 +276,12 @@ internal fun SettingsRedesignRail(
                 )
             }
         }
-        Box(Modifier.padding(top = m.px(22f)).weight(1f)) {
+        Box(
+            Modifier
+                .padding(top = m.px(22f))
+                .weight(1f)
+                .onGloballyPositioned { railTop = it.boundsInRoot().top }
+        ) {
             Box(
                 Modifier
                     .offset(y = markY)
@@ -291,7 +309,6 @@ internal fun SettingsRedesignRail(
                             .fillMaxWidth()
                             .height(m.px(66f))
                             .clip(RoundedCornerShape(m.px(14f)))
-                            .background(if (selected) Color.White.copy(alpha = 0.05f) else Color.Transparent)
                             .focusRequester(tabFocusRequesters.getOrPut(tab.name) { FocusRequester() })
                             .onFocusChanged { if (it.isFocused) onTabFocusLanded(tab.name) }
                             .focusOutline()
@@ -307,6 +324,9 @@ internal fun SettingsRedesignRail(
                                 style = settingsTitle(if (feature) 20f else 21f, 600, titleColor),
                                 maxLines = if (feature) 2 else 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.onGloballyPositioned { coords ->
+                                    titleCenters[tab] = coords.boundsInRoot().top + coords.size.height / 2f
+                                },
                             )
                             if (feature) {
                                 Text(

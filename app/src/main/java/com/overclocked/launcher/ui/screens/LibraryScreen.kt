@@ -12,6 +12,12 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable as foundationClickable
+import androidx.compose.foundation.combinedClickable as foundationCombinedClickable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.positionInParent
 import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1826,7 +1832,8 @@ fun LibraryScreen(
                     RecommendedDriverChips(
                         system = system,
                         consoleDefaultEmulator = systemEmulator,
-                        showLabel = true
+                        showLabel = true,
+                        openRows = true
                     )
                 },
                 libraryBody = {
@@ -2270,8 +2277,10 @@ internal fun ConsoleGamesMenu(
 internal fun RecommendedDriverChips(
     system: GameSystem?,
     consoleDefaultEmulator: String,
-    showLabel: Boolean = true
+    showLabel: Boolean = true,
+    openRows: Boolean = false
 ) {
+    val accent = LocalAccentColor.current
     val menuContext = LocalContext.current
     val menuDriversCache by DownloadsHub.drivers(menuContext)
         .collectAsState(initial = DriversCache(null, null, 0L, false))
@@ -2372,13 +2381,72 @@ internal fun RecommendedDriverChips(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (showLabel) {
-            Text(
-                "Recommended drivers",
-                style = com.overclocked.launcher.controlcenter.sans(11f, 800, OverclockedColors.TextMuted),
-                modifier = Modifier.padding(start = 4.dp)
-            )
+            if (openRows) {
+                Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)) {
+                    Text(
+                        "RECOMMENDED DRIVERS",
+                        style = com.overclocked.launcher.controlcenter.mono(11f, 700, accent, 0.16f),
+                        maxLines = 1
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.09f)))
+                }
+            } else {
+                Text(
+                    "Recommended drivers",
+                    style = com.overclocked.launcher.controlcenter.sans(11f, 800, OverclockedColors.TextMuted),
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
         }
-        FlowRow(
+        if (openRows) {
+            Column(Modifier.fillMaxWidth()) {
+                recommended.forEach { rec ->
+                    val driver = DownloadsHub.driverById(menuDriversCache.drivers.orEmpty(), rec.driverId)
+                    val resolved = driver?.let { DownloadsHub.resolveRecommendedAsset(it, menuGpu?.gen) }
+                    val isDownloaded = downloadedDriverIds.contains(rec.driverId)
+                    val task = resolved?.let { downloadTasks[DownloadManager.driverTaskId(it.second.url)] }
+                    val displayName = DownloadsHub.recommendedDisplayName(rec, driver, menuGpu?.gen)
+                    val label = when (task?.status) {
+                        DownloadManager.Status.DOWNLOADING ->
+                            if (task.progress >= 0f) "$displayName ${(task.progress * 100).toInt()}%" else "$displayName …"
+                        DownloadManager.Status.QUEUED -> "$displayName Queued"
+                        else -> displayName
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .foundationClickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {
+                                if (resolved != null) {
+                                    if (task?.isActive == true) {
+                                        DownloadManager.cancel(task.id)
+                                    } else {
+                                        val taskId = DownloadManager.driverTaskId(resolved.second.url)
+                                        armedDriverTasks.add(taskId)
+                                        dlLog("armed $taskId at tap on ${system.name}; enqueueing ${resolved.second.name}")
+                                        DownloadManager.enqueueDriver(menuContext, resolved.second)
+                                    }
+                                }
+                            }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            if (isDownloaded) "✓" else "↓",
+                            style = com.overclocked.launcher.controlcenter.sans(16f, 700, if (isDownloaded) com.overclocked.launcher.controlcenter.Cc.Ok else OverclockedColors.TextMuted)
+                        )
+                        Text(
+                            label,
+                            style = com.overclocked.launcher.controlcenter.sans(15f, 500, OverclockedColors.TextPrimary),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.07f)))
+                }
+            }
+        } else FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
         ) {
@@ -2626,7 +2694,22 @@ internal fun ConsoleGamesBody(
         // the huge gap Chris saw). FlowRow is already the
         // established pattern for this (ControlCenterPanel,
         // ArtworkScreen).
-        FlowRow(
+        if (variantA) {
+            ConsoleOpenToolbar(
+                layout = effectiveLayout,
+                sortMode = sortMode,
+                artMode = artMode,
+                onView = { mode ->
+                    if (mode == GamesViewMode.COVER_FLOW) onCoverFlowHereChanged(true)
+                    else {
+                        onCoverFlowHereChanged(false)
+                        onLayoutSelected(mode)
+                    }
+                },
+                onSort = onSortModeSelected,
+                onArt = onArtModeSelected
+            )
+        } else FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
@@ -2790,8 +2873,8 @@ internal fun ConsoleGamesBody(
                 // count (Bug 16).
                 columns = GridCells.Fixed(if (variantA) 4 else artSize.columns),
                 state = gridState,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (variantA) 16.dp else 8.dp),
+                verticalArrangement = Arrangement.spacedBy(if (variantA) 14.dp else 8.dp),
                 modifier = Modifier.fillMaxWidth().weight(1f)
             ) {
                 items(displayGames.size, key = { displayGames[it].id }, contentType = { "game" }) { idx ->
@@ -2822,6 +2905,7 @@ internal fun ConsoleGamesBody(
                         // games; mockup meta under the title.
                         isNew = variantA && isNewGame(firstSeen),
                         metaText = if (variantA) gameMetaText(playtime["game:${game.id}"], firstSeen) else null,
+                        openTile = variantA,
                         onClick = { onLaunchGame(game) },
                         onLongClick = { onLongPressGame(game) },
                         onYPress = { onYPressGame(game) },
@@ -3246,6 +3330,7 @@ private fun ConsoleGameGridTile(
     // meta line replacing the hours line when present.
     isNew: Boolean = false,
     metaText: String? = null,
+    openTile: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     // v0.4.5 (wave 1): Y opens the game's detail menu.
@@ -3269,6 +3354,29 @@ private fun ConsoleGameGridTile(
     // Dual screen: drop this game's hover hero once its tile leaves the screen.
     androidx.compose.runtime.DisposableEffect(game.id) {
         onDispose { com.overclocked.launcher.data.DualScreenBus.clearHover(game.id) }
+    }
+    if (openTile) {
+        OpenConsoleGameTile(
+            game = game,
+            art = art,
+            logo = logo,
+            artworkFit = artworkFit,
+            aspectRatio = aspectRatio,
+            metaText = metaText,
+            isNew = isNew,
+            isFavorite = isFavorite,
+            resumeIndicator = resumeIndicator,
+            resumeUi = resumeUi,
+            resumeKey = resumeKey,
+            resumeFocused = resumeFocused,
+            onResumeFocus = { resumeFocused = it },
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onYPress = onYPress,
+            ySuspended = ySuspended,
+            modifier = modifier
+        )
+        return
     }
     Card(
         shape = com.overclocked.launcher.ui.theme.themeTileShape(12.dp),
@@ -3406,6 +3514,280 @@ private fun ConsoleGameGridTile(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleOpenToolbar(
+    layout: GamesViewMode,
+    sortMode: LibrarySortMode,
+    artMode: LibraryArtMode,
+    onView: (GamesViewMode) -> Unit,
+    onSort: (LibrarySortMode) -> Unit,
+    onArt: (LibraryArtMode) -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp, bottom = 16.dp)
+            .drawBehind {
+                drawLine(
+                    Color.White.copy(alpha = 0.09f),
+                    Offset(0f, size.height),
+                    Offset(size.width, size.height),
+                    strokeWidth = 1.dp.toPx()
+                )
+            },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        ConsoleOpenTabGroup(
+            label = "VIEW",
+            options = listOf("Grid", "List", "Cover Flow"),
+            selected = when (layout) {
+                GamesViewMode.GRID -> 0
+                GamesViewMode.LIST -> 1
+                GamesViewMode.COVER_FLOW -> 2
+            },
+            accent = accent,
+            reduce = reduce,
+            onSelect = { index ->
+                onView(
+                    when (index) {
+                        1 -> GamesViewMode.LIST
+                        2 -> GamesViewMode.COVER_FLOW
+                        else -> GamesViewMode.GRID
+                    }
+                )
+            }
+        )
+        ConsoleOpenTabGroup(
+            label = "SORT",
+            options = LibrarySortMode.entries.map { it.label },
+            selected = LibrarySortMode.entries.indexOf(sortMode).coerceAtLeast(0),
+            accent = accent,
+            reduce = reduce,
+            onSelect = { onSort(LibrarySortMode.entries[it]) }
+        )
+        ConsoleOpenTabGroup(
+            label = "ART",
+            options = LibraryArtMode.entries.map { it.label },
+            selected = LibraryArtMode.entries.indexOf(artMode).coerceAtLeast(0),
+            accent = accent,
+            reduce = reduce,
+            onSelect = { onArt(LibraryArtMode.entries[it]) }
+        )
+    }
+}
+
+@Composable
+private fun ConsoleOpenTabGroup(
+    label: String,
+    options: List<String>,
+    selected: Int,
+    accent: Color,
+    reduce: Boolean,
+    onSelect: (Int) -> Unit,
+) {
+    val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val target = positions[selected]
+    val underlineX by animateFloatAsState(
+        targetValue = target?.first ?: 0f,
+        animationSpec = tween(if (reduce) 0 else 280, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
+        label = "console-tab-x"
+    )
+    val underlineW by animateFloatAsState(
+        targetValue = target?.second ?: 0f,
+        animationSpec = tween(if (reduce) 0 else 280, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
+        label = "console-tab-w"
+    )
+    Column {
+        Text(
+            label,
+            style = com.overclocked.launcher.controlcenter.mono(11f, 700, OverclockedColors.TextMuted, 0.16f),
+            maxLines = 1
+        )
+        Box(Modifier.padding(top = 6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                options.forEachIndexed { index, option ->
+                    var focused by remember { mutableStateOf(false) }
+                    Text(
+                        option,
+                        style = com.overclocked.launcher.controlcenter.sans(
+                            15f,
+                            600,
+                            if (index == selected || focused) Color.White else Color(0xFF8F8D99)
+                        ),
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                            }
+                            .onFocusChanged { focused = it.isFocused }
+                            .foundationClickable(
+                                indication = null,
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            ) { onSelect(index) }
+                            .padding(top = 4.dp, bottom = 10.dp),
+                        maxLines = 1
+                    )
+                }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .offset { IntOffset(underlineX.roundToInt(), 0) }
+                    .width(with(LocalDensity.current) { underlineW.toDp() })
+                    .height(3.dp)
+                    .background(accent, RoundedCornerShape(3.dp))
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OpenConsoleGameTile(
+    game: GameEntry,
+    art: androidx.compose.ui.graphics.ImageBitmap?,
+    logo: androidx.compose.ui.graphics.ImageBitmap?,
+    artworkFit: com.overclocked.launcher.data.ArtworkFit,
+    aspectRatio: Float,
+    metaText: String?,
+    isNew: Boolean,
+    isFavorite: Boolean,
+    resumeIndicator: Boolean,
+    resumeUi: com.overclocked.launcher.ui.components.ResumeUiState?,
+    resumeKey: String,
+    resumeFocused: Boolean,
+    onResumeFocus: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onYPress: (() -> Unit)?,
+    ySuspended: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = tween(if (reduce) 0 else 200),
+        label = "console-tile-scale"
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .onPreviewKeyEvent { e ->
+                if (e.key != androidx.compose.ui.input.key.Key.ButtonY || ySuspended) return@onPreviewKeyEvent false
+                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                    onYPress?.invoke()
+                }
+                true
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                onResumeFocus(it.isFocused)
+            }
+            .foundationCombinedClickable(
+                indication = null,
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspectRatio)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    clip = false
+                    shadowElevation = if (focused) 18f else 0f
+                    this.shape = shape
+                    ambientShadowColor = accent.copy(alpha = 0.35f)
+                    spotShadowColor = accent.copy(alpha = 0.35f)
+                }
+                .focusOutline(cornerRadius = 14.dp, focused = focused, outset = 4.dp)
+                .clip(shape)
+                .registerResumeTile(resumeKey)
+        ) {
+            if (art != null) {
+                com.overclocked.launcher.ui.components.ArtworkImage(
+                    bitmap = art,
+                    fit = artworkFit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    Modifier.fillMaxSize().background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(accent.copy(alpha = 0.30f), Color.Transparent)
+                        )
+                    )
+                )
+            }
+            if (logo != null) {
+                androidx.compose.foundation.Image(
+                    bitmap = logo,
+                    contentDescription = game.title,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(10.dp)
+                )
+            }
+            if (resumeIndicator && resumeUi != null) {
+                com.overclocked.launcher.ui.components.RunningIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                )
+                if (resumeFocused) {
+                    com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
+                }
+            }
+            if (isNew) {
+                Box(
+                    Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .background(accent, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        "NEW",
+                        style = com.overclocked.launcher.controlcenter.mono(8.5f, 800, accent.readableOn(), 0.08f),
+                        maxLines = 1
+                    )
+                }
+            }
+            if (isFavorite) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                        .size(26.dp)
+                        .background(Color.Black.copy(alpha = 0.55f), CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Star, contentDescription = "Favorite", tint = OverclockedColors.Warn, modifier = Modifier.size(15.dp))
+                }
+            }
+        }
+        Text(
+            game.title,
+            style = com.overclocked.launcher.controlcenter.sans(15f, 600, OverclockedColors.TextPrimary),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        if (metaText != null) {
+            Text(
+                metaText,
+                style = com.overclocked.launcher.controlcenter.sans(13f, 500, OverclockedColors.TextMuted),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp)
+            )
         }
     }
 }
