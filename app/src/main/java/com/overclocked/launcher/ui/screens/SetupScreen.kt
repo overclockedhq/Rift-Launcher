@@ -33,6 +33,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,15 +49,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.overclocked.launcher.data.AppLanguages
+import com.overclocked.launcher.data.DiscordLinkState
+import com.overclocked.launcher.data.DiscordSocial
 import com.overclocked.launcher.data.LauncherDataFolder
 import com.overclocked.launcher.data.MetadataAggregator
 import com.overclocked.launcher.data.MetadataCredentials
 import com.overclocked.launcher.data.Permissions
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.ScreenScraperCreds
+import com.overclocked.launcher.data.SteamAuth
 import com.overclocked.launcher.data.SteamGridDb
 import com.overclocked.launcher.ui.components.Kicker
+import com.overclocked.launcher.ui.components.NexusSetupStep
 import com.overclocked.launcher.ui.components.StableTextField
+import com.overclocked.launcher.ui.components.SteamQrSignIn
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.OverclockedColors
 import com.overclocked.launcher.ui.theme.OverclockedTypography
@@ -87,8 +94,9 @@ import kotlinx.coroutines.launch
  *    scrape right here, plus ScreenScraper, TheGamesDB, MobyGames,
  *    IGDB and EmuMovies). Same storage as Settings → Artwork &
  *    SteamGridDB, so entering a key here is entering it there.
- *    Discord and Steam sign-in deliberately stay out of setup —
- *    they live in the social panel.
+ * 8. Accounts — optional Nexus sign-in (Overclocked HQ), plus
+ *    Steam and Discord linking. Nexus lives in [NexusSetupStep]
+ *    so a later wizard redesign can keep that piece unchanged.
  *
  * Every step is skippable (Skip on each step), nothing blocks the
  * launcher, and the whole wizard re-runs from Settings
@@ -177,7 +185,8 @@ fun SetupScreen(
         "Profile name",
         "ROM folder",
         "Launcher data folder",
-        "Scrapers"
+        "Scrapers",
+        "Accounts"
     )
     // v0.2.0, item 4: saveable, so returning from a system page
     // (e.g. the default-home picker) resumes the wizard where the
@@ -357,7 +366,7 @@ fun SetupScreen(
                 dataFolderUri = dataFolderUri,
                 onPickDataFolder = { dataFolderPicker.launch(null) }
             )
-            else -> WizardStepScrapers(
+            6 -> WizardStepScrapers(
                 steamGridDbKey = steamGridDbKey,
                 onSteamGridDbKeyChanged = onSteamGridDbKeyChanged,
                 onTestApiKey = onTestApiKey,
@@ -367,6 +376,7 @@ fun SetupScreen(
                 scrapeProgress = scrapeProgress,
                 onScrapeAll = onScrapeAll
             )
+            else -> WizardStepAccounts()
         }
         }
 
@@ -568,8 +578,8 @@ private fun WizardStepDataFolder(
  * prefill when the wizard re-runs, and secret fields are masked
  * the same way the Settings dialogs mask them. Test buttons match
  * Settings (EmuMovies has none — its endpoint is unverified).
- * Discord and Steam sign-in are deliberately absent: they live in
- * the social panel. The whole step is skippable like every other.
+ * Account linking lives on the Accounts step. The whole step is
+ * skippable like every other.
  */
 @Composable
 private fun WizardStepScrapers(
@@ -1144,6 +1154,128 @@ private fun WizardStepPermissions(
     }
 
     com.overclocked.launcher.ui.components.SetupDriverFolderCard()
+}
+
+/**
+ * Optional account linking. Nexus is the featured piece; Steam and
+ * Discord stay skippable the same way they are in the Social hub.
+ */
+@Composable
+private fun WizardStepAccounts() {
+    val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val discordState by DiscordSocial.linkState.collectAsState()
+    var steamTokens by remember { mutableStateOf(SteamAuth.loadTokens(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    LaunchedEffect(Unit) {
+        DiscordSocial.init(context)
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) steamTokens = SteamAuth.loadTokens(context)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Text(
+        "Accounts",
+        style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        "Link Nexus, Steam, and Discord if you want them. Every link is optional, and you can do this later from the Social hub or Settings.",
+        style = OverclockedTypography.bodyMedium,
+        color = OverclockedColors.TextMuted
+    )
+    Spacer(modifier = Modifier.height(16.dp))
+    NexusSetupStep()
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                "Steam",
+                style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Optional. Sign in with the Steam app to see friends in the Social hub.",
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            if (steamTokens != null) {
+                Text(
+                    "Steam is signed in on this handheld.",
+                    style = OverclockedTypography.bodyLarge,
+                    color = accent
+                )
+            } else {
+                SteamQrSignIn(
+                    onSignedIn = { _, _ -> steamTokens = SteamAuth.loadTokens(context) },
+                    qrSizeDp = 140.dp
+                )
+            }
+        }
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.theme.tileCardColor()),
+        border = com.overclocked.launcher.ui.theme.TileBorder,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                "Discord",
+                style = com.overclocked.launcher.controlcenter.riftTitle(22f, 800, OverclockedColors.TextPrimary)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Optional. Link Discord to see friends and messages in the Social hub.",
+                style = OverclockedTypography.bodyMedium,
+                color = OverclockedColors.TextMuted
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            when (val state = discordState) {
+                is DiscordLinkState.Linked -> Text(
+                    "Linked as ${state.username}",
+                    style = OverclockedTypography.bodyLarge,
+                    color = accent
+                )
+                DiscordLinkState.NotConfigured -> Text(
+                    "Discord is not ready to link on this build. You can try later from the Social hub.",
+                    style = OverclockedTypography.bodyMedium,
+                    color = OverclockedColors.TextMuted
+                )
+                is DiscordLinkState.Error -> {
+                    Text(state.message, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = { DiscordSocial.beginLink(context) },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent)
+                    ) {
+                        Text("Link Discord", color = accent.readableOn(), style = OverclockedTypography.labelLarge)
+                    }
+                }
+                DiscordLinkState.NotLinked -> Button(
+                    onClick = { DiscordSocial.beginLink(context) },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent)
+                ) {
+                    Text("Link Discord", color = accent.readableOn(), style = OverclockedTypography.labelLarge)
+                }
+            }
+        }
+    }
 }
 
 private data class SetupItem(

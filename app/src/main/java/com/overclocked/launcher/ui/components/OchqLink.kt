@@ -2,12 +2,15 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -24,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.controlcenter.Cc
 import com.overclocked.launcher.controlcenter.ccClick
@@ -42,6 +46,8 @@ import kotlinx.coroutines.delay
 fun OchqLinkFlow(
     onLinked: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    qrSize: Dp = if (compact) 132.dp else 196.dp,
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
@@ -91,7 +97,7 @@ fun OchqLinkFlow(
                 Text("Requesting a Nexus code", style = sans(13f, 700, Cc.Muted))
             }
             is OchqLinkUi.Showing -> {
-                Text("Sign in to Nexus", style = riftTitle(16f, 800))
+                Text("Sign in to Nexus", style = riftTitle(if (compact) 15f else 16f, 800))
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Scan the QR code, or open ${state.code.verificationUri} and enter this code.",
@@ -99,23 +105,41 @@ fun OchqLinkFlow(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
-                Spacer(Modifier.height(12.dp))
-                if (state.bitmap != null) {
-                    Image(
-                        bitmap = state.bitmap,
-                        contentDescription = "Nexus sign-in QR code",
-                        modifier = Modifier
-                            .size(196.dp)
-                            .background(Color.White, RoundedCornerShape(12.dp))
-                            .padding(8.dp),
-                    )
-                    Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+                val qr = @Composable {
+                    if (state.bitmap != null) {
+                        Image(
+                            bitmap = state.bitmap,
+                            contentDescription = "Nexus sign-in QR code",
+                            modifier = Modifier
+                                .size(qrSize)
+                                .background(Color.White, RoundedCornerShape(12.dp))
+                                .padding(8.dp),
+                        )
+                    }
                 }
-                Text(state.code.userCode, style = mono(28f, 800, Color.White))
-                Spacer(Modifier.height(6.dp))
-                Text(state.code.verificationUri.removePrefix("https://"), style = sans(12.5f, 700, accent))
-                Spacer(Modifier.height(10.dp))
-                Text("Waiting for approval", style = sans(12f, 600, Cc.Muted))
+                val details = @Composable {
+                    Text(state.code.userCode, style = mono(if (compact) 22f else 28f, 800, Color.White))
+                    Spacer(Modifier.height(6.dp))
+                    Text(state.code.verificationUri.removePrefix("https://"), style = sans(12.5f, 700, accent))
+                    Spacer(Modifier.height(8.dp))
+                    Text("Waiting for approval", style = sans(12f, 600, Cc.Muted))
+                }
+                if (compact) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        qr()
+                        Spacer(Modifier.width(14.dp))
+                        Column(horizontalAlignment = Alignment.Start) { details() }
+                    }
+                } else {
+                    qr()
+                    Spacer(Modifier.height(12.dp))
+                    details()
+                }
             }
             OchqLinkUi.Finishing -> {
                 CircularProgressIndicator(color = accent, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
