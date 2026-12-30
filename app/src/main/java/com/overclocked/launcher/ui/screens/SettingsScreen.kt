@@ -459,6 +459,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("ochq_last_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Last synced", "When Nexus last accepted a Gamer Card sync", "time"),
     SettingEntry("ochq_sync_now", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sync now", "Upload this handheld's Gamer Card now", "upload"),
     SettingEntry("ochq_sign_out", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sign out", "Unlink this handheld and clear the saved token", "disconnect"),
+    SettingEntry("ochq_compat_prompts", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Ask how games ran", "After a session of about 10 minutes, offer a one-tap compatibility report", "compat report rating"),
     SettingEntry("ochq_preview_invite", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Preview invite", "Show the one-time Nexus invite popup", "preview invite onboarding"),
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
     SettingEntry("controller_hints", SettingsPage.SYSTEM, "Controller", name = "Controller hints", description = "Show bottom-right button hints (RB/LB, A, Y, R2)"),
@@ -4094,7 +4095,7 @@ private fun SettingsEntryContent(
             }
             if (!inSearch && OchqSettingsUiState.expanded) {
                 val children = if (hq.linked) {
-                    listOf("ochq_username", "ochq_device", "ochq_sync", "ochq_last_sync", "ochq_sync_now", "ochq_sign_out", "ochq_preview_invite")
+                    listOf("ochq_username", "ochq_device", "ochq_sync", "ochq_last_sync", "ochq_sync_now", "ochq_compat_prompts", "ochq_sign_out", "ochq_preview_invite")
                 } else {
                     listOf("ochq_sign_in", "ochq_preview_invite")
                 }
@@ -4123,6 +4124,16 @@ private fun SettingsEntryContent(
         "ochq_sync_now" -> {
             val hq by Ochq.state.collectAsState()
             row({ Ochq.requestSync(context) }) { SettingsValueTrailing(if (hq.syncing) "Syncing" else "Sync") }
+        }
+        "ochq_compat_prompts" -> {
+            val on = com.overclocked.launcher.data.CompatReportStore.promptsEnabled(context) &&
+                !com.overclocked.launcher.data.CompatReportStore.neverAsk(context)
+            row {
+                SettingsToggle(on) { enabled ->
+                    com.overclocked.launcher.data.CompatReportStore.setPromptsEnabled(context, enabled)
+                    if (enabled) com.overclocked.launcher.data.CompatReportStore.setNeverAsk(context, false)
+                }
+            }
         }
         "ochq_sign_out" -> {
             val scope = rememberCoroutineScope()
@@ -4289,6 +4300,19 @@ private fun DownloadsEntryContent(
         .collectAsState(initial = UpdateSchedule.Schedule())
     var detectedGpu by remember { mutableStateOf<DetectedGpu?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    val customDriverFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            com.overclocked.launcher.data.DriverFolders.takeRead(context, uri)
+            com.overclocked.launcher.data.DriverFolders.addLinked(context, uri.toString(), writable = false)
+        }
+    }
     // Concurrent downloads: DownloadManager owns the queue (3 at
     // once, extras wait); rows render their own task state and a
     // tap on an active row cancels just that download.
@@ -4668,6 +4692,7 @@ private fun DownloadsEntryContent(
                     color = OverclockedColors.TextMuted,
                     modifier = Modifier.padding(top = 4.dp)
                 )
+                com.overclocked.launcher.ui.components.DriverFolderSettingsBlock()
             }
     if (driverDetail != null) {
         DriverVersionsDialog(

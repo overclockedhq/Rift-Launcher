@@ -113,6 +113,16 @@ class LiveStats(private val context: Context) {
         return mine.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 
+    /**
+     * Real game FPS from SurfaceFlinger or a measured_fps sysfs node.
+     * Null when this device has no real game-frame source. Used by
+     * session recording even while the overlay is hidden.
+     */
+    fun sampleGameFps(): Int? {
+        val (fps, source) = screenFps()
+        return fps.takeIf { source == FpsSource.GAME_FRAMES }
+    }
+
     private fun sfFps(): Int? = synchronized(SfShared.lock) { sfFpsShared() }
 
     /**

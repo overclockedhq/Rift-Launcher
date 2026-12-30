@@ -551,6 +551,7 @@ fun GamesDetailSheet(
     onHideGame: (GameEntry) -> Unit,
     onOpenEmulatorInfo: (GameEntry) -> Unit,
     onOpenFileLocation: (GameEntry) -> Unit,
+    onReportCompat: (GameEntry) -> Unit = {},
     gameArtwork: Map<String, String> = emptyMap(),
     onChangeGameArtwork: (GameEntry) -> Unit = {},
     onScrapeGameArtwork: (GameEntry) -> Unit = {},
@@ -720,7 +721,8 @@ fun GamesDetailSheet(
                 onChangeArtwork = { menuGame = null; onChangeGameArtwork(game) },
                 onScrapeArtwork = { menuGame = null; onScrapeGameArtwork(game) },
                 onBrowseArtwork = { menuGame = null; onBrowseGameArtwork(game) },
-                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) }
+                onArtworkFit = { menuGame = null; onOpenGameArtworkFit(game) },
+                onReportCompat = { menuGame = null; onReportCompat(game) },
             ),
             onDismiss = { menuGame = null }
         )

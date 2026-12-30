@@ -735,6 +735,7 @@ fun LauncherApp(
         com.overclocked.launcher.data.RetroAchievements.init(context)
         com.overclocked.launcher.data.Retroshelf.init(context)
         com.overclocked.launcher.data.Ochq.init(context)
+        com.overclocked.launcher.data.CompatReports.init(context)
         com.overclocked.launcher.data.GamerCardStore.init(context)
         com.overclocked.launcher.data.RiftThemeStore.init(context)
         com.overclocked.launcher.data.ThemeLayoutStore.init(context)
@@ -2868,6 +2869,7 @@ fun LauncherApp(
                     // before the user came back.
                     val liveSession = repository.activePlaySession()
                     val endedTarget = liveSession?.targetKey
+                    val sessionStartedMs = liveSession?.startedEpochMs
                     if (liveSession != null && liveSession.packageName != null) {
                         // Fix #3: one two-read resolution. A
                         // Tier 1 snapshot absence folds only
@@ -2882,6 +2884,19 @@ fun LauncherApp(
                         applyLivenessDecision(liveSession, decision, "regain")
                     } else {
                         repository.endPlaySession()
+                    }
+                    val stillOpen = repository.activePlaySession()
+                    if (liveSession != null && stillOpen == null && endedTarget?.startsWith("game:") == true) {
+                        val minutes = ((System.currentTimeMillis() - (sessionStartedMs ?: System.currentTimeMillis())) / 60_000L).toInt()
+                        com.overclocked.launcher.data.CompatReports.deviceAccessEnabled =
+                            repository.enhancedAccessEnabled.first()
+                        com.overclocked.launcher.data.CompatReports.onSessionEnded(
+                            context,
+                            minutes,
+                            com.overclocked.launcher.data.Ochq.state.value.linked,
+                        )
+                    } else if (stillOpen != null) {
+                        com.overclocked.launcher.data.SessionFpsRecorder.start(context)
                     }
                     // RiftRaRefresh: the exit path logs every branch
                     // so a missing toast names its step (no session,
@@ -3231,6 +3246,30 @@ fun LauncherApp(
                 ).show()
             }
         }
+    }
+    var pendingConfigFolder by remember { mutableStateOf<String?>(null) }
+    val compatFolderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        val kind = pendingConfigFolder
+        pendingConfigFolder = null
+        if (uri != null && kind != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            when (kind) {
+                "drivers" -> {
+                    com.overclocked.launcher.data.DriverFolders.takeRead(context, uri)
+                    com.overclocked.launcher.data.DriverFolders.addLinked(context, uri.toString(), writable = false)
+                }
+                "ppsspp" -> com.overclocked.launcher.data.CompatReportStore.setPpssppTree(context, uri.toString())
+                "azahar" -> com.overclocked.launcher.data.CompatReportStore.setAzaharTree(context, uri.toString())
+            }
+        }
+    }
+    fun pickCompatFolder(kind: String) {
+        pendingConfigFolder = kind
+        compatFolderPicker.launch(null)
     }
     val parentFolderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -4011,6 +4050,30 @@ fun LauncherApp(
         }
         scope.launch {
             repository.startPlaySession(key, packageName)
+            if (key.startsWith("game:")) {
+                val gameId = key.removePrefix("game:")
+                val game = repository.scannedGames.first().firstOrNull { it.id == gameId }
+                    ?: scannedGames.firstOrNull { it.id == gameId }
+                if (game != null) {
+                    com.overclocked.launcher.data.CompatReports.onSessionStarted(
+                        context,
+                        game.id,
+                        game.title,
+                        game.system.label,
+                        run {
+                            if (game.launchSpec?.startsWith("droiddeck:") == true) "DroidDeck"
+                            else {
+                                val offered = listOf(game.system.defaultEmulator) + game.system.alternates
+                                emulatorChoices[game.id]?.takeIf { it in offered }
+                                    ?: consoleDefaultEmulators[game.system.name]?.takeIf { it in offered }
+                                    ?: game.system.defaultEmulator
+                            }
+                        },
+                        packageName,
+                        game.fileUri,
+                    )
+                }
+            }
             ResumeDiagnostics.record(
                 "session-created",
                 "target=$key pkg=$packageName",
@@ -5533,16 +5596,19 @@ fun LauncherApp(
     // 0.6.0: one-time Nexus invite for existing users. Fresh installs
     // that finish the wizard mark this shown. Already-linked users
     // never see it. Preview skips those gates so a tester can reopen
-    // it. Waits behind setup, the folder prompt, and the update prompt.
+    // it. Waits behind setup, the folder prompt, the update prompt,
+    // and a visible compatibility report card.
     val riftFolderPromptVisible = setupCompleted && !riftFolderPromptShown && dataFolderUri == null
     val nexusInvitePreview = com.overclocked.launcher.ui.components.NexusInvitePreview.requested
     var nexusInviteOpen by rememberSaveable { mutableStateOf(false) }
     var nexusInvitePreviewSession by rememberSaveable { mutableStateOf(false) }
-    val startupDialogsClear = !setupOpen && updatePrompt == null && !riftFolderPromptVisible
+    val compatPrompt by com.overclocked.launcher.data.CompatReports.prompt.collectAsState()
+    val compatPromptVisible = compatPrompt !is com.overclocked.launcher.data.CompatReports.Prompt.Hidden
+    val startupDialogsClear = !setupOpen && updatePrompt == null && !riftFolderPromptVisible && !compatPromptVisible
     val nexusInviteEligible = setupCompleted &&
         !nexusOnboardingShown &&
         !ochqLink.linked
-    LaunchedEffect(startupDialogsClear, nexusInviteEligible, nexusInvitePreview) {
+    LaunchedEffect(startupDialogsClear, nexusInviteEligible, nexusInvitePreview, compatPromptVisible) {
         if (!startupDialogsClear || nexusInviteOpen) return@LaunchedEffect
         if (nexusInvitePreview) {
             nexusInviteOpen = true
@@ -6533,6 +6599,27 @@ fun LauncherApp(
                             },
                             onOpenEmulatorInfo = ::openEmulatorInfo,
                             onOpenFileLocation = ::openGameFile,
+                            onReportCompat = { game ->
+                                scope.launch {
+                                    com.overclocked.launcher.data.CompatReports.deviceAccessEnabled =
+                                        repository.enhancedAccessEnabled.first()
+                                }
+                                com.overclocked.launcher.data.CompatReports.openManual(
+                                    context,
+                                    com.overclocked.launcher.data.CompatReports.Draft(
+                                        gameId = game.id,
+                                        game = game.title,
+                                        platform = game.system.label,
+                                        emulatorLabel = emulatorForGame(game),
+                                        packageName = null,
+                                        fileUri = game.fileUri,
+                                        sessionMinutes = 0,
+                                        fps = com.overclocked.launcher.data.SessionFpsRecorder.last(),
+                                        manual = true,
+                                    ),
+                                    com.overclocked.launcher.data.Ochq.state.value.linked,
+                                )
+                            },
                             onOpenSettings = { screen = Screen.SETTINGS },
                             gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
@@ -7426,6 +7513,12 @@ fun LauncherApp(
                 com.overclocked.launcher.ui.dual.DualFocusFrame(isBottom = false, modifier = Modifier.matchParentSize(), observeTouches = false) {
                     com.overclocked.launcher.ui.dual.DualMainLayer(onLaunch = dualLaunch, modifier = Modifier.matchParentSize())
                 }
+                com.overclocked.launcher.ui.components.CompatReportHost(
+                    onPickDriverFolder = { pickCompatFolder("drivers") },
+                    onPickConfigFolder = { pickCompatFolder(it) },
+                    onOpenNexusSignIn = { screen = Screen.SETTINGS },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp),
+                )
 
                 // (The Through the Tear overlay moved out of
                 // this scaled layer — see below the Box.)
@@ -8827,6 +8920,23 @@ fun LauncherApp(
                     },
                     onOpenEmulatorInfo = ::openEmulatorInfo,
                     onOpenFileLocation = ::openGameFile,
+                    onReportCompat = { game ->
+                        com.overclocked.launcher.data.CompatReports.openManual(
+                            context,
+                            com.overclocked.launcher.data.CompatReports.Draft(
+                                gameId = game.id,
+                                game = game.title,
+                                platform = game.system.label,
+                                emulatorLabel = emulatorForGame(game),
+                                packageName = null,
+                                fileUri = game.fileUri,
+                                sessionMinutes = 0,
+                                fps = com.overclocked.launcher.data.SessionFpsRecorder.last(),
+                                manual = true,
+                            ),
+                            com.overclocked.launcher.data.Ochq.state.value.linked,
+                        )
+                    },
                     gameArtwork = gameArtwork,
                     onChangeGameArtwork = ::pickGameArtwork,
                     onScrapeGameArtwork = ::scrapeGame,
