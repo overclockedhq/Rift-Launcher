@@ -76,7 +76,7 @@ internal fun SetupWideStep(
             horizontalArrangement = Arrangement.spacedBy(64.dp),
         ) {
             SetupHeroPanel(heroLabel, heroCount, hint, index, segments, progress, true, reduced, false, Modifier.width(900.dp).fillMaxHeight()) { art() }
-            Box(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) { side() }
+            Box(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) { side() }
         }
     }
 }
@@ -358,10 +358,17 @@ internal fun SetupRomPage(
 
 private val DataSubfolders = listOf("Emulators", "Drivers", "Live Wallpapers", "SteamGridDB", "ScreenScraperDB")
 
+internal fun readableFolderPath(uriString: String?): String? {
+    if (uriString.isNullOrBlank()) return null
+    val decoded = android.net.Uri.decode(uriString)
+    val tail = decoded.substringAfterLast('/').substringAfterLast(':').trim()
+    return tail.ifBlank { decoded }.removePrefix("content://")
+}
+
 @Composable
 internal fun SetupDataPage(dataFolderUri: String?, onPickDataFolder: () -> Unit, reduced: Boolean, compact: Boolean) {
     val linked = dataFolderUri != null
-    val name = LauncherDataFolder.displayName(dataFolderUri)
+    val name = readableFolderPath(dataFolderUri)
     SetupWideStep("Launcher data", if (linked) "Subfolders ready" else "Default storage", if (linked) "Rift sets up these subfolders and more." else "You can leave this unset and pick a folder later.", "06", DataSubfolders.map { SetupRingSeg(linked) }, null, reduced, compact, art = { DataFolderArt(linked, name) }) {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -397,7 +404,7 @@ internal fun SetupDataPage(dataFolderUri: String?, onPickDataFolder: () -> Unit,
                     ) {
                         SetupGlyph(SetupIcon.Folder, if (linked) LocalAccentColor.current else SetupMuted, size = 28.dp)
                         Spacer(Modifier.height(10.dp))
-                        Text(label, style = setupSans(14f, 600, SetupSecondary), maxLines = 2)
+                        Text(label, style = setupSans(13f, 600, SetupSecondary), maxLines = 1, softWrap = false)
                     }
                 }
             }

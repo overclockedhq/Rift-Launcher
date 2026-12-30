@@ -246,7 +246,7 @@ internal fun SetupPermissionsPage(
             scroll.animateScrollTo((selected * tile - 40).coerceAtLeast(0))
         }
         Row(
-            Modifier.fillMaxWidth().height(190.dp).horizontalScroll(scroll).padding(horizontal = 68.dp, vertical = 16.dp),
+            Modifier.fillMaxWidth().height(190.dp).horizontalScroll(scroll).padding(horizontal = 80.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items.forEachIndexed { index, item ->
@@ -255,7 +255,7 @@ internal fun SetupPermissionsPage(
                     state = stateOf(item),
                     selected = index == selected,
                     onClick = { selectedId = item.id },
-                    modifier = Modifier.width(268.dp).height(150.dp),
+                    modifier = Modifier.width(280.dp).height(150.dp),
                 )
             }
         }
@@ -455,7 +455,7 @@ private fun PermissionTile(
             .clip(RoundedCornerShape(24.dp))
             .background(if (selected) SetupElevated else SetupCard.copy(alpha = 0.88f))
             .background(if (selected) Brush.verticalGradient(listOf(Color.Transparent, accent.copy(alpha = 0.20f))) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)))
-            .border(1.dp, if (selected) accent.copy(alpha = 0.65f) else SetupLine, RoundedCornerShape(24.dp))
+            .border(if (selected) 2.dp else 1.dp, if (selected) Color(0xFFF2F0F5) else SetupLine, RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
             .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 17.dp),
         verticalArrangement = Arrangement.SpaceBetween,
@@ -482,7 +482,7 @@ private fun PermissionTile(
             }
         }
         Column {
-            Text(item.title, style = setupTitle(20f, 600, SetupText), maxLines = 2)
+            Text(item.title, style = setupTitle(20f, 600, SetupText), maxLines = 1, softWrap = false)
             val st = when {
                 item.driver && item.granted -> "Linked"
                 item.driver -> "Default"

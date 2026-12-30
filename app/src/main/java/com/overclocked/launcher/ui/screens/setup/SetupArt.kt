@@ -465,6 +465,10 @@ internal fun RomFolderArt(
                 lineTo(250.dp.toPx(), 178.dp.toPx())
                 moveTo(44.dp.toPx(), 178.dp.toPx())
                 lineTo(456.dp.toPx(), 178.dp.toPx())
+                listOf(44f, 147f, 250f, 353f, 456f).forEach { x ->
+                    moveTo(x.dp.toPx(), 178.dp.toPx())
+                    lineTo(x.dp.toPx(), 228.dp.toPx())
+                }
             }
             drawPath(path, color, style = stroke)
         }
@@ -474,7 +478,7 @@ internal fun RomFolderArt(
                 .width(290.dp)
                 .height(128.dp)
                 .clip(RoundedCornerShape(26.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF302C36), Color(0xFF28252E))))
+                .background(Brush.linearGradient(listOf(accent.copy(alpha = 0.40f).compositeSetup(Color(0xFF302C36)), Color(0xFF28252E))))
                 .border(1.dp, Color.White.copy(alpha = 0.17f), RoundedCornerShape(26.dp))
                 .padding(horizontal = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -483,17 +487,22 @@ internal fun RomFolderArt(
             SetupGlyph(SetupIcon.Folder, accent, size = 58.dp)
             Text(folderName ?: "Pick a folder", style = setupTitle(25f, 600, SetupText), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
-        ) {
-            if (!linked || scanning) {
-                repeat(5) { GhostTile() }
-            } else if (systems.isEmpty()) {
-                Text("No console folders detected", style = setupSans(16f, 600, SetupMuted))
-            } else {
-                shown.forEach { sys -> ConsoleTile(sys) }
-                if (extra > 0) PlusTile(extra)
+        val centers = listOf(44, 147, 250, 353, 456)
+        if (linked && !scanning && systems.isEmpty()) {
+            Text("No console folders detected", style = setupSans(16f, 600, SetupMuted), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 36.dp))
+        }
+        val slotCount = when {
+            !linked || scanning -> 5
+            systems.isEmpty() -> 0
+            else -> shown.size + if (extra > 0) 1 else 0
+        }
+        repeat(slotCount) { i ->
+            Box(Modifier.offset(x = (centers[i] - 44).dp, y = 228.dp)) {
+                when {
+                    !linked || scanning -> GhostTile()
+                    i < shown.size -> ConsoleTile(shown[i])
+                    else -> PlusTile(extra)
+                }
             }
         }
     }
@@ -596,8 +605,8 @@ private fun DataTag(label: String, modifier: Modifier, icon: SetupIcon = SetupIc
 internal fun ScraperArt(source: String, scanning: Boolean) {
     val accent = LocalAccentColor.current
     Box(Modifier.size(560.dp, 350.dp)) {
-        CoverCard(Modifier.align(Alignment.CenterStart).offset(x = (-5).dp, y = 8.dp).rotate(-12f), Color(0xFF77718E), Color(0xFF3E394F))
-        CoverCard(Modifier.align(Alignment.CenterEnd).offset(x = 5.dp, y = 8.dp).rotate(12f), Color(0xFF6E8B83), Color(0xFF354A49))
+        CoverCard(Modifier.align(Alignment.CenterStart).offset(x = (-28).dp, y = 8.dp).rotate(-12f), Color(0xFF77718E), Color(0xFF3E394F))
+        CoverCard(Modifier.align(Alignment.CenterEnd).offset(x = 28.dp, y = 8.dp).rotate(12f), Color(0xFF6E8B83), Color(0xFF354A49))
         CoverCard(
             Modifier.align(Alignment.Center).offset(y = (-10).dp).graphicsLayer { if (scanning) translationY = -6f },
             accent.copy(alpha = 0.85f),
@@ -623,4 +632,9 @@ private fun CoverCard(modifier: Modifier, top: Color, mid: Color, title: String?
             Text(title, style = setupTitle(21f, 600, SetupText), modifier = Modifier.align(Alignment.BottomStart).padding(16.dp))
         }
     }
+}
+
+private fun Color.compositeSetup(over: Color): Color {
+    val a = alpha
+    return Color(red * a + over.red * (1 - a), green * a + over.green * (1 - a), blue * a + over.blue * (1 - a), 1f)
 }

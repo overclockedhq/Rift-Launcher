@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -84,12 +85,13 @@ internal fun SetupHeroPanel(
         Box(
             Modifier
                 .align(Alignment.Center)
-                .then(if (tall) Modifier.size(548.dp) else Modifier.size(548.dp)),
+                .size(548.dp)
+                .then(if (tall) Modifier.graphicsLayer { scaleX = 1.12f; scaleY = 1.12f } else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             SetupOrbitDecor(accent, reduced)
             SetupRing(segments, progress, accent, reduced)
-            Box(Modifier.size(440.dp, 320.dp), contentAlignment = Alignment.Center, content = art)
+            Box(Modifier.size(if (tall) 540.dp else 440.dp, if (tall) 370.dp else 320.dp), contentAlignment = Alignment.Center, content = art)
             if (grantBurst && !reduced) SetupGrantBurst(accent)
         }
         androidx.compose.foundation.layout.Row(

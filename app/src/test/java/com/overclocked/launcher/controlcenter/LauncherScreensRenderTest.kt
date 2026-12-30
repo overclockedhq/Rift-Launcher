@@ -559,7 +559,7 @@ class LauncherScreensRenderTest {
             userName = "TournamentChris",
             parentRomFolder = if (step == 4) "content://roms/Games" else null,
             parentMatchedSystems = if (step == 4) setOf("PS2", "PSP", "SWITCH", "GAMECUBE", "WII", "PS1", "N64", "GBA") else emptySet(),
-            dataFolderUri = if (step == 5) "content://data/Rift Launcher" else null,
+            dataFolderUri = if (step == 5) "content://com.android.externalstorage.documents/tree/primary%3ARift%20Launcher" else null,
             initialStep = step,
         )
     }
@@ -572,6 +572,16 @@ class LauncherScreensRenderTest {
     @Test fun setupRedesign5() = setupStep(5, "setup-redesign-5-data")
     @Test fun setupRedesign6() = setupStep(6, "setup-redesign-6-scrapers")
     @Test fun setupRedesign7() = setupStep(7, "setup-redesign-7-accounts")
+
+    @Test fun setupRedesign7Qr() {
+        com.overclocked.launcher.ui.screens.setup.SetupAccountsPreview.mode = "qr"
+        try { setupStep(7, "setup-redesign-7-accounts-qr") } finally { com.overclocked.launcher.ui.screens.setup.SetupAccountsPreview.mode = null }
+    }
+
+    @Test fun setupRedesign7Linked() {
+        com.overclocked.launcher.ui.screens.setup.SetupAccountsPreview.mode = "linked"
+        try { setupStep(7, "setup-redesign-7-accounts-linked") } finally { com.overclocked.launcher.ui.screens.setup.SetupAccountsPreview.mode = null }
+    }
 
     @Test fun v041AllGamesGrid() = shoot("41c-all-games-grid") {
         Frame(0, "Hello, TournamentChris") { HomeTab(free = true, gamesWidget = true) }

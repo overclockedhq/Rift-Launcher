@@ -35,7 +35,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -64,6 +66,11 @@ import kotlinx.coroutines.withContext
 
 private enum class AccountFocus { Nexus, Steam, Discord }
 
+/** Paparazzi-only layout states. Production setup never sets this. */
+internal object SetupAccountsPreview {
+    var mode: String? = null
+}
+
 @Composable
 internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
     val context = LocalContext.current
@@ -86,9 +93,11 @@ internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
         lifecycle.lifecycle.addObserver(obs)
         onDispose { lifecycle.lifecycle.removeObserver(obs) }
     }
-    val nexusOn = link.linked
-    val steamOn = steamTokens != null
-    val discordOn = discord is DiscordLinkState.Linked
+    val preview = SetupAccountsPreview.mode
+    val nexusOn = preview == "linked" || link.linked
+    val steamOn = preview == "linked" || steamTokens != null
+    val discordOn = preview == "linked" || discord is DiscordLinkState.Linked
+    val previewName = if (preview == "linked") "Player One" else link.username
     val linkedCount = listOf(nexusOn, steamOn, discordOn).count { it }
 
     val body = @Composable {
@@ -100,11 +109,11 @@ internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
             Spacer(Modifier.height(14.dp))
             Text("Link Nexus, Steam, and Discord if you want them. Every link is optional, and you can do this later from the Social hub or Settings.", style = setupSans(20f, 500, SetupSecondary, 1.4f))
             Spacer(Modifier.height(18.dp))
-            NexusAccountCard(nexusOn, link.username, onFocus = { focus = AccountFocus.Nexus }, focused = focus == AccountFocus.Nexus)
+            NexusAccountCard(nexusOn, previewName, previewQr = preview == "qr", onFocus = { focus = AccountFocus.Nexus }, focused = focus == AccountFocus.Nexus)
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                SteamAccountCard(steamOn, onSignedIn = { steamTokens = SteamAuth.loadTokens(context) }, onFocus = { focus = AccountFocus.Steam }, focused = focus == AccountFocus.Steam, modifier = Modifier.weight(1.3f))
-                DiscordAccountCard(discord, onFocus = { focus = AccountFocus.Discord }, focused = focus == AccountFocus.Discord, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().height(278.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                SteamAccountCard(steamOn, previewQr = preview == "qr", onSignedIn = { steamTokens = SteamAuth.loadTokens(context) }, onFocus = { focus = AccountFocus.Steam }, focused = focus == AccountFocus.Steam, modifier = Modifier.weight(1.3f).fillMaxHeight())
+                DiscordAccountCard(if (preview == "linked") DiscordLinkState.Linked("sample_player", "preview") else discord, onFocus = { focus = AccountFocus.Discord }, focused = focus == AccountFocus.Discord, modifier = Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
@@ -117,7 +126,7 @@ internal fun SetupAccountsPage(reduced: Boolean, compact: Boolean) {
         }
     } else {
         Row(Modifier.fillMaxSize().padding(horizontal = 80.dp), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            AccountsHero(focus, nexusOn, steamOn, discordOn, linkedCount, link.username, card, friends.friends.size, reduced, Modifier.width(850.dp).fillMaxHeight())
+            AccountsHero(focus, nexusOn, steamOn, discordOn, linkedCount, previewName, card, friends.friends.size, reduced, Modifier.width(850.dp).fillMaxHeight())
             Box(Modifier.weight(1f).fillMaxHeight()) { body() }
         }
     }
@@ -193,7 +202,7 @@ private fun GamerPreview(linked: Boolean, username: String?, card: Ochq.GamerCar
     val accent = LocalAccentColor.current
     val name = card?.displayName?.takeIf { it.isNotBlank() } ?: username?.takeIf { it.isNotBlank() }
     Column(
-        Modifier.width(330.dp).clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(Color(0xFF2D2933), Color(0xFF222127)))).border(1.dp, Color.White.copy(alpha = 0.17f), RoundedCornerShape(30.dp)).padding(26.dp),
+        Modifier.width(330.dp).graphicsLayer { rotationZ = -4f }.clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(accent.copy(alpha = 0.30f).compositeAcc(Color(0xFF2D2933)), Color(0xFF26242D), Color(0xFF222127)))).border(1.dp, Color.White.copy(alpha = 0.17f), RoundedCornerShape(30.dp)).padding(26.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("GAMER CARD", style = setupMono(12f, SetupSecondary))
@@ -242,7 +251,7 @@ private fun ServicePreview(steam: Boolean, linked: Boolean) {
 }
 
 @Composable
-private fun NexusAccountCard(linked: Boolean, username: String?, onFocus: () -> Unit, focused: Boolean) {
+private fun NexusAccountCard(linked: Boolean, username: String?, previewQr: Boolean, onFocus: () -> Unit, focused: Boolean) {
     val accent = LocalAccentColor.current
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Brush.horizontalGradient(listOf(accent.copy(alpha = 0.14f), SetupCard))).border(1.dp, if (focused) accent.copy(alpha = 0.65f) else accent.copy(alpha = 0.40f), RoundedCornerShape(24.dp)).clickable(onClick = onFocus).padding(20.dp, 24.dp),
@@ -278,7 +287,7 @@ private fun NexusAccountCard(linked: Boolean, username: String?, onFocus: () -> 
                     Text("This handheld is linked. Continue when you are ready.", style = setupSans(17f, 500, SetupSecondary))
                 }
             }
-        } else SetupNexusSignIn()
+        } else if (previewQr) PreviewNexusQr() else SetupNexusSignIn()
     }
 }
 
@@ -367,7 +376,7 @@ private sealed interface NexusUi {
 }
 
 @Composable
-private fun SteamAccountCard(linked: Boolean, onSignedIn: () -> Unit, onFocus: () -> Unit, focused: Boolean, modifier: Modifier) {
+private fun SteamAccountCard(linked: Boolean, previewQr: Boolean, onSignedIn: () -> Unit, onFocus: () -> Unit, focused: Boolean, modifier: Modifier) {
     val accent = LocalAccentColor.current
     Column(
         modifier.clip(RoundedCornerShape(24.dp)).background(if (linked) Brush.horizontalGradient(listOf(SetupSuccess.copy(alpha = 0.06f), SetupCard)) else Brush.horizontalGradient(listOf(SetupCard, SetupCard))).border(1.dp, if (focused) accent.copy(alpha = 0.45f) else SetupLine, RoundedCornerShape(24.dp)).clickable(onClick = onFocus).padding(18.dp, 20.dp),
@@ -385,7 +394,7 @@ private fun SteamAccountCard(linked: Boolean, onSignedIn: () -> Unit, onFocus: (
                 SetupGlyph(SetupIcon.Check, SetupSuccess, size = 24.dp)
                 Text("Steam is signed in on this handheld.", style = setupSans(18f, 700, SetupSuccess))
             }
-        } else SetupSteamSignIn(onSignedIn)
+        } else if (previewQr) PreviewSteamQr() else SetupSteamSignIn(onSignedIn)
     }
 }
 
@@ -503,6 +512,51 @@ private fun DiscordAccountCard(state: DiscordLinkState, onFocus: () -> Unit, foc
         }
     }
 }
+
+@Composable
+private fun PreviewNexusQr() {
+    val bitmap = remember { renderQrNow("https://overclockedhq.com/rift-link") }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        bitmap?.let { Image(it, "Nexus sign-in QR code", Modifier.size(146.dp).background(Color.White, RoundedCornerShape(12.dp)).padding(9.dp)) }
+        Column {
+            Text("Sign in to Nexus", style = setupTitle(23f, 600, SetupText))
+            Text("Scan the QR code, or open overclockedhq.com/rift-link and enter this code.", style = setupSans(15f, 500, SetupSecondary, 1.4f))
+            Spacer(Modifier.height(12.dp))
+            Text("PREVIEW", style = setupMono(30f, SetupText))
+            Spacer(Modifier.height(10.dp))
+            Text("Waiting for approval", style = setupSans(14f, 500, SetupMuted))
+        }
+    }
+}
+
+@Composable
+private fun PreviewSteamQr() {
+    val bitmap = remember { renderQrNow("https://steamcommunity.com") }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        bitmap?.let { Image(it, "Steam sign-in QR code", Modifier.size(132.dp).background(Color.White, RoundedCornerShape(12.dp)).padding(7.dp)) }
+        Column {
+            Text("Optional. Sign in with the Steam app to see friends in the Social hub.", style = setupSans(15f, 500, SetupSecondary, 1.4f))
+            Spacer(Modifier.height(8.dp))
+            Text("Scan with the Steam app", style = setupSans(15f, 600, SetupText))
+            Text("Waiting for approval", style = setupSans(14f, 500, SetupMuted))
+        }
+    }
+}
+
+private fun Color.compositeAcc(over: Color): Color {
+    val a = alpha
+    return Color(red * a + over.red * (1 - a), green * a + over.green * (1 - a), blue * a + over.blue * (1 - a), 1f)
+}
+
+private fun renderQrNow(content: String): ImageBitmap? = runCatching {
+    val sizePx = 512
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx)
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    for (x in 0 until sizePx) for (y in 0 until sizePx) {
+        bitmap.setPixel(x, y, if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+    }
+    bitmap.asImageBitmap()
+}.getOrNull()
 
 private suspend fun renderQr(content: String): ImageBitmap? = withContext(Dispatchers.Default) {
     runCatching {

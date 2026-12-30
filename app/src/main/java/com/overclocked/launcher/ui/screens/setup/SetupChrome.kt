@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -95,7 +96,7 @@ internal fun SetupPill(
         ghost -> Color.Transparent
         else -> SetupElevated
     }
-    val fg = if (primary) accent.readableOn() else SetupText
+    val fg = if (primary) Color(0xFF121116) else SetupText
     Box(
         modifier
             .height(62.dp)
@@ -106,7 +107,23 @@ internal fun SetupPill(
             .padding(horizontal = 28.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = setupSans(19f, 700, fg))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (label == "Back") {
+                Box(Modifier.size(27.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                    Text("B", style = setupMono(13f, accent))
+                }
+            }
+            Text(label.removeSuffix(" ›"), style = setupSans(19f, 700, fg))
+            if (label.endsWith("›") || label == "Continue") {
+                androidx.compose.foundation.Canvas(Modifier.size(21.dp)) {
+                    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    val y = size.height / 2f
+                    drawLine(fg, Offset(size.width * 0.18f, y), Offset(size.width * 0.78f, y), strokeWidth = stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(fg, Offset(size.width * 0.52f, size.height * 0.28f), Offset(size.width * 0.80f, y), strokeWidth = stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(fg, Offset(size.width * 0.52f, size.height * 0.72f), Offset(size.width * 0.80f, y), strokeWidth = stroke.width, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }
+        }
     }
 }
 
@@ -125,25 +142,33 @@ internal fun SetupFooter(
         Modifier.fillMaxWidth().height(66.dp).padding(horizontal = 80.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (step > 0) {
-            SetupPill("Back", onBack, ghost = true)
-        }
-        Spacer(Modifier.weight(1f))
-        Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-            Hint("Move", "✥", SetupMuted)
-            Hint("Select", "A", SetupSuccess)
-            if (showSkipKey) Hint("Skip", "X", SetupWarning)
-            Hint("Back", "B", accent)
-        }
-        Spacer(Modifier.width(28.dp))
-        if (!last) {
-            SetupPill("Skip this step", onSkip, ghost = true)
-            Spacer(Modifier.width(16.dp))
-            SetupPill("Next", onNext, primary = true)
+        if (step == 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Hint("Move", "✥", SetupMuted)
+                Hint("Select", "A", SetupSuccess)
+                Hint("Skip", "X", SetupWarning)
+                Hint("Back", "B", accent)
+            }
+            Spacer(Modifier.weight(1f))
+            SetupPill("Continue", onNext, primary = true)
         } else {
-            SetupPill("Skip", onSkip, ghost = true)
-            Spacer(Modifier.width(16.dp))
-            SetupPill(if (isFirstRun) "Done. Start using the launcher" else "Done", onNext, primary = true)
+            SetupPill("Back", onBack)
+            Spacer(Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+                Hint("Move", "✥", SetupMuted)
+                Hint("Select", "A", SetupSuccess)
+                Hint("Back", "B", accent)
+            }
+            Spacer(Modifier.width(28.dp))
+            if (!last) {
+                SetupPill("Skip this step", onSkip, ghost = true)
+                Spacer(Modifier.width(16.dp))
+                SetupPill("Next ›", onNext, primary = true)
+            } else {
+                SetupPill("Skip", onSkip, ghost = true)
+                Spacer(Modifier.width(16.dp))
+                SetupPill(if (isFirstRun) "Done. Start using the launcher" else "Done", onNext, primary = true)
+            }
         }
     }
 }

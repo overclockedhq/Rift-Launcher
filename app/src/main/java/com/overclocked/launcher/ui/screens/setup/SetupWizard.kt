@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -109,12 +113,24 @@ fun SetupWizard(
             .fillMaxSize()
             .consumeAllPointers()
             .background(SetupBg)
-            .background(
-                Brush.radialGradient(
-                    listOf(accent.copy(alpha = 0.17f), Color.Transparent),
-                    radius = 1050f,
+            .drawBehind {
+                val haze = Brush.radialGradient(
+                    colors = listOf(accent.copy(alpha = 0.17f), Color.Transparent),
+                    center = Offset.Zero,
+                    radius = 1050.dp.toPx(),
                 )
-            )
+                translate(top = size.height * 0.42f) {
+                    scale(scaleX = 1f, scaleY = 850f / 1050f, pivot = Offset.Zero) {
+                        drawCircle(haze, radius = 1050.dp.toPx(), center = Offset.Zero)
+                    }
+                }
+                drawRect(
+                    Brush.verticalGradient(
+                        colors = listOf(accent.copy(alpha = 0.03f), Color.Transparent),
+                        endY = size.height * 0.40f,
+                    ),
+                )
+            }
             .imePadding()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -135,6 +151,7 @@ fun SetupWizard(
         CompositionLocalProvider(LocalDensity provides Density(density = if (stacked) LocalDensity.current.density else scale, fontScale = 1f)) {
             Column(Modifier.fillMaxSize()) {
                 SetupHeader(step, SetupStepTitles, reduced)
+                Spacer(Modifier.height(16.dp))
                 Box(Modifier.weight(1f).fillMaxSize().clipToBounds()) {
                     AnimatedContent(
                         step,
@@ -168,7 +185,7 @@ fun SetupWizard(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(32.dp))
                 SetupFooter(
                     step = step,
                     last = last,
@@ -178,7 +195,7 @@ fun SetupWizard(
                     onSkip = { if (last) onDone() else go(step + 1) },
                     onNext = { if (last) onDone() else go(step + 1) },
                 )
-                Spacer(Modifier.height(if (stacked) 12.dp else 28.dp))
+                Spacer(Modifier.height(if (stacked) 12.dp else 38.dp))
             }
         }
     }
