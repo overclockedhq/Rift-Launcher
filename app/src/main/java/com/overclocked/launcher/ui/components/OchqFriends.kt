@@ -127,7 +127,7 @@ fun OchqFriendsSection(
     }
 
     Column(modifier.fillMaxSize()) {
-        Text("OCHQ Friends", style = riftTitle(18f, 800, Cc.Ink))
+        Text("Nexus Friends", style = riftTitle(18f, 800, Cc.Ink))
         Spacer(Modifier.height(8.dp))
         if (!link.linked) {
             Column(
@@ -140,11 +140,11 @@ fun OchqFriendsSection(
                     .ccClick { openAccounts() }
                     .padding(16.dp),
             ) {
-                Text("Sign in to Overclocked HQ", style = sans(15f, 800, Cc.Ink))
+                Text("Sign in to Nexus", style = sans(15f, 800, Cc.Ink))
                 Spacer(Modifier.height(6.dp))
                 Text(
                     if (link.needsRelink) {
-                        "The saved sign-in expired. Open Settings, Accounts, Overclocked HQ to sign in again."
+                        "The saved sign-in expired. Open Settings, Accounts, Nexus to sign in again."
                     } else {
                         "Sign in to see friends, send requests, and open their Gamer Cards."
                     },
@@ -272,7 +272,7 @@ fun OchqFriendsSection(
                 item { Text(friendsState.error ?: "", style = sans(12.5f, 600, Cc.Muted)) }
             }
             if (friendsState.friends.isEmpty() && !friendsState.loading && friendsState.error == null) {
-                item { Text("No OCHQ friends yet.", style = sans(13f, 600, Cc.Muted)) }
+                item { Text("No Nexus friends yet.", style = sans(13f, 600, Cc.Muted)) }
             }
             itemsIndexed(friendsState.friends, key = { _, friend -> "friend-${friend.username}" }) { index, friend ->
                 val attachFirst = query.trim().length < 2 &&

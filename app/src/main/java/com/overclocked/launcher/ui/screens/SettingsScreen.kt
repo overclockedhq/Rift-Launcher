@@ -450,12 +450,12 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("retroshelf_pending", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Pending sessions", "Sessions waiting to upload", "queue"),
     SettingEntry("retroshelf_sync_now", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Sync now", "Upload any queued play sessions", "upload"),
     SettingEntry("retroshelf_unlink", SettingsPage.ACCOUNTS, "Linked services", "retroshelf", "Unlink", "Stop syncing and clear this handheld's Retroshelf link", "disconnect"),
-    SettingEntry("ochq", SettingsPage.ACCOUNTS, "Linked services", name = "Overclocked HQ", description = "Sign in to sync your Gamer Card and see OCHQ friends", keywords = "ochq account sign in gamer card friends"),
+    SettingEntry("ochq", SettingsPage.ACCOUNTS, "Linked services", name = "Nexus", description = "Sign in to sync your Gamer Card and see Nexus friends", keywords = "ochq nexus account sign in gamer card friends"),
     SettingEntry("ochq_sign_in", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sign in", "Show a code and QR so you can approve this handheld", "connect qr"),
-    SettingEntry("ochq_username", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Username", "Overclocked HQ username for this sign-in", "account"),
+    SettingEntry("ochq_username", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Username", "Nexus username for this sign-in", "account"),
     SettingEntry("ochq_device", SettingsPage.ACCOUNTS, "Linked services", "ochq", "This device", "Handheld name sent with Gamer Card sync", "device"),
     SettingEntry("ochq_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sync Gamer Card", "Upload this handheld's stats and show merged totals", "sync"),
-    SettingEntry("ochq_last_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Last synced", "When Overclocked HQ last accepted a Gamer Card sync", "time"),
+    SettingEntry("ochq_last_sync", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Last synced", "When Nexus last accepted a Gamer Card sync", "time"),
     SettingEntry("ochq_sync_now", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sync now", "Upload this handheld's Gamer Card now", "upload"),
     SettingEntry("ochq_sign_out", SettingsPage.ACCOUNTS, "Linked services", "ochq", "Sign out", "Unlink this handheld and clear the saved token", "disconnect"),
     SettingEntry("controller", SettingsPage.SYSTEM, "Controller", name = "Controller", description = "Button glyphs shown in hints and prompts", keywords = "xbox nintendo playstation glyphs"),
@@ -5573,7 +5573,7 @@ if (profileDialogOpen) {
     if (OchqSettingsUiState.linkDialogOpen) {
         AlertDialog(
             onDismissRequest = { OchqSettingsUiState.linkDialogOpen = false },
-            title = { Text("Sign in to Overclocked HQ", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
+            title = { Text("Sign in to Nexus", color = OverclockedColors.TextPrimary, style = OverclockedTypography.headlineSmall) },
             text = {
                 OchqLinkFlow(
                     onLinked = { OchqSettingsUiState.linkDialogOpen = false },

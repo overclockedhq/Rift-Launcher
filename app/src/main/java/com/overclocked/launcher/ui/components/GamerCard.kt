@@ -607,7 +607,7 @@ private fun UnlinkedOchqSection(accent: Color) {
             .padding(14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Overclocked HQ account not linked", style = sans(14f, 800, Cc.Ink))
+        Text("Nexus account not linked", style = sans(14f, 800, Cc.Ink))
         Spacer(Modifier.height(10.dp))
         CompositionLocalProvider(LocalAccentColor provides accent) {
             OchqLinkFlow(onLinked = { })

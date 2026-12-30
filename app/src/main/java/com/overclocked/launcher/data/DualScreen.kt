@@ -133,7 +133,7 @@ object DualScreenPrefs {
 }
 
 /** The bottom screen's fallback content (Settings > Displays > Bottom screen). */
-enum class DualBottomMode(val label: String) { CONTROL("Control panel"), APPS("Apps"), HOME("Home"), DISCORD("Discord") }
+enum class DualBottomMode(val label: String) { CONTROL("Control panel"), APPS("Apps"), HOME("Home"), DISCORD("Social") }
 
 /** The game under controller focus, mirrored as a hero view on the other screen. */
 data class DualHero(

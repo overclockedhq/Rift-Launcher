@@ -52,7 +52,7 @@ fun OchqLinkFlow(
         ui = OchqLinkUi.Starting
         val started = Ochq.requestDeviceCode(context)
         val code = started.getOrElse {
-            ui = OchqLinkUi.Failed(it.message ?: "Could not start Overclocked HQ sign-in")
+            ui = OchqLinkUi.Failed(it.message ?: "Could not start Nexus sign-in")
             return@LaunchedEffect
         }
         val bitmap = renderLinkQrBitmap(code.verificationUriComplete, 512)
@@ -88,10 +88,10 @@ fun OchqLinkFlow(
             OchqLinkUi.Starting -> {
                 CircularProgressIndicator(color = accent, modifier = Modifier.size(28.dp), strokeWidth = 3.dp)
                 Spacer(Modifier.height(12.dp))
-                Text("Requesting an Overclocked HQ code", style = sans(13f, 700, Cc.Muted))
+                Text("Requesting a Nexus code", style = sans(13f, 700, Cc.Muted))
             }
             is OchqLinkUi.Showing -> {
-                Text("Sign in to Overclocked HQ", style = riftTitle(16f, 800))
+                Text("Sign in to Nexus", style = riftTitle(16f, 800))
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "Scan the QR code, or open ${state.code.verificationUri} and enter this code.",
@@ -103,7 +103,7 @@ fun OchqLinkFlow(
                 if (state.bitmap != null) {
                     Image(
                         bitmap = state.bitmap,
-                        contentDescription = "Overclocked HQ sign-in QR code",
+                        contentDescription = "Nexus sign-in QR code",
                         modifier = Modifier
                             .size(196.dp)
                             .background(Color.White, RoundedCornerShape(12.dp))
