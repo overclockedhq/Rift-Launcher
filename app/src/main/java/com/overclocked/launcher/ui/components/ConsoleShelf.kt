@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -89,7 +94,9 @@ import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.ui.screens.consoleBrand
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalRiftTheme
 import com.overclocked.launcher.ui.theme.OverclockedColors
+import com.overclocked.launcher.ui.theme.isGlassTheme
 import com.overclocked.launcher.ui.theme.combinedClickable
 import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.readableOn
@@ -209,6 +216,9 @@ internal fun consoleShortName(system: GameSystem): String = when (system) {
  * console's brand colors, deepened toward the mockup's dark
  * field register.
  */
+/** Visible card tint: the shelf field color, which stays distinct from #1C1B21. */
+internal fun consoleCardTint(system: GameSystem): Color = consoleFieldColors(system).first
+
 internal fun consoleFieldColors(system: GameSystem): Pair<Color, Color> = when (system) {
     GameSystem.SWITCH -> Color(0xFF8A2F2A) to Color(0xFF2C1014)
     GameSystem.PS2 -> Color(0xFF2B3A7A) to Color(0xFF0E1230)
@@ -572,6 +582,8 @@ internal fun ConsoleShelfPicker(
     val showHiddenFocus = remember { FocusRequester() }
     val firstHiddenFocus = remember { FocusRequester() }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val gridState = rememberLazyGridState()
+    val useTwoColumnCards = isGlassTheme(LocalRiftTheme.current)
     // Note 3: returning to the picker resets hidden games to
     // hidden; only an explicit Show reveals them again.
     LaunchedEffect(pickerSession) {
@@ -591,7 +603,9 @@ internal fun ConsoleShelfPicker(
             } else {
                 val target = focusedSystem?.takeIf { it in systems } ?: systems.firstOrNull()
                 val idx = systems.indexOf(target)
-                if (idx >= 0) listState.scrollToItem(idx)
+                if (idx >= 0) {
+                    if (useTwoColumnCards) gridState.scrollToItem(idx) else listState.scrollToItem(idx)
+                }
                 kotlinx.coroutines.delay(40)
                 focusRequesters[target?.name]?.requestFocus()
             }
@@ -614,8 +628,13 @@ internal fun ConsoleShelfPicker(
         val list = currentSystems
         val target = list.firstOrNull()
         if (target == null) false
-        else if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-            pickerScope.launch { listState.scrollToItem(0) }
+        else if (
+            if (useTwoColumnCards) gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0
+            else listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0
+        ) {
+            pickerScope.launch {
+                if (useTwoColumnCards) gridState.scrollToItem(0) else listState.scrollToItem(0)
+            }
             false
         } else {
             runCatching {
@@ -641,7 +660,9 @@ internal fun ConsoleShelfPicker(
     LaunchedEffect(systemsKey, initialFocusSystem?.name, pickerSession) {
         val target = initialFocusSystem?.takeIf { it in systems } ?: systems.firstOrNull()
         val idx = systems.indexOf(target)
-        if (idx >= 0) runCatching { listState.scrollToItem(idx) }
+        if (idx >= 0) runCatching {
+            if (useTwoColumnCards) gridState.scrollToItem(idx) else listState.scrollToItem(idx)
+        }
         kotlinx.coroutines.delay(80)
         lastRowFocusGain = null
         requestFocusRetrying(focusRequesters[target?.name], "picker entry -> ${target?.name}") {
@@ -714,7 +735,71 @@ internal fun ConsoleShelfPicker(
                         maxLines = 1
                     )
                 }
-                Spacer(Modifier.height(unit * 1.0f))
+                // Mockup grid starts at canvas y 300; the heading stays put.
+                Spacer(
+                    Modifier.height(
+                        if (useTwoColumnCards) unit * 1.0f + canvasPx(18f) else unit * 1.0f
+                    )
+                )
+                if (useTwoColumnCards) {
+                    BoxWithConstraints(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        // Aspect ratio, not a dp cutoff: a 16:9 handheld
+                        // stays two columns at 90% or 100% UI scale.
+                        val columns = if (useTwoColumnConsoleShelf()) 2 else 1
+                        val gap = canvasPx(28f)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
+                            state = gridState,
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(gap),
+                            verticalArrangement = Arrangement.spacedBy(gap)
+                        ) {
+                            itemsIndexed(systems, key = { _, system -> system.name }) { index, system ->
+                                val systemGames = games.filter { it.system == system }
+                                val requester = remember(system.name) {
+                                    focusRequesters.getOrPut(system.name) { FocusRequester() }
+                                }
+                                val lastShort = lastPlayedShort(consoleLastPlayedMs(systemGames, playtime))
+                                    ?: "never played"
+                                ConsoleShelfCard(
+                                    system = system,
+                                    subtitle = "${emulatorLabelForSystem(system)} · $lastShort",
+                                    gamesCount = systemGames.size,
+                                    selected = focusedSystem == system,
+                                    compact = columns == 1,
+                                    focusRequester = requester,
+                                    upTarget = if (index < columns) upTarget else null,
+                                    leftTarget = systems.getOrNull(index - 1)?.takeIf { index % columns != 0 }?.let { neighbor ->
+                                        focusRequesters.getOrPut(neighbor.name) { FocusRequester() }
+                                    },
+                                    rightTarget = systems.getOrNull(index + 1)?.takeIf { index % columns != columns - 1 }?.let { neighbor ->
+                                        focusRequesters.getOrPut(neighbor.name) { FocusRequester() }
+                                    },
+                                    downTarget = (systems.getOrNull(index + columns)
+                                        ?: systems.getOrNull(index + 1)?.takeIf { index % columns == columns - 1 })
+                                        ?.let { neighbor ->
+                                            focusRequesters.getOrPut(neighbor.name) { FocusRequester() }
+                                        },
+                                    onFocused = {
+                                        focusedSystem = system
+                                        lastRowFocusGain = system
+                                        onRowFocused(system)
+                                    },
+                                    onTileBounds = { rect -> onTileBounds(system, rect) },
+                                    onOpen = { onOpen(system) },
+                                    onOpenOptions = {
+                                        libFocusLog("Y on picker console ${system.name} -> console options")
+                                        onOpenOptions(system)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                } else {
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
@@ -758,6 +843,7 @@ internal fun ConsoleShelfPicker(
                             }
                         )
                     }
+                }
                 }
                 if (hiddenGames.isNotEmpty()) {
                     Spacer(Modifier.height(unit * 0.8f))
@@ -810,6 +896,133 @@ internal fun ConsoleShelfPicker(
                 Spacer(Modifier.height(unit * 0.6f))
                 ModalHints(pickerHints())
             }
+        }
+    }
+}
+
+/** Two-column console card from the approved shelf mockup. */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+@Composable
+private fun ConsoleShelfCard(
+    system: GameSystem,
+    subtitle: String,
+    gamesCount: Int,
+    selected: Boolean,
+    compact: Boolean,
+    focusRequester: FocusRequester,
+    upTarget: FocusRequester?,
+    leftTarget: FocusRequester?,
+    rightTarget: FocusRequester?,
+    downTarget: FocusRequester?,
+    onFocused: () -> Unit,
+    onTileBounds: (Rect) -> Unit,
+    onOpen: () -> Unit,
+    onOpenOptions: () -> Unit
+) {
+    val accent = LocalAccentColor.current
+    var focused by remember { mutableStateOf(false) }
+    val highlighted = focused || selected
+    val tint = consoleCardTint(system)
+    val (fieldStart, fieldEnd) = consoleFieldColors(system)
+    val cardBg = Color(0xFF1C1B21)
+    val mix = if (highlighted) 0.55f else 0.22f
+    val fadeStop = if (highlighted) 0.80f else 0.65f
+    val shape = RoundedCornerShape(canvasPx(24f))
+    val height = canvasPx(if (compact) 112f else 156f)
+    val startPad = canvasPx(if (compact) 22f else 28f)
+    val endPad = canvasPx(if (compact) 36f else 34f)
+    val iconW = canvasPx(if (compact) 124f else 140f)
+    val iconH = iconW / 1.6f
+    val gap = canvasPx(if (compact) 30f else 26f)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(shape)
+            .drawBehind {
+                // Mockup fade: linear-gradient(120deg, tint mix, #1C1B21).
+                val tinted = lerp(cardBg, tint, mix)
+                val dx = 0.8660254f
+                val dy = 0.5f
+                val len = size.width * dx + size.height * dy
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colorStops = arrayOf(
+                            0f to tinted,
+                            fadeStop to cardBg,
+                            1f to cardBg
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(dx * len, dy * len)
+                    )
+                )
+            }
+            .border(
+                width = if (highlighted) canvasPx(2f) else canvasPx(1f),
+                color = if (highlighted) accent else Color.White.copy(alpha = 0.08f),
+                shape = shape
+            )
+            .focusRequester(focusRequester)
+            .focusProperties {
+                upTarget?.let { up = it }
+                left = leftTarget ?: FocusRequester.Cancel
+                right = rightTarget ?: FocusRequester.Cancel
+                downTarget?.let { down = it }
+            }
+            .onPreviewKeyEvent { e ->
+                if (e.key != Key.ButtonY) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) onOpenOptions()
+                true
+            }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused()
+            }
+            .focusOutline(canvasPx(24f))
+            .combinedClickable(onClick = onOpen, onLongClick = onOpenOptions)
+            .onGloballyPositioned { onTileBounds(it.boundsInRoot()) }
+            .padding(start = startPad, end = endPad),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(gap)
+    ) {
+        Box(
+            Modifier
+                .width(iconW)
+                .height(iconH)
+                .clip(RoundedCornerShape(canvasPx(12f)))
+                .background(Brush.linearGradient(listOf(fieldStart, fieldEnd)))
+                .padding(canvasPx(10f))
+        ) {
+            PackIconImage(system = system, modifier = Modifier.fillMaxSize()) {
+                ConsoleLineArt(system = system, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                system.label,
+                style = riftTitle(canvasSp(34f), 600, OverclockedColors.TextPrimary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(canvasPx(6f)))
+            Text(
+                subtitle,
+                style = sans(canvasSp(21f), 600, Color(0xFFA9A7B5)),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                "$gamesCount",
+                style = riftTitle(canvasSp(34f), 600, OverclockedColors.TextPrimary),
+                maxLines = 1
+            )
+            Text(
+                if (gamesCount == 1) "GAME" else "GAMES",
+                style = mono(canvasSp(15f), 500, Color(0xFF9A98A6), 0.14f),
+                maxLines = 1
+            )
         }
     }
 }
