@@ -92,7 +92,11 @@ fun rememberArtworkLoad(context: Context, path: String?, maxDim: Int = ARTWORK_M
     var state by remember(path, maxDim) {
         val hit = ArtworkCache.get(path, maxDim)
             // Render tests (inspection mode) decode synchronously so the art is in the snapshot.
-            ?: if (inspection && !path.startsWith("content://")) runCatching { BitmapFactory.decodeFile(path) }.getOrNull() else null
+            ?: if (inspection && path.startsWith("asset://")) {
+                runCatching { context.assets.open(path.removePrefix("asset://")).use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            } else if (inspection && !path.startsWith("content://")) {
+                runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+            } else null
         mutableStateOf(if (hit != null) ArtworkLoad(hit.asImageBitmap(), true) else null)
     }
     LaunchedEffect(path, maxDim) {

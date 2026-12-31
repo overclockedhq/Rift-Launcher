@@ -7,6 +7,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import app.cash.paparazzi.DeviceConfig
@@ -57,11 +59,19 @@ class SallyP3RenderTest {
         RiftThemeLive.pack = BuiltInThemes.glass
         CcRefreshFlags.glass = true
         paparazzi.snapshot {
+            val art = mutableMapOf<String, ImageBitmap>()
+            listOf("night-camp", "hong-kong-recipe", "evo-car", "exchange", "live-your-life", "night-rider").forEach { id ->
+                val bitmap = runCatching {
+                    paparazzi.context.assets.open("wallpaper_previews/$id.webp").use { android.graphics.BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+                if (bitmap != null) art["asset://wallpaper_previews/$id.webp"] = bitmap.asImageBitmap()
+            }
             CompositionLocalProvider(
                 LocalDensity provides Density(1f, 1f),
                 LocalAccentColor provides Color(0xFFE05C5C),
                 LocalCanvasScale provides (832f / 1920f),
                 LocalFocusOutlineStyle provides FocusOutlineStyle.CORNERS,
+                com.overclocked.launcher.ui.components.LocalPreviewArtwork provides art,
             ) {
                 Box(Modifier.fillMaxSize().background(Color(0xFF121116))) { content() }
             }
@@ -79,12 +89,12 @@ class SallyP3RenderTest {
         retroUnit = "m",
         retroDetail = "21h 25m tracked",
         recent = listOf(
-            GamerCardStats.RecentGame("wolf", "Wolfenstein The New Order", null, 0, 3),
-            GamerCardStats.RecentGame("proto", "Prototype", null, 0, 4),
-            GamerCardStats.RecentGame("hades", "Hades", null, 0, 113),
-            GamerCardStats.RecentGame("crack", "Crackdown", null, 0, 110),
-            GamerCardStats.RecentGame("fable", "Fable II Game of the Year Edition", null, 0, 1),
-            GamerCardStats.RecentGame("infamous", "inFamous", null, 0, 104),
+            GamerCardStats.RecentGame("wolf", "Wolfenstein The New Order", "asset://wallpaper_previews/night-rider.webp", 0, 3),
+            GamerCardStats.RecentGame("proto", "Prototype", "asset://wallpaper_previews/night-camp.webp", 0, 4),
+            GamerCardStats.RecentGame("hades", "Hades", "asset://wallpaper_previews/exchange.webp", 0, 113),
+            GamerCardStats.RecentGame("crack", "Crackdown", "asset://wallpaper_previews/live-your-life.webp", 0, 110),
+            GamerCardStats.RecentGame("fable", "Fable II Game of the Year Edition", "asset://wallpaper_previews/hong-kong-recipe.webp", 0, 1),
+            GamerCardStats.RecentGame("infamous", "inFamous", "asset://wallpaper_previews/evo-car.webp", 0, 104),
         ),
         initial = "T",
     )
@@ -115,7 +125,11 @@ class SallyP3RenderTest {
     }
 
     @Test fun notifications() = glass {
-        NotificationsPanel(Color(0xFFE05C5C), {}, preview = notes, previewGranted = true, previewProgress = 1f, previewInline = true)
+        NotificationsPanel(Color(0xFFE05C5C), {}, preview = notes, previewGranted = true, previewProgress = 1f, previewInline = true, previewForceFocus = true)
+    }
+
+    @Test fun notificationsDialog() = glass {
+        NotificationsPanel(Color(0xFFE05C5C), {}, preview = notes, previewGranted = true, previewProgress = 1f, previewInline = false, previewForceFocus = true)
     }
 
     @Test fun notificationsEmpty() = glass {
@@ -127,8 +141,22 @@ class SallyP3RenderTest {
             playtime = mapOf("game:wolf" to PlaytimeEntry(totalMinutes = 6, sessions = 1)),
             games = games,
             beatenGameIds = emptySet(),
-            gameArtwork = emptyMap(),
-            milestoneStates = Milestones.evaluate(emptyMap(), games, emptySet()),
+            gameArtwork = mapOf(
+                "wolf" to "asset://wallpaper_previews/night-rider.webp",
+                "proto" to "asset://wallpaper_previews/night-camp.webp",
+                "hades" to "asset://wallpaper_previews/exchange.webp",
+                "mario" to "asset://wallpaper_previews/hong-kong-recipe.webp",
+            ),
+            milestoneStates = Milestones.CATALOGUE.map { def ->
+                val earned = def.id == "first-launch" || def.id == "first-steps"
+                Milestones.State(
+                    def = def,
+                    unlocked = earned,
+                    progressText = if (earned) "Earned" else if (def.id == "total-10") "8.6 / 10 hrs" else "0 / ${def.threshold}",
+                    progressFraction = if (earned) 1f else if (def.id == "total-10") 0.86f else 0f,
+                    remainingText = if (earned) "" else "1.4 hrs to go",
+                )
+            },
             comebackGameIds = emptySet(),
             gameFirstSeen = emptyMap(),
             trackingStartMs = 0L,
@@ -139,11 +167,25 @@ class SallyP3RenderTest {
     @Test fun achievements() = glass {
         AchievementsRedesign(
             games = games,
-            gameArtwork = emptyMap(),
+            gameArtwork = mapOf("mario" to "asset://wallpaper_previews/hong-kong-recipe.webp"),
             playtime = emptyMap(),
             focusGameId = null,
             onFocusConsumed = {},
             onRegisterEntryClaim = {},
+            previewProgress = mapOf(
+                "mario" to com.overclocked.launcher.data.RetroAchievements.RaGameProgress(
+                    gameId = 1,
+                    title = "Super Mario Sunshine",
+                    achievements = listOf(
+                        com.overclocked.launcher.data.RetroAchievements.RaAchievement(1, "Delfino's Dilemma", "Collect the first Shine Sprite in the Delfino Airstrip", 1, true, "Dec 13"),
+                        com.overclocked.launcher.data.RetroAchievements.RaAchievement(2, "Challenger Approaching!", "Locked", 2, false),
+                        com.overclocked.launcher.data.RetroAchievements.RaAchievement(3, "Boathouse Blues", "Locked", 3, false),
+                        com.overclocked.launcher.data.RetroAchievements.RaAchievement(4, "Shiny Landmark", "Locked", 5, false),
+                    ),
+                    numDistinctPlayers = 100,
+                ),
+            ),
+            previewDetailId = "mario",
         )
     }
 
@@ -156,7 +198,7 @@ class SallyP3RenderTest {
                 StockWallpaper("hong-kong-recipe", "Hong Kong Recipe", "hong-kong.gif", 11_100_000),
                 StockWallpaper("evo-car", "EVO Car", "evo.gif", 294_000),
             ),
-            previewWallpaper = null,
+            previewWallpaper = StockWallpaper("evo-car", "EVO Car", "evo.gif", 294_000),
             onPreviewWallpaperChange = {},
             applyTarget = BackgroundTarget.BOTH,
             onApplyTargetChange = {},

@@ -143,10 +143,25 @@ fun NotificationsPanel(
     onOpenDownloads: () -> Unit = {},
     /** Paparazzi draws the panel in the test composition instead of a Dialog window. */
     previewInline: Boolean = false,
+    /** Render the first row focused so the accent bar and dismiss x are visible. */
+    previewForceFocus: Boolean = false,
 ) {
     val context = LocalContext.current
     val live by LauncherNotificationListener.notifications.collectAsState()
-    val notes = preview ?: live
+    val sourceNotes = preview ?: live
+    var goneKeys by remember { mutableStateOf(setOf<String>()) }
+    var dismissStarted by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var removalBusy by remember { mutableStateOf(false) }
+    var pendingClose by remember { mutableStateOf(false) }
+    var clockMs by remember { mutableStateOf(0L) }
+    val notes = sourceNotes.filter { noteKey(it) !in goneKeys }
+    LaunchedEffect(dismissStarted) {
+        if (dismissStarted.isEmpty()) return@LaunchedEffect
+        while (dismissStarted.isNotEmpty()) {
+            clockMs = android.os.SystemClock.uptimeMillis()
+            kotlinx.coroutines.delay(16)
+        }
+    }
     // Chris, Dec 12: live scrape progress rides at the top of the
     // panel while a scrape runs in the background.
     val scrapeItem by ScrapeProgressCenter.item.collectAsState()
@@ -244,6 +259,12 @@ fun NotificationsPanel(
     val anchor = LocalStatusPillAnchor.current
     var panelBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val settled by remember { androidx.compose.runtime.derivedStateOf { anim.value >= 0.999f } }
+    LaunchedEffect(previewForceFocus, notes.size, previewProgress) {
+        if (previewForceFocus && notes.isNotEmpty()) {
+            kotlinx.coroutines.delay(40)
+            runCatching { firstRowFocus.requestFocus() }
+        }
+    }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val overlay = rememberOverlayChrome()
     val panelRadiusPx = with(density) { (if (overlay.themed) overlay.morphRadius else 28.dp).toPx() }
@@ -295,10 +316,33 @@ fun NotificationsPanel(
                 // Escape close; the friend-menu Dialog rule does
                 // not apply here (no nested dialog).
                 when (e.key) {
-                    Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> { onClose(); true }
                     Key.ButtonY -> {
-                        LauncherNotificationListener.clearAllNotifications()
-                        panelScope.launch { UpdateAlerts.clearAll(context) }
+                        if (!removalBusy && notes.isNotEmpty()) {
+                            removalBusy = true
+                            panelScope.launch {
+                                val ordered = notes.toList()
+                                val start = android.os.SystemClock.uptimeMillis()
+                                ordered.forEachIndexed { index, note ->
+                                    dismissStarted = dismissStarted + (noteKey(note) to (start + index * 55L))
+                                }
+                                kotlinx.coroutines.delay((ordered.size - 1).coerceAtLeast(0) * 55L + 550L)
+                                goneKeys = goneKeys + ordered.map { noteKey(it) }
+                                dismissStarted = emptyMap()
+                                if (preview == null) {
+                                    LauncherNotificationListener.clearAllNotifications()
+                                    UpdateAlerts.clearAll(context)
+                                }
+                                removalBusy = false
+                                if (pendingClose) {
+                                    pendingClose = false
+                                    onClose()
+                                }
+                            }
+                        }
+                        true
+                    }
+                    Key.ButtonB, Key.Back, Key.Escape, Key.ButtonR2 -> {
+                        if (removalBusy) pendingClose = true else onClose()
                         true
                     }
                     else -> false
@@ -414,8 +458,24 @@ fun NotificationsPanel(
                     style = sans(20f * canvasScale(), 600, if (notes.isEmpty()) accent.copy(alpha = 0.35f) else accent),
                     modifier = Modifier
                         .ccClick(8.dp) {
-                            LauncherNotificationListener.clearAllNotifications()
-                            panelScope.launch { UpdateAlerts.clearAll(context) }
+                            if (!removalBusy && notes.isNotEmpty()) {
+                                removalBusy = true
+                                panelScope.launch {
+                                    val ordered = notes.toList()
+                                    val start = android.os.SystemClock.uptimeMillis()
+                                    ordered.forEachIndexed { index, note ->
+                                        dismissStarted = dismissStarted + (noteKey(note) to (start + index * 55L))
+                                    }
+                                    kotlinx.coroutines.delay((ordered.size - 1).coerceAtLeast(0) * 55L + 550L)
+                                    goneKeys = goneKeys + ordered.map { noteKey(it) }
+                                    dismissStarted = emptyMap()
+                                    if (preview == null) {
+                                        LauncherNotificationListener.clearAllNotifications()
+                                        UpdateAlerts.clearAll(context)
+                                    }
+                                    removalBusy = false
+                                }
+                            }
                         }
                         .padding(vertical = px(8f)),
                 )
@@ -543,8 +603,39 @@ fun NotificationsPanel(
                             Box(Modifier.fillMaxWidth().height(1.dp).background(Cc.Line))
                         }
                         items(list, key = { it.key.ifBlank { it.packageName + it.postedMs } }) { n ->
-                            val mod = if (n.key.ifBlank { n.packageName + n.postedMs } == firstNoteKey) Modifier.focusRequester(firstRowFocus) else Modifier
-                            NoteRow(n, accent, mod, onOpen = { open(context, n); onClose() }, onDismiss = { LauncherNotificationListener.cancelNotification(n) })
+                            val key = noteKey(n)
+                            val mod = if (key == firstNoteKey) Modifier.focusRequester(firstRowFocus) else Modifier
+                            val started = dismissStarted[key]
+                            val elapsed = if (started == null) null else (clockMs - started).coerceAtLeast(0L)
+                            NoteRow(
+                                n,
+                                accent,
+                                mod,
+                                forceFocused = previewForceFocus && key == firstNoteKey,
+                                dismissElapsedMs = elapsed,
+                                closeT = if (visible) 0f else (1f - anim.value),
+                                rowIndexFromEnd = notes.indexOf(n).let { notes.lastIndex - it },
+                                onOpen = { open(context, n); onClose() },
+                                onDismiss = {
+                                    if (!removalBusy) {
+                                        removalBusy = true
+                                        val next = notes.getOrNull(notes.indexOf(n) + 1) ?: notes.getOrNull(notes.indexOf(n) - 1)
+                                        dismissStarted = dismissStarted + (key to android.os.SystemClock.uptimeMillis())
+                                        panelScope.launch {
+                                            kotlinx.coroutines.delay(550)
+                                            goneKeys = goneKeys + key
+                                            dismissStarted = dismissStarted - key
+                                            if (preview == null) LauncherNotificationListener.cancelNotification(n)
+                                            removalBusy = false
+                                            if (pendingClose) {
+                                                pendingClose = false
+                                                onClose()
+                                            }
+                                        }
+                                        next
+                                    }
+                                },
+                            )
                         }
                     }
                 }
@@ -596,8 +687,24 @@ fun NotificationsPanel(
                 usePlatformDefaultWidth = false,
                 dismissOnBackPress = false,
                 dismissOnClickOutside = false,
+                decorFitsSystemWindows = false,
             ),
         ) {
+            val dialogView = androidx.compose.ui.platform.LocalView.current
+            androidx.compose.runtime.SideEffect {
+                val window = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                if (window != null) {
+                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+                    window.setLayout(
+                        android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                        android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                    )
+                    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+                    window.setDimAmount(0f)
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    if (android.os.Build.VERSION.SDK_INT >= 31) window.setBackgroundBlurRadius(0)
+                }
+            }
             Box(Modifier.fillMaxSize()) { panelBody() }
         }
     }
@@ -614,7 +721,8 @@ fun NotificationsPanel(
     // ring), so the loop idles. Renders only: previewProgress pins
     // the morph, so there is no window to focus.
     LaunchedEffect(visible) {
-        if (!visible || previewProgress != null) return@LaunchedEffect
+        if (!visible) return@LaunchedEffect
+        if (previewProgress != null && !previewForceFocus) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(90)
             val target = primaryFocusTarget()
@@ -727,26 +835,66 @@ private fun UpdateAlertRow(
     }
 }
 
+private fun noteKey(n: PostedNotification) = n.key.ifBlank { n.packageName + n.postedMs }
+
+private fun dismissEase(t: Float): Float {
+    // cubic-bezier(.3, 0, .65, 1) approximation via the unit curve sample used by the prototype timing.
+    val x = t.coerceIn(0f, 1f)
+    return 1f - (1f - x) * (1f - x) * (1f - 0.35f * x)
+}
+
 @Composable
-private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
+private fun NoteRow(
+    n: PostedNotification,
+    accent: Color,
+    modifier: Modifier,
+    forceFocused: Boolean = false,
+    dismissElapsedMs: Long? = null,
+    closeT: Float = 0f,
+    rowIndexFromEnd: Int = 0,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var focusedNow by remember { mutableStateOf(false) }
+    val focused = focusedNow || forceFocused
+    val focusT by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.tween(230, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
+        label = "note-focus",
+    )
     val compact = n.text.isBlank()
     val fit = canvasScale()
     fun px(v: Float) = (v * fit).dp
+    val dismissT = dismissElapsedMs?.let { dismissEase((it / 280f).coerceIn(0f, 1f)) } ?: 0f
+    val fadeT = dismissElapsedMs?.let { (((it - 196f) / 84f).coerceIn(0f, 1f)) } ?: 0f
+    val collapseT = dismissElapsedMs?.let { (((it - 200f) / 340f).coerceIn(0f, 1f)) } ?: 0f
+    val closeDelay = (rowIndexFromEnd.coerceAtMost(8) * 8f)
+    val rowClose = if (closeT <= 0f) 0f else ((closeT * 200f - closeDelay) / 136f).coerceIn(0f, 1f)
+    val baseHeight = if (compact) 66f else 80f
     Row(
         modifier.fillMaxWidth()
-            .height(if (compact) px(66f) else px(80f))
+            .height(px(baseHeight * (1f - collapseT)))
+            .graphicsLayer {
+                translationX = dismissT * size.width * 1.10f
+                alpha = (1f - fadeT) * (1f - rowClose)
+                translationY = -10f * fit * rowClose
+            }
             .background(
-                if (focused) Brush.horizontalGradient(listOf(accent.copy(alpha = 0.16f), accent.copy(alpha = 0.035f)))
-                else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)),
+                Brush.horizontalGradient(
+                    listOf(accent.copy(alpha = 0.16f * focusT), accent.copy(alpha = 0.035f * focusT)),
+                ),
             )
             .drawBehind {
-                if (focused) {
-                    drawRect(accent, topLeft = Offset(0f, 12f * fit), size = androidx.compose.ui.geometry.Size(3f * fit, size.height - 24f * fit))
+                if (focusT > 0f) {
+                    drawRect(
+                        accent.copy(alpha = focusT),
+                        topLeft = Offset(0f, 12f * fit),
+                        size = androidx.compose.ui.geometry.Size(3f * fit, (size.height - 24f * fit).coerceAtLeast(0f)),
+                    )
                 }
                 drawLine(Cc.Line, Offset(0f, size.height), Offset(size.width, size.height), 1f)
             }
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .onFocusChanged { focusedNow = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
@@ -762,8 +910,8 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
         Box(
             Modifier
                 .size(px(40f))
-                .graphicsLayer { val s = if (focused) 1.06f else 1f; scaleX = s; scaleY = s }
-                .background(accent.copy(alpha = if (focused) 0.18f else 0.10f), RoundedCornerShape(px(8f))),
+                .graphicsLayer { val s = 1f + 0.06f * focusT; scaleX = s; scaleY = s }
+                .background(accent.copy(alpha = 0.10f + 0.08f * focusT), RoundedCornerShape(px(8f))),
             contentAlignment = Alignment.Center,
         ) {
             CcIcon(CcIcons.Bell, if (n.packageName.contains("discord")) Color(0xFF9299F5) else accent, px(24f))
@@ -776,7 +924,7 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
         Spacer(Modifier.width(px(12f)))
         Text(SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(n.postedMs)), style = mono(15f * fit, 400, Color(0xFF8F8D99)))
         Box(
-            Modifier.width(px(44f)).height(px(52f)).focusProperties { canFocus = false }.graphicsLayer { alpha = if (focused) 1f else 0f }.ccClick(onClick = onDismiss),
+            Modifier.width(px(44f)).height(px(52f)).focusProperties { canFocus = false }.graphicsLayer { alpha = focusT }.ccClick(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) { Text("×", style = sans(21f * fit, 400, Color(0xFF8F8D99))) }
     }
@@ -785,7 +933,13 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
 private fun appLabel(context: Context, pkg: String): String = runCatching {
     val pm = context.packageManager
     pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-}.getOrDefault(pkg)
+}.getOrElse {
+    when {
+        pkg == "com.overclocked.launcher" -> "Rift"
+        pkg.contains("discord") -> "Discord"
+        else -> pkg
+    }
+}
 
 /**
  * Chris, Dec 12: the scrape-progress item. Same row language as

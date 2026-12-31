@@ -66,10 +66,13 @@ internal fun AchievementsRedesign(
     onFocusConsumed: () -> Unit,
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit,
     modifier: Modifier = Modifier,
+    previewProgress: Map<String, RetroAchievements.RaGameProgress>? = null,
+    previewDetailId: String? = null,
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
-    val username by RetroAchievements.username.collectAsState()
+    val liveUsername by RetroAchievements.username.collectAsState()
+    val username = if (previewProgress != null) "preview" else liveUsername
     val raPoints by RiftPoints.raPoints.collectAsState()
     val milestonePoints = remember(playtime, games) {
         com.overclocked.launcher.data.Milestones.totalPoints(
@@ -88,7 +91,12 @@ internal fun AchievementsRedesign(
         games.filter { RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null }
     }
 
-    LaunchedEffect(username, games) {
+    LaunchedEffect(username, games, previewProgress) {
+        if (previewProgress != null) {
+            states = previewProgress.mapValues { RetroAchievements.ResolveResult.Ok(it.value) }
+            if (previewDetailId != null) detailId = previewDetailId
+            return@LaunchedEffect
+        }
         if (username == null) {
             states = emptyMap()
             return@LaunchedEffect

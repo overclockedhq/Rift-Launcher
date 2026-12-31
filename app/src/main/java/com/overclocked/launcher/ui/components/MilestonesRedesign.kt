@@ -60,6 +60,8 @@ import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 private enum class MsSection { GAMES, ACCOUNT, CATEGORIES }
 private enum class MsSortMode(val label: String) { RECENT("Recently played"), CLOSEST("Closest to next milestone"), AZ("A to Z") }
@@ -623,15 +625,22 @@ private fun UnlockCelebration(
             checked = true
             counted.snapTo(state.def.points.toFloat())
             showLine = true
+            bounce.snapTo(1f)
         } else {
+            // Prototype unlock: close the ring, then the badge scales .82 to 1.12 to 1 over 650ms
+            // with the peak at 55%, while points count up over 500ms.
             ring.animateTo(1f, tween(900, easing = RedesignEase))
             green = true
             checked = true
-            counted.animateTo(state.def.points.toFloat(), tween(500, easing = RedesignEase))
             showLine = true
             bounce.snapTo(0.82f)
-            bounce.animateTo(1.12f, tween(358, easing = RedesignEase))
-            bounce.animateTo(1f, tween(292, easing = RedesignEase))
+            kotlinx.coroutines.coroutineScope {
+                launch { counted.animateTo(state.def.points.toFloat(), tween(500, easing = RedesignEase)) }
+                launch {
+                    bounce.animateTo(1.12f, tween(358, easing = RedesignEase))
+                    bounce.animateTo(1f, tween(292, easing = RedesignEase))
+                }
+            }
         }
         onFinished()
     }
