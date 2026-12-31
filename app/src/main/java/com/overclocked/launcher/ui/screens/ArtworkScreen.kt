@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -52,16 +53,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusDirection
 import com.overclocked.launcher.data.ArtworkFit
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
@@ -983,28 +996,64 @@ private fun ArtworkGameListRedesign(
             (searchQuery.isBlank() || it.title.contains(searchQuery, ignoreCase = true))
     }
     val scale = com.overclocked.launcher.ui.components.rememberFit()
+    val accent = LocalAccentColor.current
+    val firstCardFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    var listHasFocus by remember { mutableStateOf(false) }
+    val listHasFocusState = androidx.compose.runtime.rememberUpdatedState(listHasFocus)
+    androidx.compose.runtime.LaunchedEffect(shown.firstOrNull()?.id) {
+        repeat(16) {
+            if (listHasFocusState.value) return@LaunchedEffect
+            runCatching { firstCardFocus.requestFocus() }
+            kotlinx.coroutines.delay(50L)
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides scale) {
         Column(
             modifier
                 .fillMaxSize()
                 .background(Color(0xFF121116))
+                .onFocusChanged { listHasFocus = it.hasFocus }
+                .onPreviewKeyEvent { event ->
+                    val code = event.nativeKeyEvent.keyCode
+                    val shoulder = code == android.view.KeyEvent.KEYCODE_BUTTON_L1 ||
+                        code == android.view.KeyEvent.KEYCODE_BUTTON_R1 ||
+                        event.key == Key.ButtonL1 || event.key == Key.ButtonR1
+                    if (shoulder) return@onPreviewKeyEvent true
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    val dir = when (event.key) {
+                        Key.DirectionLeft -> FocusDirection.Left
+                        Key.DirectionRight -> FocusDirection.Right
+                        Key.DirectionUp -> FocusDirection.Up
+                        Key.DirectionDown -> FocusDirection.Down
+                        else -> null
+                    } ?: return@onPreviewKeyEvent false
+                    focusManager.moveFocus(dir)
+                    true
+                }
                 .padding(
                     start = com.overclocked.launcher.ui.components.canvasPx(64f),
                     end = com.overclocked.launcher.ui.components.canvasPx(64f),
                     top = com.overclocked.launcher.ui.components.canvasPx(72f),
-                    bottom = com.overclocked.launcher.ui.components.canvasPx(28f),
+                    bottom = com.overclocked.launcher.ui.components.canvasPx(10f),
                 ),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Back",
-                    style = com.overclocked.launcher.ui.components.redesignTitle(18f, 600),
+                    "< Back",
+                    style = com.overclocked.launcher.ui.components.redesignTitle(21f, 600, accent),
                     modifier = Modifier
-                        .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
                         .clickable(onClick = onBack)
-                        .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(16f), vertical = com.overclocked.launcher.ui.components.canvasPx(8f)),
+                        .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(8f)),
                 )
-                Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(24f)))
+                Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .height(com.overclocked.launcher.ui.components.canvasPx(36f))
+                        .background(Color.White.copy(alpha = 0.13f)),
+                )
+                Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
                 Column(Modifier.weight(1f)) {
                     Text("Game artwork", style = com.overclocked.launcher.ui.components.redesignTitle(42f, 700))
                     Text("Scrape and pick box art for each game.", style = com.overclocked.launcher.ui.components.redesignBody(16f, 500, com.overclocked.launcher.ui.components.RedesignMuted))
@@ -1013,18 +1062,41 @@ private fun ArtworkGameListRedesign(
                     if (scraping) "Scraping" else "Scrape artwork",
                     style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, Color.White),
                     modifier = Modifier
-                        .background(LocalAccentColor.current, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(6f)))
+                        .background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f)))
                         .clickable(enabled = !scraping, onClick = onScrapeAll)
                         .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(16f), vertical = com.overclocked.launcher.ui.components.canvasPx(10f)),
                 )
             }
             Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(18f)))
-            OutlinedTextField(
+            BasicTextField(
                 value = searchQuery,
                 onValueChange = onSearch,
                 singleLine = true,
-                placeholder = { Text("Search games", style = com.overclocked.launcher.ui.components.redesignBody(16f, 500, com.overclocked.launcher.ui.components.RedesignMuted)) },
-                modifier = Modifier.fillMaxWidth(),
+                textStyle = com.overclocked.launcher.ui.components.redesignTitle(28f, 500),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = com.overclocked.launcher.ui.components.canvasPx(8f))
+                    .drawBehind {
+                        drawLine(
+                            Color.White.copy(alpha = 0.18f),
+                            Offset(0f, size.height),
+                            Offset(size.width, size.height),
+                            2f,
+                        )
+                    },
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth().padding(vertical = com.overclocked.launcher.ui.components.canvasPx(10f))) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                "Search games",
+                                style = com.overclocked.launcher.ui.components.redesignTitle(28f, 500, com.overclocked.launcher.ui.components.RedesignMuted),
+                            )
+                        }
+                        inner()
+                    }
+                },
             )
             if (!scrapeStatus.isNullOrBlank()) {
                 Text(scrapeStatus, style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, com.overclocked.launcher.ui.components.RedesignMuted), modifier = Modifier.padding(top = com.overclocked.launcher.ui.components.canvasPx(8f)))
@@ -1037,19 +1109,18 @@ private fun ArtworkGameListRedesign(
                 modifier = Modifier.weight(1f),
             ) {
                 items(shown, key = { it.id }) { game ->
-                    val art = rememberArtworkBitmap(LocalContext.current, gameArtwork[game.id], 384)
-                    var focused by remember { mutableStateOf(false) }
+                    val art = rememberArtworkBitmap(LocalContext.current, gameArtwork[game.id], 512)
+                    val first = game.id == shown.firstOrNull()?.id
                     Column(
                         Modifier
-                            .onFocusChanged { focused = it.isFocused }
-                            .focusOutline(focused = focused)
+                            .then(if (first) Modifier.focusRequester(firstCardFocus) else Modifier)
                             .clickable { onBrowse(game) },
                     ) {
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(com.overclocked.launcher.ui.components.canvasPx(220f))
-                                .clip(RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(10f)))
                                 .background(Color(0xFF1C1B21)),
                         ) {
                             if (art != null) Image(art, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -1059,13 +1130,13 @@ private fun ArtworkGameListRedesign(
                         Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, com.overclocked.launcher.ui.components.RedesignMuted), maxLines = 1)
                         Text(
                             if (outcomes[game.id] != null) "Scraped" else "Scrape",
-                            style = com.overclocked.launcher.ui.components.redesignTitle(14f, 600, LocalAccentColor.current),
+                            style = com.overclocked.launcher.ui.components.redesignTitle(14f, 600, accent),
                             modifier = Modifier.clickable { onScrape(game) }.padding(top = com.overclocked.launcher.ui.components.canvasPx(4f)),
                         )
                     }
                 }
             }
-            com.overclocked.launcher.ui.components.ModalHints(
+            com.overclocked.launcher.ui.components.FilledModalHints(
                 listOf(
                     com.overclocked.launcher.ui.components.ControllerHint("D-pad", "Move"),
                     com.overclocked.launcher.ui.components.ControllerHint("A", "Browse"),

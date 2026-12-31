@@ -245,3 +245,54 @@ fun HintGlyph(key: String, color: Color?, size: Dp = 18.dp, fontSp: Float = 9.5f
         parts.forEach { ButtonGlyph(it, color, size, fontSp) }
     }
 }
+
+private val XboxAFill = Color(0xFF3FAE5A)
+private val XboxBFill = Color(0xFFE05C5C)
+private val XboxXFill = Color(0xFF3D7EFF)
+private val XboxYFill = Color(0xFFE0C34C)
+private val HintPillFill = Color(0xFF2A2931)
+private val HintPillInk = Color(0xFFF2F0F5)
+
+/**
+ * Xbox-style filled hint glyph: face buttons are solid colored circles
+ * with the letter inside, bumpers are rounded pills. Other layouts keep
+ * the mapped printed label on the same filled chrome.
+ */
+@Composable
+fun FilledHintGlyph(key: String, size: Dp = 22.dp, fontSp: Float = 11f) {
+    val type = LocalControllerType.current
+    val parts = key.split(' ').filter { it.isNotEmpty() }
+    if (parts.size > 1) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            parts.forEach { FilledHintGlyph(it, size, fontSp) }
+        }
+        return
+    }
+    if (isDpadKey(key)) {
+        DpadGlyph(key, size)
+        return
+    }
+    val label = controllerKeyLabel(key, type) ?: key
+    if (isFace(key)) {
+        val fill = when (key) {
+            "A" -> XboxAFill
+            "B" -> XboxBFill
+            "X" -> XboxXFill
+            else -> XboxYFill
+        }
+        val ink = if (key == "Y") Color(0xFF1A1920) else Color.White
+        Box(
+            Modifier.size(size).background(fill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Text(label, style = mono(fontSp, 700, ink)) }
+        return
+    }
+    Box(
+        Modifier
+            .height(size)
+            .background(HintPillFill, RoundedCornerShape(999.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = mono(fontSp - 0.5f, 700, HintPillInk)) }
+}

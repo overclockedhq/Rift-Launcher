@@ -1,6 +1,7 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.focusable
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -376,6 +377,12 @@ fun ArtworkBrowserScreenLegacy(
                     radius = 1400f
                 )
             )
+            .onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                val shoulder = code == android.view.KeyEvent.KEYCODE_BUTTON_L1 ||
+                    code == android.view.KeyEvent.KEYCODE_BUTTON_R1
+                shoulder
+            }
             .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)
     ) {
         // ---- Top bar: back, title, art-type tabs, confirm. ----
@@ -1211,11 +1218,9 @@ private fun rememberLegacyRemoteBitmap(url: String): ImageBitmap? {
     LaunchedEffect(url) {
         if (bitmap != null) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
-            // 0.5.0: disk-cached in Rift Launcher/SteamGridDB (memory cache unchanged).
+            // View-only: decode into the in-memory preview cache, never Rift artwork storage.
             runCatching {
-                com.overclocked.launcher.data.RemoteImageCache.bitmap(
-                    context, url, 400, com.overclocked.launcher.data.RiftStorage.Folder.STEAMGRIDDB
-                )?.asImageBitmap()
+                ArtworkPreviewCache.bitmap(url, 400)?.asImageBitmap()
             }.getOrNull()?.also {
                 if (LegacyThumbCache.bitmaps.size > 60) LegacyThumbCache.bitmaps.clear()
                 LegacyThumbCache.bitmaps[url] = it
@@ -1236,11 +1241,9 @@ private fun rememberLegacyFullRemoteBitmap(url: String): ImageBitmap? {
     var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
         bitmap = withContext(Dispatchers.IO) {
-            // 0.5.0: disk-cached in the source's folder (memory cache unchanged).
+            // View-only expand preview: memory cache only, never written to disk.
             runCatching {
-                com.overclocked.launcher.data.RemoteImageCache.bitmap(
-                    context, url, 1600, com.overclocked.launcher.data.RiftStorage.folderForUrl(url)
-                )?.asImageBitmap()
+                ArtworkPreviewCache.bitmap(url, 1600)?.asImageBitmap()
             }.getOrNull()
         }
     }

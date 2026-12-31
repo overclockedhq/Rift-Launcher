@@ -587,6 +587,17 @@ fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /** Footer hint row inside a modal, above a hairline divider. */
 @Composable
 fun ModalHints(hints: List<ControllerHint>, modifier: Modifier = Modifier) {
+    HintRow(hints, modifier, filled = false)
+}
+
+/** Artwork screens: Xbox filled circles / bumper pills, mono labels beside them. */
+@Composable
+fun FilledModalHints(hints: List<ControllerHint>, modifier: Modifier = Modifier) {
+    HintRow(hints, modifier, filled = true)
+}
+
+@Composable
+private fun HintRow(hints: List<ControllerHint>, modifier: Modifier, filled: Boolean) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val glyph = canvasPx(32f)
     val labelSp = with(density) { canvasPx(16f).toSp().value }
@@ -594,13 +605,14 @@ fun ModalHints(hints: List<ControllerHint>, modifier: Modifier = Modifier) {
     Row(
         modifier
             .fillMaxWidth()
-            .padding(top = canvasPx(10f)),
+            .padding(top = canvasPx(8f), bottom = canvasPx(4f)),
         horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         hints.forEach { h ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                HintGlyph(h.key, h.color, size = glyph, fontSp = glyphSp)
+                if (filled) FilledHintGlyph(h.key, size = glyph, fontSp = glyphSp)
+                else HintGlyph(h.key, h.color, size = glyph, fontSp = glyphSp)
                 Spacer(Modifier.width(canvasPx(10f)))
                 Text(h.label.uppercase(), style = mono(labelSp, 600, Cc.Muted, 0.1f))
             }

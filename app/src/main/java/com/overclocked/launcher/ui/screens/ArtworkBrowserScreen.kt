@@ -65,9 +65,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -440,6 +442,18 @@ fun ArtworkBrowserScreen(
             kotlinx.coroutines.delay(600)
         }
     }
+    val canvasScale = com.overclocked.launcher.ui.components.rememberFit()
+    val focusManager = LocalFocusManager.current
+    fun chooseArtworkTab(index: Int) {
+        if (tabLabels.isEmpty()) return
+        val next = index.mod(tabLabels.size)
+        val label = tabLabels[next]
+        if (label == "Metadata") showMetadata = true else {
+            showMetadata = false
+            artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides canvasScale) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -447,33 +461,28 @@ fun ArtworkBrowserScreen(
             .onFocusChanged { browserHasFocus = it.hasFocus }
             .background(Color(0xFF121116))
             .onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                val l1 = code == android.view.KeyEvent.KEYCODE_BUTTON_L1 || event.key == androidx.compose.ui.input.key.Key.ButtonL1
+                val r1 = code == android.view.KeyEvent.KEYCODE_BUTTON_R1 || event.key == androidx.compose.ui.input.key.Key.ButtonR1
+                if (l1 || r1) {
+                    if (event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        chooseArtworkTab(tabIndex + if (r1) 1 else -1)
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 val down = event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0
                 if (!down) return@onPreviewKeyEvent false
                 when (event.key) {
-                    androidx.compose.ui.input.key.Key.ButtonL1 -> {
-                        val next = (tabIndex - 1).coerceAtLeast(0)
-                        val label = tabLabels.getOrNull(next)
-                        if (label == "Metadata") showMetadata = true else {
-                            showMetadata = false
-                            artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
-                        }
-                        true
-                    }
-                    androidx.compose.ui.input.key.Key.ButtonR1 -> {
-                        val next = (tabIndex + 1).coerceAtMost(tabLabels.lastIndex)
-                        val label = tabLabels.getOrNull(next)
-                        if (label == "Metadata") showMetadata = true else {
-                            showMetadata = false
-                            artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
-                        }
-                        true
-                    }
                     androidx.compose.ui.input.key.Key.ButtonX -> { applySelection(); true }
                     androidx.compose.ui.input.key.Key.ButtonY -> { showPreview = !showPreview; true }
+                    androidx.compose.ui.input.key.Key.DirectionLeft -> { focusManager.moveFocus(FocusDirection.Left); true }
+                    androidx.compose.ui.input.key.Key.DirectionRight -> { focusManager.moveFocus(FocusDirection.Right); true }
+                    androidx.compose.ui.input.key.Key.DirectionUp -> { focusManager.moveFocus(FocusDirection.Up); true }
+                    androidx.compose.ui.input.key.Key.DirectionDown -> { focusManager.moveFocus(FocusDirection.Down); true }
                     else -> false
                 }
             }
-            .padding(start = com.overclocked.launcher.ui.components.canvasPx(48f), end = com.overclocked.launcher.ui.components.canvasPx(48f), top = com.overclocked.launcher.ui.components.canvasPx(78f), bottom = com.overclocked.launcher.ui.components.canvasPx(118f))
+            .padding(start = com.overclocked.launcher.ui.components.canvasPx(48f), end = com.overclocked.launcher.ui.components.canvasPx(48f), top = com.overclocked.launcher.ui.components.canvasPx(72f), bottom = com.overclocked.launcher.ui.components.canvasPx(8f))
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("< Back", style = com.overclocked.launcher.ui.components.redesignTitle(20f, 600, accent), modifier = Modifier.clickable(onClick = onClose))
@@ -484,14 +493,9 @@ fun ArtworkBrowserScreen(
             com.overclocked.launcher.ui.components.RedesignUnderlineTabs(
                 labels = tabLabels,
                 selected = tabIndex,
-                onSelect = { index ->
-                    val label = tabLabels[index]
-                    if (label == "Metadata") showMetadata = true else {
-                        showMetadata = false
-                        artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
-                    }
-                },
+                onSelect = { index -> chooseArtworkTab(index) },
                 fontPx = 20f,
+                underlinePx = 2f,
             )
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
             Text("RB", style = com.overclocked.launcher.ui.components.redesignMono(14f))
@@ -509,33 +513,38 @@ fun ArtworkBrowserScreen(
             Column(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(328f)).fillMaxHeight()) {
                 Text("SOURCES", style = com.overclocked.launcher.ui.components.redesignMono(13f))
                 Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(8f)))
+                Column(Modifier.weight(1f).fillMaxWidth()) {
                 ArtSource.entries.forEachIndexed { index, entry ->
+                    androidx.compose.runtime.key(entry) {
                     val selected = source == entry
                     var focused by remember { mutableStateOf(false) }
                     Row(
                         Modifier
                             .fillMaxWidth()
+                            .weight(1f)
                             .then(if (entry == ArtSource.STEAMGRIDDB) Modifier.focusRequester(firstSourceFocus) else Modifier)
                             .onFocusChanged { focused = it.isFocused }
                             .background(if (focused) accent.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable {
                                 if (entry == ArtSource.UPLOAD) onUploadImage?.invoke() else source = entry
                             }
-                            .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(16f)),
+                            .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(8f)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (selected) Box(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(3f)).height(com.overclocked.launcher.ui.components.canvasPx(22f)).background(accent))
+                        if (selected) Box(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(3f)).height(com.overclocked.launcher.ui.components.canvasPx(28f)).background(accent))
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
-                        Text("%02d".format(index + 1), style = com.overclocked.launcher.ui.components.redesignMono(14f, 700, accent))
+                        Text("%02d".format(index + 1), style = com.overclocked.launcher.ui.components.redesignMono(15f, 700, accent))
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
                         Text(
                             if (entry == ArtSource.UPLOAD) "+ Upload icon" else entry.label,
-                            style = com.overclocked.launcher.ui.components.redesignTitle(22f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
+                            style = com.overclocked.launcher.ui.components.redesignTitle(24f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
                         )
                     }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+                    }
                 }
-                Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(10f)))
                 Text(
                     when (source) {
                         ArtSource.BUILT_IN -> "The launcher bundles no built-in art. The image above is the one currently set."
@@ -552,9 +561,6 @@ fun ArtworkBrowserScreen(
                     if (count == 1) "1 IMAGE FOUND" else "$count IMAGES FOUND",
                     style = com.overclocked.launcher.ui.components.redesignMono(13f),
                 )
-                Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(16f)))
-                Text("OPENED FROM", style = com.overclocked.launcher.ui.components.redesignMono(12f))
-                Text("Settings · Library · Artwork", style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, Color(0xFFC9C6D2)))
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.08f)))
             Column(Modifier.weight(1f).padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(20f))) {
@@ -722,18 +728,18 @@ fun ArtworkBrowserScreen(
                     val name = if (type == ArtType.BOX) "Box art" else type.label
                     name + if ((if (slotMode) currentSlotArtworkPaths[type.slot] else if (type == artType) currentArtworkPath else null) != null) " ✓ set" else " Not set"
                 },
-                style = com.overclocked.launcher.ui.components.redesignMono(13f),
+                style = com.overclocked.launcher.ui.components.redesignMono(14f),
                 modifier = Modifier.weight(1f),
             )
             if (onScrapeArtwork != null) {
                 Text(
                     "Scrape artwork",
-                    style = com.overclocked.launcher.ui.components.redesignTitle(15f, 700, Color.White),
-                    modifier = Modifier.background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f))).clickable(onClick = onScrapeArtwork).padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(14f), vertical = com.overclocked.launcher.ui.components.canvasPx(8f)),
+                    style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, Color.White),
+                    modifier = Modifier.background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f))).clickable(onClick = onScrapeArtwork).padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(16f), vertical = com.overclocked.launcher.ui.components.canvasPx(10f)),
                 )
             }
         }
-        com.overclocked.launcher.ui.components.ModalHints(
+        com.overclocked.launcher.ui.components.FilledModalHints(
             listOf(
                 com.overclocked.launcher.ui.components.ControllerHint("A", "Select"),
                 com.overclocked.launcher.ui.components.ControllerHint("B", "Back to game artwork"),
@@ -742,6 +748,7 @@ fun ArtworkBrowserScreen(
                 com.overclocked.launcher.ui.components.ControllerHint("Y", "Hide preview"),
             ),
         )
+    }
     }
 
     // Full-size viewer for the preview (v0.2.2, bug 32): the selected
@@ -980,11 +987,9 @@ private fun rememberRemoteBitmap(url: String): ImageBitmap? {
     LaunchedEffect(url) {
         if (bitmap != null) return@LaunchedEffect
         bitmap = withContext(Dispatchers.IO) {
-            // 0.5.0: disk-cached in Rift Launcher/SteamGridDB (memory cache unchanged).
+            // View-only: decode into the in-memory preview cache, never Rift artwork storage.
             runCatching {
-                com.overclocked.launcher.data.RemoteImageCache.bitmap(
-                    context, url, 400, com.overclocked.launcher.data.RiftStorage.Folder.STEAMGRIDDB
-                )?.asImageBitmap()
+                ArtworkPreviewCache.bitmap(url, 400)?.asImageBitmap()
             }.getOrNull()?.also {
                 if (ThumbCache.bitmaps.size > 60) ThumbCache.bitmaps.clear()
                 ThumbCache.bitmaps[url] = it
@@ -1005,11 +1010,9 @@ private fun rememberFullRemoteBitmap(url: String): ImageBitmap? {
     var bitmap by remember(url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(url) {
         bitmap = withContext(Dispatchers.IO) {
-            // 0.5.0: disk-cached in the source's folder (memory cache unchanged).
+            // View-only expand preview: memory cache only, never written to disk.
             runCatching {
-                com.overclocked.launcher.data.RemoteImageCache.bitmap(
-                    context, url, 1600, com.overclocked.launcher.data.RiftStorage.folderForUrl(url)
-                )?.asImageBitmap()
+                ArtworkPreviewCache.bitmap(url, 1600)?.asImageBitmap()
             }.getOrNull()
         }
     }
