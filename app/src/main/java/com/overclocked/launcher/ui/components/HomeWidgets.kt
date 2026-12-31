@@ -1260,6 +1260,17 @@ fun HomeWidgetsSection(
                                     // v0.2.3, bug 48: report focus for the Y menu.
                                     onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id)) },
                                     onFocusState = { resumeFocused = it },
+                                    overlay = {
+                                        if (resumeIndicator && resumeUi != null) {
+                                            RunningIndicator(
+                                                modifier = Modifier.fillMaxSize(),
+                                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                                focused = resumeFocused,
+                                                seed = resumeKey,
+                                                targetKey = resumeKey,
+                                            )
+                                        }
+                                    },
                                 ) {
                                     if (isGlassTheme() && game != null) {
                                         val artBmp = coverArt ?: heroArtBmp ?: iconArt
@@ -1270,9 +1281,6 @@ fun HomeWidgetsSection(
                                             played?.let { "${formatPlaytime(it.totalMinutes)} played" } ?: "",
                                             artBmp,
                                         )
-                                        if (resumeIndicator && resumeUi != null) {
-                                            RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(resumeKey, null))
-                                        }
                                         return@HomeWidgetCard
                                     }
                                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1325,12 +1333,8 @@ fun HomeWidgetsSection(
                                                 }
                                             }
                                         }
-                                        if (resumeIndicator && resumeUi != null) {
-                                            RunningIndicator(
-                                                modifier = Modifier.fillMaxSize(),
-                                                sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                                            )
-                                            if (resumeFocused) ResumeChip(Modifier.fillMaxSize())
+                                        if (resumeIndicator && resumeUi != null && resumeFocused) {
+                                            ResumeChip(Modifier.fillMaxSize())
                                         }
                                     }
                                 }
@@ -1410,6 +1414,18 @@ fun HomeWidgetsSection(
                                 // v0.2.3, bug 48: report focus for the Y menu.
                                 onFocused = { reportFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
                                 onFocusState = { resumeFocused = it },
+                                overlay = {
+                                    if (resumeIndicator && resumeUi != null && resumeKey != null) {
+                                        RunningIndicator(
+                                            modifier = Modifier.fillMaxSize(),
+                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                            variant = IndicatorVariant.BANNER,
+                                            focused = resumeFocused,
+                                            seed = resumeKey,
+                                            targetKey = resumeKey,
+                                        )
+                                    }
+                                },
                             ) {
                                 if (isGlassTheme() && game != null) {
                                     val played = playtime[if (game.id.startsWith("app:")) game.id else "game:${game.id}"]
@@ -1494,12 +1510,8 @@ fun HomeWidgetsSection(
                                             Text("No game chosen yet. X to choose a game.", style = OverclockedTypography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = OverclockedColors.TextMuted)
                                         }
                                     }
-                                    if (resumeIndicator && resumeUi != null) {
-                                        RunningIndicator(
-                                            modifier = Modifier.fillMaxSize(),
-                                            sealStartMs = resumeUi.sealStartFor(resumeKey, null),
-                                        )
-                                        if (resumeFocused) ResumeChip(Modifier.fillMaxSize())
+                                    if (resumeIndicator && resumeUi != null && resumeFocused) {
+                                        ResumeChip(Modifier.fillMaxSize())
                                     }
                                 }
                             }
@@ -1686,7 +1698,6 @@ fun HomeWidgetsSection(
                                                             )
                                                         }
                                                         .focusOutline(11.dp)
-                                                        .clip(RoundedCornerShape(11.dp))
                                                         .background(Color.White.copy(alpha = 0.05f))
                                                         .foundationCombinedClickable(
                                                             onClick = { if (!editing) onLaunchGame(g) },
@@ -1718,6 +1729,8 @@ fun HomeWidgetsSection(
                                                         RunningIndicator(
                                                             modifier = Modifier.fillMaxSize(),
                                                             sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                                                            seed = resumeKey,
+                                                            targetKey = resumeKey,
                                                         )
                                                     }
                                                 }
@@ -1750,7 +1763,6 @@ fun HomeWidgetsSection(
                                                             )
                                                         }
                                                         .focusOutline(11.dp)
-                                                        .clip(RoundedCornerShape(11.dp))
                                                         .background(Color.White.copy(alpha = 0.05f))
                                                         .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
                                                         .foundationCombinedClickable(
@@ -1776,6 +1788,9 @@ fun HomeWidgetsSection(
                                                         RunningIndicator(
                                                             modifier = Modifier.fillMaxSize(),
                                                             sealStartMs = resumeUi.sealStartFor(null, a.packageName),
+                                                            variant = IndicatorVariant.ICON,
+                                                            seed = a.packageName,
+                                                            packageName = a.packageName,
                                                         )
                                                     }
                                                 }
@@ -3046,6 +3061,7 @@ private fun HomeWidgetCard(
     onLongClick: () -> Unit = {},
     onFocused: () -> Unit = {},
     onFocusState: (Boolean) -> Unit = {},
+    overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
     content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -3126,9 +3142,8 @@ private fun HomeWidgetCard(
                                 }
                                 if (it.isFocused) onFocused()
                             }
-                            .clip(HomeWidgetShape)
                             .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
-                        else Modifier.clip(HomeWidgetShape)
+                        else Modifier
                     ),
                 shape = HomeWidgetShape,
                 colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -3146,6 +3161,7 @@ private fun HomeWidgetCard(
                     }
                 }
             }
+            overlay()
         }
         if (clickable && !editing) {
             Box(
@@ -3369,6 +3385,18 @@ private fun JumpBackInHeroCard(
         onLongClick = onPickUp,
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
         onFocusState = { resumeFocused = it },
+        overlay = {
+            if (resumeIndicator && resumeUi != null) {
+                RunningIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                    variant = IndicatorVariant.BANNER,
+                    focused = resumeFocused,
+                    seed = resumeKey ?: "jump",
+                    targetKey = resumeKey,
+                )
+            }
+        },
     ) {
         if (isGlassTheme() && game != null) {
             val cols = size.spanCols()
@@ -3391,9 +3419,6 @@ private fun JumpBackInHeroCard(
                     recent = recent,
                     resumeLabel = themePlayLabel(LocalRiftTheme.current, resumeRunning),
                 )
-                if (resumeIndicator && resumeUi != null) {
-                    RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(resumeKey, null), variant = IndicatorVariant.BANNER)
-                }
             }
             return@HomeWidgetCard
         }
@@ -3440,9 +3465,6 @@ private fun JumpBackInHeroCard(
                             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(accent.copy(alpha = 0.28f), Color(0xFF1A1920)))))
                         }
                         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color(0xCC121116), 0.45f to Color(0x80121116), 1f to Color(0xE6121116))))
-                        if (resumeIndicator && resumeUi != null) {
-                            RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(resumeKey, null), variant = IndicatorVariant.BANNER)
-                        }
                         if (resumeRunning && !compactHero) {
                             Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp).clip(RoundedCornerShape(999.dp)).background(accent).padding(horizontal = 9.dp, vertical = 4.dp)) {
                                 Text("RESUME", style = sans(9.5f, 800, accent.readableOn()), maxLines = 1)
@@ -4265,12 +4287,21 @@ fun PinnedAppTile(
         onLongClick = onPickUp,
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, appPackage = pkg)) },
         onFocusState = { resumeFocused = it },
+        overlay = {
+            if (resumeIndicator && resumeUi != null) {
+                RunningIndicator(
+                    modifier = Modifier.fillMaxSize(),
+                    sealStartMs = resumeUi.sealStartFor(null, pkg),
+                    variant = IndicatorVariant.ICON,
+                    focused = resumeFocused,
+                    seed = pkg,
+                    packageName = pkg,
+                )
+            }
+        },
     ) {
         if (isGlassTheme()) {
             KitAppFace(widget.size.spanCols(), widget.size.gridRows(), widget.label, if (installed) "Android app" else "No longer installed", icon ?: art)
-            if (resumeIndicator && resumeUi != null) {
-                RunningIndicator(modifier = Modifier.fillMaxSize(), sealStartMs = resumeUi.sealStartFor(null, pkg))
-            }
             return@HomeWidgetCard
         }
         Box(modifier = Modifier.fillMaxSize()) {
@@ -4297,14 +4328,6 @@ fun PinnedAppTile(
             ) {
                 Box {
                     AppIconTile(widget.label, icon, (heightDp * 0.42f).coerceIn(28f, 64f).dp)
-                    if (resumeIndicator && resumeUi != null) {
-                        RunningIndicator(
-                            modifier = Modifier
-                                .size((heightDp * 0.42f).coerceIn(28f, 64f).dp)
-                                .clip(RoundedCornerShape((heightDp * 0.42f).coerceIn(28f, 64f).dp * 0.25f)),
-                            sealStartMs = resumeUi.sealStartFor(null, pkg),
-                        )
-                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(widget.label, style = com.overclocked.launcher.controlcenter.sans(11.5f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -4332,12 +4355,6 @@ fun PinnedAppTile(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-        }
-        if (resumeIndicator && resumeUi != null && (art != null || logoArt != null)) {
-            RunningIndicator(
-                modifier = Modifier.fillMaxSize(),
-                sealStartMs = resumeUi.sealStartFor(null, pkg),
-            )
         }
         if (resumeRunning && resumeFocused && installed) ResumeChip(Modifier.fillMaxSize(), compact = true)
         if (!installed) {

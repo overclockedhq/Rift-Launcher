@@ -3704,6 +3704,9 @@ private fun ConsoleGameGridTile(
                 com.overclocked.launcher.ui.components.RunningIndicator(
                     modifier = Modifier.fillMaxSize(),
                     sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                    focused = resumeFocused,
+                    seed = resumeKey,
+                    targetKey = resumeKey,
                 )
                 if (resumeFocused) {
                     com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())
@@ -3979,6 +3982,9 @@ private fun OpenConsoleGameTile(
                 com.overclocked.launcher.ui.components.RunningIndicator(
                     modifier = Modifier.fillMaxSize(),
                     sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                    focused = resumeFocused,
+                    seed = resumeKey,
+                    targetKey = resumeKey,
                 )
                 if (resumeFocused) {
                     com.overclocked.launcher.ui.components.ResumeChip(Modifier.fillMaxSize())

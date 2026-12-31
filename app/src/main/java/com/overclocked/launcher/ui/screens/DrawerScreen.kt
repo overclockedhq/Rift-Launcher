@@ -99,6 +99,7 @@ import com.overclocked.launcher.data.isGame
 import com.overclocked.launcher.ui.components.AppIconTile
 import com.overclocked.launcher.ui.components.LocalResumeUi
 import com.overclocked.launcher.ui.components.ResumeChip
+import com.overclocked.launcher.ui.components.IndicatorVariant
 import com.overclocked.launcher.ui.components.RunningIndicator
 import com.overclocked.launcher.ui.components.registerResumeTile
 import com.overclocked.launcher.ui.components.rememberResumeMotionReduced
@@ -1164,8 +1165,12 @@ private fun GridAppTile(
             }
             if (resumeIndicator && resumeUi != null) {
                 RunningIndicator(
-                    modifier = Modifier.size(iconSize).clip(shape),
+                    modifier = Modifier.size(iconSize),
                     sealStartMs = resumeUi.sealStartFor(null, app.packageName),
+                    variant = IndicatorVariant.ICON,
+                    focused = focused,
+                    seed = app.packageName,
+                    packageName = app.packageName,
                 )
                 if (focused) {
                     ResumeChip(Modifier.size(iconSize), compact = true)
