@@ -6084,10 +6084,6 @@ fun LauncherApp(
                 )
                 if (homeWallpaperVisible) {
                     com.overclocked.launcher.ui.theme.ThemeBackdropLayer(Modifier.fillMaxSize())
-                } else {
-                    // v0.3.1: Settings and its pages (Artwork, Platforms) get a plain
-                    // dark base washed with the chosen accent, not the home wallpaper.
-                    com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
                 }
                 // Dec 19 bottom-gap fix: the Cover Flow detail
                 // backdrop (scrim + full-height art) renders here
@@ -7821,6 +7817,13 @@ fun LauncherApp(
                                 bottom = if (fullLayoutShell) 0.dp else chromeInsets.bottom,
                             )
                     ) {
+                        // Settings background travels with the Settings page.
+                        // Drawing it outside AnimatedContent swapped it in as soon
+                        // as the tab changed, so All Apps slid away over the
+                        // Settings background before Settings itself arrived.
+                        if (targetScreen == Screen.SETTINGS || targetScreen == Screen.ARTWORK || targetScreen == Screen.PLATFORMS) {
+                            com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
+                        }
                         LauncherTabScreens(targetScreen)
                     }
                 }

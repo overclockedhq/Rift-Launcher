@@ -112,6 +112,8 @@ fun SocialPanel(
     var panelHasFocus by remember { mutableStateOf(false) }
     var containerFocused by remember { mutableStateOf(false) }
     var nexusContentFocused by remember { mutableStateOf(false) }
+    var nexusDirectionHandler by remember { mutableStateOf<((Key) -> Boolean)?>(null) }
+    val headerFocus = remember { FocusRequester() }
     fun activeFirstFocus(): FocusRequester = when (tab) {
         SocialTab.STEAM -> steamFirstFocus
         SocialTab.DISCORD -> discordFirstFocus
@@ -195,7 +197,14 @@ fun SocialPanel(
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         val direction = e.key == Key.DirectionUp || e.key == Key.DirectionDown ||
                             e.key == Key.DirectionLeft || e.key == Key.DirectionRight
-                        if (containerFocused && direction) {
+                        // The panel shell is focusable, and on the Odin the Friends
+                        // row can stay visually selected while this shell still
+                        // holds real focus. Swallowing directions here made every
+                        // Nexus move a no-op. Route Nexus directions explicitly.
+                        if (direction && tab == SocialTab.OCHQ) {
+                            val handled = nexusDirectionHandler?.invoke(e.key) == true
+                            if (handled) return@onPreviewKeyEvent true
+                        } else if (containerFocused && direction) {
                             runCatching { activeFirstFocus().requestFocus() }
                             return@onPreviewKeyEvent true
                         }
@@ -282,7 +291,14 @@ fun SocialPanel(
                             tab = tab,
                             steamCount = steamUnread.takeIf { it > 0 },
                             discordCount = discordOnline.takeIf { it > 0 } ?: discordFriends.size.takeIf { it > 0 },
+                            headerFocus = headerFocus,
                             onTabSelected = onTabSelected,
+                            onHeaderDown = {
+                                if (tab == SocialTab.OCHQ) nexusDirectionHandler?.invoke(Key.DirectionDown)
+                            },
+                            onHeaderFocused = { focused ->
+                                if (focused && tab == SocialTab.OCHQ) nexusDirectionHandler?.invoke(Key.Menu)
+                            },
                         )
                         Box(Modifier.fillMaxWidth().weight(1f).padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 16.dp)) {
                             when (tab) {
@@ -294,6 +310,8 @@ fun SocialPanel(
                                     onOpenGamerCard = onOpenGamerCard,
                                     onOpenSettings = onOpenSettings,
                                     onContentFocusChanged = { nexusContentFocused = it },
+                                    headerFocus = headerFocus,
+                                    onRegisterDirectionHandler = { nexusDirectionHandler = it },
                                 )
                                 SocialTab.STEAM -> SteamFriendsTab(
                                     onLaunchSteamGame = onLaunchSteamGame,
@@ -381,7 +399,10 @@ private fun SocialTopBar(
     tab: SocialTab,
     steamCount: Int?,
     discordCount: Int?,
+    headerFocus: FocusRequester,
     onTabSelected: (SocialTab) -> Unit,
+    onHeaderDown: () -> Unit,
+    onHeaderFocused: (Boolean) -> Unit = {},
 ) {
     Box(
         Modifier
@@ -411,7 +432,14 @@ private fun SocialTopBar(
                     .clip(RoundedCornerShape(99.dp))
                     .background(Cc.SegBg)
                     .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(99.dp))
-                    .padding(5.dp),
+                    .padding(5.dp)
+                    .onFocusChanged { onHeaderFocused(it.hasFocus) }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                            onHeaderDown()
+                            true
+                        } else false
+                    },
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -420,6 +448,7 @@ private fun SocialTopBar(
                     accent = accent,
                     label = "Nexus",
                     count = null,
+                    focus = if (tab == SocialTab.OCHQ) headerFocus else null,
                     onClick = { onTabSelected(SocialTab.OCHQ) },
                 ) {
                     NexusLogo(tint = if (tab == SocialTab.OCHQ) Color.White else Cc.Muted, size = SocialType.switcherIcon)
@@ -430,6 +459,7 @@ private fun SocialTopBar(
                     label = "Steam",
                     count = steamCount,
                     idleColor = Color(0xFFC9C6D2),
+                    focus = if (tab == SocialTab.STEAM) headerFocus else null,
                     onClick = { onTabSelected(SocialTab.STEAM) },
                 ) {
                     Icon(
@@ -445,6 +475,7 @@ private fun SocialTopBar(
                     label = "Discord",
                     count = discordCount,
                     idleColor = Color(0xFF8B93F8),
+                    focus = if (tab == SocialTab.DISCORD) headerFocus else null,
                     onClick = { onTabSelected(SocialTab.DISCORD) },
                 ) {
                     Icon(
@@ -467,6 +498,7 @@ private fun ServiceSeg(
     label: String,
     count: Int?,
     idleColor: Color = Cc.Muted,
+    focus: FocusRequester? = null,
     onClick: () -> Unit,
     icon: @Composable () -> Unit,
 ) {
@@ -475,6 +507,7 @@ private fun ServiceSeg(
             .height(SocialType.switcherHeight)
             .clip(RoundedCornerShape(99.dp))
             .background(if (selected) accent else Color.Transparent)
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
             .clickable { onClick() }
             .padding(horizontal = SocialType.dp(10f)),
         verticalAlignment = Alignment.CenterVertically,

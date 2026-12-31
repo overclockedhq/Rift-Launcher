@@ -1504,7 +1504,7 @@ internal fun ConsoleShelfDetail(
                     .padding(
                         start = unit * 2.8f,
                         end = unit * 2.6f,
-                        top = if (state == ConsoleShelfState.LANDING) 52.dp else unit * 5.9f,
+                        top = if (state == ConsoleShelfState.LANDING) 28.dp else unit * 5.9f,
                         bottom = unit * 1.6f
                     )
             ) {
@@ -1513,12 +1513,6 @@ internal fun ConsoleShelfDetail(
                         // Variant A header: console identity +
                         // stats (games / emulator / last played).
                         Column {
-                            Text(
-                                "CONSOLE · $short",
-                                style = mono(uSp * 1.05f, 700, accent, 0.16f),
-                                maxLines = 1
-                            )
-                            Spacer(Modifier.height(unit * 0.35f))
                             Text(
                                 system.label,
                                 style = riftTitle(uSp * 3.2f, 700, OverclockedColors.TextPrimary),
@@ -1534,7 +1528,7 @@ internal fun ConsoleShelfDetail(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(Modifier.height(unit * 1.2f))
+                        Spacer(Modifier.height(unit * 0.7f))
                         Row(Modifier.weight(1f)) {
                             // Games first: the shared body carries
                             // the toolbar (view / sort / art;
