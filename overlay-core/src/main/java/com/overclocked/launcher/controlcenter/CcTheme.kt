@@ -47,6 +47,25 @@ object Cc {
 
 val LocalCcAccent = staticCompositionLocalOf { Cc.DefaultAccent }
 
+/** True while the glass-theme Control Center refresh is drawing. */
+val LocalCcRefresh = staticCompositionLocalOf { false }
+
+/** Reduce effects / reduced motion: skip Control Center entrance and tick animations. */
+val LocalCcReduceMotion = staticCompositionLocalOf { false }
+
+/** Live host flags used by the Control Center window scale and glass refresh. */
+object CcRefreshFlags {
+    @Volatile var glass: Boolean = true
+    @Volatile var uiSize: Float = 1f
+    @Volatile var reduceMotion: Boolean = false
+}
+
+fun ccMockScale(dm: android.util.DisplayMetrics): Float {
+    val base = maxOf(dm.widthPixels, dm.heightPixels) / 1920f
+    return if (CcRefreshFlags.glass) base * CcRefreshFlags.uiSize.coerceAtLeast(0.1f)
+    else base * 1.45f
+}
+
 /** Dual screen: false hides the control center's own status pill when it is embedded on the bottom screen. */
 val LocalCcShowStatusPill = staticCompositionLocalOf { true }
 

@@ -81,6 +81,10 @@ class ControlCenterController(
         // Dec 16: the panel reads Rift's Settings transparency + Solid tiles instead of its own glass slider.
         scope.launch { host.tileOpacity.collect { o -> ui = ui.copy(launcherTileOpacity = o) } }
         scope.launch { host.solidTiles.collect { s -> ui = ui.copy(solidTiles = s) } }
+        scope.launch { host.sessionLabel.collect { s -> ui = ui.copy(sessionLabel = s) } }
+        scope.launch { host.glassTheme.collect { g -> CcRefreshFlags.glass = g } }
+        scope.launch { host.uiScale.collect { s -> CcRefreshFlags.uiSize = s.coerceAtLeast(0.1f) } }
+        scope.launch { host.reduceEffects.collect { r -> CcRefreshFlags.reduceMotion = r } }
         scope.launch { CcPanelState.overlayOptions.collect { o -> ui = ui.copy(overlayOptionsOpen = o); if (o) { CcPanelState.clearOverlayOptions(); scope.launch { kotlinx.coroutines.delay(1500); ui = ui.copy(overlayOptionsOpen = false) } } } }
         scope.launch {
             host.radioState.collect { st ->

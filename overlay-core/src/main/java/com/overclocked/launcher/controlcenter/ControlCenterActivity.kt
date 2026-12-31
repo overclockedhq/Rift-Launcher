@@ -43,12 +43,13 @@ class ControlCenterActivity : ComponentActivity() {
     private val mockScale: Float
         get() {
             val dm = resources.displayMetrics
-            return maxOf(dm.widthPixels, dm.heightPixels) / 1920f * CC_SCALE
+            return ccMockScale(dm)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = ControlCenterController(applicationContext, lifecycleScope, { finish() }) { applyWindow() }
+        controller.start()
         window.setBackgroundDrawable(ColorDrawable(AColor.TRANSPARENT))
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         window.setDimAmount(0f) // v0.4.0: fades in with the slide (.home-veil rgba(8,7,12,.5))
@@ -64,13 +65,15 @@ class ControlCenterActivity : ComponentActivity() {
             systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         applyWindow()
-        controller.start()
         setContent {
             StickNavEffect()
             val ui = controller.ui
             val slide = remember { Animatable(1f) }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
-            LaunchedEffect(Unit) { slide.animateTo(0f, tween(220)) }
+            LaunchedEffect(Unit) {
+                val reduce = CcRefreshFlags.reduceMotion
+                slide.animateTo(0f, tween(if (reduce) 0 else if (CcRefreshFlags.glass) 420 else 220, easing = if (CcRefreshFlags.glass) CcEase else androidx.compose.animation.core.LinearEasing))
+            }
             // v0.4.0: the whole window slides (panel, blur haze and veil
             // together) instead of only the panel content inside a static
             // blurred window.
@@ -81,7 +84,7 @@ class ControlCenterActivity : ComponentActivity() {
                 closePanel = {
                     scope.launch {
                         CcPanelState.set(false)
-                        slide.animateTo(1f, tween(220))
+                        slide.animateTo(1f, tween(if (CcRefreshFlags.reduceMotion) 0 else if (CcRefreshFlags.glass) 280 else 220, easing = if (CcRefreshFlags.glass) CcCloseEase else androidx.compose.animation.core.LinearEasing))
                         finishNow = true
                         finish()
                     }
@@ -118,7 +121,8 @@ class ControlCenterActivity : ComponentActivity() {
 
     private fun applyWindow() {
         val cfg = controller.ui.config
-        val w = (cfg.panelWidth.px * mockScale).toInt().coerceAtMost((resources.displayMetrics.widthPixels * 0.62f).toInt())
+        val panelPx = if (CcRefreshFlags.glass) CcRefreshWidth else cfg.panelWidth.px
+        val w = (panelPx * mockScale).toInt().coerceAtMost((resources.displayMetrics.widthPixels * 0.72f).toInt())
         windowWidth = w
         window.setLayout(w, WindowManager.LayoutParams.MATCH_PARENT)
         window.setGravity((if (cfg.panelSide == PanelSide.RIGHT) Gravity.END else Gravity.START) or Gravity.TOP)
@@ -137,7 +141,7 @@ class ControlCenterActivity : ComponentActivity() {
             val open = 1f - p
             window.attributes = window.attributes.apply {
                 x = -(p * windowWidth).toInt()
-                dimAmount = 0.5f * open
+                dimAmount = (if (CcRefreshFlags.glass) 0.57f else 0.5f) * open
             }
             if (Build.VERSION.SDK_INT >= 31) {
                 window.setBackgroundBlurRadius((28 * mockScale * open).toInt())

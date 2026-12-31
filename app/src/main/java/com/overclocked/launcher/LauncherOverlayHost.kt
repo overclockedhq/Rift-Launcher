@@ -71,6 +71,27 @@ class LauncherOverlayHost(context: Context) : OverlayHost {
     override val tileOpacity: Flow<Float> = repo.tileOpacity
     override val solidTiles: Flow<Boolean> = repo.solidTiles
     override val controllerType: Flow<CcControllerType> = repo.controllerType.map { it.toCc() }
+    override val uiScale: Flow<Float> = repo.uiScale.map { it / LauncherRepository.DEFAULT_UI_SCALE }
+    override val reduceEffects: Flow<Boolean> = repo.reduceEffects
+    override val glassTheme: Flow<Boolean> = kotlinx.coroutines.flow.flow {
+        while (true) {
+            emit(com.overclocked.launcher.ui.theme.isGlassTheme(RiftThemeLive.pack))
+            kotlinx.coroutines.delay(400)
+        }
+    }
+    override val sessionLabel: Flow<String?> = kotlinx.coroutines.flow.flow {
+        while (true) {
+            val session = runCatching { repo.activePlaySession() }.getOrNull()
+            emit(
+                session?.let {
+                    val ms = com.overclocked.launcher.data.PlaySessions.wallClockMs(it, System.currentTimeMillis())
+                    val mins = (ms / 60_000L).toInt().coerceAtLeast(0)
+                    if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins}m"
+                },
+            )
+            kotlinx.coroutines.delay(15_000)
+        }
+    }
     override suspend fun appGameOverrides(): Map<String, Boolean> = repo.appGameOverrides.first()
     override val radioAvailable: Boolean = true
     override val radioState: Flow<OverlayRadioState> = RiftRadio.state.map { st ->

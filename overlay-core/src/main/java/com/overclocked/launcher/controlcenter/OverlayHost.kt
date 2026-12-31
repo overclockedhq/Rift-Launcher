@@ -34,6 +34,14 @@ interface OverlayHost {
     val tileOpacity: Flow<Float>
     val solidTiles: Flow<Boolean>
     val controllerType: Flow<CcControllerType>
+    /** Shown UI size as a multiplier (1 = 100%). Rest of Rift applies this on top of mockup scale. */
+    val uiScale: Flow<Float> get() = flowOf(1f)
+    /** Settings > Reduce effects, and the system reduced-motion preference when the host knows it. */
+    val reduceEffects: Flow<Boolean> get() = flowOf(false)
+    /** Glass theme uses Sally's Control Center refresh. Other themes keep the previous panel. */
+    val glassTheme: Flow<Boolean> get() = flowOf(true)
+    /** Live play-session length for the battery strip, or null when nothing is tracked. */
+    val sessionLabel: Flow<String?> get() = flowOf(null)
     suspend fun appGameOverrides(): Map<String, Boolean>
     val radioAvailable: Boolean
     val radioState: Flow<OverlayRadioState>

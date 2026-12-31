@@ -95,7 +95,8 @@ fun GamerCardStrip(
             runCatching { stripFocus.requestFocus() }
         }
     }
-    val shape = RoundedCornerShape(if (controlCenterStyle) 18.dp else 16.dp)
+    val glassCc = controlCenterStyle && com.overclocked.launcher.ui.theme.isGlassTheme()
+    val shape = RoundedCornerShape(if (glassCc) 10.dp else if (controlCenterStyle) 18.dp else 16.dp)
     val scoreText = "%,d".format(java.util.Locale.US, model.shownScore) + " RP"
     val raText = if (model.shownRaLinked) {
         "%,d".format(java.util.Locale.US, model.shownRaPoints) + " pts"
@@ -118,6 +119,70 @@ fun GamerCardStrip(
                 CcPanelState.gamerCardOpen = true
             }
         }
+    }
+    if (glassCc) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .height(if (compact) 72.dp else 100.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(accent.copy(alpha = 0.17f), accent.copy(alpha = 0.055f), Color.White.copy(alpha = 0.025f)),
+                    ),
+                )
+                .border(1.dp, accent.copy(alpha = 0.18f), shape)
+                .then(if (inControlCenter) Modifier.focusRequester(stripFocus) else Modifier)
+                .clickable(onClick = stripClick)
+                .padding(
+                    start = if (compact) 12.dp else 14.dp,
+                    end = if (compact) 12.dp else 16.dp,
+                    top = if (compact) 10.dp else 12.dp,
+                    bottom = if (compact) 10.dp else 12.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+        ) {
+            GamerCardAvatar(
+                name = name,
+                avatarPath = model.profile.avatarPath,
+                avatarRevision = model.profile.avatarRevision,
+                avatarUrl = model.remoteAvatarUrl,
+                accent = accent,
+                size = if (compact) 48.dp else 68.dp,
+                borderColor = accent.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 4.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    style = riftTitle(if (compact) 20f else 29f, 600, Cc.Ink).copy(letterSpacing = (-0.4f).sp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (model.ochqLinked) Cc.Ok else Cc.Faint),
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        if (model.ochqLinked) "Nexus Synced" else "Not linked",
+                        style = sans(if (compact) 12.5f else 14.5f, 600, Color(0xFFB9B6C2)),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            ControlCenterStripChip(label = "Rift Score", value = scoreText, compact = compact, accent = accent)
+            Box(Modifier.width(1.dp).height(if (compact) 36.dp else 48.dp).background(Color.White.copy(alpha = 0.08f)))
+            ControlCenterStripChip(label = "RetroAchievements", value = raText, compact = compact, accent = accent)
+            Text("›", style = sans(if (compact) 18f else 20f, 500, Color(0xFF8F8D99)))
+        }
+        return
     }
     if (controlCenterStyle) {
         Row(
@@ -256,7 +321,20 @@ fun GamerCardStrip(
 }
 
 @Composable
-private fun ControlCenterStripChip(label: String, value: String, compact: Boolean) {
+private fun ControlCenterStripChip(label: String, value: String, compact: Boolean, accent: Color? = null) {
+    if (accent != null) {
+        Column(
+            Modifier
+                .widthIn(min = if (compact) 88.dp else 108.dp)
+                .padding(start = if (compact) 10.dp else 16.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            Text(label, style = sans(13f, 500, Color(0xFFAAA8B3)), maxLines = 1)
+            Spacer(Modifier.height(5.dp))
+            Text(value, style = riftTitle(if (compact) 20f else 29f, 600, accent), maxLines = 1)
+        }
+        return
+    }
     Column(
         Modifier
             .widthIn(min = if (compact) 96.dp else 118.dp)
