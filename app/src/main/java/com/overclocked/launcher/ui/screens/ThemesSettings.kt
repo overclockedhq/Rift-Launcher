@@ -105,8 +105,8 @@ fun ThemesSettingsPage() {
         ThemesPane.COMMUNITY -> CommunityThemesPane(onBack = { pane = ThemesPane.BROWSE })
         ThemesPane.BROWSE -> {
             val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(40f) else 16.dp)) {
-                Column(Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(12f) else 12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(if (redesign) 0.dp else 16.dp)) {
+                Column(if (redesign) Modifier.fillMaxWidth() else Modifier.weight(1.35f), verticalArrangement = Arrangement.spacedBy(if (redesign) LocalSettingsMetrics.current.px(12f) else 12.dp)) {
                     val skin = hostedSettingsSkin()
                     if (!redesign) {
                     Text(if (skin == HostedSettingsSkin.Cyber) "tty1 · themes" else "Themes", style = skin.titleStyle(19f))
@@ -125,9 +125,9 @@ fun ThemesSettingsPage() {
                     Text("Widget-only keeps your Rift Glass layout. Cyberpunk and Y2K Aero can also turn on a full layout.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                     }
                     if (redesign) {
-                        Row(
+                        Column(
                             Modifier.fillMaxWidth().padding(top = LocalSettingsMetrics.current.px(18f)),
-                            horizontalArrangement = Arrangement.spacedBy(LocalSettingsMetrics.current.px(30f)),
+                            verticalArrangement = Arrangement.spacedBy(LocalSettingsMetrics.current.px(16f)),
                         ) {
                             LayoutModeRow(
                                 themeId = "cyber",
@@ -136,7 +136,7 @@ fun ThemesSettingsPage() {
                                 fullLabel = "Option B: cyberdeck",
                                 mode = layoutModes["cyber"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
                                 onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "cyber", mode) } },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                             LayoutModeRow(
                                 themeId = "aero",
@@ -145,7 +145,7 @@ fun ThemesSettingsPage() {
                                 fullLabel = "Cross media bar",
                                 mode = layoutModes["aero"] ?: com.overclocked.launcher.data.ThemeLayoutMode.WIDGET_ONLY,
                                 onMode = { mode -> scope.launch { com.overclocked.launcher.data.ThemeLayoutStore.applyLayoutMode(context, "aero", mode) } },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     } else {
@@ -303,21 +303,7 @@ fun ThemesSettingsPage() {
                         Text("Test only. This sample uses the focused theme's Blade style.", style = sans(12f, 500, hostedSettingsSkin().textMuted()))
                     }
                 }
-                if (redesign) {
-                    SettingsRedesignPreview(
-                        page = SettingsPage.THEMES,
-                        userName = "",
-                        accentName = "",
-                        uiScalePercent = 100,
-                        tileOpacity = 1f,
-                        solidTiles = false,
-                        downloadPreview = null,
-                        themeName = preview.name,
-                        accounts = emptyList(),
-                        radioNote = "",
-                        bottomClearance = 0.dp,
-                    )
-                } else LivePreviewPane(preview, accent, Modifier.weight(0.85f))
+                if (!redesign) LivePreviewPane(preview, accent, Modifier.weight(0.85f))
             }
         }
     }

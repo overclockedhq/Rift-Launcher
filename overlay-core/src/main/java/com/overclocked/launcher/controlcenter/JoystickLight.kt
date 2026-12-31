@@ -60,6 +60,12 @@ object JoystickLight {
         /** Base (pre sat/viv) left color shown in the picker. */
         val leftBase: Int? = color,
         val rightBase: Int? = rightColor,
+        /**
+         * Color-picker target (Both / Left / Right). Independent of which
+         * sticks are lit: both sticks on used to make [read] report BOTH,
+         * and the panel copied that after every color write.
+         */
+        val editTarget: Target = Target.BOTH,
     )
 
     /** Firmware effects stay hidden until device support is confirmed. */
@@ -75,6 +81,7 @@ object JoystickLight {
     private const val PREF_VIV = "vividness"
     private const val PREF_LEFT_BASE = "left_base"
     private const val PREF_RIGHT_BASE = "right_base"
+    private const val PREF_EDIT_TARGET = "edit_target"
 
     /** Candidate AYN keys inspected for Saturation / Vividness. None are in the write whitelist. */
     private val SAT_VIV_CANDIDATES = listOf(
@@ -202,11 +209,14 @@ object JoystickLight {
         val viv = store.getFloat(PREF_VIV, 1f).coerceIn(0.05f, 1f)
         val leftBase = store.getInt(PREF_LEFT_BASE, color ?: 0xFFFFFF)
         val rightBase = store.getInt(PREF_RIGHT_BASE, right ?: leftBase)
+        val editTarget = Target.entries.firstOrNull { it.name == store.getString(PREF_EDIT_TARGET, null) }
+            ?: Target.BOTH
         State(
             on = l || r, target = target, brightness = bright, color = color,
             colorSupported = colorOk, brightnessSupported = b != null,
             rightColor = right, leftOn = l, rightOn = r,
             saturation = sat, vividness = viv, leftBase = leftBase, rightBase = rightBase,
+            editTarget = editTarget,
         )
     }.getOrElse {
         Log.w(TAG, "read failed: ${it.javaClass.simpleName}")
@@ -251,6 +261,21 @@ object JoystickLight {
     /** Picks which stick is lit; turns the light on if it was off. */
     fun setTarget(context: Context, target: Target): Boolean = setPower(context, true, target)
 
+    fun editTarget(context: Context): Target =
+        Target.entries.firstOrNull { it.name == prefs(context).getString(PREF_EDIT_TARGET, null) }
+            ?: Target.BOTH
+
+    /** Remembers the Both / Left / Right color-picker choice across panel reopen. */
+    fun setEditTarget(context: Context, target: Target) {
+        prefs(context).edit().putString(PREF_EDIT_TARGET, target.name).apply()
+    }
+
+    /**
+     * After a color write, keep the picker on [picked] even when both sticks
+     * stay lit (device power then reads as BOTH).
+     */
+    fun lockedEditTarget(picked: Target, devicePowerTarget: Target): Target = picked
+
     private fun rememberOriginal(context: Context, pref: String, value: String?) {
         if (value == null) return
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -285,6 +310,7 @@ object JoystickLight {
         prefs(context).edit()
             .putInt(PREF_LEFT_BASE, liveLeft and 0xFFFFFF)
             .putInt(PREF_RIGHT_BASE, liveRight and 0xFFFFFF)
+            .putString(PREF_EDIT_TARGET, target.name)
             .apply()
         val hL = hex(applySatVivid(liveLeft, sat, viv))
         val hR = hex(applySatVivid(liveRight, sat, viv))
@@ -305,14 +331,14 @@ object JoystickLight {
         prefs(context).edit().putFloat(PREF_SAT, v.coerceIn(0f, 1f)).apply()
         log("saturation v=${v.coerceIn(0f, 1f)} (no AYN key; baked into color)")
         val st = read(context)
-        return setStickColors(context, st.leftBase ?: 0xFFFFFF, st.rightBase ?: 0xFFFFFF, Target.BOTH)
+        return setStickColors(context, st.leftBase ?: 0xFFFFFF, st.rightBase ?: 0xFFFFFF, st.editTarget)
     }
 
     fun setVividness(context: Context, v: Float): Boolean {
         prefs(context).edit().putFloat(PREF_VIV, v.coerceIn(0.05f, 1f)).apply()
         log("vividness v=${v.coerceIn(0.05f, 1f)} (no AYN key; baked into color)")
         val st = read(context)
-        return setStickColors(context, st.leftBase ?: 0xFFFFFF, st.rightBase ?: 0xFFFFFF, Target.BOTH)
+        return setStickColors(context, st.leftBase ?: 0xFFFFFF, st.rightBase ?: 0xFFFFFF, st.editTarget)
     }
 
     /** [v] is 0..1; written in the format the device already stores (float 0..1 on the Odin 3). */

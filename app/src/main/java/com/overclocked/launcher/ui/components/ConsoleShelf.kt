@@ -1295,6 +1295,8 @@ internal fun ConsoleShelfDetail(
     onToggleBeatenGame: (GameEntry) -> Unit = {},
     onHideGame: (GameEntry) -> Unit = {},
     gameLogoArtwork: Map<String, String> = emptyMap(),
+    focusedGameId: String? = null,
+    onReportCompat: (GameEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalAccentColor.current
@@ -1333,6 +1335,7 @@ internal fun ConsoleShelfDetail(
         onDispose { onOptionsOpenChanged(false) }
     }
     var foldersExpanded by remember(system.name) { mutableStateOf(false) }
+    var reportPickerOpen by remember(system.name) { mutableStateOf(false) }
     // Note 3: hidden games start hidden on every console
     // entry; only the rail's Show reveals them.
     var hiddenShown by remember(system.name) { mutableStateOf(false) }
@@ -1753,7 +1756,7 @@ internal fun ConsoleShelfDetail(
                                                     }
                                                     .onFocusChanged { rowFocused = it.isFocused }
                                                     .focusOutline()
-                                                    .combinedClickable(onClick = { onYPressGame(game) })
+                                                    .combinedClickable(onClick = { onYPressGame(game) }, onLongClick = { onLongPressGame(game) })
                                                     .padding(horizontal = unit * 0.8f, vertical = unit * 0.4f),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
@@ -1863,6 +1866,18 @@ internal fun ConsoleShelfDetail(
                                     )
                                     add(ShelfManageData(CcIcons.Plus, "Add folder", null, false, onPickFolder))
                                 }
+                                val focusedReport = games.firstOrNull { it.id == focusedGameId }
+                                add(
+                                    ShelfManageData(
+                                        CcIcons.Pad,
+                                        if (focusedReport != null) "Report how ${focusedReport.title} ran" else "Report how a game ran",
+                                        null,
+                                        false,
+                                    ) {
+                                        if (focusedReport != null) onReportCompat(focusedReport)
+                                        else reportPickerOpen = true
+                                    }
+                                )
                                 add(ShelfManageData(CcIcons.ImageIcon, "Change artwork", null, false, onChangeArtwork))
                                 add(ShelfManageData(Icons.Filled.Search, "Scrape missing art", null, false, onScrapeArtwork))
                                 add(ShelfManageData(CcIcons.GridIcon, "Browse artwork", null, false, onBrowseArtwork))
@@ -1939,6 +1954,18 @@ internal fun ConsoleShelfDetail(
                 }
             }
         }
+    }
+    if (reportPickerOpen) {
+        CompatReportPicker(
+            title = "Report how a game ran",
+            games = games,
+            playtime = playtime,
+            onPick = { game ->
+                reportPickerOpen = false
+                onReportCompat(game)
+            },
+            onDismiss = { reportPickerOpen = false },
+        )
     }
 }
 

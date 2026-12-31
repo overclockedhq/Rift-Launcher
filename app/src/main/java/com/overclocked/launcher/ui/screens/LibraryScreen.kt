@@ -711,6 +711,17 @@ fun LibraryScreen(
         layerWasOpen = layerOpen
     }
 
+    var lastLibraryY by remember { mutableStateOf(yPressRequests) }
+    LaunchedEffect(yPressRequests) {
+        if (yPressRequests == lastLibraryY) return@LaunchedEffect
+        lastLibraryY = yPressRequests
+        if (menuGame != null || fullDetailGame != null || detailGame != null) return@LaunchedEffect
+        if (subTab != LibrarySubTab.GAMES) return@LaunchedEffect
+        val id = lastFocusedGameId ?: return@LaunchedEffect
+        val game = games.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        menuGame = game
+    }
+
     /** The emulator a game launches with: per-game override, else console default, else built-in. */
     fun emulatorLabelFor(game: GameEntry): String =
         // B63: favorited apps surface in the library as synthetic
@@ -983,12 +994,9 @@ fun LibraryScreen(
                 onLaunchGame = onLaunchGame,
                 onToggleFavorite = onToggleFavorite,
                 onFetchMetadata = onFetchGameMetadata,
-                // Bug 18: no onYPressGame — Y while browsing
-                // Cover Flow does nothing (A opens its detail,
-                // Y inside the detail opens the manage layer).
-                // Dec 19: Cover Flow detail carries its own Y
-                // manage layer, wired to the same actions as the
-                // old Y sheet (which browsing Y still opens).
+                onOpenGameMenu = { game -> menuGame = game },
+                gameMenuOpen = menuGame != null,
+                onFocusedGame = { lastFocusedGameId = it.id },
                 beatenGameIds = beatenGameIds,
                 playlists = playlists,
                 gameDriveModes = gameDriveModes,
@@ -1042,10 +1050,20 @@ fun LibraryScreen(
                     Row(
                         Modifier
                             .then(if (index == 0) Modifier.focusRequester(listFocus) else Modifier)
-                            .onFocusChanged { focused = it.isFocused }
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                if (it.isFocused) lastFocusedGameId = game.id
+                            }
                             .background(if (focused) LocalAccentColor.current.copy(alpha = 0.12f) else Color.Transparent)
                             .focusOutline()
-                            .clickable { detailGame = game }
+                            .onPreviewKeyEvent { e ->
+                                if (e.key != androidx.compose.ui.input.key.Key.ButtonY) return@onPreviewKeyEvent false
+                                if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                                    menuGame = game
+                                }
+                                true
+                            }
+                            .combinedClickable(onClick = { onLaunchGame(game) }, onLongClick = { menuGame = game })
                             .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(14f), vertical = com.overclocked.launcher.ui.components.canvasPx(10f))
                             .height(com.overclocked.launcher.ui.components.canvasPx(200f)),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1097,9 +1115,7 @@ fun LibraryScreen(
                         isFavorite = game.id in com.overclocked.launcher.ui.components.LocalFavoriteGameIds.current,
                         onClick = { onLaunchGame(game) },
                         onLongClick = { menuGame = game },
-                        onYPress = {
-                            detailGame = game
-                        },
+                        onYPress = { menuGame = game },
                     )
                 }
             }
@@ -2060,11 +2076,12 @@ fun LibraryScreen(
                 libraryCoverFlow = consoleLibraryCoverFlow,
                 onLaunchGame = onLaunchGame,
                 onYPressGame = { game ->
-                    libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift")
-                    detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
-                    detailGame = game
+                    libFocusLog("Y on game ${game.id} in ${system.name} -> game menu")
+                    menuGame = game
                 },
                 onLongPressGame = { game -> menuGame = game },
+                focusedGameId = lastFocusedGameId,
+                onReportCompat = onReportCompat,
                 onEmulatorSelected = { emulator ->
                     onConsoleDefaultEmulatorSelected(system, emulator)
                 },
@@ -2149,9 +2166,8 @@ fun LibraryScreen(
                         onLaunchGame = onLaunchGame,
                         onLongPressGame = { game -> menuGame = game },
                         onYPressGame = { game ->
-                            libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift")
-                            detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
-                            detailGame = game
+                            libFocusLog("Y on game ${game.id} in ${system.name} -> game menu")
+                            menuGame = game
                         },
                         onOpenDetails = { game -> fullDetailGame = game },
                         // R3 hotfix: while the Shelf Shift

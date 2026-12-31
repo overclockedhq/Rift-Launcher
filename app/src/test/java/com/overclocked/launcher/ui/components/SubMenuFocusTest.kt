@@ -192,6 +192,7 @@ class SubMenuFocusTest {
 
         compose.setContent {
             var menuOpen by remember { mutableStateOf(false) }
+            var gameMenu by remember { mutableStateOf(false) }
             Box(Modifier.size(960.dp, 540.dp)) {
                 CoverFlowDetailPanel(
                     game = sampleGame(),
@@ -201,12 +202,25 @@ class SubMenuFocusTest {
                     menuOpen = menuOpen,
                     menuProgress = if (menuOpen) 1f else 0f,
                     onMenuOpenChange = { menuOpen = it },
+                    onOpenGameMenu = { gameMenu = true },
+                    gameMenuOpen = gameMenu,
                     onLaunch = {},
                     onToggleFavorite = {},
                     onChangeEmulator = { changedEmulator = true },
                     onFetchMetadata = {},
                     onBack = {}
                 )
+                if (gameMenu) {
+                    OptionsMenuContent(
+                        title = sampleGame().title,
+                        subtitle = null,
+                        options = listOf(
+                            MenuOption("Play") {},
+                            MenuOption("Change emulator") { changedEmulator = true },
+                        ),
+                        onDismiss = { gameMenu = false },
+                    )
+                }
             }
         }
 
@@ -220,14 +234,12 @@ class SubMenuFocusTest {
 
         // Press Y to morph into DetailYMenu.
         pressKey(AndroidKeyEvent.KEYCODE_BUTTON_Y)
-        compose.mainClock.advanceTimeBy(400)
+        compose.mainClock.advanceTimeBy(2000)
         compose.waitForIdle()
 
-        compose.onNodeWithText("Default").assertIsFocused()
+        compose.onNodeWithText("Play").assertIsFocused()
 
-        pressKey(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
-        pressKey(AndroidKeyEvent.KEYCODE_DPAD_DOWN)
-        pressKey(AndroidKeyEvent.KEYCODE_DPAD_LEFT)
+        pressKey(AndroidKeyEvent.KEYCODE_DPAD_RIGHT)
         compose.onNodeWithText("Change emulator").assertIsFocused()
         pressKey(AndroidKeyEvent.KEYCODE_DPAD_CENTER)
         assertTrue("Expected Change emulator selection via D-pad", changedEmulator)

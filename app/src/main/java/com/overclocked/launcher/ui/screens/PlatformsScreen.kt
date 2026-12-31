@@ -149,6 +149,7 @@ fun PlatformsScreen(
     onPickConsoleArtwork: (GameSystem) -> Unit = {},
     onScrapeConsoleArtwork: (GameSystem) -> Unit = {},
     onRemoveConsoleArtwork: (GameSystem) -> Unit = {},
+    onReportCompat: (GameEntry) -> Unit = {},
 ) {
     if (com.overclocked.launcher.ui.theme.isGlassTheme()) PlatformsRedesign(
         romFolders = romFolders,
@@ -181,6 +182,7 @@ fun PlatformsScreen(
         onSwitchBothDefaultEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
         onConsoleDriveModeSelected = onConsoleDriveModeSelected,
         installedApps = installedApps,
+        onReportCompat = onReportCompat,
     )
     if (com.overclocked.launcher.ui.theme.isGlassTheme()) return
     val accent = LocalAccentColor.current

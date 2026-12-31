@@ -35,6 +35,7 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -101,8 +102,11 @@ fun GamesLibraryWidgetCard(
     onFocused: () -> Unit = {}
 ) {
     val accent = LocalAccentColor.current
+    val glass = com.overclocked.launcher.ui.theme.isGlassTheme()
     val primaryFocusRequester = LocalTilePrimaryFocusRequester.current
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
+    val innerControlsReporter = LocalTileInnerControlsReporter.current
+    val firstCoverFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Home refresh (Dec 19, 2026): the box-art motion (row and
     // wall) holds still while the card itself is focused, so a
     // cover can be picked without chasing it.
@@ -117,7 +121,7 @@ fun GamesLibraryWidgetCard(
                 else -> if (hero) 0 else if (grid) 1 else 2
             }
         }
-        games.sortedWith(compareBy({ score(it) }, { it.title.lowercase() })).take(30)
+        games.sortedWith(compareBy({ score(it) }, { it.title.lowercase() }))
     }
     // Bug 17 / W1 (Dec 20, 2026): sole edit ring — the
     // card clears its focused state on edit entry and
@@ -126,31 +130,64 @@ fun GamesLibraryWidgetCard(
     LaunchedEffect(editing) {
         if (editing && cardFocused) cardFocused = false
     }
-    Card(
-        modifier = Modifier
+    val density = LocalDensity.current
+    val liftPx = with(density) { 2.dp.toPx() }
+    val lifted = cardFocused && !editing
+    androidx.compose.runtime.SideEffect {
+        innerControlsReporter(glass && ordered.isNotEmpty())
+    }
+    Box(
+        Modifier
             .fillMaxWidth()
             .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .focusProperties { canFocus = !editing }
+            .graphicsLayer { clip = false },
+    ) {
+    Card(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = if (lifted) -liftPx else 0f
+                clip = false
+            }
+            .clip(RoundedCornerShape(12.dp))
+            .focusProperties { canFocus = !editing && !(glass && ordered.isNotEmpty()) }
             .then(
-                if (primaryFocusRequester != null) {
+                if (primaryFocusRequester != null && !(glass && ordered.isNotEmpty())) {
                     Modifier.focusRequester(primaryFocusRequester)
                 } else Modifier
             )
             .onFocusChanged {
-                cardFocused = it.isFocused
-                primaryFocusReporter(it.isFocused)
-                if (it.isFocused) onFocused()
+                cardFocused = it.isFocused || (glass && it.hasFocus)
+                primaryFocusReporter(it.isFocused || (glass && it.hasFocus))
+                if (it.isFocused || (glass && it.hasFocus)) onFocused()
             }
-            .combinedClickable(onClick = { if (!editing) onTap() }, onLongClick = onLongPress),
+            .then(
+                if (glass && ordered.isNotEmpty()) Modifier
+                else Modifier.combinedClickable(onClick = { if (!editing) onTap() }, onLongClick = onLongPress)
+            ),
         colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         border = HomeGlassBorder,
-        shape = RoundedCornerShape(20.dp)
+        shape = RoundedCornerShape(12.dp)
     ) {
         Box(Modifier.fillMaxSize().then(if (com.overclocked.launcher.ui.theme.isGlassTheme()) Modifier.homeKitSurface() else Modifier.homeGlassBackground())) {
             if (com.overclocked.launcher.ui.theme.isGlassTheme()) {
                 val covers = ordered.map { rememberArtworkBitmap(LocalContext.current, gameArtwork[it.id] ?: gameHeroArtwork[it.id], 240) }
-                KitGamesFace(size.spanCols(), size.gridRows(), games.size, covers)
+                KitGamesFace(
+                    cols = size.spanCols(),
+                    rows = size.gridRows(),
+                    count = games.size,
+                    covers = covers,
+                    games = ordered,
+                    artwork = gameArtwork,
+                    heroArtwork = gameHeroArtwork,
+                    editing = editing,
+                    firstCoverFocus = primaryFocusRequester ?: firstCoverFocus,
+                    onCoverFocused = {
+                        cardFocused = true
+                        onFocused()
+                    },
+                    onCoverActivate = { if (!editing) onTap() },
+                )
                 return@Box
             }
             when (style) {
@@ -216,6 +253,18 @@ fun GamesLibraryWidgetCard(
             if (style == GamesWidgetStyle.HERO || style == GamesWidgetStyle.COLLAGE) {
                 Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
             }
+        }
+    }
+        if (!editing) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = if (lifted) -liftPx else 0f
+                        clip = false
+                    }
+                    .focusOutline(12.dp, focused = lifted),
+            )
         }
     }
 }

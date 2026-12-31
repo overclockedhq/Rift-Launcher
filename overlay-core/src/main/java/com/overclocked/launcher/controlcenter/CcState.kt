@@ -150,6 +150,7 @@ open class CcActions {
     open fun closeStickDetail() {}
     open fun stickPower(on: Boolean) {}
     open fun stickTarget(t: JoystickLight.Target) {}
+    open fun stickEditTarget(t: JoystickLight.Target) {}
     open fun stickColor(rgb: Int) {}
     open fun stickBrightness(v: Float) {}
     open fun stickColors(left: Int, right: Int, target: JoystickLight.Target) {}

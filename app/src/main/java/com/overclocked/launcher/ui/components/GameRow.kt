@@ -235,28 +235,37 @@ fun gameMenuOptions(
 ): List<MenuOption> = buildList {
     add(MenuOption("Play", onPlay))
     if (onDetails != null) {
-        add(MenuOption("Game details", onDetails))
+        add(MenuOption("Details", onDetails))
     }
     add(MenuOption(if (game.system == com.overclocked.launcher.data.GameSystem.PC) "Change front-end" else "Change emulator", onChangeEmulator))
-    add(MenuOption("Pin to home", onPin))
+    add(MenuOption("Pin", onPin))
+    add(MenuOption("Emulator info", onEmulatorInfo))
+    if (onOpenFile != null) {
+        add(MenuOption("Open file location", onOpenFile))
+    }
+    add(MenuOption("Hide", onHide))
+    if (onReportCompat != null) {
+        add(MenuOption("Report how it ran", onReportCompat))
+    }
     if (onChangeArtwork != null) {
-        add(MenuOption("Change artwork…", onChangeArtwork))
+        add(MenuOption("Change artwork", onChangeArtwork))
     }
     if (onScrapeArtwork != null) {
         add(MenuOption("Scrape artwork", onScrapeArtwork))
     }
     if (onBrowseArtwork != null) {
-        add(MenuOption("Browse artwork…", onBrowseArtwork))
+        add(MenuOption("Browse artwork", onBrowseArtwork))
     }
     if (onArtworkFit != null) {
-        add(MenuOption("Artwork fit…", onArtworkFit))
+        add(MenuOption("Artwork fit", onArtworkFit))
     }
-    add(MenuOption("Emulator info", onEmulatorInfo))
-    if (onReportCompat != null) {
-        add(MenuOption("Report how it ran", onReportCompat))
-    }
-    if (onOpenFile != null) {
-        add(MenuOption("Open file", onOpenFile))
-    }
-    add(MenuOption("Hide game", onHide))
 }
+
+/** Games of one console, recently played first, then never-played A to Z. */
+fun gamesRecentlyPlayedFirst(
+    games: List<GameEntry>,
+    playtime: Map<String, com.overclocked.launcher.data.PlaytimeEntry>,
+): List<GameEntry> = games.sortedWith(
+    compareByDescending<GameEntry> { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+        .thenBy { it.title.lowercase() }
+)

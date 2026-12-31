@@ -96,6 +96,7 @@ internal fun PlatformsRedesign(
     onSwitchBothDefaultEmulatorCleared: () -> Unit = {},
     onConsoleDriveModeSelected: (GameSystem, com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit = { _, _ -> },
     installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
+    onReportCompat: (GameEntry) -> Unit = {},
 ) {
     val accent = LocalAccentColor.current
     val systems = GameSystem.shelfSystems
@@ -158,6 +159,7 @@ internal fun PlatformsRedesign(
                 onOpenMachlator = onOpenMachlator,
                 onBack = { detail = null },
                 bottomClearance = bottomClearance,
+                onReportCompat = onReportCompat,
             )
         } else {
             Column(
@@ -291,8 +293,10 @@ private fun PlatformDetail(
     onOpenMachlator: () -> Unit = {},
     onBack: () -> Unit,
     bottomClearance: Dp,
+    onReportCompat: (GameEntry) -> Unit = {},
 ) {
     val accent = LocalAccentColor.current
+    var reportPickerOpen by remember { mutableStateOf(false) }
     val count = games.size
     val lastMs = games.maxOfOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L } ?: 0L
     val lastPlayed = if (lastMs <= 0L) "Never played" else {
@@ -383,6 +387,7 @@ private fun PlatformDetail(
                             add(ShelfManageData(CcIcons.Disk, "ROM folders", "${folders.size} linked", false, onAddFolder))
                             add(ShelfManageData(CcIcons.Plus, "Add folder", null, false, onAddFolder))
                         }
+                        add(ShelfManageData(CcIcons.Pad, "Report how a game ran", null, false) { reportPickerOpen = true })
                         add(ShelfManageData(CcIcons.ImageIcon, "Change artwork", null, false, onPickArtwork))
                         add(ShelfManageData(Icons.Filled.Search, "Scrape missing art", null, false, onScrapeMissing))
                         add(ShelfManageData(CcIcons.GridIcon, "Browse artwork", null, false, onPickArtwork))
@@ -443,6 +448,18 @@ private fun PlatformDetail(
                     ControllerHint("B", "Back to platforms"),
                 ),
                 Modifier.padding(start = canvasPx(24f), top = canvasPx(4f), bottom = canvasPx(6f)),
+            )
+        }
+        if (reportPickerOpen) {
+            com.overclocked.launcher.ui.components.CompatReportPicker(
+                title = "Report how a game ran",
+                games = games,
+                playtime = playtime,
+                onPick = { game ->
+                    reportPickerOpen = false
+                    onReportCompat(game)
+                },
+                onDismiss = { reportPickerOpen = false },
             )
         }
     }

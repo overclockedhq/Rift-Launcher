@@ -1274,14 +1274,45 @@ fun HomeWidgetsSection(
                                     },
                                 ) {
                                     if (isGlassTheme() && game != null) {
-                                        val artBmp = coverArt ?: heroArtBmp ?: iconArt
-                                        val played = playtime[if (game.id.startsWith("app:")) game.id else "game:${game.id}"]
-                                        KitGameFace(
-                                            size.spanCols(), size.gridRows(), game.title,
-                                            if (game.id.startsWith("app:")) "Android game" else game.system.label,
-                                            played?.let { "${formatPlaytime(it.totalMinutes)} played" } ?: "",
-                                            artBmp,
-                                        )
+                                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                                            val face = look.resolvedFace(maxWidth.value, maxHeight.value)
+                                            val faceArt = when (face) {
+                                                com.overclocked.launcher.data.HomeArtFace.ICON -> iconArt ?: coverArt ?: heroArtBmp
+                                                com.overclocked.launcher.data.HomeArtFace.BOX -> coverArt ?: heroArtBmp ?: iconArt
+                                                com.overclocked.launcher.data.HomeArtFace.HERO_LOGO -> heroArtBmp ?: coverArt ?: iconArt
+                                            }
+                                            val showLogo = face == com.overclocked.launcher.data.HomeArtFace.HERO_LOGO && logoArt != null
+                                            if (face == com.overclocked.launcher.data.HomeArtFace.ICON && faceArt != null) {
+                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                                    ArtworkImage(bitmap = faceArt, fit = ArtworkFit.DEFAULT, modifier = Modifier.size((size.heightDp * 0.42f).coerceIn(28f, 72f).dp))
+                                                }
+                                            } else if (faceArt != null) {
+                                                ArtworkImage(
+                                                    bitmap = faceArt,
+                                                    fit = if (face == com.overclocked.launcher.data.HomeArtFace.BOX) (gameArtworkFit[game.id] ?: ArtworkFit.DEFAULT) else ArtworkFit.DEFAULT,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            if (showLogo) {
+                                                Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
+                                                androidx.compose.foundation.Image(
+                                                    bitmap = logoArt!!,
+                                                    contentDescription = game.title,
+                                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                                    modifier = Modifier.fillMaxSize().padding(14.dp),
+                                                )
+                                            } else if (face != com.overclocked.launcher.data.HomeArtFace.ICON) {
+                                                val played = playtime[if (game.id.startsWith("app:")) game.id else "game:${game.id}"]
+                                                KitGameFace(
+                                                    size.spanCols(), size.gridRows(), game.title,
+                                                    if (game.id.startsWith("app:")) "Android game" else game.system.label,
+                                                    played?.let { "${formatPlaytime(it.totalMinutes)} played" } ?: "",
+                                                    null,
+                                                )
+                                            } else {
+                                                Text(game.title, style = sans(12f, 700, OverclockedColors.TextPrimary), modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp), maxLines = 1)
+                                            }
+                                        }
                                         return@HomeWidgetCard
                                     }
                                     Box(modifier = Modifier.fillMaxSize()) {
@@ -1586,7 +1617,7 @@ fun HomeWidgetsSection(
                             HomeWidgetCard(
                                 heightDp = size.heightDp,
                                 editing = editing,
-                                clickable = false,
+                                clickable = isGlassTheme(),
                             ) {
                                 if (isGlassTheme()) {
                                     val items = favGames.map { g ->
@@ -1903,6 +1934,7 @@ fun HomeWidgetsSection(
                                 game = game,
                                 alsoRecent = jumpBackInRanked
                                     .filter { it.id != game?.id }
+                                    .distinctBy { it.title.lowercase() }
                                     .take(4),
                                 playtime = playtime,
                                 gameArtwork = gameArtwork,
@@ -2149,7 +2181,7 @@ data class GameLookConfig(
     val appLogo: Map<String, String> = emptyMap(),
     val onStyleApp: (String, String) -> Unit = { _, _ -> },
 )
-val LocalGameLook = androidx.compose.runtime.staticCompositionLocalOf { GameLookConfig() }
+val LocalGameLook = androidx.compose.runtime.compositionLocalOf { GameLookConfig() }
 
 /**
  * The square home-grid cell size in dp (Note 16). Widget content
@@ -3402,14 +3434,29 @@ private fun JumpBackInHeroCard(
         if (isGlassTheme() && game != null) {
             val cols = size.spanCols()
             val rows = size.gridRows()
-            val recent = alsoRecent.take(4).map { g ->
+            val recentGames = alsoRecent
+                .filter { it.id != game.id }
+                .distinctBy { it.title.lowercase() }
+                .take(4)
+            val recent = recentGames.map { g ->
                 Triple(
                     g.title,
                     if (g.id.startsWith("app:")) "Android · today" else "${g.system.label} · today",
                     rememberArtworkBitmap(context, gameArtwork[g.id] ?: gameHeroArtwork[g.id], maxDim = 240),
                 )
             }
-            Box(Modifier.fillMaxSize()) {
+            androidx.compose.runtime.SideEffect { innerControlsReporter(true) }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .focusGroup()
+                    .focusProperties {
+                        enter = {
+                            if (editing) androidx.compose.ui.focus.FocusRequester.Cancel
+                            else playFocus
+                        }
+                    },
+            ) {
                 KitJumpFace(
                     cols = cols,
                     rows = rows,
@@ -3419,6 +3466,22 @@ private fun JumpBackInHeroCard(
                     art = lookArt?.art,
                     recent = recent,
                     resumeLabel = themePlayLabel(LocalRiftTheme.current, resumeRunning),
+                    onRecentClick = { index -> recentGames.getOrNull(index)?.let(onLaunchGame) },
+                    playFocus = playFocus,
+                    editing = editing,
+                    onPlay = { onLaunchGame(game) },
+                    onDetails = { onOpenGameDetails(game) },
+                    onOptions = onPickUp,
+                    onPlayFocused = { focusedPlay ->
+                        resumeFocused = focusedPlay
+                        primaryFocusReporter(focusedPlay)
+                        if (focusedPlay) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
+                    },
+                    onRecentFocused = { index ->
+                        recentGames.getOrNull(index)?.let { recentGame ->
+                            onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = recentGame.id))
+                        }
+                    },
                 )
             }
             return@HomeWidgetCard
@@ -4064,7 +4127,7 @@ private fun PhotoWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
         artVariant = true,
-        containerFocusable = bitmap != null,
+        containerFocusable = bitmap != null || isGlassTheme(),
         preClickable = Modifier.widgetXOption(editing, onToggleFit),
         onLongClick = onLongPress,
         onFocused = onFocused,
@@ -4302,7 +4365,36 @@ fun PinnedAppTile(
         },
     ) {
         if (isGlassTheme()) {
-            KitAppFace(widget.size.spanCols(), widget.size.gridRows(), widget.label, if (installed) "Android app" else "No longer installed", icon ?: art)
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val face = look.resolvedFace(maxWidth.value, maxHeight.value)
+                val showLogo = (look == com.overclocked.launcher.data.GameHomeLook.LOGO || face == com.overclocked.launcher.data.HomeArtFace.HERO_LOGO) && logoArt != null
+                if (lookArt.hold) {
+                    Box(Modifier.fillMaxSize())
+                } else if (face == com.overclocked.launcher.data.HomeArtFace.ICON && art == null && logoArt == null) {
+                    KitAppFace(widget.size.spanCols(), widget.size.gridRows(), widget.label, if (installed) "Android app" else "No longer installed", icon)
+                } else if (art != null || logoArt != null) {
+                    if (art != null) ArtworkImage(bitmap = art, fit = ArtworkFit.DEFAULT, modifier = Modifier.fillMaxSize())
+                    if (showLogo) {
+                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (art != null) 0.35f else 0f)))
+                        androidx.compose.foundation.Image(
+                            bitmap = logoArt!!,
+                            contentDescription = widget.label,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().padding(14.dp),
+                        )
+                    } else if (art != null && heightDp >= 140f) {
+                        Box(
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                                .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color(0xD9121116)))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Text(widget.label, style = sans(13f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    KitAppFace(widget.size.spanCols(), widget.size.gridRows(), widget.label, if (installed) "Android app" else "No longer installed", icon)
+                }
+            }
             return@HomeWidgetCard
         }
         Box(modifier = Modifier.fillMaxSize()) {
@@ -7630,7 +7722,7 @@ private fun QuickTogglesWidgetCard(
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val innerControlsReporter = LocalTileInnerControlsReporter.current
     androidx.compose.runtime.SideEffect {
-        innerControlsReporter(pickerOpen || visibleIds.isNotEmpty())
+        innerControlsReporter(if (isGlassTheme() && !pickerOpen) false else pickerOpen || visibleIds.isNotEmpty())
     }
     var wasPickerOpen by remember { mutableStateOf(false) }
     LaunchedEffect(pickerOpen) {
@@ -7832,7 +7924,7 @@ private fun QuickTogglesWidgetCard(
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
-        containerFocusable = false,
+        containerFocusable = isGlassTheme() && !pickerOpen,
         preClickable = Modifier
             .widgetXOption(editing) { pickerOpen = !pickerOpen }
             .onPreviewKeyEvent { e ->
@@ -8140,7 +8232,7 @@ private fun RecentCapturesWidgetCard(
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
-        containerFocusable = !hasThumbs,
+        containerFocusable = isGlassTheme() || !hasThumbs,
         onClick = {
             if (!editing) {
                 if (onTap != null) onTap()
@@ -8155,6 +8247,7 @@ private fun RecentCapturesWidgetCard(
         onFocused = onFocused,
     ) {
         if (isGlassTheme()) {
+            androidx.compose.runtime.SideEffect { innerControlsReporter(false) }
             KitHead("Recent captures")
             return@HomeWidgetCard
         }
@@ -8738,12 +8831,12 @@ private fun RaNextUnlockWidgetCard(
         0
     }
     androidx.compose.runtime.SideEffect {
-        innerControlsReporter(rowCount > 1)
+        innerControlsReporter(!isGlassTheme() && rowCount > 1)
     }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
-        containerFocusable = rowCount == 0,
+        containerFocusable = isGlassTheme() || rowCount == 0,
         onClick = { if (!editing) onOpenAchievements(ranked.firstOrNull()?.game?.id) },
         onLongClick = onLongPress,
         onFocused = onFocused,
@@ -9202,12 +9295,12 @@ private fun UpNextWidgetCard(
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val innerControlsReporter = LocalTileInnerControlsReporter.current
     androidx.compose.runtime.SideEffect {
-        innerControlsReporter(queue.size > 1)
+        innerControlsReporter(!isGlassTheme() && queue.size > 1)
     }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
-        containerFocusable = queue.isEmpty(),
+        containerFocusable = isGlassTheme() || queue.isEmpty(),
         onClick = onTap,
         onLongClick = onLongPress,
         onFocused = onFocused,
@@ -9419,12 +9512,12 @@ private fun PickForMeWidgetCard(
     val primaryFocusReporter = LocalTilePrimaryFocusReporter.current
     val innerControlsReporter = LocalTileInnerControlsReporter.current
     androidx.compose.runtime.SideEffect {
-        innerControlsReporter(pick != null)
+        innerControlsReporter(!isGlassTheme() && pick != null)
     }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
-        containerFocusable = pick == null,
+        containerFocusable = isGlassTheme() || pick == null,
         // Phase 4: Small is a full-bleed art face too, so
         // every face with a pick carries the art border.
         artVariant = pick != null,
@@ -9977,12 +10070,12 @@ private fun FreeThisWeekWidgetCard(
     val innerControlsReporter = LocalTileInnerControlsReporter.current
     val hasPicks = picks.isNotEmpty()
     androidx.compose.runtime.SideEffect {
-        innerControlsReporter(hasPicks)
+        innerControlsReporter(!isGlassTheme() && hasPicks)
     }
     HomeWidgetCard(
         heightDp = size.heightDp,
         editing = editing,
-        containerFocusable = !hasPicks,
+        containerFocusable = isGlassTheme() || !hasPicks,
         onClick = {
             if (!editing) {
                 if (onTap != null) onTap()

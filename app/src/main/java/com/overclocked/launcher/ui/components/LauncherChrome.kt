@@ -546,7 +546,7 @@ fun SegTrack(modifier: Modifier = Modifier, content: @Composable androidx.compos
 }
 
 /** Veil behind v0.3.0 modals: rgba(8,7,12,.62). */
-val ModalVeil = Color(0x9E08070C)
+val ModalVeil = Color(0xC708070C)
 
 /**
  * The v0.3.0 modal glass panel (sheets, menus, dialogs): near-opaque dark
@@ -558,7 +558,7 @@ fun Modifier.glassPanel(accent: Color, shape: androidx.compose.ui.graphics.Shape
         val ready = com.overclocked.launcher.ui.theme.LocalFocusOutlineReady.current
         this
             .then(if (ready) Modifier.glow(accent.copy(alpha = 0.18f), 28.dp, shape) else Modifier)
-            .background(Color(0xF5141318), shape)
+            .background(Color(0xFF141318), shape)
             .background(
                 Brush.radialGradient(
                     listOf(accent.copy(alpha = if (ready) 0.16f else 0f), Color.Transparent),

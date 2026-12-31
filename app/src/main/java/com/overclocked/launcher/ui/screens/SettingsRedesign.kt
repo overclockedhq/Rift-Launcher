@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -466,7 +467,7 @@ internal fun SettingsOpenSegmented(
         animationSpec = tween(if (reduce) 0 else 280, easing = SettingsEase),
         label = "segX",
     )
-    Box {
+    Box(Modifier.horizontalScroll(rememberScrollState())) {
         Row(horizontalArrangement = Arrangement.spacedBy(m.px(if (compact) 0f else 4f))) {
             options.forEachIndexed { index, option ->
                 val on = option == selected

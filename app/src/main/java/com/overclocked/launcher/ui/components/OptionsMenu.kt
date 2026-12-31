@@ -40,7 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalView
@@ -89,6 +91,7 @@ fun OptionsMenuSheet(
 }
 
 /** The options panel itself (also used by render tests). */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun OptionsMenuContent(
     title: String,
@@ -114,10 +117,16 @@ fun OptionsMenuContent(
             kotlinx.coroutines.delay(60)
         }
     }
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.overclocked.launcher.ui.theme.LocalFocusOutlineStyle provides
+            com.overclocked.launcher.data.FocusOutlineStyle.CORNERS,
+    ) {
     Column(
         modifier = modifier
             .fillMaxWidth()
             .glassPanel(accent, shape)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .onFocusChanged { menuHasFocus = it.hasFocus }
             .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
@@ -133,12 +142,15 @@ fun OptionsMenuContent(
             CloseButton(onDismiss)
         }
         Spacer(modifier = Modifier.height(12.dp))
-        // v0.1.10, item 5/7B: the option list scrolls (a dozen options
-        // are taller than a landscape sheet).
+        // One column so every action, including Report how it ran,
+        // stays on screen at 832x468. No weight: a centered dialog
+        // measures with unbounded height, and weight then collapses
+        // the list to nothing (empty menu, only A and B).
+        // Two columns so D-pad Right still moves between options.
+        // No weight: a centered dialog measures with unbounded height,
+        // and weight then collapses the list to nothing.
         Column(
-            Modifier
-                .weight(1f, fill = false)
-                .verticalScroll(rememberScrollState()),
+            Modifier.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             options.chunked(2).forEachIndexed { rowIdx, pair ->
@@ -156,6 +168,7 @@ fun OptionsMenuContent(
             }
         }
         ModalHints(listOf(ControllerHint("A", "Select", Cc.Ok), ControllerHint("B", "Close", Cc.Bad)), Modifier.padding(top = 6.dp))
+    }
     }
 }
 

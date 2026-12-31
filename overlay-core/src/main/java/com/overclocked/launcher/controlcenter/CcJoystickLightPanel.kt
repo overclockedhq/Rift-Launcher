@@ -90,7 +90,7 @@ internal fun JoystickLightPanel(ui: CcUi, a: CcActions, previewFocus: JlFocus? =
     val st = ui.stick
     val reduce = LocalCcReduceMotion.current
     val on = st?.on == true
-    var target by remember { mutableStateOf(st?.target ?: JoystickLight.Target.BOTH) }
+    var target by remember { mutableStateOf(st?.editTarget ?: JoystickLight.Target.BOTH) }
     var leftBase by remember { mutableIntStateOf(st?.leftBase ?: st?.color ?: 0xFF2A2A) }
     var rightBase by remember { mutableIntStateOf(st?.rightBase ?: st?.rightColor ?: leftBase) }
     var bright by remember { mutableFloatStateOf(st?.brightness ?: 0.12f) }
@@ -102,7 +102,9 @@ internal fun JoystickLightPanel(ui: CcUi, a: CcActions, previewFocus: JlFocus? =
 
     LaunchedEffect(st) {
         if (st == null) return@LaunchedEffect
-        target = st.target
+        // Do not copy st.target: that value is which sticks are lit, and
+        // both-on reads as BOTH. Copying it after a color write jumped
+        // Left / Right back to Both. Keep the picker choice in panel state.
         leftBase = st.leftBase ?: st.color ?: leftBase
         rightBase = st.rightBase ?: st.rightColor ?: rightBase
         bright = st.brightness
@@ -172,6 +174,7 @@ internal fun JoystickLightPanel(ui: CcUi, a: CcActions, previewFocus: JlFocus? =
                             JlFocus.TARGET -> {
                                 val all = listOf(JoystickLight.Target.BOTH, JoystickLight.Target.LEFT, JoystickLight.Target.RIGHT)
                                 target = all[(all.indexOf(target) + dir).coerceIn(0, 2)]
+                                a.stickEditTarget(target)
                                 hexDraft = hexOf(editedBase(target, leftBase, rightBase))
                             }
                             JlFocus.PRESETS, JlFocus.WHEEL -> {
@@ -250,6 +253,7 @@ internal fun JoystickLightPanel(ui: CcUi, a: CcActions, previewFocus: JlFocus? =
                     accent = accent,
                     onPick = {
                         target = it
+                        a.stickEditTarget(it)
                         hexDraft = hexOf(editedBase(it, leftBase, rightBase))
                     },
                     onFocused = { focus = JlFocus.TARGET },
