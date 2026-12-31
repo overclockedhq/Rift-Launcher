@@ -574,6 +574,7 @@ fun RunningIndicator(
                 b.left < metrics.widthPixels && b.top < metrics.heightPixels
         },
     ) {
+        if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) return@BoxWithConstraints
         val w = constraints.maxWidth.toFloat()
         val h = constraints.maxHeight.toFloat()
         if (w <= 1f || h <= 1f) return@BoxWithConstraints
@@ -586,7 +587,6 @@ fun RunningIndicator(
         val pad = tier.pad
         val progress = (preview?.progress ?: if (closing) exitProgress else entrance).coerceIn(0f, 1f)
         val focus = (preview?.focus ?: focusAnim).coerceIn(0f, 1f)
-        val timeSec = preview?.timeSec ?: ResumeFrameClock.timeSec.floatValue
         val pulseOn = variant == IndicatorVariant.BANNER || focused
         val itemSeed = seed.ifBlank { targetKey ?: packageName ?: "rift" }
         Canvas(
@@ -599,6 +599,9 @@ fun RunningIndicator(
         ) {
             if (diveSource && preview == null) return@Canvas
             if (!visible && preview == null) return@Canvas
+            // Read the shared clock in the draw phase so the traveling
+            // pulse keeps moving even when composition is otherwise idle.
+            val timeSec = preview?.timeSec ?: ResumeFrameClock.timeSec.floatValue
             val geo = SplitEdgeFracture.geometry(w, h, radius, tier, itemSeed, unit)
             SplitEdgeFracture.drawIdle(
                 scope = this,
@@ -608,8 +611,8 @@ fun RunningIndicator(
                 focus = focus,
                 timeSec = timeSec,
                 phase = phase,
-                reduced = reduced || preview?.timeSec != null,
-                pulseEnabled = pulseOn && preview?.timeSec == null,
+                reduced = reduced || preview?.reduced == true,
+                pulseEnabled = pulseOn && !reduced && preview?.reduced != true,
                 originX = pad,
                 originY = pad,
                 closing = closing,

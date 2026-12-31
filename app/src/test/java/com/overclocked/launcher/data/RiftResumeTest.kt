@@ -573,8 +573,9 @@ class RiftResumeTest {
 
     @Test fun diveTracksHitMockupKnots() {
         assertEquals(880, ResumeMath.DIVE_MS)
-        assertEquals(320, ResumeMath.DIVE_FIRE_MS)
-        assertEquals(580, ResumeMath.DIVE_FIRE_FALLBACK_MS)
+        assertEquals(0, ResumeMath.DIVE_FIRE_MS)
+        assertEquals(0, ResumeMath.DIVE_FIRE_FALLBACK_MS)
+        assertEquals(2_500, ResumeMath.DIVE_HOLD_TIMEOUT_MS)
         assertEquals(220, ResumeMath.REDUCED_MS)
         assertEquals(1f, ResumeMath.diveScale(0f), 0.001f)
         assertEquals(5.4f, ResumeMath.diveScale(1f), 0.001f)
@@ -765,7 +766,7 @@ class RiftResumeTest {
                 tier2 = RunningState.UNKNOWN,
             ),
         )
-        assertFalse(
+        assertTrue(
             ResumeLogic.shouldAttemptResume(
                 noClass, "game:zelda",
                 tier1TaskPresent = false,

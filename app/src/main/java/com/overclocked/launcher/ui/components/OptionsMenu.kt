@@ -70,7 +70,10 @@ fun OptionsMenuSheet(
     centered: Boolean = false
 ) {
     if (centered) {
-        CenteredMenu(onDismiss = onDismiss, maxWidth = 640.dp) {
+        // The panel owns its own scroll. The centered dialog must not
+        // wrap it in another verticalScroll: that outer scroll measures
+        // with infinite height, and the inner scroll then crashes.
+        CenteredMenu(onDismiss = onDismiss, maxWidth = 640.dp, scrollFallback = false) {
             OptionsMenuContent(title, subtitle, options, onDismiss, shape = RoundedCornerShape(24.dp))
         }
         return

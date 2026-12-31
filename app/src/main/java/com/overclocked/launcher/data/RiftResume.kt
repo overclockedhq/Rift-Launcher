@@ -36,10 +36,15 @@ object ResumeMath {
     // ---- Through the Tear (mockup renderDive, t: 0 home -> 1 game) ----
 
     const val DIVE_MS = 880
-    const val DIVE_FIRE_MS = 320
-    const val DIVE_FIRE_FALLBACK_MS = 580
+    /** Fire at the start of the flare so the app loads under the animation. */
+    const val DIVE_FIRE_MS = 0
+    const val DIVE_FIRE_FALLBACK_MS = 0
     const val DIVE_ATTACH_MS = 260
     const val DIVE_REVEAL_MS = 650
+    /** Hold the flood frame until the game is foreground, then hand off. */
+    const val DIVE_FLOOD_HOLD_MS = 600
+    const val DIVE_HOLD_TIMEOUT_MS = 2_500
+    const val DIVE_CAPTURE_TIMEOUT_MS = 400
     const val REDUCED_MS = 220
     const val SEAL_MS = 600
     const val EXIT_MS = 450
@@ -689,7 +694,13 @@ object ResumeLogic {
         if (session == null || session.packageName == null) return false
         if (tappedKey == null || tappedKey != session.targetKey) return false
         if (tier1TaskPresent) return true
-        if (session.gameActivityClass == null) return false
+        // A missing game class used to refuse the resume even while
+        // cracks were painted. Jump Back In then cold-launched and
+        // skipped the launch animation. Attempt the resume unless
+        // death is confirmed; bring-forward verification still runs.
+        if (session.gameActivityClass == null) {
+            return lastKnown != RunningState.DEAD && tier2 != RunningState.DEAD
+        }
         if (lastKnown == RunningState.ALIVE || tier2 == RunningState.ALIVE) return true
         return hasLeaveEvidence && lastKnown != RunningState.DEAD &&
             tier2 != RunningState.DEAD

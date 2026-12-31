@@ -1111,6 +1111,41 @@ fun LauncherApp(
         applyLivenessDecision(s, decision, "restored-session")
     }
 
+    /** Zero-duration activity transition so the game appears behind the launch animation. */
+    fun startActivityNoTransition(intent: Intent) {
+        val activity = context as android.app.Activity
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            activity.overrideActivityTransition(android.app.Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+            activity.overrideActivityTransition(android.app.Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
+        val opts = android.app.ActivityOptions.makeCustomAnimation(activity, 0, 0)
+        activity.startActivity(intent, opts.toBundle())
+        @Suppress("DEPRECATION")
+        activity.overridePendingTransition(0, 0)
+    }
+
+    /** Fade the launch overlay back to Home after a failed handoff. */
+    suspend fun fadeDiveOverlayBack(veilOverlay: Boolean) {
+        if (veilOverlay) {
+            com.overclocked.launcher.ui.components.DiveVeilOverlay.fadeOutAndRemove(180L)
+        } else if (resumeUi.diveActive) {
+            kotlinx.coroutines.withTimeoutOrNull(220) {
+                resumeUi.diveFade.animateTo(0f, tween(180))
+            }
+        }
+        com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
+        resumeUi.diveActive = false
+        resumeUi.diveCapturing = false
+        resumeUi.diveHolding = false
+        resumeUi.diveFired = false
+        resumeUi.diveOverlayLive = false
+        resumeUi.diveTargetKey = null
+        resumeUi.diveBounds = null
+        resumeUi.diveHome = null
+        resumeUi.diveArt = null
+        resumeUi.diveElapsedMs = 0f
+    }
+
     /** Abort a dive that has not fired yet (Home / Back mid-dive). */
     fun cancelDive() {
         if ((!resumeUi.diveActive && !resumeUi.diveCapturing) || resumeUi.diveFired) return
@@ -4716,8 +4751,7 @@ fun LauncherApp(
             var firedAny = false
             for ((index, intent) in candidates.withIndex()) {
                 val ok = runCatching {
-                    context.startActivity(intent)
-                    (context as? android.app.Activity)?.overridePendingTransition(0, 0)
+                    startActivityNoTransition(intent)
                     true
                 }.getOrDefault(false)
                 ResumeDiagnostics.record(
@@ -4783,11 +4817,13 @@ fun LauncherApp(
         val decor = activityWindow.decorView
         if (decor.width <= 0 || decor.height <= 0) return
         val bitmap = android.graphics.Bitmap.createBitmap(decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888)
-        val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
-            android.view.PixelCopy.request(activityWindow, bitmap, { result ->
-                if (cont.isActive) cont.resume(result == android.view.PixelCopy.SUCCESS)
-            }, android.os.Handler(android.os.Looper.getMainLooper()))
-        }
+        val ok = kotlinx.coroutines.withTimeoutOrNull(ResumeMath.DIVE_CAPTURE_TIMEOUT_MS.toLong()) {
+            kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+                android.view.PixelCopy.request(activityWindow, bitmap, { result ->
+                    if (cont.isActive) cont.resume(result == android.view.PixelCopy.SUCCESS)
+                }, android.os.Handler(android.os.Looper.getMainLooper()))
+            }
+        } == true
         if (!ok) {
             bitmap.recycle()
             return
@@ -4870,16 +4906,17 @@ fun LauncherApp(
             launch {
                 while (resumeUi.diveActive) {
                     val elapsed = (android.os.SystemClock.uptimeMillis() - startedAt).toFloat()
-                    resumeUi.diveElapsedMs = elapsed
-                    resumeUi.diveProgress.snapTo((elapsed / duration).coerceIn(0f, 1f))
-                    if (elapsed >= duration) break
+                    val shown = if (resumeUi.diveHolding && !resumeMotionReduced) {
+                        elapsed.coerceAtMost(ResumeMath.DIVE_FLOOD_HOLD_MS.toFloat())
+                    } else elapsed
+                    resumeUi.diveElapsedMs = shown
+                    resumeUi.diveProgress.snapTo((shown / duration).coerceIn(0f, 1f))
                     kotlinx.coroutines.delay(8)
                 }
             }
-            val fireAt = when {
-                resumeMotionReduced -> 0L
-                canOverlay && veilOverlay -> ResumeMath.DIVE_FIRE_MS.toLong()
-                else -> ResumeMath.DIVE_FIRE_FALLBACK_MS.toLong()
+            // Fire at the flare so the game loads while the animation plays.
+            if (!resumeUi.diveFired) {
+                fireResumeIntent(pkg, game, targetKey, attemptMs)
             }
             if (!resumeMotionReduced && veilOverlay) {
                 kotlinx.coroutines.delay(ResumeMath.DIVE_ATTACH_MS.toLong())
@@ -4889,8 +4926,6 @@ fun LauncherApp(
                     resumeUi.diveOverlayLive = true
                 }
             }
-            val waitFire = (fireAt - (android.os.SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(0L)
-            if (waitFire > 0L) kotlinx.coroutines.delay(waitFire)
             if (!resumeUi.diveActive) {
                 com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
                 return@launch
@@ -4901,21 +4936,22 @@ fun LauncherApp(
                 "dive-hold-start",
                 "target=$targetKey pkg=$pkg veil=${if (veilOverlay) "overlay" else "window"}",
             )
-            if (!resumeUi.diveFired) {
-                fireResumeIntent(pkg, game, targetKey, attemptMs)
-            }
-            val revealAt = if (resumeMotionReduced) ResumeMath.REDUCED_MS.toLong() else ResumeMath.DIVE_REVEAL_MS.toLong()
+            val revealAt = if (resumeMotionReduced) ResumeMath.REDUCED_MS.toLong() else ResumeMath.DIVE_FLOOD_HOLD_MS.toLong()
             val waitReveal = (revealAt - (android.os.SystemClock.uptimeMillis() - startedAt)).coerceAtLeast(0L)
             if (waitReveal > 0L) kotlinx.coroutines.delay(waitReveal)
+            // Hold the flood frame until the game is actually in front.
+            // A quick foreground does not add delay past Sally's minimum.
+            resumeUi.diveElapsedMs = revealAt.toFloat()
             var foregroundAtMs = -1L
             while (resumeUi.diveActive) {
                 val now = android.os.SystemClock.uptimeMillis()
                 val elapsed = now - resumeUi.diveHoldStartMs
-                if (!RiftForeground.isForeground.value && foregroundAtMs < 0L) {
+                val gameFront = !RiftForeground.isForeground.value || !(context as android.app.Activity).hasWindowFocus()
+                if (gameFront && foregroundAtMs < 0L) {
                     foregroundAtMs = now
                 }
                 if (foregroundAtMs >= 0L) break
-                if (elapsed >= 1200L) break
+                if (elapsed >= ResumeMath.DIVE_HOLD_TIMEOUT_MS) break
                 kotlinx.coroutines.delay(16)
             }
             val releasedByFrame = foregroundAtMs >= 0L
@@ -4928,6 +4964,24 @@ fun LauncherApp(
                     "settleMs=${if (releasedByFrame) releasedAtMs - foregroundAtMs else 0} " +
                     "veil=${if (veilOverlay) "overlay" else "window"} target=$targetKey",
             )
+            if (!releasedByFrame && resumeUi.diveActive && RiftForeground.isForeground.value && (context as android.app.Activity).hasWindowFocus()) {
+                ResumeDiagnostics.record(
+                    "dive-failed",
+                    "target=$targetKey pkg=$pkg reason=rift-still-foreground",
+                )
+                fadeDiveOverlayBack(veilOverlay)
+                coldFallback(pkg, game, targetKey)
+                return@launch
+            }
+            // Finish Sally's handoff from the held flood frame.
+            resumeUi.diveHolding = false
+            val handoffStart = android.os.SystemClock.uptimeMillis()
+            val handoffMs = if (resumeMotionReduced) 0L else (ResumeMath.DIVE_MS - ResumeMath.DIVE_FLOOD_HOLD_MS).toLong()
+            while (resumeUi.diveActive && android.os.SystemClock.uptimeMillis() - handoffStart < handoffMs) {
+                val t = (android.os.SystemClock.uptimeMillis() - handoffStart).toFloat()
+                resumeUi.diveElapsedMs = ResumeMath.DIVE_FLOOD_HOLD_MS + t
+                kotlinx.coroutines.delay(8)
+            }
             if (veilOverlay) {
                 val fadeMs = if (resumeMotionReduced) ResumeMath.REDUCED_MS.toLong() else 230L
                 com.overclocked.launcher.ui.components.DiveVeilOverlay.fadeOutAndRemove(fadeMs)
@@ -4941,7 +4995,7 @@ fun LauncherApp(
             resumeUi.diveHome = null
             resumeUi.diveArt = null
             resumeUi.diveHolding = false
-            if (releasedByFrame && resumeUi.diveActive) {
+            if (resumeUi.diveActive) {
                 // The game holds the foreground; clear the
                 // dive now (the regain handler's reset stays
                 // as a no-op safety net) so no stale overlay
@@ -4952,13 +5006,6 @@ fun LauncherApp(
                 resumeUi.diveBounds = null
                 resumeUi.diveProgress.snapTo(0f)
                 resumeUi.diveFade.snapTo(1f)
-            } else if (resumeUi.diveActive && RiftForeground.isForeground.value) {
-                ResumeDiagnostics.record(
-                    "dive-failed",
-                    "target=$targetKey pkg=$pkg reason=rift-still-foreground",
-                )
-                cancelDive()
-                coldFallback(pkg, game, targetKey)
             }
         }
     }
