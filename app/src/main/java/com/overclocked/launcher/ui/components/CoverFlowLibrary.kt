@@ -1,7 +1,9 @@
 package com.overclocked.launcher.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.expandVertically
@@ -15,6 +17,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawBehind
 import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -348,7 +351,7 @@ fun CoverFlowLibrary(
     LaunchedEffect(detailMenuOpen) {
         menuAnim.animateTo(
             if (detailMenuOpen) 1f else 0f,
-            tween(550, easing = CubicBezierEasing(0.22f, 0.9f, 0.28f, 1f))
+            tween(380, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
         )
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
@@ -480,7 +483,7 @@ fun CoverFlowLibrary(
         scope.launch {
             position.animateTo(
                 target.toFloat(),
-                spring(dampingRatio = 0.78f, stiffness = if (fast) 220f else 155f)
+                spring(dampingRatio = 0.88f, stiffness = 155f)
             )
         }
     }
@@ -493,13 +496,13 @@ fun CoverFlowLibrary(
             }
             detailMenuOpen = false
             selected = index
-            open.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+            open.animateTo(1f, tween(560, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
         }
     }
     fun closeDetail() {
         detailMenuOpen = false
         scope.launch {
-            open.animateTo(0f, tween(300, easing = FastOutSlowInEasing))
+            open.animateTo(0f, tween(440, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
             selected = null
             menuAnim.snapTo(0f)
             kotlinx.coroutines.delay(30)
@@ -551,15 +554,16 @@ fun CoverFlowLibrary(
         val captionPx = with(density) { 58.dp.toPx() }
         val areaH = (hPx - captionPx).coerceAtLeast(with(density) { 160.dp.toPx() })
         // Cover + its reflection fit the area; the cover never takes more than ~40% of the width.
-        val coverH = min(areaH / 1.07f, wPx * 0.40f / 0.72f)
-        val coverW = coverH * 0.72f
+        val coverScale = min(wPx / 1920f, hPx / 1080f).coerceAtLeast(0.35f)
+        val coverW = 380f * coverScale
+        val coverH = 532f * coverScale
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = (areaH - coverH * 1.06f).coerceAtLeast(0f) / 2f,
+            top = (34f * coverScale).coerceAtLeast(0f),
             coverW = coverW, coverH = coverH,
-            firstOffset = coverW * 0.80f,
-            sideStep = coverW * 0.24f,
-            reflH = coverH * 0.06f
+            firstOffset = 375f * coverScale,
+            sideStep = 139f * coverScale,
+            reflH = coverH * 0.18f
         )
         // 0.5.6 transition fix: opening a detail makes LibraryScreen
         // shrink this view's top/bottom padding (and hide its
@@ -663,7 +667,7 @@ fun CoverFlowLibrary(
                                 scope.launch {
                                     position.animateTo(
                                         landing.toFloat(),
-                                        spring(dampingRatio = 0.88f, stiffness = 180f),
+                                        spring(dampingRatio = 0.88f, stiffness = 155f),
                                         initialVelocity = v
                                     )
                                 }
@@ -738,11 +742,21 @@ fun CoverFlowLibrary(
                 Modifier.fillMaxWidth().padding(horizontal = 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    game.title,
-                    style = riftTitle(18f, 800, OverclockedColors.TextPrimary),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
-                )
+                androidx.compose.animation.AnimatedContent(
+                    targetState = game.title,
+                    transitionSpec = {
+                        (androidx.compose.animation.fadeIn(tween(300, delayMillis = 65, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))) +
+                            androidx.compose.animation.slideInVertically(tween(300, delayMillis = 65, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))) { it / 2 })
+                            .togetherWith(androidx.compose.animation.fadeOut(tween(85)) + androidx.compose.animation.slideOutVertically(tween(85)) { -it / 2 })
+                    },
+                    label = "cover-title",
+                ) { title ->
+                    Text(
+                        title,
+                        style = riftTitle(18f, 800, OverclockedColors.TextPrimary),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     "${game.system.label.uppercase()}  ·  ${centered + 1} / ${games.size}",
@@ -1507,8 +1521,7 @@ internal fun CoverFlowDetailPanel(
                     Row(
                         Modifier
                             .focusRequester(launchFocus)
-                            .glow(accent.copy(alpha = 0.40f), 14.dp, RoundedCornerShape(999.dp))
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(accent)
                             .focusOutline()
                             .clickable(onClick = onLaunch)
@@ -1643,9 +1656,9 @@ internal fun CoverFlowDetailPanel(
                         .focusGroup()
                         .graphicsLayer {
                             alpha = 1f - m
-                            translationX = -28.dp.toPx() * m
-                            scaleX = 1f - 0.015f * m
-                            scaleY = 1f - 0.015f * m
+                            translationX = -100.dp.toPx() * m * 0.55f
+                            scaleX = 1f
+                            scaleY = 1f
                         }
                 ) {
                     DetailScrollBody(
@@ -1670,7 +1683,7 @@ internal fun CoverFlowDetailPanel(
                         .onFocusChanged { menuHasFocus = it.hasFocus }
                         .graphicsLayer {
                             alpha = m
-                            translationX = 48.dp.toPx() * (1f - m)
+                            translationX = 120.dp.toPx() * (1f - m) * 0.55f
                         }
                 ) {
                     DetailYMenu(
@@ -1759,26 +1772,15 @@ private fun DetailPill(
                 val s = if (focused) 1.045f else 1f
                 scaleX = s; scaleY = s
             }
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (pressed) accent.copy(alpha = 0.22f) else Color(0xFF14141C).copy(alpha = 0.55f))
-            .border(
-                1.dp,
-                when {
-                    focused -> Color.White
-                    pressed -> accent.copy(alpha = 0.85f)
-                    else -> Color.White.copy(alpha = 0.28f)
-                },
-                RoundedCornerShape(999.dp)
-            )
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 11.dp),
+            .padding(horizontal = 8.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         icon(if (pressed) lightAccent else OverclockedColors.TextMuted)
         Spacer(Modifier.width(6.dp))
-        Text(label, style = sans(14f, 800, if (pressed) lightAccent else OverclockedColors.TextPrimary))
+        Text(label, style = sans(16f, 700, if (pressed || focused) accent else OverclockedColors.TextPrimary))
     }
 }
 
@@ -2107,21 +2109,15 @@ private fun ManageRow(data: ManageRowData, modifier: Modifier = Modifier) {
     val dangerColor = Color(0xFFF0A49C)
     Row(
         modifier
-            .graphicsLayer { translationX = if (focused) 5.dp.toPx() else 0f }
-            .background(
-                if (focused) accent.copy(alpha = 0.13f) else Color(0xFF14141C).copy(alpha = 0.62f),
-                RoundedCornerShape(12.dp)
-            )
-            .border(
-                1.dp,
-                if (focused) accent.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.11f),
-                RoundedCornerShape(12.dp)
-            )
-            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .drawBehind {
+                if (focused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
+            }
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
             .clickable(onClick = data.onClick)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
+            .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -2136,14 +2132,7 @@ private fun ManageRow(data: ManageRowData, modifier: Modifier = Modifier) {
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (data.value != null) {
-            Box(
-                Modifier
-                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 9.dp, vertical = 3.dp)
-            ) {
-                Text(data.value, style = sans(11f, 700, lightAccent), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Text(data.value, style = sans(14f, 700, accent), maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else {
             Icon(CcIcons.ChevRight, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(15.dp))
         }
@@ -2164,14 +2153,10 @@ private fun <T> PerfChipRow(
     val accent = LocalAccentColor.current
     val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
     val driveChips = label.contains("Drive", ignoreCase = true)
-    val chipShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
-    val rowShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneCardShape else RoundedCornerShape(12.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xFF14141C).copy(alpha = 0.62f), rowShape)
-            .border(1.dp, Color.White.copy(alpha = 0.11f), rowShape)
-            .padding(horizontal = 13.dp, vertical = 9.dp),
+            .padding(horizontal = 4.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column {
@@ -2194,25 +2179,19 @@ private fun <T> PerfChipRow(
                             val s = if (focused) 1.06f else 1f
                             scaleX = s; scaleY = s
                         }
-                        .then(if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), 10.dp, chipShape) else Modifier)
-                        .background(
-                            if (isSelected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
-                            chipShape
-                        )
-                        .border(
-                            1.dp,
-                            when {
-                                focused -> Color.White
-                                isSelected -> accent.copy(alpha = 0.85f)
-                                else -> Color.White.copy(alpha = 0.16f)
-                            },
-                            chipShape
-                        )
-                        .clip(chipShape)
                         .onFocusChanged { focused = it.isFocused }
                         .focusOutline()
                         .clickable { onSelect(value) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .drawBehind {
+                            if (isSelected) {
+                                drawRect(
+                                    accent,
+                                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
+                                    size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()),
+                                )
+                            }
+                        }
                 ) {
                     Text(
                         text,

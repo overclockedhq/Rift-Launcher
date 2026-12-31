@@ -136,6 +136,10 @@ fun PlatformsScreen(
     onRescan: () -> Unit = {},
     scanning: Boolean = false,
     startOnConsoles: Boolean = false,
+    consoleDefaultEmulators: Map<String, String> = emptyMap(),
+    consoleDriveModes: Map<String, com.overclocked.launcher.clustertune.ClusterTune.DriveMode> = emptyMap(),
+    onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
+    onConsoleDriveModeSelected: (GameSystem, com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit = { _, _ -> },
 ) {
     PlatformsRedesign(
         romFolders = romFolders,
@@ -154,6 +158,10 @@ fun PlatformsScreen(
         scanning = scanning,
         bottomClearance = bottomClearance,
         startOnConsoles = startOnConsoles,
+        consoleDefaultEmulators = consoleDefaultEmulators,
+        consoleDriveModes = consoleDriveModes,
+        onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+        onConsoleDriveModeSelected = onConsoleDriveModeSelected,
     )
     return
     val accent = LocalAccentColor.current

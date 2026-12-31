@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -72,6 +73,19 @@ internal fun HomeBackgroundRedesign(
 ) {
     val accent = LocalAccentColor.current
     var section by remember { mutableIntStateOf(0) }
+    var applied by remember { mutableStateOf(false) }
+    val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+    val applyPop by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (applied && !reduce) 1.06f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(if (reduce) 0 else 280, easing = com.overclocked.launcher.ui.components.RedesignEase),
+        label = "apply-pop",
+    )
+    androidx.compose.runtime.LaunchedEffect(applied) {
+        if (applied) {
+            kotlinx.coroutines.delay(900)
+            applied = false
+        }
+    }
     val first = remember { FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(section, wallpapers.size) {
         kotlinx.coroutines.delay(60)
@@ -90,11 +104,22 @@ internal fun HomeBackgroundRedesign(
                 RedesignUnderlineTabs(BackgroundTarget.entries.map { it.label }, BackgroundTarget.entries.indexOf(applyTarget).coerceAtLeast(0), { onApplyTargetChange(BackgroundTarget.entries[it]) }, fontPx = 16f)
                 Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(18f))) {
                     Text("Cancel", style = redesignTitle(16f, 600), modifier = Modifier.clickable(onClick = onCancel))
-                    Text("Use this wallpaper", style = redesignTitle(16f, 700, Color.White), modifier = Modifier.background(accent, RoundedCornerShape(canvasPx(6f))).clickable(onClick = onApply).padding(horizontal = canvasPx(14f), vertical = canvasPx(8f)))
+                    Text(
+                        "Use this wallpaper",
+                        style = redesignTitle(16f, 700, Color.White),
+                        modifier = Modifier
+                            .graphicsLayer { scaleX = applyPop; scaleY = applyPop }
+                            .background(accent, RoundedCornerShape(canvasPx(6f)))
+                            .clickable {
+                                onApply()
+                                applied = true
+                            }
+                            .padding(horizontal = canvasPx(14f), vertical = canvasPx(8f)),
+                    )
                 }
             }
-            PreviewPane("Home", preview, homeBackground, Modifier.weight(1f))
-            PreviewPane("Lock screen", preview, lockBackground, Modifier.weight(1f))
+            PreviewPane("Home", preview, homeBackground, Modifier.weight(1f), applied && applyTarget != BackgroundTarget.LOCK_ONLY)
+            PreviewPane("Lock screen", preview, lockBackground, Modifier.weight(1f), applied && applyTarget != BackgroundTarget.HOME_ONLY)
         }
         Spacer(Modifier.height(canvasPx(12f)))
         RedesignHairline()
@@ -158,14 +183,15 @@ internal fun HomeBackgroundRedesign(
 }
 
 @Composable
-private fun PreviewPane(label: String, preview: StockWallpaper?, fallback: HomeBackground, modifier: Modifier) {
+private fun PreviewPane(label: String, preview: StockWallpaper?, fallback: HomeBackground, modifier: Modifier, confirmed: Boolean = false) {
     val context = LocalContext.current
     val path = preview?.let { "asset://${it.previewAsset}" } ?: fallback.customImageUri
     val art = rememberArtworkBitmap(context, path, 480)
     Column(modifier) {
         Text(label, style = redesignMono(12f))
-        Box(Modifier.fillMaxWidth().height(canvasPx(150f)).clip(RoundedCornerShape(canvasPx(14f))).border(canvasPx(1f), Color.White.copy(alpha = 0.08f), RoundedCornerShape(canvasPx(14f))).background(Color(fallback.builtIn.argb))) {
+        Box(Modifier.fillMaxWidth().height(canvasPx(150f)).clip(RoundedCornerShape(canvasPx(14f))).border(canvasPx(if (confirmed) 2f else 1f), if (confirmed) LocalAccentColor.current else Color.White.copy(alpha = 0.08f), RoundedCornerShape(canvasPx(14f))).background(Color(fallback.builtIn.argb))) {
             if (art != null) Image(art, label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (confirmed) Text("Applied", style = redesignTitle(14f, 700, Color.White), modifier = Modifier.align(Alignment.BottomStart).padding(canvasPx(8f)))
         }
     }
 }

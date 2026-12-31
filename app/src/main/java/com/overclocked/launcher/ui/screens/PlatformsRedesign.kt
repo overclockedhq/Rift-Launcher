@@ -1,6 +1,7 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +66,10 @@ internal fun PlatformsRedesign(
     scanning: Boolean,
     bottomClearance: Dp,
     startOnConsoles: Boolean,
+    consoleDefaultEmulators: Map<String, String> = emptyMap(),
+    consoleDriveModes: Map<String, com.overclocked.launcher.clustertune.ClusterTune.DriveMode> = emptyMap(),
+    onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
+    onConsoleDriveModeSelected: (GameSystem, com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit = { _, _ -> },
 ) {
     val accent = LocalAccentColor.current
     val systems = GameSystem.romSystems + GameSystem.PC
@@ -106,6 +111,22 @@ internal fun PlatformsRedesign(
             Spacer(Modifier.height(canvasPx(8f)))
         }
         val open = detail
+        val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+        androidx.compose.animation.AnimatedContent(
+            targetState = open,
+            transitionSpec = {
+                val enterMs = if (reduce) 0 else if (targetState != null) 500 else 420
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) +
+                    androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) { if (targetState != null) it / 8 else -it / 8 })
+                    .togetherWith(
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) +
+                            androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(enterMs, easing = com.overclocked.launcher.ui.components.RedesignEase)) { if (targetState != null) -it / 8 else it / 8 }
+                    )
+            },
+            label = "platform-open",
+            modifier = Modifier.weight(1f),
+        ) { shownDetail ->
+        val open = shownDetail
         if (open == null) {
             if (shown.isEmpty()) {
                 Text("No platforms linked yet.", style = redesignBody(18f, 500, Color(0xFF9A98A6)))
@@ -113,7 +134,7 @@ internal fun PlatformsRedesign(
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(canvasPx(56f)),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                 ) {
                     itemsIndexed(shown, key = { _, system -> system.name }) { index, system ->
                         val count = games.count { it.system == system }
@@ -152,7 +173,7 @@ internal fun PlatformsRedesign(
             val folders = romFolders[open.name].orEmpty()
             val count = games.count { it.system == open }
             val scraped = games.count { it.system == open && gameArtwork[it.id] != null }
-            Row(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxSize()) {
                 val context = LocalContext.current
                 val art = rememberArtworkBitmap(context, consoleArtwork[open.name], 720)
                 Box(Modifier.width(canvasPx(520f)).fillMaxHeight().background(Color(0xFF1C1B21))) {
@@ -164,10 +185,26 @@ internal fun PlatformsRedesign(
                     Text("${folders.size} folder(s) linked · $count game(s)", style = redesignBody(16f, 500, Color(0xFF9A98A6)))
                     Spacer(Modifier.height(canvasPx(16f)))
                     Text(if (open == GameSystem.PC) "Default front-end" else "Default emulator", style = redesignBody(16f, 600))
-                    Text(open.defaultEmulator, style = redesignTitle(16f, 600, accent))
+                    val emulatorChoices = (listOf(open.defaultEmulator) + open.alternates).distinct()
+                    val currentEmulator = consoleDefaultEmulators[open.name]?.takeIf { it in emulatorChoices } ?: open.defaultEmulator
+                    RedesignUnderlineTabs(
+                        labels = emulatorChoices,
+                        selected = emulatorChoices.indexOf(currentEmulator).coerceAtLeast(0),
+                        onSelect = { onConsoleDefaultEmulatorSelected(open, emulatorChoices[it]) },
+                        fontPx = 16f,
+                    )
                     Spacer(Modifier.height(canvasPx(12f)))
                     Text("Drive mode", style = redesignBody(16f, 600))
-                    Text("Default", style = redesignTitle(16f, 600, accent))
+                    val driveLabels = listOf("Default") + com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.map { it.label }
+                    val currentDrive = consoleDriveModes[open.name]
+                    RedesignUnderlineTabs(
+                        labels = driveLabels,
+                        selected = currentDrive?.let { driveLabels.indexOf(it.label) } ?: 0,
+                        onSelect = { index ->
+                            onConsoleDriveModeSelected(open, com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.getOrNull(index - 1))
+                        },
+                        fontPx = 16f,
+                    )
                     Spacer(Modifier.height(canvasPx(12f)))
                     if (open == GameSystem.PC) {
                         Text("Opens DroidDeck. No ROM folder needed.", style = redesignBody(15f, 500, Color(0xFFC9C6D2)))
@@ -194,6 +231,7 @@ internal fun PlatformsRedesign(
                     Text("Scrape missing", style = redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onScrapeConsole(open) })
                 }
             }
+        }
         }
         Spacer(Modifier.height(bottomClearance))
     }

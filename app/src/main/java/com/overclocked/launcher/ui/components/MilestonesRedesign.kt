@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -69,6 +71,7 @@ internal fun MilestonesRedesign(
     gameFirstSeen: Map<String, Long>,
     trackingStartMs: Long,
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit,
+    onOpenAccounts: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
@@ -82,6 +85,19 @@ internal fun MilestonesRedesign(
     var detailFilter by remember { mutableIntStateOf(0) }
     var focusedState by remember { mutableStateOf<Milestones.State?>(null) }
     val firstFocus = remember { FocusRequester() }
+    val ochq by com.overclocked.launcher.data.Ochq.state.collectAsState()
+    var seenUnlocks by remember { mutableStateOf<Set<String>?>(null) }
+    var celebrating by remember { mutableStateOf<Milestones.State?>(null) }
+    LaunchedEffect(states) {
+        val unlockedIds = states.filter { it.unlocked }.map { it.def.id }.toSet()
+        val previous = seenUnlocks
+        if (previous == null) seenUnlocks = unlockedIds
+        else {
+            val fresh = states.firstOrNull { it.unlocked && it.def.id !in previous }
+            if (fresh != null) celebrating = fresh
+            seenUnlocks = unlockedIds
+        }
+    }
 
     val playedDays = remember(playtime) {
         playtime.entries.filter { it.key.startsWith("game:") && it.value.sessions > 0 }.flatMap { it.value.playedDays }.toSet()
@@ -138,11 +154,35 @@ internal fun MilestonesRedesign(
                 }
             }
             Spacer(Modifier.height(canvasPx(18f)))
-            RedesignUnderlineTabs(
-                labels = listOf("Your games", "Account milestones", "All categories"),
-                selected = section.ordinal,
-                onSelect = { section = MsSection.entries[it] },
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                RedesignUnderlineTabs(
+                    labels = listOf("Your games", "Account milestones", "All categories"),
+                    selected = section.ordinal,
+                    onSelect = { section = MsSection.entries[it] },
+                    modifier = Modifier.weight(1f),
+                )
+                if (section == MsSection.ACCOUNT) {
+                    Text(
+                        if (ochq.linked) "${ochq.username ?: "Signed in"} · ${if (ochq.syncing) "Syncing" else "Synced"}"
+                        else "Overclocked HQ",
+                        style = redesignTitle(15f, 600, accent),
+                        modifier = Modifier.clickable(onClick = onOpenAccounts),
+                    )
+                }
+            }
+            celebrating?.let { unlocked ->
+                val bounce = remember { androidx.compose.animation.core.Animatable(0.82f) }
+                LaunchedEffect(unlocked.def.id) {
+                    if (!reduce) {
+                        bounce.snapTo(0.82f)
+                        bounce.animateTo(1.12f, tween(280, easing = RedesignEase))
+                        bounce.animateTo(1f, tween(370, easing = RedesignEase))
+                    } else bounce.snapTo(1f)
+                    kotlinx.coroutines.delay(400)
+                    celebrating = null
+                }
+                Text("Unlocked ${unlocked.def.title}  +${unlocked.def.points}", style = redesignTitle(16f, 700, RedesignOk), modifier = Modifier.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value })
+            }
             Spacer(Modifier.height(canvasPx(16f)))
             when (section) {
                 MsSection.GAMES -> {
@@ -260,7 +300,8 @@ internal fun GameProgressCard(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .redesignFocusLift(focused)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .focusable(),
     ) {
         Box(Modifier.fillMaxWidth().height(canvasPx(168f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21))) {
             if (art != null) {

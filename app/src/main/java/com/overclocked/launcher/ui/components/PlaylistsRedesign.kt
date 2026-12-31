@@ -32,7 +32,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,6 +98,34 @@ internal fun PlaylistsRedesign(
     val coverFocus = remember { FocusRequester() }
     val reduce = LocalReduceEffects.current
     val accent = LocalAccentColor.current
+    var turning by remember { mutableStateOf(false) }
+    val turn by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (turning) 1f else 0f,
+        animationSpec = tween(if (reduce) 0 else 430, easing = RedesignEase),
+        label = "issue-turn",
+    )
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun openIssue() {
+        val current = issue ?: return
+        if (current.key == "surprise") {
+            onSurprise()
+            return
+        }
+        val collection = when (current.key) {
+            favorites.key -> favorites
+            else -> collections.firstOrNull { it.key == current.key }
+        } ?: return
+        if (reduce) {
+            onOpenCollection(collection)
+        } else {
+            turning = true
+            scope.launch {
+                kotlinx.coroutines.delay(430)
+                onOpenCollection(collection)
+                turning = false
+            }
+        }
+    }
 
     LaunchedEffect(openCollection) {
         if (openCollection != null) {
@@ -124,16 +154,8 @@ internal fun PlaylistsRedesign(
                     issue = issue,
                     artPath = issue.games.firstOrNull()?.let { gameArtwork[it.id] },
                     focusRequester = coverFocus,
-                    onOpen = {
-                        if (issue.key == "surprise") onSurprise()
-                        else {
-                            val collection = when (issue.key) {
-                                favorites.key -> favorites
-                                else -> collections.firstOrNull { it.key == issue.key }
-                            }
-                            if (collection != null) onOpenCollection(collection)
-                        }
-                    },
+                    onOpen = { openIssue() },
+                    turn = turn,
                     modifier = Modifier.weight(0.8f),
                 )
                 Column(Modifier.weight(0.8f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(canvasPx(4f))) {
@@ -225,11 +247,13 @@ private fun IssueCover(
     artPath: String?,
     focusRequester: FocusRequester,
     onOpen: () -> Unit,
+    turn: Float = 0f,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
     val art = rememberArtworkBitmap(context, artPath, 640)
     var focused by remember { mutableStateOf(false) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
     Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
         Box(
             Modifier
@@ -238,6 +262,16 @@ private fun IssueCover(
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused }
                 .redesignFocusLift(focused, 8f, 1.025f)
+                .graphicsLayer {
+                    val lift = if (turn < 0.35f) turn / 0.35f else 1f
+                    translationY = -22f * lift
+                    val scale = 1f + 0.07f * lift + 0.21f * ((turn - 0.35f).coerceAtLeast(0f) / 0.65f)
+                    scaleX = scale
+                    scaleY = scale
+                    rotationY = -68f * turn
+                    cameraDistance = 12f * density
+                    alpha = 1f - 0.35f * turn
+                }
                 .clip(RoundedCornerShape(canvasPx(8f)))
                 .background(Color(0xFF1C1B21))
                 .clickable(onClick = onOpen),

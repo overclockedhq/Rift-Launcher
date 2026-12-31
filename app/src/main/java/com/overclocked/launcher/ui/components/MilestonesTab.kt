@@ -212,6 +212,7 @@ fun MilestonesTab(
     trackingStartMs: Long = 0L,
     onRequestCapturesAccess: () -> Unit = {},
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    onOpenAccounts: () -> Unit = {},
     /**
      * Dual screen, Swap screens: true when this is the Milestones list mirrored onto
      * the bottom display. The mirror never publishes scenes or inputs.
@@ -229,6 +230,7 @@ fun MilestonesTab(
             gameFirstSeen = gameFirstSeen,
             trackingStartMs = trackingStartMs,
             onRegisterEntryClaim = onRegisterEntryClaim,
+            onOpenAccounts = onOpenAccounts,
             modifier = modifier,
         )
         return

@@ -367,6 +367,7 @@ fun LibraryScreen(
     onOpenFileLocation: (GameEntry) -> Unit,
     onReportCompat: (GameEntry) -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenAccounts: () -> Unit = {},
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameLogoArtwork: Map<String, String> = emptyMap(),
@@ -748,7 +749,10 @@ fun LibraryScreen(
     // Console Shelf picker replaces the console tile grid whenever
     // consoles have games; every other state keeps the grid.
     val pickerActive = subTab == LibrarySubTab.GAMES && !playlistsView &&
-        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty()
+        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty() &&
+        (isGlassTheme(LocalRiftTheme.current) || gamesTopTab == 3)
+    val allGamesActive = !isGlassTheme(LocalRiftTheme.current) && subTab == LibrarySubTab.GAMES &&
+        !playlistsView && libraryViewMode == GamesViewMode.GRID && gamesTopTab == 0 && games.isNotEmpty()
     // Playlist V3: the rack gets the full height like Cover
     // Flow (hoisted out of the grid); the SegPill header is
     // an overlay sibling and survives untouched.
@@ -759,7 +763,7 @@ fun LibraryScreen(
     val claimEntry: () -> Boolean = {
         if (overlaySystem != null || openCollection != null || detailGame != null || fullDetailGame != null || menuGame != null) {
             false
-        } else if (coverFlowActive || pickerActive || playlistsActive || listActive) {
+        } else if (coverFlowActive || pickerActive || playlistsActive || listActive || allGamesActive) {
             subViewEntryClaim?.invoke() == true
         } else if (libraryGridState.firstVisibleItemIndex > 0 || libraryGridState.firstVisibleItemScrollOffset > 0) {
             libraryScope.launch { runCatching { libraryGridState.scrollToItem(0) } }
@@ -1020,6 +1024,42 @@ fun LibraryScreen(
                     )
                 }
             }
+        } else if (allGamesActive) {
+            val allFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(5),
+                modifier = Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = com.overclocked.launcher.ui.components.canvasPx(174f), bottom = bottomClearance),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(games.size) { index ->
+                    val game = games[index]
+                    Box(
+                        Modifier.onPreviewKeyEvent { event ->
+                            if (event.key == androidx.compose.ui.input.key.Key.ButtonY &&
+                                event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.repeatCount == 0
+                            ) {
+                                menuGame = game
+                                true
+                            } else false
+                        }
+                    ) {
+                        com.overclocked.launcher.ui.components.GameProgressCard(
+                            title = game.title,
+                            subtitle = game.system.label,
+                            artPath = gameArtwork[game.id],
+                            percent = 0,
+                            focusRequester = if (index == 0) allFocus else null,
+                            onClick = { detailGame = game },
+                        )
+                    }
+                }
+            }
+            LaunchedEffect(allGamesActive) {
+                subViewEntryClaim = { runCatching { allFocus.requestFocus(); true }.getOrDefault(false) }
+                runCatching { allFocus.requestFocus() }
+            }
         } else if (pickerActive) {
             // Console Shelf picker (0.5.9): art column + console
             // rows replace the tile grid; the fixed header above
@@ -1124,7 +1164,8 @@ fun LibraryScreen(
                         gameFirstSeen = gameFirstSeen,
                         trackingStartMs = milestoneTrackingStartMs,
                         onRequestCapturesAccess = onRequestCapturesAccess,
-                        onRegisterEntryClaim = { subViewEntryClaim = it }
+                        onRegisterEntryClaim = { subViewEntryClaim = it },
+                        onOpenAccounts = onOpenAccounts,
                     )
                 }
             } else if (subTab == LibrarySubTab.ACHIEVEMENTS) {
@@ -1576,7 +1617,8 @@ fun LibraryScreen(
                 onSelect = { index ->
                     gamesTopTab = index
                     when (index) {
-                        0, 3 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        0 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        3 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
                         1 -> subTab = LibrarySubTab.MILESTONES
                         2 -> subTab = LibrarySubTab.ACHIEVEMENTS
                         4 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
