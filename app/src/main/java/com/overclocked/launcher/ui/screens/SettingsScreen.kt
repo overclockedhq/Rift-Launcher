@@ -4766,6 +4766,8 @@ private fun DownloadsEntryContent(
 ) {
     val emuStates by DownloadsHub.emulatorStates(context)
         .collectAsState(initial = emptyMap())
+    val catalog by DownloadsHub.emulatorCatalog(context)
+        .collectAsState(initial = EmulatorCatalog.entries)
     // Dec 15: update-alert entries are the app's own "an update
     // is available" signal (key "emu:<id>", atMs = when the new
     // release was first seen). They drive the Downloads sort.
@@ -4822,7 +4824,7 @@ private fun DownloadsEntryContent(
     fun refreshInstalled() {
         installedScanScope.launch {
             val found = withContext(Dispatchers.IO) {
-                EmulatorCatalog.entries.flatMap {
+                catalog.flatMap {
                     listOfNotNull(it.packageName, it.altPackageName)
                 }.mapNotNull { pkg ->
                     runCatching {
@@ -4888,9 +4890,11 @@ private fun DownloadsEntryContent(
     }
     // Auto-fetch on open when stale + detect this
     // device's GPU once (drives the default chip).
+    LaunchedEffect(catalog) {
+        refreshInstalled()
+    }
     LaunchedEffect(Unit) {
         detectedGpu = GpuDetect.detect()
-        refreshInstalled()
         DownloadsHub.refreshIfStale(context)
         // Opening Downloads clears the badge and runs the
         // update-alerts poll (60-min floor inside).
@@ -4932,7 +4936,7 @@ private fun DownloadsEntryContent(
             installed, state, alertByEmuId[entry.id]?.tag
         )
     }
-    val visibleEmus = EmulatorCatalog.entries
+    val visibleEmus = catalog
         .filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }
     val (updatedEmus, otherEmus) = visibleEmus.partition { emuHasUpdate(it) }.let { (updates, rest) ->
         updates.sortedWith(
@@ -4941,7 +4945,7 @@ private fun DownloadsEntryContent(
                 .thenBy { it.name.lowercase() }
         ) to rest.sortedBy { it.name.lowercase() }
     }
-    val hiddenPcCount = EmulatorCatalog.entries.size - visibleEmus.size
+    val hiddenPcCount = catalog.size - visibleEmus.size
     val allDrivers = driversCache.drivers.orEmpty()
     val visibleDrivers = allDrivers
         .filter { DownloadsHub.driverMatchesGpu(it, activeGen) }
@@ -5070,7 +5074,9 @@ private fun DownloadsEntryContent(
                     title = entry.name,
                     description = entry.systems +
                         (if (entry.pcOnly) " · PC only" else "") +
-                        (entry.note?.let { " · $it" } ?: ""),
+                        (entry.warning?.let { " · $it" } ?: "") +
+                        (entry.caveat?.let { " · $it" } ?: "") +
+                        (if (entry.warning == null && entry.caveat == null) entry.note?.let { " · $it" } ?: "" else ""),
                     trailing = trailing,
                     icon = if (entry.hasDirectDownload) Icons.Filled.KeyboardArrowDown else Icons.Filled.ExitToApp,
                     logoRes = entry.logoRes,

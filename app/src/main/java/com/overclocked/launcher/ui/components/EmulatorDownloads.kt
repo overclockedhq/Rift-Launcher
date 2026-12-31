@@ -63,8 +63,16 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://github.com/ARMSX2/ARMSX3/releases"
     ),
     EmulatorDownload(
+        "Asterwake", "Switch & Switch 2", "GitHub",
+        "https://github.com/Link-248/asterwake/releases"
+    ),
+    EmulatorDownload(
         "Azahar", "Nintendo 3DS", "GitHub",
         "https://github.com/azahar-emu/azahar/releases"
+    ),
+    EmulatorDownload(
+        "Banana Native", "Switch & Switch 2", "Official site",
+        "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/releases"
     ),
     EmulatorDownload(
         "Cemu", "Wii U", "GitHub",
@@ -85,6 +93,10 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
     EmulatorDownload(
         "Eden", "Switch", "Official site",
         "https://eden-emu.dev/"
+    ),
+    EmulatorDownload(
+        "Eden Duo", "Switch", "GitHub",
+        "https://github.com/igawa6/eden-duo/releases"
     ),
     EmulatorDownload(
         "Flycast", "Dreamcast", "GitHub",
@@ -111,6 +123,14 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://github.com/seleuco/MAME4droid-Current/releases"
     ),
     EmulatorDownload(
+        "Machlator", "Mac games", "GitHub",
+        "https://github.com/K1rAQu/Machlator/releases"
+    ),
+    EmulatorDownload(
+        "MaliBridge", "Steam / PC", "GitHub",
+        "https://github.com/ASEbrahim/MaliBridge/releases"
+    ),
+    EmulatorDownload(
         "MD.emu", "Genesis, Master System, Sega CD", "Play Store",
         "https://play.google.com/store/apps/details?id=com.explusalpha.MdEmu"
     ),
@@ -135,6 +155,10 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://github.com/Trixarian/NetherSX2-patch/releases"
     ),
     EmulatorDownload(
+        "Peanuts Native", "Switch", "Official site",
+        "https://git.peanuts-native.dev/igawa6/peanuts-native/releases"
+    ),
+    EmulatorDownload(
         "PPSSPP", "PSP", "Play Store",
         "https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp"
     ),
@@ -155,12 +179,20 @@ val EmulatorDownloads: List<EmulatorDownload> = listOf(
         "https://vita3k.org/"
     ),
     EmulatorDownload(
+        "WatermelonDS", "Nintendo DS", "GitHub",
+        "https://github.com/SapphireRhodonite/WatermelonDS/releases"
+    ),
+    EmulatorDownload(
         "Winlator", "Steam / PC", "GitHub",
         "https://github.com/brunodev85/winlator/releases"
     ),
     EmulatorDownload(
         "X360 Mobile", "Xbox 360", "Official site",
         "https://x360mobile.com/"
+    ),
+    EmulatorDownload(
+        "xbased", "Xbox", "GitHub",
+        "https://github.com/crazyriddler/xbased/releases/latest"
     ),
     EmulatorDownload(
         "Xemu", "Xbox · PC only", "Official site",

@@ -370,8 +370,9 @@ object UpdateAlerts {
             driversCache = DownloadsHub.drivers(context).first()
         }
         val drivers = driversCache.drivers.orEmpty()
+        val catalog = DownloadsHub.currentEmulatorCatalog(context)
 
-        val githubCost = EmulatorCatalog.entries.count { it.githubRepo != null } +
+        val githubCost = catalog.count { it.githubRepo != null } +
             drivers.count { it.repo.isNotBlank() }
         val budgetGate = GitHubBudget.canAfford(context, githubCost, manual)
         if (!budgetGate) {
@@ -385,15 +386,11 @@ object UpdateAlerts {
             // Emulators: one stream each, latest stable release.
             // The same fetch picks the Downloads APK (0.5.7 merge).
             val storedEmuStates = DownloadsHub.emulatorStates(context).first()
-            for (entry in EmulatorCatalog.entries.filter { it.hasDirectDownload }) {
+            for (entry in catalog.filter { it.hasDirectDownload }) {
                 jobs += async(Dispatchers.IO) {
                     val repo = entry.githubRepo ?: entry.forgejoRepo ?: return@async
                     if (entry.githubRepo != null && !budgetGate) return@async
-                    val url = if (entry.githubRepo != null) {
-                        "https://api.github.com/repos/$repo/releases?per_page=10"
-                    } else {
-                        "https://git.eden-emu.dev/api/v1/repos/$repo/releases?limit=10"
-                    }
+                    val url = entry.releasesApiUrl(latestOnly = false) ?: return@async
                     // Pre-releaseName caches 304 forever, so the
                     // Xendroid+ SemVer in the release title would
                     // never land. One unconditional fetch fills it.
@@ -422,12 +419,12 @@ object UpdateAlerts {
                         return@async
                     }
                     synchronized(out) { emulatorAnswered += entry.id }
-                    val latest = releases.firstOrNull { !it.draft && !it.prerelease && it.tag_name.isNotBlank() }
+                    val latest = pickCatalogRelease(releases, entry.includePrerelease)
                         ?: run {
                             synchronized(out) { emulatorFailed += entry.id }
                             return@async
                         }
-                    val apk = DownloadsHub.pickApkAsset(entry.apkPick, latest.assets)
+                    val apk = DownloadsHub.pickApkAsset(entry, latest.assets)
                     synchronized(out) {
                         out["emu:${entry.id}"] = Current("emulator", entry.name, latest.tag_name)
                         if (apk != null) {

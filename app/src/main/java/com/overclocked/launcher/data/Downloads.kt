@@ -79,6 +79,9 @@ val Context.downloadsDataStore: DataStore<Preferences> by preferencesDataStore(n
 private val EMULATOR_STATES_KEY = stringPreferencesKey("emulator_states_json")
 private val EMULATOR_FETCHED_AT_KEY = longPreferencesKey("emulator_fetched_at")
 private val DRIVERS_JSON_KEY = stringPreferencesKey("drivers_json")
+private val EMULATOR_CATALOG_JSON_KEY = stringPreferencesKey("emulator_catalog_json")
+private val EMULATOR_CATALOG_FETCHED_AT_KEY = longPreferencesKey("emulator_catalog_fetched_at")
+private val EMULATOR_CATALOG_ERROR_KEY = booleanPreferencesKey("emulator_catalog_error")
 /** Live per-stream driver heads from the direct-GitHub poll (written by UpdateAlerts, read by the drivers merge below). */
 internal val LIVE_DRIVERS_KEY = stringPreferencesKey("update_alerts_live_drivers")
 private val DRIVERS_FETCHED_AT_KEY = longPreferencesKey("drivers_fetched_at")
@@ -147,22 +150,39 @@ data class EmulatorEntry(
      * Store flavour vs the GitHub APK's applicationId) — also counts
      * as installed. */
     val altPackageName: String? = null,
-    /** Forgejo repo ("owner/name" on git.eden-emu.dev) for projects
-     *  whose releases live off GitHub; same release-JSON shape. */
-    val forgejoRepo: String? = null
+    /** Forgejo repo ("owner/name") for projects whose releases live
+     *  off GitHub; same release-JSON shape. */
+    val forgejoRepo: String? = null,
+    /** Forgejo host for [forgejoRepo]. Eden and Banana Native use
+     *  git.eden-emu.dev; Peanuts Native uses git.peanuts-native.dev. */
+    val forgejoHost: String? = null,
+    /** Optional APK filename pattern (`Machlator-<version>.apk`,
+     *  `EdenDuo-*.apk`). When set, only matching assets are picked. */
+    val apkPattern: String? = null,
+    val requirements: String? = null,
+    val warning: String? = null,
+    val caveat: String? = null,
+    val description: String? = null,
+    val order: Int = 0,
+    val hidden: Boolean = false,
+    /** When true, the live checker may take a prerelease if no
+     *  stable release in the window has a usable APK. */
+    val includePrerelease: Boolean = false,
 ) {
     /** True when Rift can download the APK straight from the project. */
     val hasDirectDownload: Boolean get() = githubRepo != null || forgejoRepo != null
 }
 
 /**
- * The 30 emulators from the B64 Downloads table (plus hakuX and
- * Winlator, added Dec 11, 2026), alphabetical. 15 download straight
- * from the project's own releases; the rest stay approved link-outs
- * — see the per-entry notes (audit Dec 11, 2026).
+ * The bundled Downloads catalogue: the original B64 table plus
+ * hakuX, Winlator, and the Dec 31, 2026 additions. Alphabetical.
+ * Direct-download rows come from the project's own releases; the
+ * rest stay approved link-outs. [entries] is the live list: a
+ * validated remote catalog when one has landed, otherwise this
+ * bundled copy.
  */
 object EmulatorCatalog {
-    val entries: List<EmulatorEntry> = listOf(
+    val bundled: List<EmulatorEntry> = listOf(
         EmulatorEntry(
             id = "armsx2", name = "ARMSX2", systems = "PS2",
             githubRepo = "ARMSX2/ARMSX2", apkPick = ApkPick.SDK_PICK,
@@ -182,12 +202,39 @@ object EmulatorCatalog {
             altPackageName = "com.armsx3.play"
         ),
         EmulatorEntry(
+            id = "asterwake", name = "Asterwake", systems = "Switch & Switch 2",
+            githubRepo = "Link-248/asterwake", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/Link-248/asterwake/releases",
+            pcOnly = false,
+            apkPattern = "asterwake-<version>.apk",
+            requirements = "Android 13+, Vulkan 1.3. No fixed RAM minimum; 8 GB devices get memory-saving options.",
+            caveat = "No games, firmware or keys included; encrypted files need your own console keys and dump.",
+            description = "Switch 1 and Switch 2 native layer for Android. Prepares your own dumps itself.",
+            packageName = "dev.asterwake.android"
+        ),
+        EmulatorEntry(
             id = "azahar", name = "Azahar", systems = "Nintendo 3DS",
             githubRepo = "azahar-emu/azahar", apkPick = ApkPick.VANILLA,
             fallbackUrl = "https://github.com/azahar-emu/azahar/releases",
             pcOnly = false,
             logoRes = R.drawable.emu_azahar,
             packageName = "org.azahar_emu.azahar"
+        ),
+        EmulatorEntry(
+            id = "banana-native", name = "Banana Native", systems = "Switch & Switch 2",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://git.eden-emu.dev/Wick3dPhant0m/BananaNative/releases",
+            pcOnly = false,
+            forgejoRepo = "Wick3dPhant0m/BananaNative",
+            forgejoHost = "git.eden-emu.dev",
+            apkPattern = "banana-native-*.apk",
+            requirements = "Android 13+, Snapdragon, 12 GB RAM (16 GB for Mario Kart World).",
+            warning = "0.4.0 Preview uses a new signing key and installs alongside the old app. Back up saves, move them manually, and keep the old app until the latest save loads.",
+            caveat = "No games, keys or firmware included; bring your own dumps.",
+            description = "Switch and Switch 2 native layer for Android. Own dumps run through per-game profiles.",
+            packageName = "dev.bananative.app",
+            altPackageName = "dev.bananative.android",
+            includePrerelease = true
         ),
         // Unofficial Android port (SapphireRhodonite, on SSimco's
         // port); the official Cemu team does not endorse it and warns
@@ -240,7 +287,19 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_eden,
             packageName = "dev.eden.eden_emulator",
             altPackageName = "dev.legacy.eden_emulator",
-            forgejoRepo = "eden-emu/eden"
+            forgejoRepo = "eden-emu/eden",
+            forgejoHost = "git.eden-emu.dev"
+        ),
+        EmulatorEntry(
+            id = "eden-duo", name = "Eden Duo", systems = "Switch",
+            githubRepo = "igawa6/eden-duo", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/igawa6/eden-duo/releases",
+            pcOnly = false,
+            apkPattern = "EdenDuo-*.apk",
+            requirements = "Android 13+ arm64.",
+            caveat = "Your own legally obtained game dump, matching update, and your console's keys and firmware are required. None are included.",
+            description = "Eden fork for dual-screen handhelds. Game on the top screen, companion view on the second screen.",
+            packageName = "dev.igawa6.edenduo"
         ),
         EmulatorEntry(
             id = "flycast", name = "Flycast", systems = "Dreamcast",
@@ -302,6 +361,28 @@ object EmulatorCatalog {
             altPackageName = "com.seleuco.mame4droid"
         ),
         EmulatorEntry(
+            id = "machlator", name = "Machlator", systems = "Mac games",
+            githubRepo = "K1rAQu/Machlator", apkPick = ApkPick.PLAIN,
+            fallbackUrl = "https://github.com/K1rAQu/Machlator/releases",
+            pcOnly = false,
+            apkPattern = "Machlator-<version>.apk",
+            requirements = "Android 12+, Adreno 7xx/8xx, Vulkan 1.3, 12 GB RAM recommended.",
+            caveat = "You need your own Mac copy of each game; Machlator contains no game files.",
+            description = "Native layer that runs macOS Apple silicon games on Android. Intel Mac games are experimental.",
+            packageName = "com.K1rAQu.Machlator",
+            includePrerelease = true
+        ),
+        EmulatorEntry(
+            id = "malibridge", name = "MaliBridge", systems = "Steam / PC",
+            githubRepo = "ASEbrahim/MaliBridge", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/ASEbrahim/MaliBridge/releases",
+            pcOnly = false,
+            apkPattern = "DroidDeck-MaliBridge-v<version>.apk",
+            requirements = "Arm Mali GPU. Android 8+, 8 GB RAM, 12 GB for big games.",
+            description = "DroidDeck build for Mali GPUs. PC and Steam games on the stock Mali driver.",
+            packageName = "com.droiddeck.launcher.mali"
+        ),
+        EmulatorEntry(
             id = "md-emu", name = "MD.emu", systems = "Genesis, Master System, Sega CD",
             githubRepo = null, apkPick = ApkPick.SINGLE,
             fallbackUrl = "https://play.google.com/store/apps/details?id=com.explusalpha.MdEmu",
@@ -359,6 +440,21 @@ object EmulatorCatalog {
             packageName = "xyz.aethersx2.android"
         ),
         EmulatorEntry(
+            id = "peanuts-native", name = "Peanuts Native", systems = "Switch",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://git.peanuts-native.dev/igawa6/peanuts-native/releases",
+            pcOnly = false,
+            forgejoRepo = "igawa6/peanuts-native",
+            forgejoHost = "git.peanuts-native.dev",
+            apkPattern = "PeanutsNative-*.apk",
+            requirements = "Android 13+, Snapdragon, Vulkan 1.3, 12 GB RAM recommended.",
+            warning = "Install updates over the app. Uninstalling deletes saves and built games.",
+            caveat = "Your own prod.keys, firmware and game dump are required; ships no Nintendo code, firmware or keys.",
+            description = "Switch 1 native layer for Android. Switch 1 games only.",
+            packageName = "dev.nxnative.android.peanuts",
+            includePrerelease = true
+        ),
+        EmulatorEntry(
             id = "ppsspp", name = "PPSSPP", systems = "PSP",
             githubRepo = null, apkPick = ApkPick.SINGLE,
             fallbackUrl = "https://play.google.com/store/apps/details?id=org.ppsspp.ppsspp",
@@ -403,6 +499,16 @@ object EmulatorCatalog {
             packageName = "org.vita3k.emulator"
         ),
         EmulatorEntry(
+            id = "watermelonds", name = "WatermelonDS", systems = "Nintendo DS",
+            githubRepo = "SapphireRhodonite/WatermelonDS", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/SapphireRhodonite/WatermelonDS/releases",
+            pcOnly = false,
+            apkPattern = "WatermelonDS-<version>.apk",
+            caveat = "Bring your own games; Download Play guests and PictoChat need your own DS BIOS and firmware.",
+            description = "melonDS fork for dual-screen handhelds and foldables, with Vulkan and local multiplayer.",
+            packageName = "me.magnum.melondualds"
+        ),
+        EmulatorEntry(
             id = "winlator", name = "Winlator", systems = "Steam / PC",
             githubRepo = "brunodev85/winlator", apkPick = ApkPick.SINGLE,
             fallbackUrl = "https://github.com/brunodev85/winlator/releases",
@@ -418,6 +524,16 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_x360_mobile,
             packageName = "emu.x360mobile.com",
             altPackageName = "emu.x360.mobile"
+        ),
+        EmulatorEntry(
+            id = "xbased", name = "xbased", systems = "Xbox",
+            githubRepo = "crazyriddler/xbased", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/crazyriddler/xbased/releases/latest",
+            pcOnly = false,
+            apkPattern = "xbased-*-android-arm64.apk",
+            caveat = "No BIOS needed. Just your own game dumps (ISO/XISO/CHD/CCI).",
+            description = "Original Xbox and Chihiro emulator. Android ARM64 builds are experimental.",
+            packageName = "com.crazyriddler.xbased"
         ),
         EmulatorEntry(
             id = "xemu", name = "Xemu", systems = "Xbox · PC only",
@@ -445,7 +561,19 @@ object EmulatorCatalog {
         ),
     )
 
-    fun byId(id: String): EmulatorEntry? = entries.firstOrNull { it.id == id }
+    @Volatile
+    private var resolved: List<EmulatorEntry> = bundled
+
+    /** Visible live rows: remote/cached catalog when loaded, else [bundled]. */
+    val entries: List<EmulatorEntry>
+        get() = visibleCatalogEntries(resolved)
+
+    fun installResolved(list: List<EmulatorEntry>) {
+        resolved = if (list.isEmpty()) bundled else list
+    }
+
+    fun byId(id: String): EmulatorEntry? =
+        entries.firstOrNull { it.id == id } ?: bundled.firstOrNull { it.id == id }
 }
 
 /**
@@ -777,7 +905,6 @@ object DownloadsHub {
     /** A cached fetch younger than this is fresh; older is stale. */
     val STALE_MS: Long = 24L * 60L * 60L * 1000L
 
-    private const val GITHUB_API = "https://api.github.com/repos"
     private const val DRIVERS_URL = "https://overclockedhq.com/drivers.json"
     private const val EMULATOR_DIR = "emulators"
 
@@ -966,6 +1093,13 @@ object DownloadsHub {
         val now = System.currentTimeMillis()
         val emulatorsDue = force || now - (prefs[EMULATOR_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
         val driversDue = force || now - (prefs[DRIVERS_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
+        val catalogDue = force || now - (prefs[EMULATOR_CATALOG_FETCHED_AT_KEY] ?: 0L) >= STALE_MS
+        if (catalogDue) {
+            runCatching { refreshEmulatorCatalog(context, now) }
+                .onFailure { Log.w(TAG, "Emulator catalog refresh failed: ${it.message}") }
+        } else {
+            currentEmulatorCatalog(context)
+        }
         if (emulatorsDue) {
             refreshForce = force
             runCatching { refreshEmulators(context, now) }
@@ -1022,7 +1156,7 @@ object DownloadsHub {
         answered: Set<String>,
         now: Long,
     ) {
-        val directEntries = EmulatorCatalog.entries.filter { it.hasDirectDownload }
+        val directEntries = currentEmulatorCatalog(context).filter { it.hasDirectDownload }
         val previous = readEmulatorStates(context)
         val next = previous.toMutableMap()
         var allOk = failed.isEmpty()
@@ -1100,6 +1234,25 @@ object DownloadsHub {
         }
     }
 
+    private suspend fun refreshEmulatorCatalog(context: Context, now: Long) {
+        val cached = context.downloadsDataStore.data.first()[EMULATOR_CATALOG_JSON_KEY]
+        val body = fetchSiteJson(EMULATOR_CATALOG_URL, "emulators-hub.json")
+        val parsed = parseEmulatorCatalog(body)
+        if (parsed == null) {
+            context.downloadsDataStore.edit { prefs -> prefs[EMULATOR_CATALOG_ERROR_KEY] = true }
+            val fallback = resolveEmulatorCatalog(null, cached, EmulatorCatalog.bundled)
+            EmulatorCatalog.installResolved(fallback.entries)
+            Log.w(TAG, "emulators-hub.json fetch failed or invalid; keeping ${fallback.source} catalog")
+            return
+        }
+        context.downloadsDataStore.edit { prefs ->
+            prefs[EMULATOR_CATALOG_JSON_KEY] = body!!
+            prefs[EMULATOR_CATALOG_FETCHED_AT_KEY] = now
+            prefs[EMULATOR_CATALOG_ERROR_KEY] = false
+        }
+        EmulatorCatalog.installResolved(materializeCatalog(parsed.emulators, EmulatorCatalog.bundled))
+    }
+
     // ---- Live fetching ----
 
     /**
@@ -1110,21 +1263,28 @@ object DownloadsHub {
      */
     private suspend fun fetchEmulatorLive(context: Context, entry: EmulatorEntry, now: Long): EmulatorLiveState? {
         val repo = entry.githubRepo ?: entry.forgejoRepo ?: return null
-        // Eden's Forgejo releases API mirrors GitHub's shape.
-        val url = if (entry.githubRepo != null) "$GITHUB_API/$repo/releases/latest"
-            else "https://git.eden-emu.dev/api/v1/repos/$repo/releases/latest"
+        val url = entry.releasesApiUrl(latestOnly = true) ?: return null
         // 0.5.7: through the shared budget. This single-repo path
         // now serves only the on-demand download tap with no cached
         // state (a manual action); bulk refresh rides the shared
         // UpdateAlerts poll.
         return when (val result = GitHubBudget.get(context, url, manual = true)) {
             is GitHubBudget.GhResult.Ok -> {
-                val release = runCatching { json.decodeFromString<GhRelease>(result.body) }
-                    .getOrElse {
-                        Log.w(TAG, "GitHub releases parse failed for $repo: ${it.message}")
-                        return null
-                    }
-                val apk = pickApkAsset(entry.apkPick, release.assets) ?: run {
+                val release = if (entry.includePrerelease || entry.releasesApiUrl(latestOnly = true)?.contains("/releases?") == true) {
+                    val list = runCatching { json.decodeFromString<List<GhRelease>>(result.body) }
+                        .getOrElse {
+                            Log.w(TAG, "Releases parse failed for $repo: ${it.message}")
+                            return null
+                        }
+                    pickCatalogRelease(list, entry.includePrerelease) ?: return null
+                } else {
+                    runCatching { json.decodeFromString<GhRelease>(result.body) }
+                        .getOrElse {
+                            Log.w(TAG, "GitHub releases parse failed for $repo: ${it.message}")
+                            return null
+                        }
+                }
+                val apk = pickApkAsset(entry, release.assets) ?: run {
                     Log.w(TAG, "Latest ${entry.name} release ${release.tag_name} has no usable APK asset")
                     return null
                 }
@@ -1147,20 +1307,23 @@ object DownloadsHub {
     }
 
     /** One request for the whole drivers file. Returns the raw text, or null on any failure. */
-    private fun fetchDriversJson(): String? {
+    private fun fetchDriversJson(): String? = fetchSiteJson(DRIVERS_URL, "drivers.json")
+
+    /** One GET for a site JSON file (drivers.json, emulators-hub.json). */
+    private fun fetchSiteJson(url: String, label: String): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(DRIVERS_URL).openConnection() as HttpURLConnection
+            connection = URL(url).openConnection() as HttpURLConnection
             connection.setRequestProperty("User-Agent", "Rift-Launcher")
             connection.connectTimeout = 15_000
             connection.readTimeout = 30_000
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                Log.w(TAG, "drivers.json HTTP ${connection.responseCode}")
+                Log.w(TAG, "$label HTTP ${connection.responseCode}")
                 return null
             }
             connection.inputStream.bufferedReader().use { it.readText() }.takeIf { it.isNotBlank() }
         } catch (e: Exception) {
-            Log.w(TAG, "drivers.json fetch failed: ${e.message}")
+            Log.w(TAG, "$label fetch failed: ${e.message}")
             null
         } finally {
             connection?.disconnect()
@@ -1169,8 +1332,17 @@ object DownloadsHub {
 
     // ---- APK asset picking ----
 
-    internal fun pickApkAsset(pick: ApkPick, assets: List<GhAsset>): GhAsset? {
+    internal fun pickApkAsset(entry: EmulatorEntry, assets: List<GhAsset>): GhAsset? =
+        pickApkAsset(entry.apkPick, assets, entry.apkPattern)
+
+    internal fun pickApkAsset(pick: ApkPick, assets: List<GhAsset>, pattern: String? = null): GhAsset? {
         val apks = assets.filter { it.name.endsWith(".apk", ignoreCase = true) }
+            .filter { asset ->
+                val blocked = asset.name.lowercase().let { name ->
+                    "ludashi" in name || "pubg" in name || "antutu" in name
+                }
+                !blocked && (pattern.isNullOrBlank() || apkPatternMatches(pattern, asset.name))
+            }
         if (apks.isEmpty()) return null
         return when (pick) {
             ApkPick.SINGLE -> apks.first()
@@ -1710,5 +1882,31 @@ object DownloadsHub {
     fun emulatorVisibleForGpu(entry: EmulatorEntry, gen: String?): Boolean {
         if (gen == null) return true
         return !entry.pcOnly
+    }
+
+    /**
+     * Live emulator rows from the cached catalog JSON, falling back
+     * to the bundled list. Hidden remote rows are omitted.
+     */
+    fun emulatorCatalog(context: Context): Flow<List<EmulatorEntry>> =
+        context.downloadsDataStore.data.map { prefs ->
+            val resolved = resolveEmulatorCatalog(
+                remoteRaw = null,
+                cachedRaw = prefs[EMULATOR_CATALOG_JSON_KEY],
+                bundled = EmulatorCatalog.bundled,
+            )
+            EmulatorCatalog.installResolved(resolved.entries)
+            visibleCatalogEntries(resolved.entries)
+        }
+
+    suspend fun currentEmulatorCatalog(context: Context): List<EmulatorEntry> {
+        val prefs = context.downloadsDataStore.data.first()
+        val resolved = resolveEmulatorCatalog(
+            remoteRaw = null,
+            cachedRaw = prefs[EMULATOR_CATALOG_JSON_KEY],
+            bundled = EmulatorCatalog.bundled,
+        )
+        EmulatorCatalog.installResolved(resolved.entries)
+        return visibleCatalogEntries(resolved.entries)
     }
 }

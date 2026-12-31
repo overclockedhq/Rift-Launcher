@@ -92,6 +92,7 @@ internal fun emulatorSystemType(entry: EmulatorEntry): String {
         "nintendo" in systems || "3ds" in systems || "switch" in systems || "wii" in systems ||
             "n64" in systems || "snes" in systems || "gba" in systems || "gamecube" in systems ||
             systems == "nintendo ds" || " ds" in systems -> "Nintendo"
+        "mac" in systems -> "PC"
         "ps" in systems || "psp" in systems || "vita" in systems || "playstation" in systems -> "Sony"
         else -> "Multi-system"
     }
@@ -119,7 +120,7 @@ internal fun downloadsPreviewFallback(page: SettingsPage, downloadsTab: String):
             stepInstall = "Save to driver folder",
         )
     }
-    val entry = EmulatorCatalog.entries.firstOrNull() ?: return null
+    val entry = EmulatorCatalog.entries.firstOrNull() ?: EmulatorCatalog.bundled.firstOrNull() ?: return null
     return SettingsDownloadPreview(
         name = entry.name,
         subtitle = entry.systems,
@@ -146,6 +147,7 @@ internal fun SettingsDownloadsHubPage(
     val m = LocalSettingsMetrics.current
     val accent = LocalAccentColor.current
     val emuStates by DownloadsHub.emulatorStates(context).collectAsState(initial = emptyMap())
+    val catalog by DownloadsHub.emulatorCatalog(context).collectAsState(initial = EmulatorCatalog.entries)
     val liveDriversCache by DownloadsHub.drivers(context).collectAsState(initial = SettingsDownloadsPreview.drivers ?: DriversCache(null, null, 0L, false))
     val driversCache = SettingsDownloadsPreview.drivers ?: liveDriversCache
     val gpuFilterKey by DownloadsHub.gpuFilter(context).collectAsState(initial = GpuChip.THIS_DEVICE.key)
@@ -165,7 +167,7 @@ internal fun SettingsDownloadsHubPage(
     fun refreshInstalled() {
         scope.launch {
             val found = withContext(Dispatchers.IO) {
-                EmulatorCatalog.entries.flatMap { listOfNotNull(it.packageName, it.altPackageName) }.mapNotNull { pkg ->
+                catalog.flatMap { listOfNotNull(it.packageName, it.altPackageName) }.mapNotNull { pkg ->
                     runCatching {
                         val info = context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
                         pkg to com.overclocked.launcher.data.InstalledEmulatorVersion(
@@ -183,10 +185,12 @@ internal fun SettingsDownloadsHubPage(
 
     LaunchedEffect(Unit) {
         detectedGpu = GpuDetect.detect()
-        refreshInstalled()
         DownloadsHub.refreshIfStale(context)
         UpdateAlerts.markSeen(context)
         UpdateAlerts.check(context)
+    }
+    LaunchedEffect(catalog) {
+        refreshInstalled()
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -206,7 +210,7 @@ internal fun SettingsDownloadsHubPage(
         detectedGpu == null -> "This device"
         else -> "This device · ${detectedGpu?.label?.replace(" (TM)", "")}"
     }
-    val visibleEmus = EmulatorCatalog.entries.filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }
+    val visibleEmus = catalog.filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }
     val typedEmus = visibleEmus.filter { typePick == 0 || emulatorSystemType(it) == SYSTEM_TYPE_FILTERS[typePick] }
     val installedCount = visibleEmus.count { entry ->
         (entry.packageName != null && entry.packageName in installedPkgs) ||
@@ -465,9 +469,9 @@ internal fun SettingsDownloadsHubPage(
                         style = settingsBody(15f, 500, SettingsMuted),
                         modifier = Modifier.padding(top = m.px(18f)),
                     )
-                    if (visibleEmus.size < EmulatorCatalog.entries.size) {
+                    if (visibleEmus.size < catalog.size) {
                         Text(
-                            "${EmulatorCatalog.entries.size - visibleEmus.size} PC-only emulators hidden by this GPU filter",
+                            "${catalog.size - visibleEmus.size} PC-only emulators hidden by this GPU filter",
                             style = settingsBody(14f, 500, SettingsMuted),
                             modifier = Modifier.padding(top = m.px(8f)),
                         )
@@ -672,6 +676,14 @@ private fun EmulatorTile(
         Text(entry.name, style = settingsTitle(18f, 600), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = m.px(12f)))
         Text(entry.systems, style = settingsBody(14f, 600, SettingsMuted), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = m.px(4f)))
         Text(status, style = settingsBody(14f, 700, statusColor), textAlign = TextAlign.Center, modifier = Modifier.padding(top = m.px(6f)))
+        val warning = entry.warning?.takeIf { it.isNotBlank() }
+        val caveat = entry.caveat?.takeIf { it.isNotBlank() }
+        if (warning != null) {
+            Text(warning, style = settingsBody(12f, 600, SettingsWarn), textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = m.px(4f)))
+        }
+        if (caveat != null) {
+            Text(caveat, style = settingsBody(12f, 500, SettingsMuted), textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = m.px(2f)))
+        }
     }
 }
 
