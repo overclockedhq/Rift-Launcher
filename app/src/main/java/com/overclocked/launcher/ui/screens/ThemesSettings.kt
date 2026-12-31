@@ -112,7 +112,7 @@ fun ThemesSettingsPage() {
                     Text(if (skin == HostedSettingsSkin.Cyber) "tty1 · themes" else "Themes", style = skin.titleStyle(19f))
                     Text("Pick a look for all of Rift, remix your own, or bring in a .rifttheme pack.", style = skin.bodyStyle(12f, 600, skin.textMuted()))
                     } else {
-                        SettingsRedesignHeader(settingsPageTitle(SettingsPage.THEMES), settingsPageSubtitle(SettingsPage.THEMES))
+                        SettingsRedesignHeader("Themes", "Built-in looks, remixes, and shareable .rifttheme packs.")
                     }
 
                     if (!redesign) CurrentThemeCard(active)

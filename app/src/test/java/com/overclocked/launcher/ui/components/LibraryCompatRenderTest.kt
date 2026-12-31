@@ -36,7 +36,13 @@ import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.applyLiveTokens
 import com.overclocked.launcher.data.tileSizeForCells
+import com.overclocked.launcher.ui.components.LocalAppArtwork
+import com.overclocked.launcher.ui.components.LocalPreviewArtwork
+import com.overclocked.launcher.ui.screens.ThemesSettingsPage
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
+import com.overclocked.launcher.R
 import com.overclocked.launcher.ui.theme.OverclockedTypography
 import com.overclocked.launcher.ui.theme.overclockedColorScheme
 import org.junit.Before
@@ -75,6 +81,10 @@ class LibraryCompatRenderTest {
             CompositionLocalProvider(
                 LocalAccentColor provides Color(0xFFE05C5C),
                 LocalActivityResultRegistryOwner provides fakeRegistry,
+                LocalPreviewArtwork provides mapOf(
+                    Fake.keyart to ImageBitmap.imageResource(R.drawable.preview_keyart),
+                    Fake.icon to ImageBitmap.imageResource(R.drawable.preview_keyart),
+                ),
             ) {
                 MaterialTheme(colorScheme = overclockedColorScheme(Color(0xFFE05C5C)), typography = OverclockedTypography) {
                     Box(Modifier.fillMaxSize().background(Color(0xFF121116))) { content() }
@@ -136,8 +146,8 @@ class LibraryCompatRenderTest {
                     count = 54,
                     covers = emptyList(),
                     games = Fake.games + Fake.games.map { it.copy(id = it.id + "b", title = it.title + " II") },
-                    artwork = Fake.art,
-                    heroArtwork = Fake.art,
+                    artwork = Fake.games.associate { it.id to Fake.keyart } + Fake.games.associate { (it.id + "b") to Fake.keyart },
+                    heroArtwork = Fake.games.associate { it.id to Fake.keyart },
                     initialIndex = 4,
                 )
             }
@@ -199,44 +209,49 @@ class LibraryCompatRenderTest {
     }
 
     @Test fun themesSettings() = shoot("themes-settings-832") {
-        Column(Modifier.fillMaxSize().padding(16.dp)) {
-            Text("Themes", color = Color.White)
-            Text("Built-in looks, remixes, and shareable .rifttheme packs.", color = Color(0xFFA3A1AC))
-            Text("Cyberpunk layout", color = Color.White)
-            Text("Option A: widget-only    Option B: cyberdeck", color = Color(0xFFA3A1AC))
-            Text("Y2K Aero layout", color = Color.White)
-            Text("Widget-only    Cross media bar", color = Color(0xFFA3A1AC))
-            Text("LIVE PREVIEW", color = Color(0xFFE05C5C))
-            Text("Hello, TournamentChris", color = Color.White)
+        Row(Modifier.fillMaxSize().padding(16.dp)) {
+            Box(Modifier.weight(1f)) { ThemesSettingsPage() }
+            Text("LIVE PREVIEW", color = Color(0xFFE05C5C), modifier = Modifier.padding(start = 12.dp))
         }
     }
 
     @Test fun pinStyles() = shoot("pin-styles-832") {
-        val game = Fake.games.first()
-        CompositionLocalProvider(
-            LocalGameLook provides GameLookConfig(
-                looks = mapOf(game.id to GameHomeLook.LOGO.name),
-                hero = mapOf(game.id to Fake.keyart),
-                logo = mapOf(game.id to Fake.keyart),
-                appLooks = mapOf("pkg.files" to GameHomeLook.LOGO.name),
-                appHero = mapOf("pkg.files" to Fake.keyart),
-                appLogo = mapOf("pkg.files" to Fake.keyart),
-            ),
-        ) {
-            Row(Modifier.fillMaxSize().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.width(180.dp).height(140.dp)) {
-                    PinnedAppTile(
-                        widget = HomeWidget("pin-files", HomeWidgetType.APP, "Files", "pkg.files", 0, tileSizeForCells(2, 2)),
-                        icon = null,
-                        heightDp = 140f,
-                        editing = false,
-                        onLaunchApp = {},
-                        onPickUp = {},
-                        onFocusedItem = {},
-                    )
-                }
-                Box(Modifier.width(180.dp).height(140.dp).homeKitSurface()) {
-                    KitGamesFace(4, 2, 9, emptyList(), Fake.games, Fake.art, Fake.art)
+        val looks = listOf(GameHomeLook.COVER, GameHomeLook.HERO, GameHomeLook.LOGO)
+        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            looks.forEach { look ->
+                CompositionLocalProvider(
+                    LocalAppArtwork provides mapOf("pkg.files" to Fake.keyart, "pkg.brave" to Fake.keyart),
+                    LocalGameLook provides GameLookConfig(
+                        appLooks = mapOf("pkg.files" to look.name, "pkg.brave" to look.name),
+                        appHero = mapOf("pkg.files" to Fake.keyart, "pkg.brave" to Fake.keyart),
+                        appLogo = mapOf("pkg.files" to Fake.icon, "pkg.brave" to Fake.icon),
+                    ),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(look.label, color = Color.White, modifier = Modifier.width(90.dp))
+                        Box(Modifier.width(160.dp).height(110.dp)) {
+                            PinnedAppTile(
+                                widget = HomeWidget("pin-files", HomeWidgetType.APP, "File Explorer", "pkg.files", 0, tileSizeForCells(2, 2)),
+                                icon = null,
+                                heightDp = 110f,
+                                editing = false,
+                                onLaunchApp = {},
+                                onPickUp = {},
+                                onFocusedItem = {},
+                            )
+                        }
+                        Box(Modifier.width(160.dp).height(110.dp)) {
+                            PinnedAppTile(
+                                widget = HomeWidget("pin-brave", HomeWidgetType.APP, "Brave", "pkg.brave", 1, tileSizeForCells(2, 2)),
+                                icon = null,
+                                heightDp = 110f,
+                                editing = false,
+                                onLaunchApp = {},
+                                onPickUp = {},
+                                onFocusedItem = {},
+                            )
+                        }
+                    }
                 }
             }
         }

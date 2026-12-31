@@ -339,16 +339,20 @@ private fun KitGamesScrollRow(
     val listState = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = startCol)
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val firstFocus = firstCoverFocus ?: remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+    val gap = canvasPx(8f)
+    val visible = if (gridRows == 2) 4 else 6
+    val colW = ((maxWidth - gap * (visible - 1)) / visible).coerceAtLeast(canvasPx(36f))
     androidx.compose.foundation.lazy.LazyRow(
         state = listState,
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(canvasPx(8f)),
+        modifier = Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(gap),
         userScrollEnabled = true,
     ) {
         items(columns, key = { it }) { col ->
             Column(
-                Modifier.fillMaxHeight().width(canvasPx(if (gridRows == 2) 92f else 72f)),
-                verticalArrangement = Arrangement.spacedBy(canvasPx(8f)),
+                Modifier.fillMaxHeight().width(colW),
+                verticalArrangement = Arrangement.spacedBy(gap),
             ) {
                 repeat(gridRows) { row ->
                     val index = col * gridRows + row
@@ -399,6 +403,7 @@ private fun KitGamesScrollRow(
                 }
             }
         }
+    }
     }
 }
 

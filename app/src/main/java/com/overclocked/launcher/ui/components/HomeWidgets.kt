@@ -1279,6 +1279,7 @@ fun HomeWidgetsSection(
                                             val faceArt = when (face) {
                                                 com.overclocked.launcher.data.HomeArtFace.ICON -> iconArt ?: coverArt ?: heroArtBmp
                                                 com.overclocked.launcher.data.HomeArtFace.BOX -> coverArt ?: heroArtBmp ?: iconArt
+                                                com.overclocked.launcher.data.HomeArtFace.HERO,
                                                 com.overclocked.launcher.data.HomeArtFace.HERO_LOGO -> heroArtBmp ?: coverArt ?: iconArt
                                             }
                                             val showLogo = face == com.overclocked.launcher.data.HomeArtFace.HERO_LOGO && logoArt != null
@@ -1337,6 +1338,7 @@ fun HomeWidgetsSection(
                                             val faceArt = when (face) {
                                                 com.overclocked.launcher.data.HomeArtFace.ICON -> iconArt ?: coverArt ?: heroArtBmp
                                                 com.overclocked.launcher.data.HomeArtFace.BOX -> coverArt ?: heroArtBmp ?: iconArt
+                                                com.overclocked.launcher.data.HomeArtFace.HERO,
                                                 com.overclocked.launcher.data.HomeArtFace.HERO_LOGO -> heroArtBmp ?: coverArt ?: iconArt
                                             }
                                             if (face == com.overclocked.launcher.data.HomeArtFace.HERO_LOGO && faceArt != null) {
@@ -1356,7 +1358,7 @@ fun HomeWidgetsSection(
                                             } else {
                                                 Text(game.title, style = OverclockedTypography.titleMedium, color = OverclockedColors.TextPrimary, modifier = Modifier.align(Alignment.Center).padding(16.dp))
                                             }
-                                            if (size.heightDp >= 140f && faceArt != null) {
+                                            if (size.heightDp >= 140f && faceArt != null && !(face == com.overclocked.launcher.data.HomeArtFace.HERO_LOGO && logoArt != null)) {
                                                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color.Transparent, 1f to Color(0xD9121116))).padding(horizontal = 12.dp, vertical = 10.dp)) {
                                                     Column {
                                                         Text(game.title, style = sans(13f, 800, OverclockedColors.TextPrimary), maxLines = 1, overflow = TextOverflow.Ellipsis)
