@@ -293,7 +293,7 @@ private fun SocialRedesign(
             Modifier
                 .fillMaxSize()
                 .then(if (blurOn) Modifier.blur(canvasPx(6f) * blurAmount.value) else Modifier)
-                .padding(start = canvasPx(40f), end = canvasPx(40f), top = canvasPx(28f), bottom = canvasPx(36f)),
+                .padding(start = canvasPx(40f), end = canvasPx(40f), top = canvasPx(56f), bottom = canvasPx(28f)),
         ) {
             SocialHeader(tab, discordOnline, onTabSelected, Modifier.socialEnter(0, entered))
             Spacer(Modifier.height(canvasPx(12f)))
@@ -357,6 +357,14 @@ private fun SocialRedesign(
                 }
                 }
             }
+            com.overclocked.launcher.ui.components.ModalHints(
+                listOf(
+                    com.overclocked.launcher.ui.components.ControllerHint("D-pad", "Move"),
+                    com.overclocked.launcher.ui.components.ControllerHint("A", "Options"),
+                    com.overclocked.launcher.ui.components.ControllerHint("B", "Back"),
+                    com.overclocked.launcher.ui.components.ControllerHint("X", "Refresh"),
+                ),
+            )
         }
         if (blurAmount.value > 0.01f) {
             Box(Modifier.fillMaxSize().background(Color(0xB80C0B10).copy(alpha = 0.72f * blurAmount.value)))
@@ -436,10 +444,10 @@ private fun SocialHeader(tab: SocialTab, discordOnline: Int, onTabSelected: (Soc
         label = "tab-w",
     )
     Column(modifier) {
-    Row(Modifier.fillMaxWidth().height(canvasPx(42f)), verticalAlignment = Alignment.CenterVertically) {
-        NexusLogo(tint = accent, size = canvasPx(23f))
+    Row(Modifier.fillMaxWidth().height(canvasPx(52f)).padding(top = canvasPx(8f)), verticalAlignment = Alignment.CenterVertically) {
+        NexusLogo(tint = accent, size = canvasPx(32f))
         Spacer(Modifier.width(canvasPx(10f)))
-        Text("Social", style = redesignTitle(24f, 600, SocialText))
+        Text("Social", style = redesignTitle(30f, 600, SocialText))
         Spacer(Modifier.weight(1f))
         Text("LB", style = redesignMono(10f, 600, SocialMuted))
         Spacer(Modifier.width(canvasPx(10f)))
@@ -485,7 +493,7 @@ private fun SocialTabLabel(
             .padding(bottom = canvasPx(6f)),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(6f))) {
-            Text(label, style = redesignTitle(15f, 600, if (selected) SocialText else SocialMuted))
+            Text(label, style = redesignTitle(14f, 600, if (selected) SocialText else SocialMuted))
             if (count != null) Text("$count", style = redesignMono(11f, 500, accent))
         }
     }
@@ -545,7 +553,7 @@ private fun NexusPaneView(
     val device = card?.devices?.firstOrNull()?.name ?: Ochq.deviceName(context)
     val rank = friendsRank(me, social.friends)
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.width(canvasPx(250f)).fillMaxHeight().padding(end = canvasPx(16f)).socialEnter(2, entered)) {
+        Column(Modifier.width(canvasPx(320f)).fillMaxHeight().padding(end = canvasPx(16f)).socialEnter(2, entered)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(10f))) {
                 NexusAvatar(name, me?.avatarUrl ?: card?.avatarUrl, LocalAccentColor.current, canvasPx(42f), hero = true)
                 Column {
@@ -558,7 +566,7 @@ private fun NexusPaneView(
             Row(Modifier.fillMaxWidth()) {
                 ScoreBlock("Rift Score", "%,d".format(score), "RP", Modifier.weight(1.25f))
                 Box(Modifier.width(1.dp).height(canvasPx(42f)).background(SocialLine))
-                ScoreBlock("RetroAchievements", "$ra", "pts", Modifier.weight(1f).padding(start = canvasPx(12f)))
+                ScoreBlock("RetroAchievements", "$ra", "pts", Modifier.weight(1.35f).padding(start = canvasPx(8f)))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(8f)), modifier = Modifier.padding(top = canvasPx(8f))) {
                 if (founder) Text("FOUNDER", style = redesignMono(10f, 500, SocialMuted))
@@ -585,14 +593,14 @@ private fun NexusPaneView(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .height(canvasPx(29f))
+                        .height(canvasPx(42f))
                         .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
                         .focusOutline()
                         .clickable { onPane(item) }
                         .padding(horizontal = canvasPx(8f)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(label, style = redesignTitle(13f, 500, if (pane == item) SocialText else SocialMuted), modifier = Modifier.weight(1f))
+                    Text(label, style = redesignTitle(16f, 500, if (pane == item) SocialText else SocialMuted), modifier = Modifier.weight(1f))
                     if (item == NexusPane.BOARDS && rank != null) Text(rank, style = redesignTitle(12f, 600, LocalAccentColor.current))
                     Icon(NexusHubIcons.Chevron, null, tint = SocialMuted, modifier = Modifier.size(canvasPx(11f)))
                 }
@@ -623,7 +631,7 @@ private fun NexusPaneView(
 @Composable
 private fun ScoreBlock(label: String, value: String, unit: String, modifier: Modifier) {
     Column(modifier) {
-        Text(label.uppercase(), style = redesignMono(10f, 500, SocialMuted), maxLines = 1)
+        Text(label, style = redesignMono(11f, 500, SocialMuted), maxLines = 1, overflow = TextOverflow.Clip)
         Row(verticalAlignment = Alignment.Bottom) {
             Text(value, style = redesignTitle(27f, 600, LocalAccentColor.current))
             Spacer(Modifier.width(canvasPx(4f)))
@@ -813,11 +821,11 @@ private fun DiscordPane(
     Column(Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(link.username, style = redesignTitle(18f, 600))
-                Text("${friends.count { it.status.isOnline }} online", style = redesignBody(12f, 500, SocialMuted))
+                Text(link.username, style = redesignTitle(22f, 600))
+                Text("${friends.count { it.status.isOnline }} online", style = redesignBody(13f, 500, SocialMuted))
             }
-            Text("Reset Discord", style = redesignBody(12f, 600, SocialMuted), modifier = Modifier.focusOutline().clickable { DiscordSocial.resetDiscord(context) }.padding(canvasPx(6f)))
-            Text("Refresh", style = redesignBody(12f, 600, LocalAccentColor.current), modifier = Modifier.focusOutline().clickable { DiscordSocial.refreshFriends() }.padding(canvasPx(6f)))
+            Text("Reset Discord", style = redesignBody(13f, 600, LocalAccentColor.current), modifier = Modifier.focusOutline().clickable { DiscordSocial.resetDiscord(context) }.padding(canvasPx(6f)))
+            Text("Refresh", style = redesignBody(13f, 600, LocalAccentColor.current), modifier = Modifier.focusOutline().clickable { DiscordSocial.refreshFriends() }.padding(canvasPx(6f)))
         }
         BasicTextField(
             value = query,
@@ -960,13 +968,13 @@ private fun FriendGrid(
         modifier = Modifier.fillMaxSize().padding(top = canvasPx(8f)),
     ) {
         if (online.isNotEmpty()) {
-            item(span = { GridItemSpan(3) }) { Text(onlineTitle, style = redesignMono(11f, 600, LocalAccentColor.current), modifier = Modifier.padding(vertical = canvasPx(6f))) }
+            item(span = { GridItemSpan(3) }) { Text(onlineTitle, style = redesignTitle(14f, 600, SocialText), modifier = Modifier.padding(vertical = canvasPx(6f))) }
             itemsIndexed(online, key = { _, item -> "on-${item.id}" }) { index, item ->
                 FriendOpenRow(item, index, if (index == 0) firstFocus else null, settleId, onOpen)
             }
         }
         if (offline.isNotEmpty()) {
-            item(span = { GridItemSpan(3) }) { Text(offlineTitle, style = redesignMono(11f, 600, SocialMuted), modifier = Modifier.padding(vertical = canvasPx(6f))) }
+            item(span = { GridItemSpan(3) }) { Text(offlineTitle, style = redesignTitle(14f, 600, SocialText), modifier = Modifier.padding(vertical = canvasPx(6f))) }
             itemsIndexed(offline, key = { _, item -> "off-${item.id}" }) { index, item ->
                 FriendOpenRow(item, online.size + index, if (online.isEmpty() && index == 0) firstFocus else null, settleId, onOpen)
             }
@@ -999,7 +1007,7 @@ private fun FriendOpenRow(item: FriendCell, index: Int, focus: FocusRequester?, 
     Row(
         Modifier
             .fillMaxWidth()
-            .height(canvasPx(65f))
+            .height(canvasPx(70f))
             .focusRequester(targetFocus)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline(focused = focused)
@@ -1011,11 +1019,11 @@ private fun FriendOpenRow(item: FriendCell, index: Int, focus: FocusRequester?, 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(canvasPx(38f)).graphicsLayer { scaleX = scale; scaleY = scale }.onGloballyPositioned { bounds = it.boundsInRoot() }) {
-            RemoteCircle(item.name, item.avatarUrl, item.steam, item.id, canvasPx(38f))
+            RemoteCircle(item.name, item.avatarUrl, item.steam, item.id, canvasPx(40f))
         }
         Spacer(Modifier.width(canvasPx(10f)))
         Column(Modifier.weight(1f)) {
-            Text(item.name, style = redesignTitle(14f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.name, style = redesignTitle(13f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val playing = item.status.startsWith("Playing ")
             if (playing) {
                 Row {

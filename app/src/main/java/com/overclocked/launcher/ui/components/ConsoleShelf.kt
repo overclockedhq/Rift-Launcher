@@ -1189,7 +1189,7 @@ private fun pickerHints(): List<ControllerHint> = listOf(
 private fun libraryHints(coverFlow: Boolean): List<ControllerHint> = listOf(
     ControllerHint("D-pad", "Navigate", null),
     ControllerHint("A", if (coverFlow) "Details" else "Launch", null),
-    ControllerHint("Y", "Options", null),
+    ControllerHint("Y", "Details", null),
     ControllerHint("B", "Back", null)
 )
 

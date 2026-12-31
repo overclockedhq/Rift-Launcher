@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
@@ -2012,8 +2013,9 @@ fun LibraryScreen(
                 libraryCoverFlow = consoleLibraryCoverFlow,
                 onLaunchGame = onLaunchGame,
                 onYPressGame = { game ->
-                    libFocusLog("Y on game ${game.id} in ${system.name} -> game options")
-                    menuGame = game
+                    libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift")
+                    detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
+                    detailGame = game
                 },
                 onLongPressGame = { game -> menuGame = game },
                 onEmulatorSelected = { emulator ->
@@ -2093,8 +2095,9 @@ fun LibraryScreen(
                         onLaunchGame = onLaunchGame,
                         onLongPressGame = { game -> menuGame = game },
                         onYPressGame = { game ->
-                            libFocusLog("Y on game ${game.id} in ${system.name} -> game options")
-                            menuGame = game
+                            libFocusLog("Y on game ${game.id} in ${system.name} -> Shelf Shift")
+                            detailContextLabel = "${system.label} · ${emulatorLabelFor(game)}".uppercase()
+                            detailGame = game
                         },
                         onOpenDetails = { game -> fullDetailGame = game },
                         // R3 hotfix: while the Shelf Shift
@@ -3757,7 +3760,7 @@ private fun ConsoleOpenToolbar(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(top = 4.dp, bottom = 12.dp)
+            .padding(top = 4.dp, bottom = 12.dp, end = 48.dp)
             .drawBehind {
                 drawLine(
                     Color.White.copy(alpha = 0.09f),
@@ -3766,7 +3769,7 @@ private fun ConsoleOpenToolbar(
                     strokeWidth = 1.dp.toPx()
                 )
             },
-        horizontalArrangement = Arrangement.spacedBy(28.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.Bottom
     ) {
         ConsoleOpenTabGroup(
@@ -3839,7 +3842,7 @@ private fun ConsoleOpenTabGroup(
             maxLines = 1
         )
         Box(Modifier.padding(top = 6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 options.forEachIndexed { index, option ->
                     var focused by remember { mutableStateOf(false) }
                     Text(
@@ -3850,6 +3853,7 @@ private fun ConsoleOpenTabGroup(
                             if (index == selected || focused) Color.White else Color(0xFF8F8D99)
                         ),
                         modifier = Modifier
+                            .wrapContentWidth()
                             .onGloballyPositioned { coords ->
                                 positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
                             }
@@ -3920,11 +3924,6 @@ private fun OpenConsoleGameTile(
                 }
                 true
             }
-            .onFocusChanged {
-                focused = it.isFocused
-                onResumeFocus(it.isFocused)
-            }
-            // Outline stays outside the art clip and the focus scale.
             .focusOutline(focused = focused, cornerRadius = 14.dp, outset = 4.dp)
             .foundationCombinedClickable(
                 indication = null,
@@ -3932,6 +3931,10 @@ private fun OpenConsoleGameTile(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
+            .onFocusChanged {
+                focused = it.isFocused || it.hasFocus
+                onResumeFocus(focused)
+            }
             .padding(4.dp)
     ) {
         Box(

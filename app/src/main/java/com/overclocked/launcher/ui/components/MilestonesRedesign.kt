@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.overclocked.launcher.ui.theme.focusOutline
@@ -458,6 +459,8 @@ private fun MilestoneRow(state: Milestones.State, focus: FocusRequester?) {
             .padding(vertical = canvasPx(12f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        MilestoneBadge(state.def, state.unlocked, state.progressFraction, canvasPx(48f))
+        Spacer(Modifier.width(canvasPx(12f)))
         Column(Modifier.weight(1f)) {
             Text(state.def.title, style = redesignTitle(20f, 600, if (state.unlocked) RedesignOk else RedesignText))
             Text(state.def.description, style = redesignBody(14f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -486,59 +489,72 @@ private fun MilestoneDetail(
         2 -> states.filter { !it.unlocked }
         else -> states
     }
-    Row(Modifier.fillMaxSize().background(Color(0xF2121116))) {
-        Column(Modifier.weight(1f).fillMaxHeight()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(120f)).clip(RoundedCornerShape(canvasPx(8f))), contentScale = ContentScale.Crop)
-                Spacer(Modifier.width(canvasPx(16f)))
-                Column(Modifier.weight(1f)) {
-                    Text(title, style = redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${states.count { it.unlocked }} of ${states.size} earned", style = redesignBody(16f, 500, RedesignMuted))
+    Box(Modifier.fillMaxSize().background(Color(0xF2121116))) {
+        if (art != null) {
+            androidx.compose.foundation.Image(
+                art, null, Modifier.fillMaxSize().graphicsLayer { alpha = 0.18f },
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(120f), canvasPx(68f)).clip(RoundedCornerShape(canvasPx(8f))), contentScale = ContentScale.Crop)
+                    Spacer(Modifier.width(canvasPx(16f)))
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = redesignTitle(28f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${states.count { it.unlocked }}/${states.size} milestones earned", style = redesignBody(15f, 500, RedesignMuted))
+                    }
+                    ProgressRing(Milestones.percentOf(states), sizePx = 72f)
                 }
-                ProgressRing(Milestones.percentOf(states))
-            }
-            Spacer(Modifier.height(canvasPx(16f)))
-            RedesignUnderlineTabs(listOf("All ${states.size}", "Earned ${states.count { it.unlocked }}", "Locked ${states.count { !it.unlocked }}"), filter, onFilter, fontPx = 16f)
-            Spacer(Modifier.height(canvasPx(12f)))
-            if (shown.isEmpty()) {
-                Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
-                    verticalArrangement = Arrangement.spacedBy(canvasPx(14f)),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    itemsIndexed(shown, key = { _, state -> state.def.id }) { index, state ->
-                        var focusedNow by remember { mutableStateOf(false) }
-                        Column(
-                            Modifier
-                                .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                                .onFocusChanged { focusedNow = it.isFocused; if (it.isFocused) onFocus(state) }
-                                .focusOutline(focused = focusedNow)
-                                .clickable { onFocus(state) }
-                                .padding(canvasPx(14f)),
-                        ) {
-                            Text(state.def.title, style = redesignTitle(24f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(state.def.description, style = redesignBody(16f, 500, RedesignMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(16f, 500, RedesignSecondary), maxLines = 1)
+                Spacer(Modifier.height(canvasPx(12f)))
+                RedesignUnderlineTabs(listOf("All ${states.size}", "Earned ${states.count { it.unlocked }}", "Locked ${states.count { !it.unlocked }}"), filter, onFilter, fontPx = 16f)
+                Spacer(Modifier.height(canvasPx(12f)))
+                if (shown.isEmpty()) {
+                    Text(if (filter == 1) "No earned milestones yet." else "Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(4),
+                        horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)),
+                        verticalArrangement = Arrangement.spacedBy(canvasPx(12f)),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        itemsIndexed(shown, key = { _, state -> state.def.id }) { index, state ->
+                            var focusedNow by remember { mutableStateOf(false) }
+                            Column(
+                                Modifier
+                                    .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                                    .focusOutline(focused = focusedNow)
+                                    .clickable { onFocus(state) }
+                                    .onFocusChanged { focusedNow = it.isFocused || it.hasFocus; if (focusedNow) onFocus(state) }
+                                    .padding(canvasPx(8f)),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                MilestoneBadge(state.def, state.unlocked, state.progressFraction, canvasPx(76f))
+                                Text(state.def.title, style = redesignTitle(14f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(12f, 500, RedesignMuted), maxLines = 1)
+                            }
                         }
                     }
                 }
             }
-        }
-        Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
-        Column(Modifier.width(canvasPx(420f)).padding(start = canvasPx(24f))) {
-            val item = focused ?: shown.firstOrNull()
-            if (item == null) {
-                Text("Select a milestone.", style = redesignBody(18f, 500, RedesignMuted))
-            } else {
-                Text(item.def.title, style = redesignTitle(32f, 700))
-                Spacer(Modifier.height(canvasPx(10f)))
-                Text(item.def.description, style = redesignBody(20f, 500, RedesignSecondary))
-                Spacer(Modifier.height(canvasPx(14f)))
-                Text(if (item.unlocked) "Earned" else item.progressText, style = redesignBody(20f, 600, RedesignText))
-                Text("+${item.def.points} pts", style = redesignTitle(24f, 700, LocalAccentColor.current))
+            Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
+            Column(Modifier.width(canvasPx(280f)).padding(start = canvasPx(18f))) {
+                val item = focused ?: shown.firstOrNull()
+                if (item == null) {
+                    Text("Select a milestone.", style = redesignBody(18f, 500, RedesignMuted))
+                } else {
+                    MilestoneBadge(item.def, item.unlocked, item.progressFraction, canvasPx(96f))
+                    Spacer(Modifier.height(canvasPx(10f)))
+                    Text("+${item.def.points} pts", style = redesignTitle(20f, 700, LocalAccentColor.current))
+                    Text(item.def.title, style = redesignTitle(24f, 700))
+                    Spacer(Modifier.height(canvasPx(8f)))
+                    Text(item.def.description, style = redesignBody(15f, 500, RedesignSecondary))
+                    Spacer(Modifier.height(canvasPx(12f)))
+                    Text("Progress  ${if (item.unlocked) "Earned" else item.progressText}", style = redesignBody(14f, 500, RedesignText))
+                    Text("Status  ${if (item.unlocked) "Earned" else "Locked"}", style = redesignBody(14f, 500, RedesignText))
+                    Text("Remaining  ${item.remainingText.ifBlank { if (item.unlocked) "None" else item.progressText }}", style = redesignBody(14f, 500, RedesignMuted))
+                }
             }
         }
     }
