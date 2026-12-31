@@ -617,7 +617,7 @@ class MainActivity : ComponentActivity() {
  * app, Settings, the library, the drawer) always lands on the home page
  * — never a stale screen, the drawer, or Settings.
  */
-private enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS }
+private enum class Screen { HOME, LIBRARY, APPS, SETTINGS, ARTWORK, PLATFORMS, SOCIAL }
 
 /**
  * A removal waiting on the user's confirmation (v0.1.3, item 6): the
@@ -1477,10 +1477,16 @@ fun LauncherApp(
     LaunchedEffect(quickSettingsOpen) { if (quickSettingsOpen) notificationsShown = true }
     // Social panel (v0.4.3): Steam + Discord friends, opened with L2.
     // Same stay-composed-while-closing pattern as the notifications panel.
-    var socialPanelOpen by remember { mutableStateOf(false) }
-    var socialPanelShown by remember { mutableStateOf(false) }
-    LaunchedEffect(socialPanelOpen) { if (socialPanelOpen) socialPanelShown = true }
+    var socialReturnTo by remember { mutableStateOf(Screen.HOME) }
     var socialTab by remember { mutableStateOf(com.overclocked.launcher.ui.components.SocialTab.OCHQ) }
+    val socialPanelOpen = screen == Screen.SOCIAL
+    fun openSocial() {
+        if (screen != Screen.SOCIAL) socialReturnTo = screen
+        screen = Screen.SOCIAL
+    }
+    fun closeSocial() {
+        screen = socialReturnTo
+    }
     val statusPillAnchor = remember { com.overclocked.launcher.ui.components.StatusPillAnchor() }
     // Dec 19 bottom-gap fix: the Cover Flow detail backdrop
     // renders at the window root (host below, next to the home
@@ -1901,7 +1907,7 @@ fun LauncherApp(
                 DiscordSocial.dismissIncomingDmToast()
                 DiscordSocial.friendById(target.friendId)?.let { DiscordSocial.openDm(it) }
                 socialTab = com.overclocked.launcher.ui.components.SocialTab.DISCORD
-                socialPanelOpen = true
+                openSocial()
             }
             is RiftToastTarget.RaGame -> {
                 achievementsFocusGameId = target.gameId
@@ -2072,7 +2078,7 @@ fun LauncherApp(
                 // never returned the favour, so both Dialogs
                 // could be mounted at once with two windows
                 // competing for focus.
-                socialPanelOpen = false
+                if (screen == Screen.SOCIAL) closeSocial()
                 quickSettingsOpen = true
             }
         }
@@ -2084,14 +2090,14 @@ fun LauncherApp(
     val socialCount by socialPanelRequests.collectAsState()
     LaunchedEffect(socialCount) {
         if (socialCount > 0) {
-            if (socialPanelOpen) {
-                socialPanelOpen = false
+            if (screen == Screen.SOCIAL) {
+                closeSocial()
             } else {
                 statDetail = null
                 emulatorPickerGame = null
                 addWidgetPickerOpen = false
                 quickSettingsOpen = false
-                socialPanelOpen = true
+                openSocial()
             }
         }
     }
@@ -5790,6 +5796,7 @@ fun LauncherApp(
                     }
                     screen == Screen.ARTWORK -> screen = artworkReturnTo
                     screen == Screen.PLATFORMS -> screen = platformsReturnTo
+                    screen == Screen.SOCIAL -> closeSocial()
                     else -> goHome()
                 }
             }
@@ -7159,6 +7166,34 @@ fun LauncherApp(
                             onBack = { screen = artworkReturnTo },
                             bottomClearance = dockClearance
                         )
+                        Screen.SOCIAL -> com.overclocked.launcher.ui.screens.SocialScreen(
+                            accent = accent,
+                            tab = socialTab,
+                            onTabSelected = { socialTab = it },
+                            onClose = { closeSocial() },
+                            onLaunchSteamGame = { appId ->
+                                val ddPkg = frontEndPackage("DroidDeck")
+                                if (ddPkg == null) {
+                                    Toast.makeText(context, "DroidDeck is not installed", Toast.LENGTH_LONG).show()
+                                } else if (!launchDroidDeckGame(ddPkg, appId, "STEAM", "social:steam:$appId")) {
+                                    launchPackage(ddPkg, trackAs = "social:steam:$appId")
+                                }
+                            },
+                            onOpenSettings = {
+                                closeSocial()
+                                settingsInitialPage = "SOCIAL"
+                                screen = Screen.SETTINGS
+                            },
+                            onOpenGamerCard = {
+                                com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = true
+                            },
+                            onSteamSelfName = { name ->
+                                scope.launch { repository.setSteamDisplayName(name) }
+                            },
+                            onSteamSignedIn = { id ->
+                                scope.launch { repository.setSteamId64(id) }
+                            },
+                        )
                         Screen.PLATFORMS -> PlatformsScreen(
                             romFolders = romFolders,
                             parentRomFolder = parentRomFolder,
@@ -7415,58 +7450,6 @@ fun LauncherApp(
                     // (NotificationsPanel), at the same anchor corner,
                     // and it covers the open AND close animations
                     // because the dialog stays mounted until onClosed.
-                }
-
-                // Social panel (v0.4.3): Steam + Discord friends, opened
-                // with L2. Slides in from the left (the L2 side), 220ms
-                // like the Control Center — not a corner morph.
-                // Overlays everything, including the dock.
-                if (socialPanelOpen || socialPanelShown) {
-                    // Laid out in mockup px like the control center (1dp == 1/1920
-                    // of the long screen edge), scaled 1.2x as in 0.2.5.
-                    val dm = context.resources.displayMetrics
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        LocalDensity provides Density(maxOf(dm.widthPixels, dm.heightPixels) / 1920f, 1f),
-                        // B62: the social tiles follow the tile
-                        // transparency setting — the one setting drives
-                        // home tiles and social tiles (see Theme.kt).
-                        LocalTileAlpha provides tileOpacity
-                    ) {
-                        com.overclocked.launcher.ui.components.SocialPanel(
-                            accent = accent,
-                            tab = socialTab,
-                            onTabSelected = { socialTab = it },
-                            onClose = { socialPanelOpen = false },
-                            visible = socialPanelOpen,
-                            onClosed = { socialPanelShown = false },
-                            onSteamSelfName = { name ->
-                                scope.launch { repository.setSteamDisplayName(name) }
-                            },
-                            onSteamSignedIn = { id ->
-                                scope.launch { repository.setSteamId64(id) }
-                            },
-                            onLaunchSteamGame = { appId ->
-                                // A friend's game goes straight into
-                                // DroidDeck (v0.4.0 launch path): the
-                                // Steam app id + STEAM source. If the
-                                // deep link fails, open DroidDeck itself.
-                                val ddPkg = frontEndPackage("DroidDeck")
-                                if (ddPkg == null) {
-                                    Toast.makeText(context, "DroidDeck is not installed", Toast.LENGTH_LONG).show()
-                                } else if (!launchDroidDeckGame(ddPkg, appId, "STEAM", "social:steam:$appId")) {
-                                    launchPackage(ddPkg, trackAs = "social:steam:$appId")
-                                }
-                            },
-                            onOpenSettings = {
-                                socialPanelOpen = false
-                                settingsInitialPage = "SOCIAL"
-                                screen = Screen.SETTINGS
-                            },
-                            onOpenGamerCard = {
-                                com.overclocked.launcher.controlcenter.CcPanelState.gamerCardOpen = true
-                            },
-                        )
-                    }
                 }
 
                 com.overclocked.launcher.ui.components.GamerCardHost(accent)
@@ -8041,7 +8024,7 @@ fun LauncherApp(
                     settingsScreen = screen == Screen.SETTINGS,
                     coverDetailOpen = libraryCoverDetailOpen,
                     batteryDisplay = batteryDisplay,
-                    chromeVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS || screen == Screen.PLATFORMS,
+                    chromeVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS || screen == Screen.PLATFORMS || screen == Screen.SOCIAL,
                     onPane = { pane ->
                         fullLayoutPane = pane
                         screen = when (pane) {
