@@ -82,7 +82,7 @@ fun GamePreviewVideo(url: String, gameId: String, modifier: Modifier = Modifier)
                 PlayerView(ctx).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     // Fix round (Chris's Odin test, Dec 19, 2026):
                     // the preview is decoration, never an input
                     // target. A focusable PlayerView steals D-pad

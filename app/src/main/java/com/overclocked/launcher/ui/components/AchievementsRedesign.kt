@@ -122,15 +122,29 @@ internal fun AchievementsRedesign(
 
     Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
         if (detailGame == null || detailProgress == null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    Text("Achievements", style = redesignTitle(42f, 700))
-                    Text("RetroAchievements", style = redesignBody(16f, 500, RedesignMuted))
+            Spacer(Modifier.height(canvasPx(8f)))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(22f))) {
+                ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 72f)
+                Column {
+                    Text("LIBRARY PROGRESS", style = redesignMono(12f, 700, RedesignMuted))
+                    Text("$unlocked / $total", style = redesignTitle(32f, 700))
+                    Text("achievements unlocked", style = redesignBody(14f, 500, RedesignMuted))
                 }
-                Text(
-                    if (refreshing) "Refreshing..." else "Refresh",
-                    style = redesignTitle(16f, 600, accent),
-                    modifier = Modifier.clickable {
+                Column {
+                    Text("$earnedPts / $allPts", style = redesignTitle(32f, 700))
+                    Text("RetroAchievements points", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Column {
+                    Text("$mastered", style = redesignTitle(32f, 700))
+                    Text("Games mastered", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Column {
+                    Text("${ok.size}", style = redesignTitle(32f, 700))
+                    Text("Games tracked", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(if (refreshing) "Refreshing..." else "Refresh", style = redesignTitle(16f, 600, accent), modifier = Modifier.clickable {
                         if (refreshing || username == null) return@clickable
                         refreshing = true
                         scope.launch {
@@ -139,39 +153,20 @@ internal fun AchievementsRedesign(
                                 val progress = result?.progress
                                 if (progress != null) states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
                                 if (result != null) {
-                                    com.overclocked.launcher.data.enqueueRaUnlockToasts(
-                                        game.id, game.title, result.newlyUnlocked, result.pointsAwarded,
-                                    )
+                                    com.overclocked.launcher.data.enqueueRaUnlockToasts(game.id, game.title, result.newlyUnlocked, result.pointsAwarded)
                                 }
                             }
                             refreshing = false
                         }
-                    }.padding(canvasPx(8f)),
-                )
-            }
-            Spacer(Modifier.height(canvasPx(16f)))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
-                ProgressRing(if (total == 0) 0 else unlocked * 100 / total)
-                Column {
-                    Text("$unlocked / $total", style = redesignTitle(28f, 700))
-                    Text("achievements unlocked", style = redesignBody(14f, 500, RedesignMuted))
+                    })
+                    Text("RetroAchievements synced", style = redesignBody(13f, 500, RedesignMuted))
                 }
-                Column {
-                    Text("$earnedPts / $allPts", style = redesignTitle(28f, 700))
-                    Text("RetroAchievements points", style = redesignBody(14f, 500, RedesignMuted))
-                }
-                Column {
-                    Text("$mastered", style = redesignTitle(28f, 700))
-                    Text("Games mastered", style = redesignBody(14f, 500, RedesignMuted))
-                }
-                Column {
-                    Text("${ok.size}", style = redesignTitle(28f, 700))
-                    Text("Games tracked", style = redesignBody(14f, 500, RedesignMuted))
-                }
-                Text("$raPoints Rift points", style = redesignTitle(16f, 700, accent), modifier = Modifier.align(Alignment.CenterVertically))
             }
             Spacer(Modifier.height(canvasPx(14f)))
-            RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 16f)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 16f)
+                Text("Rift points  %,d".format(raPoints), style = redesignTitle(16f, 700, accent))
+            }
             Spacer(Modifier.height(canvasPx(12f)))
             when {
                 username == null -> Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
@@ -185,13 +180,19 @@ internal fun AchievementsRedesign(
                     itemsIndexed(sorted, key = { _, game -> game.id }) { index, game ->
                         val progress = ok[game.id]
                         val percent = if (progress == null || progress.achievements.isEmpty()) 0 else progress.unlockedCount * 100 / progress.achievements.size
+                        val unlockedCount = progress?.unlockedCount ?: 0
+                        val achCount = progress?.achievements?.size ?: 0
+                        val pts = progress?.earnedPoints ?: 0
+                        val totalPts = progress?.totalPoints ?: 0
                         GameProgressCard(
                             title = game.title,
-                            subtitle = game.system.label,
+                            subtitle = "${game.system.label} · $pts / $totalPts pts",
+                            detail = "$achCount achievements",
                             artPath = gameArtwork[game.id],
                             percent = percent,
                             focusRequester = if (index == 0) firstFocus else null,
                             onClick = { if (progress != null) detailId = game.id },
+                            landscape = true,
                         )
                     }
                 }

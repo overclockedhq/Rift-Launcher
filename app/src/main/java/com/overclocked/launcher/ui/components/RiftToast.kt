@@ -180,7 +180,11 @@ fun RiftToastHost(
     // In-app host follows the activity, not only the foreground flag.
     // A paused launcher must not animate a toast away unseen, and a
     // resumed launcher must still draw queued unlocks if the flag lags.
-    if (interactive && !resumed) return
+    // Draw in Rift when the activity is resumed, or when the foreground
+    // flag is already true and the lifecycle sample is still catching up.
+    // The old resumed-only gate hid every unlock toast while the overlay
+    // host also stayed down because Rift was foreground.
+    if (interactive && !resumed && !foreground) return
     if (!interactive && foreground) return
     val head = queue.firstOrNull() ?: return
     if (holdAppUpdate && head.kind == RiftToastKind.APP_UPDATE) return

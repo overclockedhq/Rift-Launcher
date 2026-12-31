@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,9 +109,23 @@ internal fun MilestonesRedesign(
     }
     val today = System.currentTimeMillis() / 86_400_000L
     val streak = PlaySessions.currentStreak(playedDays, today)
+    val bestStreak = remember(playedDays) {
+        val days = playedDays.sorted()
+        var best = 0
+        var run = 0
+        var prev = Long.MIN_VALUE
+        days.forEach { day ->
+            run = if (day == prev + 1) run + 1 else 1
+            if (run > best) best = run
+            prev = day
+        }
+        best
+    }
     val next = Milestones.nextMilestone(states)
     val unlocked = states.count { it.unlocked }
-    val points = Milestones.totalPoints(states) + raPoints
+    val milestonePoints = Milestones.totalPoints(states)
+    val points = milestonePoints + raPoints
+    val overallPercent = if (states.isEmpty()) 0 else unlocked * 100 / states.size
 
     data class GameRow(val game: GameEntry, val states: List<Milestones.State>, val percent: Int, val lastPlayed: Long)
     val rows = remember(games, playtime, states, comebackGameIds, gameFirstSeen, trackingStartMs) {
@@ -151,13 +166,7 @@ internal fun MilestonesRedesign(
 
     Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
         if (detail == null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f)) {
-                    Text("Milestones", style = redesignTitle(42f, 700))
-                    Text("Your history, one milestone at a time", style = redesignBody(16f, 500, RedesignMuted))
-                }
-            }
-            Spacer(Modifier.height(canvasPx(18f)))
+            Spacer(Modifier.height(canvasPx(8f)))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RedesignUnderlineTabs(
                     labels = listOf("Your games", "Account milestones", "All categories"),
@@ -184,14 +193,39 @@ internal fun MilestonesRedesign(
             Spacer(Modifier.height(canvasPx(16f)))
             when (section) {
                 MsSection.GAMES -> {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
-                        SummaryStat("$unlocked / ${states.size}", "milestone types unlocked", accent)
-                        SummaryStat("$streak days", "Current streak", accent)
-                        SummaryStat(next?.def?.title ?: "All caught up", next?.let { it.remainingText.ifBlank { it.progressText } } ?: "No milestone left", accent, Modifier.weight(1f).clickable { section = MsSection.ACCOUNT })
-                        SummaryStat("$points", "Rift points", accent)
+                    Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(8f)), verticalAlignment = Alignment.CenterVertically) {
+                        ProgressRing(overallPercent, sizePx = 118f)
+                        Spacer(Modifier.width(canvasPx(14f)))
+                        Column {
+                            Text("$unlocked / ${states.size}", style = redesignTitle(32f, 700))
+                            Text("milestone types unlocked", style = redesignBody(14f, 500, RedesignMuted))
+                        }
+                        StatDivider()
+                        FlameMark()
+                        Spacer(Modifier.width(canvasPx(10f)))
+                        Column {
+                            Text("$streak days", style = redesignTitle(32f, 700))
+                            Text("Current streak · Best $bestStreak", style = redesignBody(14f, 500, RedesignMuted))
+                        }
+                        StatDivider()
+                        Column(Modifier.weight(1f).clickable { section = MsSection.ACCOUNT }) {
+                            Text(
+                                if (next == null) "NEXT CLOSEST" else "NEXT CLOSEST · +${next.def.points} PTS",
+                                style = redesignMono(12f, 700, accent),
+                            )
+                            Text(next?.def?.title ?: "All caught up", style = redesignTitle(22f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(next?.remainingText?.ifBlank { next.progressText } ?: "No milestone left", style = redesignBody(14f, 500, RedesignMuted), maxLines = 1)
+                        }
+                        if (next != null) ProgressRing((next.progressFraction * 100).toInt(), sizePx = 80f)
+                        StatDivider()
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("%,d".format(points), style = redesignTitle(36f, 700))
+                            Text("Rift points", style = redesignBody(14f, 500, RedesignMuted))
+                            Text("Milestones $milestonePoints · Achievements $raPoints", style = redesignMono(12f, 600, RedesignMuted))
+                        }
                     }
                     Spacer(Modifier.height(canvasPx(14f)))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("SORT", style = redesignMono(13f))
                         RedesignUnderlineTabs(MsSortMode.entries.map { it.label }, sort.ordinal, { sort = MsSortMode.entries[it] }, fontPx = 16f)
                     }
@@ -207,9 +241,11 @@ internal fun MilestonesRedesign(
                             modifier = Modifier.weight(1f),
                         ) {
                             itemsIndexed(sortedRows, key = { _, row -> row.game.id }) { index, row ->
+                                val nextGame = row.states.filter { !it.unlocked }.maxByOrNull { it.progressFraction }
                                 GameProgressCard(
                                     title = row.game.title,
-                                    subtitle = row.game.system.label,
+                                    subtitle = "${row.game.system.label} · ${row.percent}% complete",
+                                    detail = nextGame?.let { "${it.progressText} to ${it.def.title}" },
                                     artPath = gameArtwork[row.game.id],
                                     percent = row.percent,
                                     focusRequester = if (index == 0) firstFocus else null,
@@ -218,6 +254,14 @@ internal fun MilestonesRedesign(
                             }
                         }
                     }
+                    ModalHints(
+                        listOf(
+                            ControllerHint("D-pad", "Move"),
+                            ControllerHint("A", "Select"),
+                            ControllerHint("B", "Back"),
+                            ControllerHint("LB RB", "Milestone sections"),
+                        ),
+                    )
                 }
                 MsSection.ACCOUNT, MsSection.CATEGORIES -> {
                     val pool = if (section == MsSection.ACCOUNT) {
@@ -263,21 +307,51 @@ private fun SummaryStat(value: String, label: String, accent: Color, modifier: M
 }
 
 @Composable
-internal fun ProgressRing(percent: Int, modifier: Modifier = Modifier, animate: Boolean = true) {
+internal fun ProgressRing(percent: Int, modifier: Modifier = Modifier, animate: Boolean = true, sizePx: Float = 54f) {
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current
-    val fill by animateFloatAsState(
-        targetValue = (percent.coerceIn(0, 100)) / 100f,
-        animationSpec = tween(if (!animate || reduce) 0 else 900, easing = RedesignEase),
-        label = "ring",
-    )
-    val strokePx = with(androidx.compose.ui.platform.LocalDensity.current) { canvasPx(4f).toPx() }
-    Box(modifier.size(canvasPx(54f)), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawArc(Color.White.copy(alpha = 0.08f), -90f, 360f, false, style = Stroke(strokePx, cap = StrokeCap.Round))
-            drawArc(accent, -90f, 360f * fill, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+    val target = (percent.coerceIn(0, 100)) / 100f
+    val fillAnim = remember { androidx.compose.animation.core.Animatable(0f) }
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(target, animate, reduce) {
+        if (!animate || reduce) {
+            fillAnim.snapTo(target)
+        } else {
+            fillAnim.animateTo(target, tween(if (opened) 500 else 900, easing = RedesignEase))
         }
-        Text("$percent%", style = redesignMono(12f, 700, RedesignText))
+        opened = true
+    }
+    val fill = fillAnim.value
+    val strokeFrac = when {
+        sizePx >= 110f -> 0.05f
+        sizePx >= 70f -> 0.06f
+        else -> 0.08f
+    }
+    val strokePx = with(androidx.compose.ui.platform.LocalDensity.current) { canvasPx(sizePx * strokeFrac).toPx() }
+    val done = percent >= 100
+    val ringColor = if (done) RedesignOk else accent
+    Box(modifier.size(canvasPx(sizePx)), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawArc(Color.White.copy(alpha = 0.11f), -90f, 360f, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+            drawArc(ringColor, -90f, 360f * fill, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+        }
+        Text("$percent%", style = redesignTitle(if (sizePx >= 110f) 32f else if (sizePx >= 70f) 21f else 14f, 600, RedesignText))
+    }
+}
+
+@Composable
+private fun FlameMark() {
+    val accent = LocalAccentColor.current
+    Canvas(Modifier.size(canvasPx(55f))) {
+        val stroke = Stroke(width = size.minDimension * 0.08f, cap = StrokeCap.Round)
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(size.width * 0.50f, size.height * 0.08f)
+            cubicTo(size.width * 0.78f, size.height * 0.32f, size.width * 0.86f, size.height * 0.52f, size.width * 0.72f, size.height * 0.78f)
+            cubicTo(size.width * 0.62f, size.height * 0.94f, size.width * 0.38f, size.height * 0.94f, size.width * 0.28f, size.height * 0.78f)
+            cubicTo(size.width * 0.12f, size.height * 0.50f, size.width * 0.28f, size.height * 0.30f, size.width * 0.50f, size.height * 0.08f)
+            close()
+        }
+        drawPath(path, accent, style = stroke)
     }
 }
 
@@ -289,6 +363,8 @@ internal fun GameProgressCard(
     percent: Int,
     focusRequester: FocusRequester?,
     onClick: () -> Unit,
+    detail: String? = null,
+    landscape: Boolean = false,
 ) {
     val context = LocalContext.current
     val art = rememberArtworkBitmap(context, artPath, 384)
@@ -301,16 +377,34 @@ internal fun GameProgressCard(
             .clickable(onClick = onClick)
             .focusable(),
     ) {
-        Box(Modifier.fillMaxWidth().height(canvasPx(168f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21))) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(canvasPx(if (landscape) 148f else 174f))
+                .clip(RoundedCornerShape(canvasPx(16f)))
+                .background(Color(0xFF1C1B21))
+                .then(if (focused) Modifier.border(canvasPx(3f), LocalAccentColor.current, RoundedCornerShape(canvasPx(16f))) else Modifier)
+                .redesignFocusLift(focused),
+        ) {
             if (art != null) {
                 androidx.compose.foundation.Image(art, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
-            ProgressRing(percent, Modifier.align(Alignment.BottomEnd).padding(canvasPx(8f)))
         }
         Spacer(Modifier.height(canvasPx(8f)))
-        Text(title, style = redesignTitle(16f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subtitle, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = redesignTitle(21f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, style = redesignBody(14f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail != null) Text(detail, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            ProgressRing(percent, sizePx = 49f)
+        }
     }
+}
+
+@Composable
+private fun StatDivider() {
+    Box(Modifier.padding(horizontal = canvasPx(22f)).width(1.dp).height(canvasPx(64f)).background(RedesignLine))
 }
 
 @Composable

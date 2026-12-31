@@ -587,19 +587,22 @@ fun CloseButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /** Footer hint row inside a modal, above a hairline divider. */
 @Composable
 fun ModalHints(hints: List<ControllerHint>, modifier: Modifier = Modifier) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val glyph = canvasPx(26f)
+    val labelSp = with(density) { canvasPx(14f).toSp().value }
+    val glyphSp = with(density) { canvasPx(13f).toSp().value }
     Row(
         modifier
             .fillMaxWidth()
-            .border(width = 0.dp, color = Color.Transparent)
-            .padding(top = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(top = canvasPx(10f)),
+        horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
         verticalAlignment = Alignment.CenterVertically
     ) {
         hints.forEach { h ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                HintGlyph(h.key, h.color)
-                Spacer(Modifier.width(6.dp))
-                Text(h.label.uppercase(), style = mono(9.5f, 600, Cc.Muted, 0.1f))
+                HintGlyph(h.key, h.color, size = glyph, fontSp = glyphSp)
+                Spacer(Modifier.width(canvasPx(10f)))
+                Text(h.label.uppercase(), style = mono(labelSp, 600, Cc.Muted, 0.1f))
             }
         }
     }

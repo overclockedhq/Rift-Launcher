@@ -170,7 +170,9 @@ fun enqueueRaUnlockToasts(
     // that does not fire names the achievement, its earned date,
     // and the verdict instead of failing silently.
     val fresh = newlyUnlocked.filter { achievement ->
-        val recent = RetroAchievements.earnedRecently(achievement.earnedDate)
+        // A just-pulled unlock with no earned date is still this session's
+        // unlock. Dropping it made every in-game pop-up disappear.
+        val recent = achievement.earnedDate.isNullOrBlank() || RetroAchievements.earnedRecently(achievement.earnedDate)
         android.util.Log.i(
             "RiftRaRefresh",
             "toast gate game=$gameId achievement=${achievement.id} earnedDate=${achievement.earnedDate} recent=$recent",

@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -100,7 +101,7 @@ internal fun PlatformsRedesign(
     var tab by remember { mutableIntStateOf(if (startOnConsoles) 1 else 0) }
     var detail by remember { mutableStateOf<GameSystem?>(null) }
     var adding by remember { mutableStateOf(false) }
-    val shown = if (tab == 0) systems.filter { linked(it) } else systems
+    val shown = systems.filter { linked(it) }
     val first = remember { FocusRequester() }
     LaunchedEffect(tab, detail) {
         kotlinx.coroutines.delay(60)
@@ -115,7 +116,7 @@ internal fun PlatformsRedesign(
         }
     }
 
-    val platformScale = maxOf(com.overclocked.launcher.ui.components.canvasScale(), 0.78f)
+    val platformScale = com.overclocked.launcher.ui.components.rememberFit()
     androidx.compose.runtime.CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides platformScale) {
         val open = detail
         if (open != null) {
@@ -151,12 +152,19 @@ internal fun PlatformsRedesign(
                 Modifier
                     .fillMaxSize()
                     .background(Color(0xFF121116))
-                    .padding(start = canvasPx(48f), end = canvasPx(48f), top = canvasPx(56f), bottom = canvasPx(16f)),
+                    .padding(start = canvasPx(80f), end = canvasPx(80f), top = canvasPx(56f), bottom = canvasPx(16f)),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     Column(Modifier.weight(1f)) {
-                        Text("Back", style = redesignTitle(16f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
-                        Text(if (tab == 0) "Platforms" else "Per-console settings", style = redesignTitle(36f, 700))
+                        Text(
+                            "Back",
+                            style = redesignTitle(16f, 600, Color(0xFFF2F0F5)),
+                            modifier = Modifier
+                                .background(Color.White.copy(alpha = 0.08f), androidx.compose.foundation.shape.RoundedCornerShape(canvasPx(999f)))
+                                .clickable(onClick = onBack)
+                                .padding(horizontal = canvasPx(16f), vertical = canvasPx(8f)),
+                        )
+                        Text("Platforms", style = redesignTitle(72f, 700))
                         Text(
                             if (tab == 0) "Every linked platform, its folders, and its games. ${shown.count { it != GameSystem.PC }} linked."
                             else "Default emulator, drive mode, and artwork for each console's games.",
@@ -169,16 +177,14 @@ internal fun PlatformsRedesign(
                         "+ Add platform",
                         style = redesignTitle(16f, 700, Color.White),
                         modifier = Modifier
-                            .background(accent, androidx.compose.foundation.shape.RoundedCornerShape(canvasPx(8f)))
+                            .background(accent, androidx.compose.foundation.shape.RoundedCornerShape(canvasPx(6f)))
                             .clickable { adding = true }
                             .padding(horizontal = canvasPx(14f), vertical = canvasPx(8f)),
                     )
                 }
                 Spacer(Modifier.height(canvasPx(10f)))
-                RedesignUnderlineTabs(listOf("Platforms", "Per-console settings"), tab, { tab = it })
-                Spacer(Modifier.height(canvasPx(8f)))
                 if (parentRomFolder != null) {
-                    Text("ROMs · parent folder matched", style = redesignBody(14f, 500, Color(0xFFC9C6D2)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Parent folder matched. Unlink a platform to stop using that folder.", style = redesignBody(16f, 500, Color(0xFFC9C6D2)), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(canvasPx(6f)))
                 }
                 if (adding) {
@@ -193,9 +199,9 @@ internal fun PlatformsRedesign(
                 } else {
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(2),
-                        horizontalArrangement = Arrangement.spacedBy(canvasPx(28f)),
+                        horizontalArrangement = Arrangement.spacedBy(canvasPx(56f)),
                         verticalArrangement = Arrangement.spacedBy(canvasPx(2f)),
-                        modifier = Modifier.weight(1f).padding(top = canvasPx(8f)),
+                        modifier = Modifier.weight(1f).padding(top = canvasPx(16f)),
                     ) {
                         itemsIndexed(shown, key = { _, system -> system.name }) { index, system ->
                             val count = games.count { it.system == system }
@@ -210,17 +216,17 @@ internal fun PlatformsRedesign(
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .height(canvasPx(72f))
+                                        .height(canvasPx(80f))
                                         .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                                         .clickable { detail = system },
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Box(Modifier.width(canvasPx(48f)).height(canvasPx(48f)).background(Color(0xFF1C1B21))) {
+                                    Box(Modifier.width(canvasPx(56f)).height(canvasPx(56f)).clip(androidx.compose.foundation.shape.RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21))) {
                                         if (art != null) Image(art, system.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                     }
                                     Spacer(Modifier.width(canvasPx(10f)))
                                     Column(Modifier.weight(1f)) {
-                                        Text(system.label, style = redesignTitle(18f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(system.label, style = redesignTitle(28f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text("$count games · $folderLabel", style = redesignBody(13f, 500, Color(0xFF9A98A6)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
@@ -233,7 +239,7 @@ internal fun PlatformsRedesign(
                         }
                     }
                 }
-                Spacer(Modifier.height(bottomClearance))
+                Spacer(Modifier.height(canvasPx(8f)))
             }
         }
     }
@@ -282,7 +288,7 @@ private fun PlatformDetail(
         val unit = maxWidth / 100f
         val panelWidth = maxWidth
         val uSp = with(LocalDensity.current) { unit.toSp().value }
-        Column(Modifier.fillMaxSize().padding(bottom = bottomClearance)) {
+        Column(Modifier.fillMaxSize()) {
             Row(Modifier.weight(1f).fillMaxWidth()) {
                 Box(Modifier.width(panelWidth * 0.28f).fillMaxHeight()) {
                     ConsoleArtColumn(
@@ -303,10 +309,11 @@ private fun PlatformDetail(
                         .padding(start = unit * 2.4f, end = unit * 2.2f, top = 56.dp, bottom = unit)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text("Back", style = redesignTitle(15f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
-                    Text("CONSOLE OPTIONS · ${system.label.uppercase()}", style = redesignMono(12f, 700, accent))
                     Text(system.label, style = redesignTitle(36f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Setup lives here. The detail stays clean.", style = redesignBody(14f, 500, Color(0xFF9A98A6)))
+                    Text(
+                        "$count games · ${folders.size} ROM folder${if (folders.size == 1) "" else "s"} · via $emulator",
+                        style = redesignBody(14f, 500, Color(0xFF9A98A6)),
+                    )
                     Spacer(Modifier.height(canvasPx(12f)))
                     Text("DEFAULTS", style = redesignMono(12f, 700, Color(0xFF9A98A6)))
                     ConsoleUnderlineChoice(

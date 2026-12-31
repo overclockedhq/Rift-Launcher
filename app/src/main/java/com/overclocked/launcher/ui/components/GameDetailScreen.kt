@@ -166,6 +166,9 @@ fun GameDetailScreen(
                     android.view.WindowManager.LayoutParams.MATCH_PARENT,
                     android.view.WindowManager.LayoutParams.MATCH_PARENT
                 )
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
+                window.setDimAmount(0f)
+                dialogView.alpha = 1f
             }
         }
         LaunchedEffect(game.id) {
@@ -231,7 +234,7 @@ fun GameDetailScreen(
                         } else false
                     } else false
                 }
-                .background(OverclockedColors.Background)
+                .background(androidx.compose.ui.graphics.Color(0xFF121116))
         ) {
             Row(modifier = Modifier.fillMaxSize().padding(24.dp)) {
                 // ---- Left: artwork + video ----
@@ -274,7 +277,7 @@ fun GameDetailScreen(
                     when {
                         videoUrl == null -> {
                             Text(
-                                "No video yet — add a ScreenScraper or EmuMovies login in Settings → Artwork & SteamGridDB → Metadata sources to fetch gameplay video.",
+                                "No video yet. Add a ScreenScraper or EmuMovies login in Settings, Artwork and SteamGridDB, Metadata sources to fetch gameplay video.",
                                 style = sans(12.5f, 500, OverclockedColors.TextMuted, lineHeight = 1.5f)
                             )
                         }
@@ -291,15 +294,31 @@ fun GameDetailScreen(
                             Column {
                                 Kicker("GAMEPLAY VIDEO")
                                 Spacer(modifier = Modifier.height(6.dp))
-                                GamePreviewVideo(
-                                    url = videoUrl,
-                                    gameId = game.id,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .aspectRatio(16f / 9f)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(androidx.compose.ui.graphics.Color.Black)
-                                )
+                                        .background(androidx.compose.ui.graphics.Color(0xFF1C1B21)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (displayArt != null) {
+                                        ArtworkImage(
+                                            bitmap = displayArt,
+                                            fit = com.overclocked.launcher.data.ArtworkFit(
+                                                com.overclocked.launcher.data.ArtworkFitMode.FILL
+                                            ),
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    } else {
+                                        Text("Artwork", style = sans(13f, 600, OverclockedColors.TextMuted))
+                                    }
+                                    GamePreviewVideo(
+                                        url = videoUrl,
+                                        gameId = game.id,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                     }
@@ -428,7 +447,7 @@ fun GameDetailScreen(
                                 null, RetroAchievements.ResolveResult.Loading ->
                                     "Checking RetroAchievements…"
                                 is RetroAchievements.ResolveResult.Ok ->
-                                    "${result.progress.title} — ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
+                                    "${result.progress.title} · ${result.progress.unlockedCount}/${result.progress.achievements.size} unlocked · ${result.progress.earnedPoints}/${result.progress.totalPoints} pts"
                                 RetroAchievements.ResolveResult.NotSignedIn ->
                                     "Sign in to RetroAchievements in Settings → Accounts to see this game's set."
                                 RetroAchievements.ResolveResult.NoSet ->
@@ -579,6 +598,9 @@ private fun CyberGameDetailScreen(
                     android.view.WindowManager.LayoutParams.MATCH_PARENT,
                     android.view.WindowManager.LayoutParams.MATCH_PARENT
                 )
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0xFF121116.toInt()))
+                window.setDimAmount(0f)
+                dialogView.alpha = 1f
             }
         }
         LaunchedEffect(game.id) {
@@ -997,7 +1019,7 @@ private fun EditMetadataDialog(
             }
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    "Your edits stick — a later scrape only fills in fields you left blank.",
+                    "Your edits stick. A later scrape only fills in fields you left blank.",
                     style = OverclockedTypography.bodyMedium,
                     color = OverclockedColors.TextMuted
                 )

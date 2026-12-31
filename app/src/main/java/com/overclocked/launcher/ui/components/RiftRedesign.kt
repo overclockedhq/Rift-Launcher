@@ -5,6 +5,15 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable as foundationClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -95,84 +104,116 @@ internal fun GamesTopBar(
     onSection: (Int) -> Unit,
     onView: (Int) -> Unit,
     focusRequester: FocusRequester? = null,
+    onDown: () -> Unit = {},
+    title: String = "Games",
+    subtitle: String = "",
     modifier: Modifier = Modifier,
 ) {
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current
-    val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
-    val target = positions[view.coerceIn(0, GamesViewTabs.lastIndex)]
-    val underlineX by animateDpAsState(
-        targetValue = target?.first?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 0.dp,
-        animationSpec = tween(if (reduce) 0 else 300, easing = RedesignEase),
-        label = "games-tab-x",
-    )
-    val underlineW by animateDpAsState(
-        targetValue = target?.second?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 0.dp,
-        animationSpec = tween(if (reduce) 0 else 300, easing = RedesignEase),
-        label = "games-tab-w",
-    )
-    val underlineAlpha by animateFloatAsState(
-        targetValue = if (viewsDimmed) 0.38f else 1f,
-        animationSpec = tween(if (reduce) 0 else 180),
-        label = "games-tab-dim",
-    )
+    val viewsShown = !viewsDimmed
+    val viewAlpha by animateFloatAsState(if (viewsShown) 1f else 0f, tween(if (reduce) 0 else 220, easing = RedesignEase), label = "views-fade")
+    val viewSlide by animateFloatAsState(if (viewsShown || reduce) 0f else 16f, tween(if (reduce) 0 else 220, easing = RedesignEase), label = "views-slide")
     Column(
         modifier
             .fillMaxWidth()
-            .padding(top = canvasPx(78f))
-            .height(canvasPx(76f)),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(78f)),
     ) {
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box {
-                Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(38f)), verticalAlignment = Alignment.CenterVertically) {
-                    GamesSectionTabs.forEachIndexed { index, label ->
-                        val on = index == section
-                        val color by animateFloatAsState(if (on) 1f else 0f, tween(if (reduce) 0 else 180), label = "section-color")
-                        Text(
-                            label,
-                            style = redesignTitle(27f, 600, androidx.compose.ui.graphics.lerp(RedesignTabIdle, RedesignText, color)),
-                            maxLines = 1,
-                            modifier = Modifier
-                                .then(if (index == section && focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                                .clickable { onSection(index) }
-                                .padding(bottom = canvasPx(8f)),
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .width(canvasPx(1.5f))
-                            .height(canvasPx(22f))
-                            .background(Color.White.copy(alpha = 0.22f)),
-                    )
+        Row(Modifier.fillMaxWidth().height(canvasPx(92f)), verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f).padding(bottom = canvasPx(14f))) {
+                Text(title, style = redesignTitle(42f, 700), maxLines = 1)
+                if (subtitle.isNotBlank()) Text(subtitle, style = redesignBody(16f, 500, RedesignMuted), maxLines = 1)
+            }
+            if (viewAlpha > 0.01f) {
+                Row(
+                    Modifier.graphicsLayer { alpha = viewAlpha; translationX = viewSlide }.padding(bottom = canvasPx(10f)),
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(28f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     GamesViewTabs.forEachIndexed { index, label ->
-                        val on = index == view && !viewsDimmed
-                        val color by animateFloatAsState(if (on) 1f else 0f, tween(if (reduce) 0 else 180), label = "view-color")
-                        Text(
-                            label,
-                            style = redesignTitle(27f, 600, androidx.compose.ui.graphics.lerp(RedesignTabIdle, RedesignText, color)),
-                            maxLines = 1,
-                            modifier = Modifier
-                                .onGloballyPositioned { coords ->
-                                    positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
-                                }
-                                .clickable { onView(index) }
-                                .padding(bottom = canvasPx(8f)),
-                        )
+                        HeaderTab(label, index == view, 27f, accent, viewsShown, null, onDown) { onView(index) }
                     }
+                    Box(Modifier.width(canvasPx(1.5f)).height(canvasPx(22f)).background(Color.White.copy(alpha = 0.22f)))
                 }
-                Box(
-                    Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = underlineX)
-                        .width(underlineW)
-                        .height(canvasPx(3f))
-                        .graphicsLayer { alpha = underlineAlpha }
-                        .background(accent, RoundedCornerShape(canvasPx(3f))),
-                )
+            }
+            Row(
+                Modifier.padding(bottom = canvasPx(10f)),
+                horizontalArrangement = Arrangement.spacedBy(canvasPx(32f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GamesSectionTabs.forEachIndexed { index, label ->
+                    HeaderTab(
+                        label,
+                        index == section,
+                        31f,
+                        accent,
+                        true,
+                        if (index == section) focusRequester else null,
+                        onDown,
+                    ) { onSection(index) }
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
+    }
+}
+
+@Composable
+private fun HeaderTab(
+    label: String,
+    selected: Boolean,
+    sizePx: Float,
+    accent: Color,
+    enabled: Boolean,
+    focusRequester: FocusRequester?,
+    onDown: () -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    var labelW by remember { mutableStateOf(0f) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            label,
+            style = redesignTitle(sizePx, 600, if (selected || focused) RedesignText else RedesignTabIdle),
+            maxLines = 1,
+            modifier = Modifier
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .onFocusChanged { focused = it.isFocused }
+                .onPreviewKeyEvent { event ->
+                    if (enabled && event.key == Key.DirectionDown && event.type == KeyEventType.KeyDown) {
+                        onDown()
+                        true
+                    } else false
+                }
+                .foundationClickable(
+                    enabled = enabled,
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onClick = onClick,
+                )
+                .padding(bottom = canvasPx(8f))
+                .onGloballyPositioned { labelW = it.size.width.toFloat() },
+        )
+        val density = LocalDensity.current
+        val underlineW by animateDpAsState(
+            targetValue = if (selected || focused) with(density) { labelW.toDp() } else 0.dp,
+            animationSpec = tween(if (LocalReduceEffects.current) 0 else 300, easing = RedesignEase),
+            label = "tab-uline",
+        )
+        Box(
+            Modifier
+                .onGloballyPositioned { if (labelW == 0f) labelW = it.size.width.toFloat() }
+                .width(if (labelW > 0f) with(density) { labelW.toDp() } else canvasPx(48f))
+                .height(canvasPx(3f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .width(underlineW)
+                    .height(canvasPx(3f))
+                    .background(if (selected || focused) accent else Color.Transparent, RoundedCornerShape(canvasPx(3f))),
+            )
+        }
     }
 }
 

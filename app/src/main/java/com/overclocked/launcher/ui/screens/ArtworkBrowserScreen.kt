@@ -473,12 +473,12 @@ fun ArtworkBrowserScreen(
                     else -> false
                 }
             }
-            .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(64f), vertical = com.overclocked.launcher.ui.components.canvasPx(28f))
+            .padding(start = com.overclocked.launcher.ui.components.canvasPx(48f), end = com.overclocked.launcher.ui.components.canvasPx(48f), top = com.overclocked.launcher.ui.components.canvasPx(78f), bottom = com.overclocked.launcher.ui.components.canvasPx(118f))
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("< Back", style = com.overclocked.launcher.ui.components.redesignTitle(16f, 600, accent), modifier = Modifier.clickable(onClick = onClose))
+            Text("< Back", style = com.overclocked.launcher.ui.components.redesignTitle(20f, 600, accent), modifier = Modifier.clickable(onClick = onClose))
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(16f)))
-            Text("Artwork: $title", style = com.overclocked.launcher.ui.components.redesignTitle(22f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("Artwork: $title", style = com.overclocked.launcher.ui.components.redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("LB", style = com.overclocked.launcher.ui.components.redesignMono(12f))
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
             com.overclocked.launcher.ui.components.RedesignUnderlineTabs(
@@ -491,14 +491,14 @@ fun ArtworkBrowserScreen(
                         artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
                     }
                 },
-                fontPx = 16f,
+                fontPx = 20f,
             )
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
-            Text("RB", style = com.overclocked.launcher.ui.components.redesignMono(12f))
+            Text("RB", style = com.overclocked.launcher.ui.components.redesignMono(14f))
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
             Text(
                 "Apply",
-                style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, if (selectedUrl != null) accent else Color(0xFF9A98A6)),
+                style = com.overclocked.launcher.ui.components.redesignTitle(20f, 700, if (selectedUrl != null) accent else Color(0xFF9A98A6)),
                 modifier = Modifier.clickable { if (selectedUrl != null && downloadingUrl == null) applySelection() },
             )
         }
@@ -507,6 +507,8 @@ fun ArtworkBrowserScreen(
         Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
         Row(Modifier.weight(1f)) {
             Column(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(328f)).fillMaxHeight()) {
+                Text("SOURCES", style = com.overclocked.launcher.ui.components.redesignMono(13f))
+                Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(8f)))
                 ArtSource.entries.forEachIndexed { index, entry ->
                     val selected = source == entry
                     var focused by remember { mutableStateOf(false) }
@@ -519,18 +521,19 @@ fun ArtworkBrowserScreen(
                             .clickable {
                                 if (entry == ArtSource.UPLOAD) onUploadImage?.invoke() else source = entry
                             }
-                            .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(12f)),
+                            .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(16f)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (selected) Box(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(3f)).height(com.overclocked.launcher.ui.components.canvasPx(22f)).background(accent))
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
-                        Text("%02d".format(index + 1), style = com.overclocked.launcher.ui.components.redesignMono(12f, 700, accent))
+                        Text("%02d".format(index + 1), style = com.overclocked.launcher.ui.components.redesignMono(14f, 700, accent))
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
                         Text(
                             if (entry == ArtSource.UPLOAD) "+ Upload icon" else entry.label,
-                            style = com.overclocked.launcher.ui.components.redesignTitle(16f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
+                            style = com.overclocked.launcher.ui.components.redesignTitle(22f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
                         )
                     }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
@@ -542,13 +545,16 @@ fun ArtworkBrowserScreen(
                         ArtSource.IGDB -> "Covers and artwork from IGDB."
                         ArtSource.UPLOAD -> "Pick any image file on the device."
                     },
-                    style = com.overclocked.launcher.ui.components.redesignBody(13f, 500, Color(0xFF9A98A6)),
+                    style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)),
                 )
                 val count = shownImages.size
                 Text(
-                    if (count == 1) "1 image found" else "$count images found",
-                    style = com.overclocked.launcher.ui.components.redesignMono(12f),
+                    if (count == 1) "1 IMAGE FOUND" else "$count IMAGES FOUND",
+                    style = com.overclocked.launcher.ui.components.redesignMono(13f),
                 )
+                Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(16f)))
+                Text("OPENED FROM", style = com.overclocked.launcher.ui.components.redesignMono(12f))
+                Text("Settings · Library · Artwork", style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, Color(0xFFC9C6D2)))
             }
             Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.08f)))
             Column(Modifier.weight(1f).padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(20f))) {
@@ -567,15 +573,15 @@ fun ArtworkBrowserScreen(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = com.overclocked.launcher.ui.components.redesignBody(16f, 500),
+                            textStyle = com.overclocked.launcher.ui.components.redesignTitle(28f, 600),
                             modifier = Modifier.weight(1f).padding(bottom = 6.dp).drawBehind {
                                 drawLine(Color.White.copy(alpha = 0.18f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 2f)
                             },
                         )
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
-                        Text(if (searching) "Searching…" else "Search", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 700, accent), modifier = Modifier.clickable { runSearch(query) })
+                        Text(if (searching) "Searching" else "Search", style = com.overclocked.launcher.ui.components.redesignTitle(18f, 700, accent), modifier = Modifier.clickable { runSearch(query) })
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
-                        Text(if (showPreview) "Hide preview" else "Show preview", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600), modifier = Modifier.clickable { showPreview = !showPreview })
+                        Text(if (showPreview) "Hide preview" else "Show preview", style = com.overclocked.launcher.ui.components.redesignTitle(18f, 600), modifier = Modifier.clickable { showPreview = !showPreview })
                     }
                     if (searching && !reduce) {
                         val scanDensity = androidx.compose.ui.platform.LocalDensity.current
@@ -595,6 +601,11 @@ fun ArtworkBrowserScreen(
                             )
                         }
                     }
+                    }
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (artType == ArtType.BOX) "Boxart options" else "${artType.label} options", style = com.overclocked.launcher.ui.components.redesignTitle(22f, 700))
+                        Text(if (!configured(source)) "NOT SET UP" else source.label.uppercase(), style = com.overclocked.launcher.ui.components.redesignMono(12f))
                     }
                     Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
                     when {
@@ -641,7 +652,8 @@ fun ArtworkBrowserScreen(
                                             Box(Modifier.fillMaxWidth().aspectRatio(artType.cardAspect).background(Color(0xFF1C1B21)).then(if (selectedUrl == image.url || focused) Modifier.border(com.overclocked.launcher.ui.components.canvasPx(2f), accent) else Modifier)) {
                                                 if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                                             }
-                                            Text(r.gameName, style = com.overclocked.launcher.ui.components.redesignBody(12f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(r.gameName, style = com.overclocked.launcher.ui.components.redesignBody(14f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(if (image.thumbUrl != null) "Cover" else "Art", style = com.overclocked.launcher.ui.components.redesignMono(11f))
                                         }
                                     }
                                 }
@@ -660,6 +672,11 @@ fun ArtworkBrowserScreen(
             if (showPreview) {
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.08f)))
                 Column(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(420f)).padding(start = com.overclocked.launcher.ui.components.canvasPx(16f))) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(if (artType == ArtType.BOX) "Current box art" else "Current ${artType.label.lowercase()}", style = com.overclocked.launcher.ui.components.redesignTitle(20f, 700))
+                        Text(if (currentArtworkPath != null || currentSlotArtworkPaths.values.any { it != null }) "SET" else "NOT SET", style = com.overclocked.launcher.ui.components.redesignMono(12f, 700, accent))
+                    }
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(10f)))
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -671,6 +688,17 @@ fun ArtworkBrowserScreen(
                         if (previewBitmap != null) Image(previewBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     }
                     Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(10f)))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(title, style = com.overclocked.launcher.ui.components.redesignTitle(18f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Text("Expand", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600, accent), modifier = Modifier.clickable { if (previewBitmap != null) viewingFull = selectedUrl ?: "current" })
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                        Text("Delete", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600, accent), modifier = Modifier.clickable {
+                            if (selectedUrl != null) selectedUrl = null else removeActive?.invoke()
+                        })
+                    }
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                    Text("PREVIEW BACKGROUND", style = com.overclocked.launcher.ui.components.redesignMono(12f))
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(8f)))
                     Row(horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(6f))) {
                         PREVIEW_TINTS.forEach { (_, argb) ->
                             Box(
@@ -681,13 +709,6 @@ fun ArtworkBrowserScreen(
                                     .clickable { previewTint = argb },
                             )
                         }
-                    }
-                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(10f)))
-                    Row(horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(16f))) {
-                        Text("Expand", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600, accent), modifier = Modifier.clickable { if (previewBitmap != null) viewingFull = selectedUrl ?: "current" })
-                        Text("Delete", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600), modifier = Modifier.clickable {
-                            if (selectedUrl != null) selectedUrl = null else removeActive?.invoke()
-                        })
                     }
                 }
             }
@@ -700,7 +721,7 @@ fun ArtworkBrowserScreen(
                     val name = if (type == ArtType.BOX) "Box art" else type.label
                     name + if ((if (slotMode) currentSlotArtworkPaths[type.slot] else if (type == artType) currentArtworkPath else null) != null) " ✓ set" else " Not set"
                 },
-                style = com.overclocked.launcher.ui.components.redesignMono(12f),
+                style = com.overclocked.launcher.ui.components.redesignMono(13f),
                 modifier = Modifier.weight(1f),
             )
             if (onScrapeArtwork != null) {
@@ -711,6 +732,15 @@ fun ArtworkBrowserScreen(
                 )
             }
         }
+        com.overclocked.launcher.ui.components.ModalHints(
+            listOf(
+                com.overclocked.launcher.ui.components.ControllerHint("A", "Select"),
+                com.overclocked.launcher.ui.components.ControllerHint("B", "Back to game artwork"),
+                com.overclocked.launcher.ui.components.ControllerHint("LB RB", "Artwork type"),
+                com.overclocked.launcher.ui.components.ControllerHint("X", "Apply"),
+                com.overclocked.launcher.ui.components.ControllerHint("Y", "Hide preview"),
+            ),
+        )
     }
 
     // Full-size viewer for the preview (v0.2.2, bug 32): the selected

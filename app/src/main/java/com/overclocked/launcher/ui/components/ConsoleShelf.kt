@@ -723,7 +723,7 @@ internal fun ConsoleShelfPicker(
                         start = unit * 2.8f,
                         end = unit * 2.6f,
                         top = maxOf(topPadding, unit * 5.6f),
-                        bottom = maxOf(unit * 5.2f, bottomClearance)
+                        bottom = bottomClearance.coerceAtLeast(unit * 1.2f)
                     )
             ) {
                 // Note 13: the "Game Library · N games ·
@@ -752,7 +752,7 @@ internal fun ConsoleShelfPicker(
                         // Aspect ratio, not a dp cutoff: a 16:9 handheld
                         // stays two columns at 90% or 100% UI scale.
                         val columns = if (useTwoColumnConsoleShelf()) 2 else 1
-                        val gap = canvasPx(28f)
+                        val gap = canvasPx(36f)
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(columns),
                             state = gridState,
@@ -930,7 +930,7 @@ private fun ConsoleShelfCard(
     val mix = if (highlighted) 0.55f else 0.22f
     val fadeStop = if (highlighted) 0.80f else 0.65f
     val shape = RoundedCornerShape(canvasPx(24f))
-    val height = canvasPx(if (compact) 112f else 156f)
+    val height = canvasPx(if (compact) 128f else 188f)
     val startPad = canvasPx(if (compact) 22f else 28f)
     val endPad = canvasPx(if (compact) 36f else 34f)
     val iconW = canvasPx(if (compact) 124f else 140f)
@@ -1739,14 +1739,8 @@ internal fun ConsoleShelfDetail(
                             item(key = "options-header") {
                                     Column {
                                         Text(
-                                            "OPTIONS · $short",
-                                            style = mono(uSp * 1.05f, 700, accent, 0.16f),
-                                            maxLines = 1
-                                        )
-                                        Spacer(Modifier.height(unit * 0.35f))
-                                        Text(
                                             system.label,
-                                            style = riftTitle(uSp * 2.6f, 700, OverclockedColors.TextPrimary),
+                                            style = riftTitle(uSp * 3.2f, 700, OverclockedColors.TextPrimary),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -1758,6 +1752,7 @@ internal fun ConsoleShelfDetail(
                             item(key = "options-profile") {
                                 ConsoleUnderlineChoice(
                                     label = "Performance profile",
+                                    description = "CPU / GPU profile",
                                     options = listOf("Default") + ClusterTune.DriveMode.entries.map { it.label },
                                     selected = driveMode?.label ?: "Default",
                                     firstFocus = firstChipFocus,
@@ -1769,6 +1764,7 @@ internal fun ConsoleShelfDetail(
                             item(key = "options-emulator") {
                                 ConsoleUnderlineChoice(
                                     label = "Default emulator",
+                                    description = "Used when a game has no override",
                                     options = (listOf(system.defaultEmulator) + system.alternates).distinct(),
                                     selected = emulatorLabel,
                                     firstFocus = null,
@@ -1864,6 +1860,7 @@ internal fun ConsoleShelfDetail(
                             item(key = "options-tile") {
                                 ConsoleUnderlineChoice(
                                     label = "Tile width",
+                                    description = "How wide each game tile sits",
                                     options = listOf("1x", "2x", "3x"),
                                     selected = "${tileSpan}x",
                                     firstFocus = null,
@@ -2101,31 +2098,51 @@ internal fun ConsoleUnderlineChoice(
     selected: String,
     firstFocus: androidx.compose.ui.focus.FocusRequester?,
     onSelect: (String) -> Unit,
+    description: String = "",
 ) {
     val accent = LocalAccentColor.current
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text(label, style = sans(14f, 700, OverclockedColors.TextPrimary))
-        Spacer(Modifier.height(6.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    var rowFocused by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .onFocusChanged { rowFocused = it.hasFocus }
+            .background(if (rowFocused) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .drawBehind {
+                if (rowFocused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
+            }
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = sans(16f, 700, OverclockedColors.TextPrimary))
+            if (description.isNotBlank()) Text(description, style = sans(12f, 500, OverclockedColors.TextMuted))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             options.forEachIndexed { index, option ->
                 val on = option == selected
-                Text(
-                    option,
-                    style = sans(15f, 700, if (on) accent else OverclockedColors.TextMuted),
-                    modifier = Modifier
-                        .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
-                        .clickable { onSelect(option) }
-                        .padding(bottom = 6.dp)
-                        .then(
-                            if (on) Modifier.drawBehind {
-                                drawRect(
-                                    accent,
-                                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
-                                    size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()),
-                                )
-                            } else Modifier
-                        ),
-                )
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.overclocked.launcher.ui.theme.LocalFocusOutlineStyle provides com.overclocked.launcher.data.FocusOutlineStyle.CORNERS
+                ) {
+                    Text(
+                        option,
+                        style = sans(15f, 600, if (on) accent else OverclockedColors.TextMuted),
+                        modifier = Modifier
+                            .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                            .focusOutline(cornerRadius = 4.dp, outset = 3.dp)
+                            .clickable { onSelect(option) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .then(
+                                if (on) Modifier.drawBehind {
+                                    drawRect(
+                                        accent,
+                                        topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
+                                        size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()),
+                                    )
+                                } else Modifier
+                            ),
+                    )
+                }
             }
         }
     }

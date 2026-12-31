@@ -78,6 +78,7 @@ fun PlaylistsSection(
     /** B63: installed apps, so favorited apps join Favorites as "app:<package>" entries. */
     installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
     onLaunchGame: (GameEntry) -> Unit,
+    onOpenGame: (GameEntry) -> Unit = onLaunchGame,
     onCreatePlaylist: (String) -> Unit,
     onRenamePlaylist: (Playlist, String) -> Unit,
     onDeletePlaylist: (Playlist) -> Unit,
@@ -189,10 +190,12 @@ fun PlaylistsSection(
                 allGames = games,
                 playtime = playtime,
                 gameArtwork = gameArtwork,
+                gameMetadata = gameMetadata,
+                userName = userName,
                 onOpenCollection = onOpenCollection,
                 onSurprise = {
                     val pick = games.randomOrNull()
-                    if (pick != null) onLaunchGame(pick)
+                    if (pick != null) onOpenGame(pick)
                 },
                 onNewPlaylist = { newPlaylistOpen = true },
                 onPlaylistOptions = { playlist -> playlistMenuTarget = playlist },
@@ -200,7 +203,7 @@ fun PlaylistsSection(
                 onRegisterEntryClaim = onRegisterEntryClaim,
                 openCollection = (listOf(favorites) + collections).firstOrNull { it.key == selectedCollectionKey },
                 onCloseIssue = onCloseCollection,
-                onOpenGame = onLaunchGame,
+                onOpenGame = onOpenGame,
                 onLaunchGame = onLaunchGame,
                 modifier = Modifier.fillMaxSize(),
             )

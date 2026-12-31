@@ -60,17 +60,24 @@ class ArtworkLoad(val bitmap: ImageBitmap?, val settled: Boolean) {
 internal fun decodeArtwork(context: Context, path: String, maxDim: Int): Bitmap? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     val isUri = path.startsWith("content://")
+    val asset = path.removePrefix("asset://").takeIf { path.startsWith("asset://") }
     val uri = if (isUri) Uri.parse(path) else null
-    if (uri != null) context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    else BitmapFactory.decodeFile(path, bounds)
+    when {
+        asset != null -> context.assets.open(asset).use { BitmapFactory.decodeStream(it, null, bounds) }
+        uri != null -> context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        else -> BitmapFactory.decodeFile(path, bounds)
+    }
     val sample = decodeSampleSize(maxOf(bounds.outWidth, bounds.outHeight), maxDim)
     val opts = BitmapFactory.Options().apply {
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.ARGB_8888
         inScaled = false
     }
-    if (uri != null) context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
-    else BitmapFactory.decodeFile(path, opts)
+    when {
+        asset != null -> context.assets.open(asset).use { BitmapFactory.decodeStream(it, null, opts) }
+        uri != null -> context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        else -> BitmapFactory.decodeFile(path, opts)
+    }
 }.getOrNull()
 
 /**

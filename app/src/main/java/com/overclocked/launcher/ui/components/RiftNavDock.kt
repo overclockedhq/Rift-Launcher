@@ -292,6 +292,7 @@ private fun NavTitle(
         Modifier
             .wrapContentWidth()
             .height((58f * scale).dp)
+            .offset(y = (-6f * scale).dp)
     }
     Box(boxMod, contentAlignment = when {
         middle -> Alignment.Center
@@ -491,10 +492,7 @@ private fun NavTab(
     ) {
         Box(
             Modifier
-                .requiredSize(48.dp)
-                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-                .focusOutline()
-                .clickable(onClickLabel = label, onClick = onClick),
+                .requiredSize(48.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             Box(
@@ -505,7 +503,10 @@ private fun NavTab(
                         translationY = iconLift
                         scaleX = iconScale
                         scaleY = iconScale
-                    },
+                    }
+                    .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                    .focusOutline(cornerRadius = 4.dp, outset = 2.dp)
+                    .clickable(onClickLabel = label, onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
                 NavGlyph(index = index, color = Color.Black.copy(alpha = 0.7f), stroke = stroke, modifier = Modifier.offset(y = (1f * scale).dp))
