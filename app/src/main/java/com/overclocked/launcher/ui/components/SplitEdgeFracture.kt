@@ -595,10 +595,13 @@ internal object SplitEdgeFracture {
         }
         clipPath(clip) {
             if (seep > 0.001f) {
-                fun blob(cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float) {
+                fun blob(cx: Float, cy: Float, rx: Float, ry: Float, alpha: Float, fade: Float) {
                     drawOval(
                         brush = androidx.compose.ui.graphics.Brush.radialGradient(
-                            colors = listOf(accent.copy(alpha = alpha * seep), Color.Transparent),
+                            colorStops = arrayOf(
+                                0f to accent.copy(alpha = alpha * seep),
+                                fade to Color.Transparent,
+                            ),
                             center = Offset(cx, cy),
                             radius = max(rx, ry),
                         ),
@@ -606,24 +609,26 @@ internal object SplitEdgeFracture {
                         size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f),
                     )
                 }
-                blob(ox, oy, geo.w * 0.15f, geo.h * 0.65f, 0.40f)
-                blob(ox + geo.w, oy + geo.h * 0.12f, geo.w * 0.18f, geo.h * 0.60f, 0.36f)
-                blob(ox + geo.w * 0.94f, oy + geo.h, geo.w * 0.18f, geo.h * 0.65f, 0.38f)
-                blob(ox, oy + geo.h * 0.92f, geo.w * 0.16f, geo.h * 0.60f, 0.30f)
+                blob(ox, oy, geo.w * 0.15f, geo.h * 0.65f, 0.40f, 0.75f)
+                blob(ox + geo.w, oy + geo.h * 0.12f, geo.w * 0.18f, geo.h * 0.60f, 0.36f, 0.78f)
+                blob(ox + geo.w * 0.94f, oy + geo.h, geo.w * 0.18f, geo.h * 0.65f, 0.38f, 0.75f)
+                blob(ox, oy + geo.h * 0.92f, geo.w * 0.16f, geo.h * 0.60f, 0.30f, 0.75f)
             }
             if (edge > 0.001f) {
-                drawRoundRect(
-                    color = accent.copy(alpha = 0.35f * edge),
-                    topLeft = Offset(ox, oy),
-                    size = androidx.compose.ui.geometry.Size(geo.w, geo.h),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(geo.radius, geo.radius),
-                    style = Stroke(width = 8f * geo.unit),
-                )
+                val inset = Path().apply {
+                    addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            ox, oy, ox + geo.w, oy + geo.h,
+                            androidx.compose.ui.geometry.CornerRadius(geo.radius, geo.radius),
+                        ),
+                    )
+                }
+                drawGlowStroke(inset, accent, 8f * geo.unit, 0.35f * edge, 70f * geo.unit)
             }
         }
     }
 
-    private fun DrawScope.drawGlow(path: Path, color: Color, alpha: Float, blur: Float) {
+    fun DrawScope.drawGlow(path: Path, color: Color, alpha: Float, blur: Float) {
         if (alpha <= 0.001f) return
         if (blur > 0.4f && Build.VERSION.SDK_INT >= 31) {
             drawIntoCanvas { canvas ->
@@ -640,7 +645,7 @@ internal object SplitEdgeFracture {
         }
     }
 
-    private fun DrawScope.drawGlowStroke(path: Path, color: Color, width: Float, alpha: Float, blur: Float) {
+    fun DrawScope.drawGlowStroke(path: Path, color: Color, width: Float, alpha: Float, blur: Float) {
         if (alpha <= 0.001f) return
         if (blur > 0.4f && Build.VERSION.SDK_INT >= 31) {
             drawIntoCanvas { canvas ->

@@ -261,17 +261,38 @@ internal object ResumeLaunch {
             )
         }
         clipPath(card) {
-            if (art != null) {
-                drawImage(
-                    art,
-                    dstOffset = IntOffset(x.roundToInt(), y.roundToInt()),
-                    dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
-                )
-            } else {
-                drawRect(Color(0xFF17151C), topLeft = Offset(x, y), size = Size(w, h))
+            val cover = art ?: home
+            if (cover != null) {
+                val src = if (art != null) {
+                    null
+                } else {
+                    android.graphics.Rect(
+                        start.left.roundToInt().coerceAtLeast(0),
+                        start.top.roundToInt().coerceAtLeast(0),
+                        start.right.roundToInt().coerceAtMost(cover.width),
+                        start.bottom.roundToInt().coerceAtMost(cover.height),
+                    )
+                }
+                if (src != null && src.width() > 0 && src.height() > 0) {
+                    drawImage(
+                        cover,
+                        srcOffset = IntOffset(src.left, src.top),
+                        srcSize = IntSize(src.width(), src.height()),
+                        dstOffset = IntOffset(x.roundToInt(), y.roundToInt()),
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                    )
+                } else {
+                    drawImage(
+                        cover,
+                        dstOffset = IntOffset(x.roundToInt(), y.roundToInt()),
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1)),
+                    )
+                }
             }
             val contentAlpha = 1f - phase(ms, 250f, 510f, androidx.compose.animation.core.Easing { SplitEdgeFracture.inOut(it) })
-            if (contentAlpha < 1f) drawRect(Color(0xFF17151C).copy(alpha = 1f - contentAlpha), topLeft = Offset(x, y), size = Size(w, h))
+            if (cover != null && contentAlpha < 1f) {
+                drawRect(Color(0xFF17151C).copy(alpha = 1f - contentAlpha), topLeft = Offset(x, y), size = Size(w, h))
+            }
             val edgeAlpha = (0.25f + 0.55f * split) * flare * (1f - flood * 0.35f)
             if (edgeAlpha > 0.01f) {
                 drawRoundRect(
@@ -343,7 +364,8 @@ internal object ResumeLaunch {
                 addLine(bridge.line, bridge.anchors, f, true)
             }
             drawPath(dark, Color(0xFF0D0B10).copy(alpha = 0.90f * crackAlpha))
-            drawPath(glow, colors.Energy.copy(alpha = 0.28f * SplitEdgeFracture.lerp(0.55f, 1f, flare) * crackAlpha))
+            val glowAlpha = SplitEdgeFracture.lerp(0.80f, 1f, flare) * crackAlpha
+            with(SplitEdgeFracture) { drawGlow(glow, colors.Energy, glowAlpha, geo.tier.blur) }
             drawPath(base, colors.Energy.copy(alpha = crackAlpha))
             drawPath(edge, colors.Edge.copy(alpha = 0.8f * crackAlpha))
             drawPath(wide, colors.Energy.copy(alpha = SplitEdgeFracture.lerp(focus0, 1f, flare) * crackAlpha))
@@ -357,7 +379,9 @@ internal object ResumeLaunch {
                     val tail = SplitEdgeFracture.clamp(head - 0.42f)
                     val m = mappedLine(line, prepared.anchors[geo.lines.indexOf(line)], 1f)
                     val pulse = SplitEdgeFracture.centerline(m, tail, head)
-                    drawPath(pulse, colors.Energy.copy(alpha = ra), style = Stroke(geo.tier.width * th * 5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    with(SplitEdgeFracture) {
+                        drawGlowStroke(pulse, colors.Energy, geo.tier.width * th * 5f, ra, geo.tier.blur)
+                    }
                     drawPath(pulse, colors.Hot.copy(alpha = ra * 0.95f), style = Stroke(max(1.5f * unit, geo.tier.width * th * 0.85f), cap = StrokeCap.Round))
                 }
             }
@@ -392,10 +416,11 @@ internal object ResumeLaunch {
         }
         val reveal = phase(ms, 650f, 880f, Reveal)
         if (reveal > 0f) {
-            drawRect(Color.Black, alpha = 0f)
-            // Veil fades as the app takes the screen. The overlay owns the
-            // actual window alpha; in-window drawing fades the veil here.
-            drawRect(veilBrush(colors.Energy, screen.width, screen.height), alpha = (1f - reveal) * veilIn.coerceAtLeast(if (ms >= 620f) 1f else veilIn))
+            drawRect(Color(0xFF121116), alpha = reveal)
+            drawRect(
+                veilBrush(colors.Energy, screen.width, screen.height),
+                alpha = (1f - reveal) * veilIn.coerceAtLeast(if (ms >= 620f) 1f else veilIn),
+            )
         }
     }
 }

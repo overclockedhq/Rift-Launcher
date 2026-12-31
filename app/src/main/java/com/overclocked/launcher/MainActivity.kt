@@ -95,6 +95,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlin.coroutines.resume
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -1100,6 +1102,8 @@ fun LauncherApp(
         resumeUi.diveHolding = false
         resumeUi.diveTargetKey = null
         resumeUi.diveBounds = null
+        resumeUi.diveHome = null
+        resumeUi.diveArt = null
         scope.launch {
             resumeUi.diveProgress.snapTo(0f)
             resumeUi.diveFade.snapTo(1f)
@@ -4691,6 +4695,32 @@ fun LauncherApp(
      * immediately. The session is marked resumed, never
      * restarted, so playtime stays one continuous session.
      */
+    suspend fun captureDiveFrame(state: com.overclocked.launcher.ui.components.ResumeUiState) {
+        val activityWindow = (context as android.app.Activity).window
+        val decor = activityWindow.decorView
+        if (decor.width <= 0 || decor.height <= 0) return
+        val bitmap = android.graphics.Bitmap.createBitmap(decor.width, decor.height, android.graphics.Bitmap.Config.ARGB_8888)
+        val ok = kotlinx.coroutines.suspendCancellableCoroutine<Boolean> { cont ->
+            android.view.PixelCopy.request(activityWindow, bitmap, { result ->
+                if (cont.isActive) cont.resume(result == android.view.PixelCopy.SUCCESS)
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        }
+        if (!ok) {
+            bitmap.recycle()
+            return
+        }
+        val home = bitmap.asImageBitmap()
+        state.diveHome = home
+        val bounds = state.diveBounds
+        if (bounds != null) {
+            val left = bounds.left.toInt().coerceIn(0, bitmap.width - 1)
+            val top = bounds.top.toInt().coerceIn(0, bitmap.height - 1)
+            val width = bounds.width.toInt().coerceIn(1, bitmap.width - left)
+            val height = bounds.height.toInt().coerceIn(1, bitmap.height - top)
+            state.diveArt = android.graphics.Bitmap.createBitmap(bitmap, left, top, width, height).asImageBitmap()
+        }
+    }
+
     fun startResumeDive(targetKey: String, pkg: String, game: GameEntry?) {
         if (resumeUi.diveActive) return
         val session = resumeUi.session ?: return
@@ -4723,6 +4753,17 @@ fun LauncherApp(
             resumeUi.diveSeed = targetKey
             resumeUi.diveFocus0 = 1f
             resumeUi.diveElapsedMs = 0f
+            val bounds = resumeUi.diveBounds
+            if (bounds != null) {
+                val unitGuess = (resumeUi.rootSize.width.takeIf { it > 0 } ?: 1920) / 1920f
+                resumeUi.diveVariant = when {
+                    bounds.width > bounds.height * 2.2f -> com.overclocked.launcher.ui.components.IndicatorVariant.BANNER
+                    minOf(bounds.width, bounds.height) < 140f * unitGuess -> com.overclocked.launcher.ui.components.IndicatorVariant.ICON
+                    else -> com.overclocked.launcher.ui.components.IndicatorVariant.FULL
+                }
+                resumeUi.diveRadiusPx = 12f * unitGuess
+            }
+            captureDiveFrame(resumeUi)
             resumeUi.diveProgress.snapTo(0f)
             resumeUi.diveFade.snapTo(1f)
             resumeUi.diveHolding = false

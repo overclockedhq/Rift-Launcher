@@ -3,9 +3,18 @@ package com.overclocked.launcher.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -19,6 +28,9 @@ import com.android.resources.ScreenOrientation
 import com.overclocked.launcher.data.BuiltInThemes
 import com.overclocked.launcher.data.applyLiveTokens
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.OverclockedTypography
+import com.overclocked.launcher.ui.theme.overclockedColorScheme
+import androidx.compose.material3.MaterialTheme
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -94,7 +106,11 @@ class ResumeCrackRenderTest {
 
     private fun launchShot(name: String, ms: Float) {
         paparazzi.snapshot(name) {
-            CompositionLocalProvider(LocalAccentColor provides Color(0xFFE05C5C)) {
+            CompositionLocalProvider(
+                LocalAccentColor provides Color(0xFFE05C5C),
+                LocalResumePreview provides ResumePreview(timeSec = 2.4f, focus = 1f, progress = 1f, reduced = true),
+            ) {
+                MaterialTheme(colorScheme = overclockedColorScheme(Color(0xFFE05C5C)), typography = OverclockedTypography) {
                 val state = ResumeUiState().apply {
                     diveActive = true
                     diveBounds = Rect(38f, 61f, 38f + 756f, 61f + 177f)
@@ -106,16 +122,53 @@ class ResumeCrackRenderTest {
                     diveFocus0 = 1f
                 }
                 Box(Modifier.fillMaxSize().background(Color(0xFF121116))) {
+                    LaunchHomeBackdrop()
                     Canvas(Modifier.fillMaxSize()) {
-                        drawRect(Color(0xFF1A1420))
-                        drawRect(
-                            Color(0xFF2A2030),
-                            topLeft = androidx.compose.ui.geometry.Offset(38f, 61f),
-                            size = androidx.compose.ui.geometry.Size(756f, 177f),
-                        )
                         drawLaunchScene(state, riftResumePalette(Color(0xFFE05C5C)), 832f / 1920f)
                     }
                 }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LaunchHomeBackdrop() {
+    Column(Modifier.fillMaxSize().padding(horizontal = canvasPx(38f))) {
+        Row(Modifier.fillMaxWidth().height(canvasPx(88f)), verticalAlignment = Alignment.CenterVertically) {
+            Text("Good evening, TournamentChris", style = kitTitle(30f, 500))
+            Spacer(Modifier.width(canvasPx(24f)))
+            Text("Home", style = kitSans(17f, 500, Color(0xFF8F8D99)))
+        }
+        Box(Modifier.fillMaxWidth().height(canvasPx(408f)).homeKitSurface()) {
+            KitJumpFace(
+                12, 3, "Moonlight", "Pick up right where you left off", true, null,
+                emptyList(),
+                "Resume",
+            )
+            RunningIndicator(
+                modifier = Modifier.fillMaxSize(),
+                variant = IndicatorVariant.BANNER,
+                focused = true,
+                seed = "Moonlight",
+            )
+        }
+        Spacer(Modifier.height(canvasPx(16f)))
+        Row(Modifier.fillMaxWidth().height(canvasPx(280f))) {
+            Box(Modifier.weight(1f).padding(canvasPx(8f)).homeKitSurface()) {
+                KitGameFace(3, 3, "Alan Wake", "Xbox 360", "", null)
+            }
+            Box(Modifier.weight(1f).padding(canvasPx(8f)).homeKitSurface()) {
+                KitGameFace(3, 3, "Black Flag", "Xbox 360", "", null)
+                RunningIndicator(Modifier.fillMaxSize(), seed = "Black Flag", focused = false)
+            }
+            Box(Modifier.weight(1f).padding(canvasPx(8f)).homeKitSurface()) {
+                KitGameFace(3, 3, "Borderlands 2", "Steam / PC", "", null)
+            }
+            Box(Modifier.weight(1f).padding(canvasPx(8f)).homeKitSurface()) {
+                KitAppFace(2, 2, "Moonlight", "Running", null)
+                RunningIndicator(Modifier.fillMaxSize(), variant = IndicatorVariant.ICON, seed = "Moonlight")
             }
         }
     }
