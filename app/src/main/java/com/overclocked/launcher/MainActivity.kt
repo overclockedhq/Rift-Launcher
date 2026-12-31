@@ -237,6 +237,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Shared with the activity key handler so artwork screens can own LB/RB. */
+internal object ArtworkShoulderBus {
+    @Volatile var ownsShoulders: Boolean = false
+}
+
 class MainActivity : ComponentActivity() {
     /**
      * Lock-screen handoff (v0.1.13): the lock screen finishes itself
@@ -401,6 +406,9 @@ class MainActivity : ComponentActivity() {
                 if (event.repeatCount == 0) com.overclocked.launcher.data.UiSounds.playMenuMove()
                 // Dual game view: RB cycles to the next game instead of switching tabs.
                 if (com.overclocked.launcher.data.DualScreenBus.handleCycleKey(1)) return true
+                // Artwork list / picker own the bumpers. Swallow leftovers so
+                // Home / Games / Settings never receive them while those screens are open.
+                if (ArtworkShoulderBus.ownsShoulders) return true
                 nextTabRequests.value += 1
                 return true
             }
@@ -408,6 +416,7 @@ class MainActivity : ComponentActivity() {
                 if (event.repeatCount == 0) com.overclocked.launcher.data.UiSounds.playMenuMove()
                 // Dual game view: LB cycles to the previous game instead of switching tabs.
                 if (com.overclocked.launcher.data.DualScreenBus.handleCycleKey(-1)) return true
+                if (ArtworkShoulderBus.ownsShoulders) return true
                 prevTabRequests.value += 1
                 return true
             }
@@ -2010,7 +2019,7 @@ fun LauncherApp(
     fun cycleTab(direction: Int) {
         // Artwork / Platforms are not tabs — RB/LB returns to the
         // screen they were opened from (v0.1.6).
-        if (screen == Screen.ARTWORK) { screen = artworkReturnTo; return }
+        if (screen == Screen.ARTWORK || artworkBrowserTarget != null || ArtworkShoulderBus.ownsShoulders) return
         if (screen == Screen.PLATFORMS) { screen = platformsReturnTo; return }
         emulatorPickerGame = null
         statDetail = null
@@ -2306,6 +2315,9 @@ fun LauncherApp(
         !(screen == Screen.SETTINGS && fullLayoutSettingsDeep) &&
         (screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS || screen == Screen.SETTINGS)
     androidx.compose.runtime.SideEffect { com.overclocked.launcher.data.applyLiveTokens(riftTheme) }
+    androidx.compose.runtime.SideEffect {
+        ArtworkShoulderBus.ownsShoulders = artworkBrowserTarget != null || screen == Screen.ARTWORK
+    }
     LaunchedEffect(screen, quickSettingsOpen, addWidgetPickerOpen, setupOpen, dockVisible, artworkBrowserTarget, fullLayoutShell) {
         if (fullLayoutShell) return@LaunchedEffect
         if (screen != prevScreen) {

@@ -229,6 +229,7 @@ internal fun RedesignUnderlineTabs(
     modifier: Modifier = Modifier,
     fontPx: Float = 22f,
     gapPx: Float = 28f,
+    underlinePx: Float = 3f,
 ) {
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current
@@ -267,8 +268,8 @@ internal fun RedesignUnderlineTabs(
                 .align(Alignment.BottomStart)
                 .offset(x = underlineX)
                 .width(underlineW)
-                .height(canvasPx(3f))
-                .background(accent, RoundedCornerShape(canvasPx(3f))),
+                .height(canvasPx(underlinePx))
+                .background(accent, RoundedCornerShape(canvasPx(underlinePx))),
         )
     }
 }
