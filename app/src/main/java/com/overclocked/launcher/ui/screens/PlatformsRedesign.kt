@@ -112,6 +112,8 @@ internal fun PlatformsRedesign(
         }
         val open = detail
         val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+        @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
+        androidx.compose.animation.SharedTransitionLayout(Modifier.weight(1f)) {
         androidx.compose.animation.AnimatedContent(
             targetState = open,
             transitionSpec = {
@@ -124,7 +126,7 @@ internal fun PlatformsRedesign(
                     )
             },
             label = "platform-open",
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxSize(),
         ) { shownDetail ->
         val open = shownDetail
         if (open == null) {
@@ -148,7 +150,20 @@ internal fun PlatformsRedesign(
                                 .clickable { detail = system },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.width(canvasPx(56f)).height(canvasPx(56f)).background(Color(0xFF1C1B21))) {
+                            Box(
+                                Modifier
+                                    .width(canvasPx(56f))
+                                    .height(canvasPx(56f))
+                                    .background(Color(0xFF1C1B21))
+                                    .then(
+                                        with(this@SharedTransitionLayout) {
+                                            Modifier.sharedElement(
+                                                rememberSharedContentState(key = "platform-art-${system.name}"),
+                                                animatedVisibilityScope = this@AnimatedContent,
+                                            )
+                                        }
+                                    ),
+                            ) {
                                 if (art != null) Image(art, system.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             }
                             Spacer(Modifier.width(canvasPx(12f)))
@@ -176,7 +191,20 @@ internal fun PlatformsRedesign(
             Row(Modifier.fillMaxSize()) {
                 val context = LocalContext.current
                 val art = rememberArtworkBitmap(context, consoleArtwork[open.name], 720)
-                Box(Modifier.width(canvasPx(520f)).fillMaxHeight().background(Color(0xFF1C1B21))) {
+                Box(
+                    Modifier
+                        .width(canvasPx(520f))
+                        .fillMaxHeight()
+                        .background(Color(0xFF1C1B21))
+                        .then(
+                            with(this@SharedTransitionLayout) {
+                                Modifier.sharedElement(
+                                    rememberSharedContentState(key = "platform-art-${open.name}"),
+                                    animatedVisibilityScope = this@AnimatedContent,
+                                )
+                            }
+                        ),
+                ) {
                     if (art != null) Image(art, open.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 }
                 Column(Modifier.weight(1f).padding(start = canvasPx(28f)).verticalScroll(rememberScrollState())) {
@@ -231,6 +259,7 @@ internal fun PlatformsRedesign(
                     Text("Scrape missing", style = redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onScrapeConsole(open) })
                 }
             }
+        }
         }
         }
         Spacer(Modifier.height(bottomClearance))

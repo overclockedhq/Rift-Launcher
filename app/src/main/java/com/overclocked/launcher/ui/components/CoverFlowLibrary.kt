@@ -228,11 +228,15 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
         val hostW = with(density) { maxWidth.toPx() }
         val hostH = with(density) { maxHeight.toPx() }
         val p = frame.progress
-        val endW = hostW * 0.41f
-        val left = frame.startLeftPx * (1f - p)
-        val top = frame.startTopPx * (1f - p)
+        val scale = min(hostW / 1920f, hostH / 1080f)
+        val endLeft = 64f * scale
+        val endTop = 112f * scale
+        val endW = 590f * scale
+        val endH = 826f * scale
+        val left = frame.startLeftPx + (endLeft - frame.startLeftPx) * p
+        val top = frame.startTopPx + (endTop - frame.startTopPx) * p
         val w = frame.startWidthPx + (endW - frame.startWidthPx) * p
-        val h = frame.startHeightPx + (hostH - frame.startHeightPx) * p
+        val h = frame.startHeightPx + (endH - frame.startHeightPx) * p
         // Scrim: covers the whole window behind the dock/status
         // bar. Clicks in the bottom strip land here (the tab
         // content no longer covers it); Cover Flow's in-place
@@ -809,9 +813,11 @@ fun CoverFlowLibrary(
                 (rootHeightPx - contentBounds!!.bottom).coerceAtLeast(0f)
             else with(density) { 12.dp.toPx() }
             val screenH = hPx + topInsetPx + bottomInsetPx
-            val endW = wPx * 0.41f
-            val endH = screenH
-            val endTop = -topInsetPx
+            val detailScale = min(wPx / 1920f, screenH / 1080f)
+            val endW = 590f * detailScale
+            val endH = 826f * detailScale
+            val endTop = 112f * detailScale - topInsetPx
+            val endLeft = 64f * detailScale - (contentBounds?.left ?: 0f)
             // The detail art starts exactly where the frozen
             // carousel cover sits and grows to the live end size.
             // 0.5.9 jump fix: the start rect comes from the
@@ -826,7 +832,7 @@ fun CoverFlowLibrary(
             val startY = if (frozen != null) frozen[1] - topInsetPx else effectiveGeo.top
             val startW = frozen?.get(2) ?: effectiveGeo.coverW
             val startH = frozen?.get(3) ?: effectiveGeo.coverH
-            val left = startX + (0f - startX) * p
+            val left = startX + (endLeft - startX) * p
             val topY = startY + (endTop - startY) * p
             val w = startW + (endW - startW) * p
             val h = startH + (endH - startH) * p
@@ -893,7 +899,7 @@ fun CoverFlowLibrary(
             // from 9.5% off the top to detailBottomClearance off
             // the bottom (mockup top proportion; the bottom now
             // reaches into the reclaimed strip, Dec 19).
-            val panelStart = with(density) { (wPx * 0.355f).toDp() }
+            val panelStart = with(density) { (726f * detailScale).toDp() }
             val panelEnd = with(density) { (wPx * 0.045f).toDp() }
             // The mockup's 9.5% top sits above this container's
             // top edge (the status-pill zone), so the column is
@@ -1326,6 +1332,9 @@ internal fun CoverFlowDetailPanel(
     var pinnedLocal by remember(game.id) { mutableStateOf(false) }
     val menuOpenState = androidx.compose.runtime.rememberUpdatedState(menuOpen)
     val m = menuProgress
+    val slideDensity = androidx.compose.ui.platform.LocalDensity.current
+    val detailSlidePx = with(slideDensity) { canvasPx(100f).toPx() }
+    val optionsSlidePx = with(slideDensity) { canvasPx(120f).toPx() }
 
     var panelHasFocus by remember { mutableStateOf(false) }
     var menuHasFocus by remember { mutableStateOf(false) }
@@ -1656,7 +1665,7 @@ internal fun CoverFlowDetailPanel(
                         .focusGroup()
                         .graphicsLayer {
                             alpha = 1f - m
-                            translationX = -100.dp.toPx() * m * 0.55f
+                            translationX = -detailSlidePx * m
                             scaleX = 1f
                             scaleY = 1f
                         }
@@ -1683,7 +1692,7 @@ internal fun CoverFlowDetailPanel(
                         .onFocusChanged { menuHasFocus = it.hasFocus }
                         .graphicsLayer {
                             alpha = m
-                            translationX = 120.dp.toPx() * (1f - m) * 0.55f
+                            translationX = optionsSlidePx * (1f - m)
                         }
                 ) {
                     DetailYMenu(

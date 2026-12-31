@@ -10,6 +10,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.focusable
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -391,6 +392,15 @@ fun ArtworkBrowserScreen(
         ),
         label = "art-shimmer-value",
     )
+    val scan by shimmerTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)),
+            androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "art-scan",
+    )
     val applyScale by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (applyPulse > 0 && !reduce) 1.04f else 1f,
         animationSpec = androidx.compose.animation.core.tween(if (reduce) 0 else 600, easing = com.overclocked.launcher.ui.components.RedesignEase),
@@ -522,6 +532,7 @@ fun ArtworkBrowserScreen(
                     }
                     Text(if (md == null) "Fetch metadata" else "Refresh metadata", style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onFetchMetadata?.invoke() })
                 } else {
+                    Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.foundation.text.BasicTextField(
                             value = query,
@@ -530,16 +541,31 @@ fun ArtworkBrowserScreen(
                             textStyle = com.overclocked.launcher.ui.components.redesignBody(16f, 500),
                             modifier = Modifier.weight(1f).padding(bottom = 6.dp).drawBehind {
                                 drawLine(Color.White.copy(alpha = 0.18f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 2f)
-                                if (searching && !reduce) {
-                                    val x = size.width * shimmer
-                                    drawLine(accent, androidx.compose.ui.geometry.Offset(x, size.height), androidx.compose.ui.geometry.Offset((x + size.width * 0.18f).coerceAtMost(size.width), size.height), 3f)
-                                }
                             },
                         )
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
                         Text(if (searching) "Searching…" else "Search", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 700, accent), modifier = Modifier.clickable { runSearch(query) })
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
                         Text(if (showPreview) "Hide preview" else "Show preview", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600), modifier = Modifier.clickable { showPreview = !showPreview })
+                    }
+                    if (searching && !reduce) {
+                        val scanDensity = androidx.compose.ui.platform.LocalDensity.current
+                        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(2.dp).clipToBounds()) {
+                            val bar = maxWidth * 0.35f
+                            val travel = with(scanDensity) { (maxWidth * (-0.35f + scan * 1.40f)).toPx() }
+                            Box(
+                                Modifier
+                                    .width(bar)
+                                    .height(2.dp)
+                                    .graphicsLayer { translationX = travel }
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                            listOf(Color.Transparent, accent, Color.Transparent),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
                     }
                     Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
                     when {

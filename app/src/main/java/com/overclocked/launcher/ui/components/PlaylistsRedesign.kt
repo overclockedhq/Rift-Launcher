@@ -98,12 +98,8 @@ internal fun PlaylistsRedesign(
     val coverFocus = remember { FocusRequester() }
     val reduce = LocalReduceEffects.current
     val accent = LocalAccentColor.current
-    var turning by remember { mutableStateOf(false) }
-    val turn by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (turning) 1f else 0f,
-        animationSpec = tween(if (reduce) 0 else 430, easing = RedesignEase),
-        label = "issue-turn",
-    )
+    val turn = remember { androidx.compose.animation.core.Animatable(0f) }
+    var returning by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     fun openIssue() {
         val current = issue ?: return
@@ -118,12 +114,25 @@ internal fun PlaylistsRedesign(
         if (reduce) {
             onOpenCollection(collection)
         } else {
-            turning = true
             scope.launch {
-                kotlinx.coroutines.delay(430)
+                turn.animateTo(1f, tween(430, easing = RedesignEase))
                 onOpenCollection(collection)
-                turning = false
+                turn.snapTo(0f)
             }
+        }
+    }
+    fun closeIssue() {
+        if (reduce) {
+            onCloseIssue()
+            return
+        }
+        scope.launch {
+            returning = true
+            onCloseIssue()
+            turn.snapTo(1f)
+            turn.animateTo(0f, tween(430, easing = RedesignEase))
+            returning = false
+            runCatching { coverFocus.requestFocus() }
         }
     }
 
@@ -136,7 +145,7 @@ internal fun PlaylistsRedesign(
     LaunchedEffect(Unit) {
         onRegisterEntryClaim { runCatching { coverFocus.requestFocus(); true }.getOrDefault(false) }
     }
-    BackHandler(enabled = openCollection != null) { onCloseIssue() }
+    BackHandler(enabled = openCollection != null) { closeIssue() }
     BackHandler(enabled = openCollection == null) { onBack() }
 
     if (issue == null) {
@@ -155,7 +164,8 @@ internal fun PlaylistsRedesign(
                     artPath = issue.games.firstOrNull()?.let { gameArtwork[it.id] },
                     focusRequester = coverFocus,
                     onOpen = { openIssue() },
-                    turn = turn,
+                    turn = turn.value,
+                    returning = returning,
                     modifier = Modifier.weight(0.8f),
                 )
                 Column(Modifier.weight(0.8f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(canvasPx(4f))) {
@@ -248,6 +258,7 @@ private fun IssueCover(
     focusRequester: FocusRequester,
     onOpen: () -> Unit,
     turn: Float = 0f,
+    returning: Boolean = false,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -263,14 +274,14 @@ private fun IssueCover(
                 .onFocusChanged { focused = it.isFocused }
                 .redesignFocusLift(focused, 8f, 1.025f)
                 .graphicsLayer {
-                    val lift = if (turn < 0.35f) turn / 0.35f else 1f
-                    translationY = -22f * lift
-                    val scale = 1f + 0.07f * lift + 0.21f * ((turn - 0.35f).coerceAtLeast(0f) / 0.65f)
-                    scaleX = scale
-                    scaleY = scale
-                    rotationY = -68f * turn
+                    val pose = coverTurnPose(turn, returning)
+                    translationX = pose.x
+                    translationY = pose.y
+                    scaleX = pose.scale
+                    scaleY = pose.scale
+                    rotationY = pose.rotation
                     cameraDistance = 12f * density
-                    alpha = 1f - 0.35f * turn
+                    alpha = pose.alpha
                 }
                 .clip(RoundedCornerShape(canvasPx(8f)))
                 .background(Color(0xFF1C1B21))
@@ -358,4 +369,27 @@ private fun IssueContents(
 private fun issueNumber(issue: RackIssue, playtime: Map<String, PlaytimeEntry>): String {
     val sessions = issue.games.sumOf { playtime["game:${it.id}"]?.sessions ?: 0 }.coerceAtLeast(1)
     return "%03d".format(sessions)
+}
+
+private data class CoverTurnPose(val x: Float, val y: Float, val scale: Float, val rotation: Float, val alpha: Float)
+
+private fun coverTurnPose(turn: Float, returning: Boolean): CoverTurnPose {
+    val t = turn.coerceIn(0f, 1f)
+    return if (!returning) {
+        if (t <= 0.32f) {
+            val u = if (t <= 0f) 0f else t / 0.32f
+            CoverTurnPose(30f * u, -22f * u, 1f + 0.07f * u, -12f * u, 1f)
+        } else {
+            val u = (t - 0.32f) / 0.68f
+            CoverTurnPose(30f + 120f * u, -22f + 12f * u, 1.07f + 0.21f * u, -12f - 56f * u, 1f - u)
+        }
+    } else {
+        if (t >= 0.68f) {
+            val u = (t - 0.68f) / 0.32f
+            CoverTurnPose(20f + 130f * u, -22f + 12f * u, 1.06f + 0.22f * u, -10f - 58f * u, 1f - u)
+        } else {
+            val u = t / 0.68f
+            CoverTurnPose(20f * u, -22f * u, 1f + 0.06f * u, -10f * u, u.coerceAtLeast(0.001f).let { if (t == 0f) 1f else it })
+        }
+    }
 }

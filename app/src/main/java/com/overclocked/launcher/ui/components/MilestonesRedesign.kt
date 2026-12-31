@@ -87,16 +87,20 @@ internal fun MilestonesRedesign(
     val firstFocus = remember { FocusRequester() }
     val ochq by com.overclocked.launcher.data.Ochq.state.collectAsState()
     var seenUnlocks by remember { mutableStateOf<Set<String>?>(null) }
-    var celebrating by remember { mutableStateOf<Milestones.State?>(null) }
+    val unlockQueue = remember { androidx.compose.runtime.mutableStateListOf<Milestones.State>() }
+    var playingUnlock by remember { mutableStateOf<Milestones.State?>(null) }
     LaunchedEffect(states) {
         val unlockedIds = states.filter { it.unlocked }.map { it.def.id }.toSet()
         val previous = seenUnlocks
         if (previous == null) seenUnlocks = unlockedIds
         else {
-            val fresh = states.firstOrNull { it.unlocked && it.def.id !in previous }
-            if (fresh != null) celebrating = fresh
+            states.filter { it.unlocked && it.def.id !in previous && unlockQueue.none { queued -> queued.def.id == it.def.id } && playingUnlock?.def?.id != it.def.id }
+                .forEach { unlockQueue.add(it) }
             seenUnlocks = unlockedIds
         }
+    }
+    LaunchedEffect(playingUnlock, unlockQueue.size) {
+        if (playingUnlock == null && unlockQueue.isNotEmpty()) playingUnlock = unlockQueue.removeAt(0)
     }
 
     val playedDays = remember(playtime) {
@@ -170,18 +174,12 @@ internal fun MilestonesRedesign(
                     )
                 }
             }
-            celebrating?.let { unlocked ->
-                val bounce = remember { androidx.compose.animation.core.Animatable(0.82f) }
-                LaunchedEffect(unlocked.def.id) {
-                    if (!reduce) {
-                        bounce.snapTo(0.82f)
-                        bounce.animateTo(1.12f, tween(280, easing = RedesignEase))
-                        bounce.animateTo(1f, tween(370, easing = RedesignEase))
-                    } else bounce.snapTo(1f)
-                    kotlinx.coroutines.delay(400)
-                    celebrating = null
-                }
-                Text("Unlocked ${unlocked.def.title}  +${unlocked.def.points}", style = redesignTitle(16f, 700, RedesignOk), modifier = Modifier.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value })
+            playingUnlock?.let { unlocked ->
+                UnlockCelebration(
+                    state = unlocked,
+                    reduce = reduce,
+                    onFinished = { playingUnlock = null },
+                )
             }
             Spacer(Modifier.height(canvasPx(16f)))
             when (section) {
@@ -405,6 +403,58 @@ private fun MilestoneDetail(
                 Text(if (item.unlocked) "Earned" else item.progressText, style = redesignBody(16f, 600, RedesignText))
                 Text("+${item.def.points} pts", style = redesignTitle(18f, 700, LocalAccentColor.current))
             }
+        }
+    }
+}
+
+@Composable
+private fun UnlockCelebration(
+    state: Milestones.State,
+    reduce: Boolean,
+    onFinished: () -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    val ring = remember { androidx.compose.animation.core.Animatable(state.progressFraction.coerceIn(0f, 1f)) }
+    val counted = remember { androidx.compose.animation.core.Animatable(0f) }
+    val bounce = remember { androidx.compose.animation.core.Animatable(1f) }
+    var green by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf(false) }
+    var showLine by remember { mutableStateOf(false) }
+    LaunchedEffect(state.def.id) {
+        if (reduce) {
+            ring.snapTo(1f)
+            green = true
+            checked = true
+            counted.snapTo(state.def.points.toFloat())
+            showLine = true
+        } else {
+            ring.animateTo(1f, tween(900, easing = RedesignEase))
+            green = true
+            checked = true
+            counted.animateTo(state.def.points.toFloat(), tween(500, easing = RedesignEase))
+            showLine = true
+            bounce.snapTo(0.82f)
+            bounce.animateTo(1.12f, tween(358, easing = RedesignEase))
+            bounce.animateTo(1f, tween(292, easing = RedesignEase))
+        }
+        onFinished()
+    }
+    val strokePx = with(androidx.compose.ui.platform.LocalDensity.current) { canvasPx(4f).toPx() }
+    Row(
+        Modifier.graphicsLayer { scaleX = bounce.value; scaleY = bounce.value }.padding(vertical = canvasPx(8f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(canvasPx(54f)), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawArc(Color.White.copy(alpha = 0.08f), -90f, 360f, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+                drawArc(if (green) RedesignOk else accent, -90f, 360f * ring.value, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+            }
+            Text(if (checked) "✓" else "Lock", style = redesignMono(11f, 700, if (checked) RedesignOk else RedesignMuted))
+        }
+        Spacer(Modifier.width(canvasPx(12f)))
+        Column {
+            if (showLine) Text("Unlocked ${state.def.title}", style = redesignTitle(16f, 700, RedesignOk))
+            Text("+${counted.value.toInt()} pts", style = redesignTitle(16f, 700, accent))
         }
     }
 }
