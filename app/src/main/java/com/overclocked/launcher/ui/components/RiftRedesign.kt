@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -120,9 +121,12 @@ internal fun GamesTopBar(
             .padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(78f)),
     ) {
         Row(Modifier.fillMaxWidth().height(canvasPx(92f)), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f).padding(bottom = canvasPx(14f))) {
-                Text(title, style = redesignTitle(42f, 700), maxLines = 1)
-                if (subtitle.isNotBlank()) Text(subtitle, style = redesignBody(16f, 500, RedesignMuted), maxLines = 1)
+            Row(Modifier.weight(1f).padding(bottom = canvasPx(14f)), verticalAlignment = Alignment.Bottom) {
+                Text(title, style = redesignTitle(56f, 700), maxLines = 1)
+                if (subtitle.isNotBlank()) {
+                    Spacer(Modifier.width(canvasPx(16f)))
+                    Text(subtitle, style = redesignBody(19f, 500, RedesignMuted), maxLines = 1, modifier = Modifier.padding(bottom = canvasPx(6f)))
+                }
             }
             if (viewAlpha > 0.01f) {
                 Row(
