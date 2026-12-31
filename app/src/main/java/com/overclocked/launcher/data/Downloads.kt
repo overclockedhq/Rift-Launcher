@@ -219,6 +219,15 @@ object EmulatorCatalog {
             packageName = "dev.asterwake.android"
         ),
         EmulatorEntry(
+            id = "bachata", name = "Bachata S4", systems = "PS4",
+            githubRepo = "JICA98/Bachata-S4", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.bachatas4.android",
+            pcOnly = false,
+            description = "Experimental PS4 emulator for Android. Direct launch starts a title already imported in Bachata.",
+            packageName = "com.bachatas4.android",
+            altPackageName = "com.bachatas4.android.github"
+        ),
+        EmulatorEntry(
             id = "azahar", name = "Azahar", systems = "Nintendo 3DS",
             githubRepo = "azahar-emu/azahar", apkPick = ApkPick.VANILLA,
             fallbackUrl = "https://github.com/azahar-emu/azahar/releases",
@@ -245,6 +254,15 @@ object EmulatorCatalog {
         // Unofficial Android port (SapphireRhodonite, on SSimco's
         // port); the official Cemu team does not endorse it and warns
         // app-store "Cemu" APKs are scams. GitHub releases only.
+        EmulatorEntry(
+            id = "capyps5", name = "CapyPS5", systems = "PS5",
+            githubRepo = "Ghael-V/CapyPS5", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/Ghael-V/CapyPS5/releases",
+            pcOnly = false,
+            description = "PS5 emulator for Android. Opens the app only. GameActivity is not exported.",
+            packageName = "org.capyps5.emulator",
+            altPackageName = "org.capyps5.emulator.debug"
+        ),
         EmulatorEntry(
             id = "cemu", name = "Cemu", systems = "Wii U",
             githubRepo = "SapphireRhodonite/Cemu", apkPick = ApkPick.SINGLE,
@@ -365,6 +383,21 @@ object EmulatorCatalog {
             logoRes = R.drawable.emu_mame4droid,
             packageName = "com.seleuco.mame4d2024",
             altPackageName = "com.seleuco.mame4droid"
+        ),
+        EmulatorEntry(
+            id = "lynx-emu", name = "Lynx.emu", systems = "Atari Lynx",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.explusalpha.LynxEmu",
+            pcOnly = false,
+            packageName = "com.explusalpha.LynxEmu"
+        ),
+        EmulatorEntry(
+            id = "magic-dosbox", name = "Magic DosBox", systems = "DOS",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=bruenor.magicbox",
+            pcOnly = false,
+            description = "DOSBox for Android. Starts games from its own collection, so Rift opens the app only.",
+            packageName = "bruenor.magicbox"
         ),
         EmulatorEntry(
             id = "machlator", name = "Machlator", systems = "Mac games",

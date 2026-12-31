@@ -1051,8 +1051,9 @@ data class PlaySession(
  * [com.overclocked.launcher.data.RomScanner]): [extensions] is the file
  * list a folder scan matches, [defaultEmulator] is the first launch
  * choice and [alternates] are the other emulators offered per game.
- * PC is not a ROM system — PC games launch through DroidDeck and are
- * out of scope for folder scanning.
+ * PC is not a ROM system. PC games launch through DroidDeck and are
+ * out of scope for folder scanning. Mac is the same kind of shelf:
+ * Machlator starts games from its own library.
  *
  * v0.1.5: the full ES-DE sub-ROM-folder set (the Overclocked guides
  * don't publish one explicit folder list, so this follows the
@@ -1106,13 +1107,32 @@ enum class GameSystem(
     MSX("MSX", "RetroArch", emptyList(), listOf("mx1", "mx2", "rom")),
     // v0.3.4: the Steam / PC folder. Its "emulators" are the PC front-ends;
     // GameNative moved here from Xbox 360 (it runs PC games).
-    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck", "Winlator"), emptyList(), isRomSystem = false);
+    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck", "Winlator"), emptyList(), isRomSystem = false),
+    // Appended so saved console order and per-console settings keep their keys.
+    PS4("PS4", "Bachata S4", emptyList(), listOf("pkg", "ps4")),
+    PS5("PS5", "CapyPS5", emptyList(), listOf("pkg", "ps5")),
+    ATARI7800("Atari 7800", "RetroArch", listOf("Lemuroid"), listOf("a78", "bin", "zip")),
+    ATARI_LYNX("Atari Lynx", "RetroArch", listOf("Lynx.emu", "Lemuroid"), listOf("lnx", "lyx", "zip")),
+    ATARI_JAGUAR("Atari Jaguar", "RetroArch", emptyList(), listOf("j64", "jag", "rom", "abs", "cof", "bin", "zip")),
+    VIRTUAL_BOY("Virtual Boy", "RetroArch", emptyList(), listOf("vb", "vboy", "zip")),
+    POKEMON_MINI("Pokemon Mini", "RetroArch", emptyList(), listOf("min", "zip")),
+    THREEDO("3DO", "RetroArch", emptyList(), listOf("iso", "cue", "bin", "chd")),
+    NEOGEO_CD("Neo Geo CD", "RetroArch", emptyList(), listOf("cue", "chd", "iso", "bin")),
+    DOS("DOS", "RetroArch", listOf("Magic DosBox", "Lemuroid"), listOf("zip", "dosz", "exe", "com", "bat", "conf", "iso", "cue", "img", "ima", "m3u")),
+    // Mac games live in Machlator's own library. No ROM folder scan.
+    MAC("Mac", "Machlator", emptyList(), emptyList(), isRomSystem = false);
 
     companion object {
         /** The systems folder scanning covers, in library order. */
         val romSystems: List<GameSystem> = entries.filter { it.isRomSystem }
+
+        /** Non-ROM shelves that stay visible like Steam / PC. */
+        val frontEndSystems: List<GameSystem> = entries.filter { !it.isRomSystem }
     }
 }
+
+/** Short launch note for an emulator that cannot start the selected game. */
+const val OPEN_ONLY_LAUNCH_COPY = "Opens the emulator. Does not start the game."
 
 /**
  * A game in the library.

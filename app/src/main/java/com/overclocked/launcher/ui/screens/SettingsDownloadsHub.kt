@@ -81,7 +81,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class DownloadsHubTab { EMULATORS, DRIVERS, UPDATES }
 
-internal val SYSTEM_TYPE_FILTERS = listOf("All", "Nintendo", "Sony", "Sega", "Arcade", "PC", "Xbox", "Multi-system")
+internal val SYSTEM_TYPE_FILTERS = listOf("All", "Nintendo", "Sony", "Sega", "Atari", "Arcade", "PC", "Xbox", "Multi-system")
 
 internal fun emulatorSystemType(entry: EmulatorEntry): String {
     val systems = entry.systems.lowercase()
@@ -93,8 +93,11 @@ internal fun emulatorSystemType(entry: EmulatorEntry): String {
         "sega" in systems || "genesis" in systems || "dreamcast" in systems || "saturn" in systems || "master system" in systems -> "Sega"
         "nintendo" in systems || "3ds" in systems || "switch" in systems || "wii" in systems ||
             "n64" in systems || "snes" in systems || "gba" in systems || "gamecube" in systems ||
+            "virtual boy" in systems || "pokemon mini" in systems ||
             systems == "nintendo ds" || " ds" in systems -> "Nintendo"
-        "mac" in systems -> "PC"
+        "atari" in systems || "lynx" in systems || "jaguar" in systems || "7800" in systems -> "Atari"
+        "dos" in systems || "mac" in systems -> "PC"
+        "3do" in systems -> "Multi-system"
         "ps" in systems || "psp" in systems || "vita" in systems || "playstation" in systems -> "Sony"
         else -> "Multi-system"
     }

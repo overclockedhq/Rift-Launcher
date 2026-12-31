@@ -47,7 +47,7 @@ object EmulatorPackages {
         ),
         "gamenative" to listOf("app.gamenative"),
         "hakux" to listOf("com.rfandango.haku_x", "com.rfandango.haku_x.debug"),
-        "bachata" to listOf("com.bachatas4.android"),
+        "bachata" to listOf("com.bachatas4.android", "com.bachatas4.android.github"),
         "lemon" to listOf(
             "dev.lemon.lemon_emulator",
             "dev.lemon.lemon_emulator.nightly",
@@ -55,6 +55,8 @@ object EmulatorPackages {
             "dev.legacy.lemon_emulator",
         ),
         "lemuroid" to listOf("com.swordfish.lemuroid", "com.swordfish.lemuroid.debug"),
+        "lynx-emu" to listOf("com.explusalpha.LynxEmu"),
+        "magic-dosbox" to listOf("bruenor.magicbox"),
         "malibridge" to listOf("com.droiddeck.launcher.mali"),
         "machlator" to listOf("com.K1rAQu.Machlator"),
         "mame4droid" to listOf("com.seleuco.mame4d2024", "com.seleuco.mame4droid"),

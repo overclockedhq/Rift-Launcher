@@ -155,6 +155,7 @@ import com.overclocked.launcher.data.DrawerLayout
 import com.overclocked.launcher.data.GameEntry
 import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.GameSystem
+import com.overclocked.launcher.data.OPEN_ONLY_LAUNCH_COPY
 import com.overclocked.launcher.data.GamesViewMode
 import com.overclocked.launcher.data.MetadataAggregator
 import com.overclocked.launcher.data.MetadataCredentials
@@ -4226,11 +4227,19 @@ fun LauncherApp(
         val variants = EmulatorLaunch.variantsFor(emulatorName) ?: return@runCatching false
         val variant = variants.firstOrNull { pkg in it.packages } ?: variants.first()
         // ARMSX3 .ps3 / Vita3K .psvita marker files hold the installed game's title id.
-        val marker = if ((variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
-            (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true))
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
-            }.getOrNull() else null
+        // Bachata DirectLaunchActivity wants the same AAAA00000 id in game_id.
+        val marker = when {
+            game.launchSpec?.startsWith("title:") == true -> game.launchSpec.removePrefix("title:")
+            (variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
+                (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true) ||
+                (variant.kind == EmulatorLaunch.Kind.BACHATA && (
+                    game.fileUri?.endsWith(".ps4", true) == true || game.fileUri?.endsWith(".ps5", true) == true
+                    )) ->
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
+                }.getOrNull()
+            else -> null
+        }
         val specs = EmulatorLaunch.build(variant, pkg, game.fileUri, game.system, game.title, marker).map { spec ->
             if (spec.action.endsWith(".LAUNCH_ROM")) spec.copy(action = "$pkg.LAUNCH_ROM") else spec
         }
@@ -4444,21 +4453,66 @@ fun LauncherApp(
         }
     }
 
+    fun emulatorStartsGame(emulatorName: String, game: GameEntry): Boolean {
+        val entry = DefaultEmulators.entryNamed(emulatorName, EmulatorCatalog.entries)
+        if (entry != null) {
+            val choices = DefaultEmulators.installedChoices(
+                game.system,
+                listOf(entry),
+                entry.knownPackages().toSet(),
+                bundled = emptyList(),
+            )
+            choices.firstOrNull()?.let { return it.opensGame }
+        }
+        return EmulatorLaunch.variantsFor(emulatorName) != null
+    }
+
+    fun launchMacGame(game: GameEntry) {
+        val frontEnd = emulatorChoices[game.id] ?: consoleDefaultEmulators[GameSystem.MAC.name] ?: GameSystem.MAC.defaultEmulator
+        val pkg = emulatorPackage(frontEnd)
+        if (pkg == null) {
+            Toast.makeText(context, "$frontEnd is not installed. Pick Machlator for Mac.", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(context, OPEN_ONLY_LAUNCH_COPY, Toast.LENGTH_LONG).show()
+        launchPackageCold(pkg, trackAs = if (game.id == "MAC:open") null else "game:${game.id}")
+    }
+
+    fun openMachlator() {
+        launchMacGame(
+            GameEntry("MAC:open", "Mac", GameSystem.MAC, listOf(GameSystem.MAC.defaultEmulator)),
+        )
+    }
+
     /** The cold-launch routing: PC front-end, Android app, ROM, or emulator. */
     fun launchGameCold(game: GameEntry) {
         // v0.3.4: Steam / PC folder games launch through their front-end.
         if (game.system == GameSystem.PC) { launchPcGame(game); return }
+        if (game.system == GameSystem.MAC || game.id == "MAC:open") { launchMacGame(game); return }
         // v0.3.4: Android game apps surfaced by Jump back in.
         if (game.id.startsWith("app:")) { launchPackageCold(game.id.removePrefix("app:")); return }
         // Playtime is tracked against the GAME, not the emulator.
         val emulator = emulatorForGame(game)
         val pkg = emulatorPackage(emulator)
         if (pkg != null && launchRomDirect(pkg, emulator, game)) return
-        Toast.makeText(
-            context,
-            "Could not start this game in $emulator.",
-            Toast.LENGTH_LONG,
-        ).show()
+        if (pkg != null) {
+            val openOnly = !emulatorStartsGame(emulator, game) || game.system == GameSystem.PS4
+            Toast.makeText(
+                context,
+                if (openOnly) OPEN_ONLY_LAUNCH_COPY else "Could not start this game in $emulator.",
+                Toast.LENGTH_LONG,
+            ).show()
+            if (openOnly) {
+                launchEmulator(emulator, trackAs = "game:${game.id}")
+                return
+            }
+        } else {
+            Toast.makeText(
+                context,
+                "Could not start this game in $emulator.",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     /**
@@ -4919,7 +4973,7 @@ fun LauncherApp(
         val tappedKey = if (game.id.startsWith("app:")) game.id else "game:${game.id}"
         val tappedPkg = when {
             game.id.startsWith("app:") -> game.id.removePrefix("app:")
-            game.system == GameSystem.PC -> null
+            game.system == GameSystem.PC || game.system == GameSystem.MAC -> null
             else -> emulatorPackage(emulatorForGame(game))
         }
         // Fix #3: the tap gate takes any positive evidence
@@ -7398,6 +7452,7 @@ fun LauncherApp(
                                 }
                             },
                             onOpenDroidDeck = ::openDroidDeck,
+                            onOpenMachlator = ::openMachlator,
                             onBack = { screen = platformsReturnTo },
                             bottomClearance = dockClearance,
                             gameArtwork = gameArtwork,

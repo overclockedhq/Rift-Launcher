@@ -35,6 +35,8 @@ object EmulatorLaunch {
         VITA3K,
         /** X360 Mobile: 0.6+ deep link vs legacy launch activity. */
         X360MOBILE,
+        /** Bachata S4: DirectLaunchActivity starts an imported title by game_id. */
+        BACHATA,
     }
 
     data class Variant(
@@ -176,6 +178,23 @@ object EmulatorLaunch {
     )
     private val SNES9X = listOf(Variant(listOf("com.explusalpha.Snes9xPlus"), listOf("com.imagine.BaseActivity"), VIEW, dataArg = Arg.CONTENT))
     private val MDEMU = listOf(Variant(listOf("com.explusalpha.MdEmu"), listOf("com.imagine.BaseActivity"), VIEW, dataArg = Arg.CONTENT))
+    /** Lynx.emu (Robert Broglia / ExPlusAlpha): same BaseActivity VIEW handoff as MD.emu. */
+    private val LYNXEMU = listOf(Variant(listOf("com.explusalpha.LynxEmu"), listOf("com.imagine.BaseActivity"), VIEW, dataArg = Arg.CONTENT))
+    /**
+     * Bachata S4 official Android 0.2.8 APK: exported DirectLaunchActivity,
+     * no intent filter, game_id extra matching AAAA00000. The title must
+     * already be imported in Bachata. Play package com.bachatas4.android,
+     * GitHub package com.bachatas4.android.github.
+     */
+    private val BACHATA = listOf(
+        Variant(
+            listOf("com.bachatas4.android", "com.bachatas4.android.github"),
+            listOf("com.bachatas4.android.DirectLaunchActivity"),
+            MAIN,
+            extraKey = "game_id",
+            kind = Kind.BACHATA,
+        )
+    )
     // Unofficial Android port (SSimco / SapphireRhodonite); VIEW +
     // content URI per ES-DE/Daijisho. Older builds used info.cemu.Cemu.
     private val CEMU = listOf(Variant(listOf("info.cemu.cemu", "info.cemu.Cemu"), listOf("info.cemu.cemu.emulation.EmulationActivity"), VIEW, dataArg = Arg.CONTENT))
@@ -295,7 +314,7 @@ object EmulatorLaunch {
     /** Emulators that only ever open the app (parked for direct launch).
      *  Winlator mainline has no frontend launch interface (its game
      *  activity is not exported; verified Dec 11, 2026). */
-    val PARKED = setOf("mame4droid", "mame", "winlator")
+    val PARKED = setOf("mame4droid", "mame", "winlator", "capyps5", "machlator", "magicdosbox", "lemuroid")
 
     /** Variants for an emulator display name, or null = open the app only. */
     fun variantsFor(emulatorName: String): List<Variant>? {
@@ -317,6 +336,8 @@ object EmulatorLaunch {
             n.startsWith("mupen64plus") -> MUPEN
             n.startsWith("snes9x") -> SNES9X
             n == "md.emu" || n == "mdemu" -> MDEMU
+            n == "lynx.emu" || n == "lynxemu" -> LYNXEMU
+            n == "bachatas4" || n == "bachata" -> BACHATA
             n == "cemu" -> CEMU
             n == "retroarch" -> RETROARCH
             n.startsWith("xendroid") -> XENDROID
@@ -361,6 +382,14 @@ object EmulatorLaunch {
         GameSystem.NEOGEO, GameSystem.ARCADE -> "fbneo"
         GameSystem.C64 -> "vice_x64"
         GameSystem.MSX -> "bluemsx"
+        GameSystem.ATARI7800 -> "prosystem"
+        GameSystem.ATARI_LYNX -> "handy"
+        GameSystem.ATARI_JAGUAR -> "virtualjaguar"
+        GameSystem.VIRTUAL_BOY -> "mednafen_vb"
+        GameSystem.POKEMON_MINI -> "pokemini"
+        GameSystem.THREEDO -> "opera"
+        GameSystem.NEOGEO_CD -> "neocd"
+        GameSystem.DOS -> "dosbox_pure"
         else -> null
     }
 
@@ -376,6 +405,61 @@ object EmulatorLaunch {
     /** PS3 title id ("BLUS30001") from a file or folder name, when present. */
     fun ps3TitleId(name: String): String? =
         Regex("\\b([A-Z]{4})[-_]?(\\d{5})\\b").find(name.uppercase())?.let { it.groupValues[1] + it.groupValues[2] }
+
+    /** PS4 / PS5 title id ("CUSA00900", "PPSA01341") from a name or marker. */
+    fun playstationTitleId(markerContent: String?, name: String): String? {
+        val marker = markerContent?.trim()?.uppercase()
+            ?.takeIf { Regex("^[A-Z]{4}[0-9]{5}$").matches(it) }
+        if (marker != null) return marker
+        return Regex("\\b([A-Z]{4})[-_]?(\\d{5})\\b").find(name.uppercase())
+            ?.let { it.groupValues[1] + it.groupValues[2] }
+    }
+
+    /**
+     * TITLE_ID from a PARAM.SFO blob. Null when the file is not an SFO
+     * or the key is missing.
+     */
+    fun titleIdFromSfo(bytes: ByteArray): String? {
+        if (bytes.size < 20) return null
+        if (bytes[0] != 0.toByte() || bytes[1] != 'P'.code.toByte() ||
+            bytes[2] != 'S'.code.toByte() || bytes[3] != 'F'.code.toByte()
+        ) return null
+        fun u32(at: Int): Int {
+            if (at + 4 > bytes.size) return -1
+            return (bytes[at].toInt() and 0xff) or
+                ((bytes[at + 1].toInt() and 0xff) shl 8) or
+                ((bytes[at + 2].toInt() and 0xff) shl 16) or
+                ((bytes[at + 3].toInt() and 0xff) shl 24)
+        }
+        fun u16(at: Int): Int {
+            if (at + 2 > bytes.size) return -1
+            return (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
+        }
+        val keyTable = u32(8)
+        val dataTable = u32(12)
+        val entries = u32(16)
+        if (keyTable < 0 || dataTable < 0 || entries <= 0 || entries > 256) return null
+        for (i in 0 until entries) {
+            val index = 20 + i * 16
+            if (index + 16 > bytes.size) return null
+            val keyOff = u16(index)
+            val dataLen = u32(index + 4)
+            val dataOff = u32(index + 12)
+            if (keyOff < 0 || dataOff < 0 || dataLen <= 0) continue
+            val keyStart = keyTable + keyOff
+            if (keyStart >= bytes.size) continue
+            var keyEnd = keyStart
+            while (keyEnd < bytes.size && bytes[keyEnd] != 0.toByte()) keyEnd++
+            val key = String(bytes, keyStart, keyEnd - keyStart, Charsets.US_ASCII)
+            if (key != "TITLE_ID") continue
+            val start = dataTable + dataOff
+            if (start < 0 || start >= bytes.size) return null
+            val end = (start + dataLen).coerceAtMost(bytes.size)
+            val raw = String(bytes, start, end - start, Charsets.US_ASCII).trim { it <= ' ' || it == '\u0000' }
+            return raw.uppercase().takeIf { Regex("^[A-Z]{4}[0-9]{5}$").matches(it) }
+        }
+        return null
+    }
 
     /**
      * Ordered launch attempts for [variant] in installed package [pkg].
@@ -434,6 +518,17 @@ object EmulatorLaunch {
                     LaunchSpec(
                         pkg, cls, variant.action,
                         extras = mapOf("AppStartParameters" to listOf("-r", titleId)),
+                        clearTask = variant.clearTask, clearTop = variant.clearTop,
+                    )
+                }
+            }
+            Kind.BACHATA -> {
+                val titleId = playstationTitleId(markerContent, romName.ifBlank { path ?: "" })
+                    ?: return emptyList()
+                variant.activities.map { cls ->
+                    LaunchSpec(
+                        pkg, cls, variant.action,
+                        extras = mapOf("game_id" to titleId),
                         clearTask = variant.clearTask, clearTop = variant.clearTop,
                     )
                 }

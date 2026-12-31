@@ -4270,7 +4270,7 @@ private fun SettingsEntryContent(
         "droiddeck_folder" -> row(onPickDroidDeckFolder) { SettingsValueTrailing(if (droidDeckFolder == null) "Pick folder" else "$droidDeckGameCount games") }
         "platforms" -> Box(Modifier.focusRequester(platformsRowFocus)) { SettingsRowShell(entry, selected, flash, child, true, onSelectEntry, onRowPositioned, { if (inSearch) onJump(entry) else { onRestorePlatformsFocusChange(true); onOpenPlatforms() } }) { SettingsValueTrailing(if (romFolders.isEmpty()) "Manage platforms" else "${romFolders.size} linked") } }
         "per_console" -> {
-            row({ if (inSearch) onJump(entry) else { onRestorePlatformsFocusChange(true); onOpenPlatforms() } }) { SettingsValueTrailing("${GameSystem.romSystems.size + 1} consoles") }
+            row({ if (inSearch) onJump(entry) else { onRestorePlatformsFocusChange(true); onOpenPlatforms() } }) { SettingsValueTrailing("${GameSystem.romSystems.size + GameSystem.frontEndSystems.size} consoles") }
             if (!inSearch && perConsoleExpanded) {
                 Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)).padding(start = 34.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)) {
     if (perConsoleExpanded) {
@@ -4282,7 +4282,7 @@ private fun SettingsEntryContent(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            (GameSystem.romSystems + GameSystem.PC).forEach { system ->
+            (GameSystem.romSystems + GameSystem.frontEndSystems).forEach { system ->
                 val installedChoices = com.overclocked.launcher.ui.components.rememberInstalledEmulatorChoices(system, installedApps)
                 val currentEmulator = com.overclocked.launcher.data.DefaultEmulators.resolveSaved(
                     consoleDefaultEmulators[system.name],
@@ -4336,7 +4336,7 @@ private fun SettingsEntryContent(
                             )
                         } else {
                             Text(
-                                if (system == GameSystem.PC) "Default front-end" else "Default emulator",
+                                if (!system.isRomSystem) "Default front-end" else "Default emulator",
                                 style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextMuted)
                             )
                             Spacer(modifier = Modifier.height(6.dp))

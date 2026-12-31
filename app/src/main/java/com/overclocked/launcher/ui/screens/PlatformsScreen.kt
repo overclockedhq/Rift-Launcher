@@ -125,6 +125,7 @@ fun PlatformsScreen(
     onReplaceFolder: (GameSystem, String) -> Unit,
     onRemoveFolder: (GameSystem, String) -> Unit,
     onOpenDroidDeck: () -> Unit,
+    onOpenMachlator: () -> Unit = {},
     onBack: () -> Unit,
     bottomClearance: Dp = 0.dp,
     modifier: Modifier = Modifier,
@@ -162,6 +163,7 @@ fun PlatformsScreen(
         onReplaceFolder = onReplaceFolder,
         onRemoveFolder = onRemoveFolder,
         onOpenDroidDeck = onOpenDroidDeck,
+        onOpenMachlator = onOpenMachlator,
         onBack = onBack,
         onScrapeConsole = onScrapeConsole,
         onPickConsoleArtwork = onPickConsoleArtwork,
@@ -187,15 +189,15 @@ fun PlatformsScreen(
 
     BackHandler(enabled = true) { onBack() }
 
-    val systems = GameSystem.romSystems + GameSystem.PC
+    val systems = GameSystem.romSystems + GameSystem.frontEndSystems
     fun isLinked(system: GameSystem): Boolean =
-        system == GameSystem.PC ||
+        system in GameSystem.frontEndSystems ||
             romFolders[system.name].orEmpty().isNotEmpty() ||
             system.name in parentMatchedSystems ||
             games.any { it.system == system }
     val linkedSystems = systems.filter { isLinked(it) }
     val unlinkedSystems = systems.filterNot { isLinked(it) }
-    val linkedCount = linkedSystems.count { it != GameSystem.PC }
+    val linkedCount = linkedSystems.count { it.isRomSystem }
 
     LazyColumn(
         modifier = modifier
@@ -371,6 +373,8 @@ fun PlatformsScreen(
                             Text(
                                 if (system == GameSystem.PC) {
                                     "Opens DroidDeck. No ROM folder needed"
+                                } else if (system == GameSystem.MAC) {
+                                    "Opens Machlator. Does not start the game."
                                 } else {
                                     "${folders.size} folder${if (folders.size == 1) "" else "s"} linked · $gameCount game${if (gameCount == 1) "" else "s"}"
                                 },
@@ -412,6 +416,13 @@ fun PlatformsScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = accent)
                         ) {
                             Text("Open DroidDeck", color = accent.readableOn(), style = OverclockedTypography.labelLarge)
+                        }
+                    } else if (system == GameSystem.MAC) {
+                        Button(
+                            onClick = onOpenMachlator,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent)
+                        ) {
+                            Text("Open Machlator", color = accent.readableOn(), style = OverclockedTypography.labelLarge)
                         }
                     } else {
                         PlatformSectionLabel("Folders")

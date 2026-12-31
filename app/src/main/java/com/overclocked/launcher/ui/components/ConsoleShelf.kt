@@ -210,6 +210,17 @@ internal fun consoleShortName(system: GameSystem): String = when (system) {
     GameSystem.C64 -> "C64"
     GameSystem.MSX -> "MSX"
     GameSystem.PC -> "STEAM"
+    GameSystem.PS4 -> "PS4"
+    GameSystem.PS5 -> "PS5"
+    GameSystem.ATARI7800 -> "7800"
+    GameSystem.ATARI_LYNX -> "LYNX"
+    GameSystem.ATARI_JAGUAR -> "JAGUAR"
+    GameSystem.VIRTUAL_BOY -> "VB"
+    GameSystem.POKEMON_MINI -> "MINI"
+    GameSystem.THREEDO -> "3DO"
+    GameSystem.NEOGEO_CD -> "NEO CD"
+    GameSystem.DOS -> "DOS"
+    GameSystem.MAC -> "MAC"
 }
 
 /**
@@ -443,7 +454,8 @@ private fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
                 dpad(0.12f, 0.62f, 0.03f)
             }
             GameSystem.PSP, GameSystem.GBA, GameSystem.GB, GameSystem.GBC,
-            GameSystem.GAME_GEAR, GameSystem.NGPC, GameSystem.WONDERSWAN -> {
+            GameSystem.GAME_GEAR, GameSystem.NGPC, GameSystem.WONDERSWAN,
+            GameSystem.ATARI_LYNX, GameSystem.POKEMON_MINI, GameSystem.VIRTUAL_BOY -> {
                 rr(0.08f, 0.18f, 0.84f, 0.64f, 0.06f)
                 rr(0.32f, 0.28f, 0.36f, 0.44f, 0.02f, faint)
                 dpad(0.20f, 0.50f, 0.04f)
@@ -476,7 +488,7 @@ private fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
                 dot(0.76f, 0.46f); dot(0.24f, 0.46f)
                 line(0.20f, 0.80f, 0.80f, 0.80f, faint)
             }
-            GameSystem.PC -> {
+            GameSystem.PC, GameSystem.MAC, GameSystem.DOS -> {
                 rr(0.36f, 0.06f, 0.28f, 0.88f, 0.03f)
                 circle(0.50f, 0.30f, 0.07f, faint)
                 line(0.42f, 0.52f, 0.58f, 0.52f, faint)

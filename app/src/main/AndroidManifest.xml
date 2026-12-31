@@ -99,6 +99,9 @@
         <package android:name="dev.asterwake.android" />
         <package android:name="org.azahar_emu.azahar" />
         <package android:name="com.bachatas4.android" />
+        <package android:name="com.bachatas4.android.github" />
+        <package android:name="com.explusalpha.LynxEmu" />
+        <package android:name="bruenor.magicbox" />
         <package android:name="dev.bananative.app" />
         <package android:name="dev.nxnative.android" />
         <package android:name="dev.nxnative.android.play" />

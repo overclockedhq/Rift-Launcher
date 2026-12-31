@@ -1143,7 +1143,7 @@ fun LibraryScreen(
             // rows replace the tile grid; the fixed header above
             // stays, so the panel pads clear of it.
             ConsoleShelfPicker(
-                systems = systemsWithGames + GameSystem.PC,
+                systems = systemsWithGames + GameSystem.frontEndSystems,
                 games = games,
                 playtime = playtime,
                 consoleArtwork = consoleArtwork,
@@ -1445,7 +1445,7 @@ fun LibraryScreen(
                 // custom / scraped artwork when set (v0.1.5, item 19).
                 items(
                     // v0.3.4: Steam / PC is a real folder now, laid out like a console.
-                    systemsWithGames + GameSystem.PC,
+                    systemsWithGames + GameSystem.frontEndSystems,
                     key = { it.name },
                     contentType = { "platform" },
                     // v0.1.9, item 2: a console tile's width is its
@@ -2137,7 +2137,20 @@ fun LibraryScreen(
                         focusRestoreKey = focusRestoreKey,
                         coverFlowHere = consoleLibraryCoverFlow,
                         onCoverFlowHereChanged = { consoleLibraryCoverFlow = it },
-                        onPickFolder = { if (system.isRomSystem) onPickFolder(system) else onAddPcGame() },
+                        onPickFolder = {
+                            when {
+                                system.isRomSystem -> onPickFolder(system)
+                                system == GameSystem.PC -> onAddPcGame()
+                                else -> onLaunchGame(
+                                    GameEntry(
+                                        id = "MAC:open",
+                                        title = "Mac",
+                                        system = GameSystem.MAC,
+                                        emulatorOptions = listOf(GameSystem.MAC.defaultEmulator),
+                                    )
+                                )
+                            }
+                        },
                         onLaunchGame = onLaunchGame,
                         onLongPressGame = { game -> menuGame = game },
                         onYPressGame = { game ->
@@ -3124,7 +3137,11 @@ internal fun ConsoleGamesBody(
                 // its neighbors in this row (Size / Art /
                 // driver chips), not bare accent text.
                 DriveModeChip(
-                    label = if (system.isRomSystem) "Add folder" else "Add PC game",
+                    label = when {
+                        system.isRomSystem -> "Add folder"
+                        system == GameSystem.MAC -> "Open Machlator"
+                        else -> "Add PC game"
+                    },
                     selected = false,
                     leadingIcon = com.overclocked.launcher.controlcenter.CcIcons.Plus,
                     leadingIconTint = accent,
@@ -3135,8 +3152,11 @@ internal fun ConsoleGamesBody(
         Spacer(modifier = Modifier.height(12.dp))
         if (games.isEmpty()) {
             Text(
-                emptyText ?: if (system?.isRomSystem != false) "No games scanned from this folder yet."
-                else "No PC games yet. In GameNative or GameHub, add a game shortcut to the home screen and the launcher picks it up, or tap + Add PC game.",
+                emptyText ?: when {
+                    system?.isRomSystem != false -> "No games scanned from this folder yet."
+                    system == GameSystem.MAC -> "Machlator starts games from its own library. Opening it does not start a game from Rift."
+                    else -> "No PC games yet. In GameNative or GameHub, add a game shortcut to the home screen and the launcher picks it up, or tap + Add PC game."
+                },
                 style = OverclockedTypography.bodyMedium,
                 color = OverclockedColors.TextMuted
             )
@@ -4472,6 +4492,17 @@ internal fun consoleBrand(system: GameSystem?): Pair<List<Color>, String> = when
     GameSystem.WONDERSWAN -> listOf(Color(0xFF7A6E4A), Color(0xFF36301E)) to "WS"
     GameSystem.C64 -> listOf(Color(0xFF4A5AA8), Color(0xFF1E2650)) to "C64"
     GameSystem.MSX -> listOf(Color(0xFF3A8A5A), Color(0xFF163E26)) to "MSX"
+    GameSystem.PS4 -> listOf(Color(0xFF1E4FB0), Color(0xFF0E2458)) to "PS4"
+    GameSystem.PS5 -> listOf(Color(0xFF2A2A30), Color(0xFF141418)) to "PS5"
+    GameSystem.ATARI7800 -> listOf(Color(0xFFA86A2E), Color(0xFF4A2E12)) to "7800"
+    GameSystem.ATARI_LYNX -> listOf(Color(0xFF8A4A2E), Color(0xFF3E1E12)) to "LYNX"
+    GameSystem.ATARI_JAGUAR -> listOf(Color(0xFF6E3A2E), Color(0xFF2E1612)) to "JAGUAR"
+    GameSystem.VIRTUAL_BOY -> listOf(Color(0xFF8A2020), Color(0xFF3E0E0E)) to "VB"
+    GameSystem.POKEMON_MINI -> listOf(Color(0xFF8A7A2E), Color(0xFF3E3612)) to "MINI"
+    GameSystem.THREEDO -> listOf(Color(0xFF3A6E8A), Color(0xFF163040)) to "3DO"
+    GameSystem.NEOGEO_CD -> listOf(Color(0xFF4A6EA8), Color(0xFF1E3250)) to "NEO CD"
+    GameSystem.DOS -> listOf(Color(0xFF3A5A4A), Color(0xFF16261E)) to "DOS"
+    GameSystem.MAC -> listOf(Color(0xFF4A4E58), Color(0xFF1C1E24)) to "MAC"
     else -> listOf(Color(0xFF3A3942), Color(0xFF1C1B21)) to system.label.uppercase()
 }
 

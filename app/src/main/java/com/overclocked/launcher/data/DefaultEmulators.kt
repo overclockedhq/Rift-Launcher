@@ -32,7 +32,10 @@ object DefaultEmulators {
         GameSystem.DREAMCAST -> listOf("Dreamcast")
         GameSystem.XBOX360 -> listOf("Xbox 360")
         GameSystem.XBOX -> listOf("Xbox")
-        GameSystem.PC -> listOf("PC/x86", "macOS")
+        GameSystem.PC -> listOf("PC/x86")
+        GameSystem.PS4 -> listOf("PS4")
+        GameSystem.PS5 -> listOf("PS5")
+        GameSystem.MAC -> listOf("macOS")
         else -> emptyList()
     }
 
@@ -230,7 +233,18 @@ object DefaultEmulators {
             GameSystem.SNES -> listOf("snes")
             GameSystem.NES -> listOf("nes")
             GameSystem.ARCADE -> listOf("arcade")
-            GameSystem.PC -> listOf("steam", "pc", "mac")
+            GameSystem.PC -> listOf("steam", "pc")
+            GameSystem.MAC -> listOf("mac")
+            GameSystem.PS4 -> listOf("ps4")
+            GameSystem.PS5 -> listOf("ps5")
+            GameSystem.ATARI7800 -> listOf("atari 7800", "7800")
+            GameSystem.ATARI_LYNX -> listOf("lynx")
+            GameSystem.ATARI_JAGUAR -> listOf("jaguar")
+            GameSystem.VIRTUAL_BOY -> listOf("virtual boy")
+            GameSystem.POKEMON_MINI -> listOf("pokemon mini", "pokemini")
+            GameSystem.THREEDO -> listOf("3do")
+            GameSystem.NEOGEO_CD -> listOf("neo geo cd", "neogeo cd")
+            GameSystem.DOS -> listOf("dos")
             GameSystem.SWITCH -> listOf("switch")
             else -> listOf(system.label.lowercase())
         }
@@ -246,6 +260,7 @@ object DefaultEmulators {
         if (system == GameSystem.PC) {
             return entry.id in setOf("gamenative", "gamehub", "droiddeck", "malibridge")
         }
+        if (system == GameSystem.MAC) return false
         return EmulatorLaunch.variantsFor(entry.name) != null
     }
 
@@ -255,6 +270,6 @@ object DefaultEmulators {
         GameSystem.SEGACD, GameSystem.PS1, GameSystem.PSP, GameSystem.DS, GameSystem.N3DS,
         GameSystem.GAMECUBE, GameSystem.WII, GameSystem.ARCADE, GameSystem.NEOGEO,
         GameSystem.PCENGINE, GameSystem.NGPC, GameSystem.WONDERSWAN, GameSystem.ATARI2600,
-        GameSystem.PS2,
+        GameSystem.PS2, GameSystem.ATARI7800, GameSystem.ATARI_LYNX, GameSystem.DOS,
     )
 }

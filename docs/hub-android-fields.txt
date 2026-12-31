@@ -106,8 +106,8 @@ xbased
 {"packages":["com.crazyriddler.xbased","com.crazyriddler.xbased.dev"],"launch":{"component":"com.crazyriddler.xbased.XbasedSetup","action":"android.intent.action.VIEW","data":"content","mime":"*/*","flags":["grant_read","new_task","clear_task"]}}
 
 bachata
-{"packages":["com.bachatas4.android"]}
-Package is named on the official Play link in the Bachata S4 README. Launch activity is UNCONFIRMED. Rift has no PS4 console, so this row is Downloads only.
+{"packages":["com.bachatas4.android","com.bachatas4.android.github"]}
+Official 0.2.8 GitHub APK exports DirectLaunchActivity with no intent filter. onCreate reads the game_id extra. The id must match AAAA00000 and the title must already be imported in Bachata. Play package is com.bachatas4.android. GitHub package is com.bachatas4.android.github. Rift's built-in recipe sends game_id. Do not publish a hub launch block that puts the display title in game_id.
 
 capyps5
 {"packages":["org.capyps5.emulator","org.capyps5.emulator.debug"]}

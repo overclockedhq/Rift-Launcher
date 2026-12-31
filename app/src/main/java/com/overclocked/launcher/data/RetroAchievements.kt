@@ -140,6 +140,14 @@ object RetroAchievements {
         GameSystem.SATURN to 39,
         GameSystem.DREAMCAST to 40,
         GameSystem.PSP to 41,
+        GameSystem.ATARI_LYNX to 13,
+        GameSystem.ATARI_JAGUAR to 17,
+        GameSystem.POKEMON_MINI to 24,
+        GameSystem.DOS to 26,
+        GameSystem.VIRTUAL_BOY to 28,
+        GameSystem.THREEDO to 43,
+        GameSystem.ATARI7800 to 51,
+        GameSystem.NEOGEO_CD to 56,
     )
 
     // ---- credentials (encrypted, never plain) ----

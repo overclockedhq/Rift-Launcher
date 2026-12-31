@@ -520,6 +520,17 @@ object Retroshelf {
         GameSystem.C64 -> "c64"
         GameSystem.MSX -> "msx"
         GameSystem.PC -> "pc"
+        GameSystem.PS4 -> "ps4"
+        GameSystem.PS5 -> "ps5"
+        GameSystem.ATARI7800 -> "atari7800"
+        GameSystem.ATARI_LYNX -> "atarilynx"
+        GameSystem.ATARI_JAGUAR -> "atarijaguar"
+        GameSystem.VIRTUAL_BOY -> "virtualboy"
+        GameSystem.POKEMON_MINI -> "pokemini"
+        GameSystem.THREEDO -> "3do"
+        GameSystem.NEOGEO_CD -> "neogeocd"
+        GameSystem.DOS -> "dos"
+        GameSystem.MAC -> "mac"
     }
 
     private fun isLauncherOrEmulator(pkg: String): Boolean {
@@ -531,6 +542,7 @@ object Retroshelf {
             "citra", "flycast", "yaba", "cemu", "vita3k", "xendroid", "x360",
             "hakux", "haku_x", "mame", "snes9x", "md.emu", "mdemu", "stella",
             "nestopia", "mgba", "drastic", "nethersx2", "lime3ds",
+            "bachata", "capyps5", "machlator", "magicbox", "lynxemu", "lemuroid",
         ).any { it in haystack }
     }
 

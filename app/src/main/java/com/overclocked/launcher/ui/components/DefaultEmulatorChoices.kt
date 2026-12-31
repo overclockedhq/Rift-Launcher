@@ -169,7 +169,7 @@ fun DefaultEmulatorChoiceList(
                             Text(choice.name, style = sans(14f, 700, if (on) accent else OverclockedColors.TextPrimary))
                             if (!choice.opensGame) {
                                 Text(
-                                    "Opens the emulator only",
+                                    com.overclocked.launcher.data.OPEN_ONLY_LAUNCH_COPY,
                                     style = sans(11f, 500, OverclockedColors.TextMuted),
                                 )
                             }

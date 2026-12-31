@@ -12,7 +12,7 @@ class SettingsDownloadsHubTest {
             assertEquals(
                 "unexpected group for ${entry.id}: $group",
                 true,
-                group in listOf("Nintendo", "Sony", "Sega", "Arcade", "PC", "Xbox", "Multi-system"),
+                group in listOf("Nintendo", "Sony", "Sega", "Atari", "Arcade", "PC", "Xbox", "Multi-system"),
             )
         }
         assertEquals("Sony", emulatorSystemType(EmulatorCatalog.byId("armsx2")!!))

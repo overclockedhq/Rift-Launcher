@@ -78,6 +78,7 @@ internal fun PlatformsRedesign(
     onReplaceFolder: (GameSystem, String) -> Unit,
     onRemoveFolder: (GameSystem, String) -> Unit,
     onOpenDroidDeck: () -> Unit,
+    onOpenMachlator: () -> Unit = {},
     onBack: () -> Unit,
     onScrapeConsole: (GameSystem) -> Unit,
     onPickConsoleArtwork: (GameSystem) -> Unit = {},
@@ -97,8 +98,8 @@ internal fun PlatformsRedesign(
     installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
 ) {
     val accent = LocalAccentColor.current
-    val systems = GameSystem.romSystems + GameSystem.PC
-    fun linked(system: GameSystem) = system == GameSystem.PC ||
+    val systems = GameSystem.romSystems + GameSystem.frontEndSystems
+    fun linked(system: GameSystem) = system in GameSystem.frontEndSystems ||
         romFolders[system.name].orEmpty().isNotEmpty() ||
         system.name in parentMatchedSystems ||
         games.any { it.system == system }
@@ -154,6 +155,7 @@ internal fun PlatformsRedesign(
                 onRescan = onRescan,
                 onScrapeMissing = { onScrapeConsole(open) },
                 onOpenDroidDeck = onOpenDroidDeck,
+                onOpenMachlator = onOpenMachlator,
                 onBack = { detail = null },
                 bottomClearance = bottomClearance,
             )
@@ -176,7 +178,7 @@ internal fun PlatformsRedesign(
                         )
                         Text("Platforms", style = redesignTitle(72f, 700))
                         Text(
-                            if (tab == 0) "Every linked platform, its folders, and its games. ${shown.count { it != GameSystem.PC }} linked."
+                            if (tab == 0) "Every linked platform, its folders, and its games. ${shown.count { it.isRomSystem }} linked."
                             else "Default emulator, drive mode, and artwork for each console's games.",
                             style = redesignBody(15f, 500, Color(0xFF9A98A6)),
                             maxLines = 2,
@@ -286,6 +288,7 @@ private fun PlatformDetail(
     onRescan: () -> Unit,
     onScrapeMissing: () -> Unit,
     onOpenDroidDeck: () -> Unit,
+    onOpenMachlator: () -> Unit = {},
     onBack: () -> Unit,
     bottomClearance: Dp,
 ) {
@@ -358,7 +361,7 @@ private fun PlatformDetail(
                             emulator, installedChoices, system.defaultEmulator,
                         ) ?: emulator
                         Text(
-                            if (system == GameSystem.PC) "Default front-end" else "Default emulator",
+                            if (!system.isRomSystem) "Default front-end" else "Default emulator",
                             style = redesignMono(12f, 700, Color(0xFF9A98A6)),
                         )
                         com.overclocked.launcher.ui.components.DefaultEmulatorChoiceList(
@@ -374,6 +377,8 @@ private fun PlatformDetail(
                     val manage = buildList {
                         if (system == GameSystem.PC) {
                             add(ShelfManageData(CcIcons.Disk, "Open DroidDeck", null, false, onOpenDroidDeck))
+                        } else if (system == GameSystem.MAC) {
+                            add(ShelfManageData(CcIcons.Disk, "Open Machlator", null, false, onOpenMachlator))
                         } else {
                             add(ShelfManageData(CcIcons.Disk, "ROM folders", "${folders.size} linked", false, onAddFolder))
                             add(ShelfManageData(CcIcons.Plus, "Add folder", null, false, onAddFolder))
@@ -392,7 +397,7 @@ private fun PlatformDetail(
                             else Spacer(Modifier.weight(1f))
                         }
                     }
-                    if (system != GameSystem.PC) {
+                    if (system.isRomSystem) {
                         Spacer(Modifier.height(canvasPx(8f)))
                         if (folders.isEmpty() && !fromParent) {
                             Text("No folder linked yet", style = redesignBody(14f, 500, Color(0xFF9A98A6)))
