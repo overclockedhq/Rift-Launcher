@@ -10,7 +10,14 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -72,6 +79,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -131,6 +139,7 @@ private data class FriendMenuTarget(
     val steam: Boolean,
     val gameId: String?,
     val source: Rect,
+    val returnFocus: FocusRequester,
 )
 
 @Composable
@@ -195,6 +204,10 @@ private fun SocialRedesign(
     var pane by remember { mutableStateOf(NexusPane.FRIENDS) }
     var menu by remember { mutableStateOf<FriendMenuTarget?>(null) }
     var menuBusy by remember { mutableStateOf(false) }
+    var settleId by remember { mutableStateOf<String?>(null) }
+    var menuClosing by remember { mutableStateOf(false) }
+    var entered by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { entered = true }
     var friendCard by remember { mutableStateOf<String?>(null) }
     val firstFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
@@ -271,8 +284,9 @@ private fun SocialRedesign(
             },
     ) {
         val blurAmount = remember { Animatable(0f) }
-        LaunchedEffect(menu != null, reduce) {
-            blurAmount.animateTo(if (menu != null && !reduce) 1f else 0f, tween(if (reduce) 0 else 380, easing = SocialEase))
+        LaunchedEffect(menu != null, menuClosing, reduce) {
+            val show = menu != null && !menuClosing && !reduce
+            blurAmount.animateTo(if (show) 1f else 0f, tween(if (reduce) 0 else 380, easing = SocialEase))
         }
         val blurOn = blurAmount.value > 0.01f
         Column(
@@ -281,10 +295,22 @@ private fun SocialRedesign(
                 .then(if (blurOn) Modifier.blur(canvasPx(6f) * blurAmount.value) else Modifier)
                 .padding(start = canvasPx(40f), end = canvasPx(40f), top = canvasPx(28f), bottom = canvasPx(36f)),
         ) {
-            SocialHeader(tab, discordOnline, onTabSelected)
+            SocialHeader(tab, discordOnline, onTabSelected, Modifier.socialEnter(0, entered))
             Spacer(Modifier.height(canvasPx(12f)))
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (tab) {
+            val slidePx = with(androidx.compose.ui.platform.LocalDensity.current) { canvasPx(12f).roundToPx() }
+            AnimatedContent(
+                targetState = tab,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val shift = if (forward) 1 else -1
+                    (fadeIn(tween(if (reduce) 0 else 320, easing = SocialEase)) + slideInHorizontally(tween(if (reduce) 0 else 320, easing = SocialEase)) { shift * slidePx }) togetherWith
+                        (fadeOut(tween(if (reduce) 0 else 320, easing = SocialEase)) + slideOutHorizontally(tween(if (reduce) 0 else 320, easing = SocialEase)) { -shift * slidePx })
+                },
+                label = "social-tab",
+            ) { shown ->
+                Box(Modifier.fillMaxSize().socialEnter(1, entered)) {
+                when (shown) {
                     SocialTab.OCHQ -> NexusPaneView(
                         pane = pane,
                         onPane = { pane = it },
@@ -292,6 +318,7 @@ private fun SocialRedesign(
                         linked = link.linked,
                         firstFocus = firstFocus,
                         searchFocus = searchFocus,
+                        entered = entered,
                         onOpenGamerCard = onOpenGamerCard,
                         onOpenSettings = onOpenSettings,
                         onOpenFriend = { friendCard = it },
@@ -306,6 +333,7 @@ private fun SocialRedesign(
                         chatLoading = steamLoading,
                         chatError = steamError,
                         chatSending = steamSending,
+                        settleId = settleId,
                         onSelfName = onSteamSelfName,
                         onSignedIn = onSteamSignedIn,
                         onLaunchSteamGame = onLaunchSteamGame,
@@ -317,6 +345,7 @@ private fun SocialRedesign(
                         dmOpen = dmRecipient != null,
                         firstFocus = firstFocus,
                         searchFocus = searchFocus,
+                        settleId = settleId,
                         onOpenSettings = onOpenSettings,
                         onOpenMenu = { target -> if (!menuBusy) menu = target },
                         dmRecipient = dmRecipient,
@@ -325,6 +354,7 @@ private fun SocialRedesign(
                         dmError = dmError,
                         dmSending = dmSending,
                     )
+                }
                 }
             }
         }
@@ -337,9 +367,14 @@ private fun SocialRedesign(
                 reduce = reduce,
                 accent = accent,
                 onBusy = { menuBusy = it },
+                onClosing = { menuClosing = true },
                 onDismissed = {
+                    val back = menu?.returnFocus
+                    settleId = menu?.id
                     menu = null
                     menuBusy = false
+                    menuClosing = false
+                    runCatching { back?.requestFocus() }
                 },
                 actions = if (target.steam) {
                     buildList {
@@ -384,8 +419,23 @@ private fun SocialRedesign(
 }
 
 @Composable
-private fun SocialHeader(tab: SocialTab, discordOnline: Int, onTabSelected: (SocialTab) -> Unit) {
+private fun SocialHeader(tab: SocialTab, discordOnline: Int, onTabSelected: (SocialTab) -> Unit, modifier: Modifier = Modifier) {
     val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    val positions = remember { androidx.compose.runtime.mutableStateMapOf<SocialTab, Pair<Float, Float>>() }
+    val target = positions[tab]
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val underlineX by animateDpAsState(
+        targetValue = target?.first?.let { with(density) { it.toDp() } } ?: 0.dp,
+        animationSpec = tween(if (reduce) 0 else 300, easing = SocialEase),
+        label = "tab-x",
+    )
+    val underlineW by animateDpAsState(
+        targetValue = target?.second?.let { with(density) { it.toDp() } } ?: 0.dp,
+        animationSpec = tween(if (reduce) 0 else 300, easing = SocialEase),
+        label = "tab-w",
+    )
+    Column(modifier) {
     Row(Modifier.fillMaxWidth().height(canvasPx(42f)), verticalAlignment = Alignment.CenterVertically) {
         NexusLogo(tint = accent, size = canvasPx(23f))
         Spacer(Modifier.width(canvasPx(10f)))
@@ -393,26 +443,72 @@ private fun SocialHeader(tab: SocialTab, discordOnline: Int, onTabSelected: (Soc
         Spacer(Modifier.weight(1f))
         Text("LB", style = redesignMono(10f, 600, SocialMuted))
         Spacer(Modifier.width(canvasPx(10f)))
-        SocialTabLabel("Nexus", tab == SocialTab.OCHQ, null) { onTabSelected(SocialTab.OCHQ) }
-        Spacer(Modifier.width(canvasPx(16f)))
-        SocialTabLabel("Steam", tab == SocialTab.STEAM, null) { onTabSelected(SocialTab.STEAM) }
-        Spacer(Modifier.width(canvasPx(16f)))
-        SocialTabLabel("Discord", tab == SocialTab.DISCORD, discordOnline.takeIf { it > 0 }) { onTabSelected(SocialTab.DISCORD) }
+        Box {
+            Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(16f)), verticalAlignment = Alignment.CenterVertically) {
+                SocialTabLabel("Nexus", tab == SocialTab.OCHQ, null, SocialTab.OCHQ, positions) { onTabSelected(SocialTab.OCHQ) }
+                SocialTabLabel("Steam", tab == SocialTab.STEAM, null, SocialTab.STEAM, positions) { onTabSelected(SocialTab.STEAM) }
+                SocialTabLabel("Discord", tab == SocialTab.DISCORD, discordOnline.takeIf { it > 0 }, SocialTab.DISCORD, positions) { onTabSelected(SocialTab.DISCORD) }
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .offset(x = underlineX)
+                    .width(underlineW)
+                    .height(canvasPx(2f))
+                    .background(accent),
+            )
+        }
         Spacer(Modifier.width(canvasPx(10f)))
         Text("RB", style = redesignMono(10f, 600, SocialMuted))
     }
     Box(Modifier.fillMaxWidth().height(1.dp).background(SocialLine))
+    }
 }
 
 @Composable
-private fun SocialTabLabel(label: String, selected: Boolean, count: Int?, onClick: () -> Unit) {
+private fun SocialTabLabel(
+    label: String,
+    selected: Boolean,
+    count: Int?,
+    tab: SocialTab,
+    positions: androidx.compose.runtime.snapshots.SnapshotStateMap<SocialTab, Pair<Float, Float>>,
+    onClick: () -> Unit,
+) {
     val accent = LocalAccentColor.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(onClick = onClick).padding(bottom = canvasPx(6f))) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .onGloballyPositioned { coords ->
+                positions[tab] = coords.positionInParent().x to coords.size.width.toFloat()
+            }
+            .clickable(onClick = onClick)
+            .padding(bottom = canvasPx(6f)),
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(6f))) {
             Text(label, style = redesignTitle(15f, 600, if (selected) SocialText else SocialMuted))
             if (count != null) Text("$count", style = redesignMono(11f, 500, accent))
         }
-        Box(Modifier.padding(top = canvasPx(4f)).height(canvasPx(2f)).width(canvasPx(if (selected) 36f else 0f)).background(if (selected) accent else Color.Transparent))
+    }
+}
+
+@Composable
+private fun Modifier.socialEnter(index: Int, shown: Boolean): Modifier {
+    val reduce = LocalReduceEffects.current
+    val rise = canvasPx(10f)
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (shown || reduce) 1f else 0f,
+        animationSpec = tween(if (reduce) 0 else 480, delayMillis = if (reduce) 0 else 60 + index * 32, easing = SocialEase),
+        label = "enter-a",
+    )
+    val y by animateDpAsState(
+        targetValue = if (shown || reduce) 0.dp else rise,
+        animationSpec = tween(if (reduce) 0 else 480, delayMillis = if (reduce) 0 else 60 + index * 32, easing = SocialEase),
+        label = "enter-y",
+    )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    return this.graphicsLayer {
+        this.alpha = alpha
+        translationY = with(density) { y.toPx() }
     }
 }
 
@@ -424,6 +520,7 @@ private fun NexusPaneView(
     linked: Boolean,
     firstFocus: FocusRequester,
     searchFocus: FocusRequester,
+    entered: Boolean,
     onOpenGamerCard: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenFriend: (String) -> Unit,
@@ -448,7 +545,7 @@ private fun NexusPaneView(
     val device = card?.devices?.firstOrNull()?.name ?: Ochq.deviceName(context)
     val rank = friendsRank(me, social.friends)
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.width(canvasPx(250f)).fillMaxHeight().padding(end = canvasPx(16f))) {
+        Column(Modifier.width(canvasPx(250f)).fillMaxHeight().padding(end = canvasPx(16f)).socialEnter(2, entered)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(10f))) {
                 NexusAvatar(name, me?.avatarUrl ?: card?.avatarUrl, LocalAccentColor.current, canvasPx(42f), hero = true)
                 Column {
@@ -503,7 +600,7 @@ private fun NexusPaneView(
             }
         }
         Box(Modifier.width(1.dp).fillMaxHeight().background(SocialLine))
-        Column(Modifier.weight(1f).fillMaxHeight().padding(start = canvasPx(16f))) {
+        Column(Modifier.weight(1f).fillMaxHeight().padding(start = canvasPx(16f)).socialEnter(3, entered)) {
             Row(Modifier.fillMaxWidth().height(canvasPx(76f))) {
                 BigStat("${social.onlineFriends}", "Friends online now", Modifier.weight(1f))
                 Box(Modifier.width(1.dp).fillMaxHeight().background(SocialLine))
@@ -670,6 +767,7 @@ private fun DiscordPane(
     dmOpen: Boolean,
     firstFocus: FocusRequester,
     searchFocus: FocusRequester,
+    settleId: String?,
     onOpenSettings: () -> Unit,
     onOpenMenu: (FriendMenuTarget) -> Unit,
     dmRecipient: DiscordFriend?,
@@ -739,6 +837,7 @@ private fun DiscordPane(
             online = online.map { FriendCell(it.userId, it.username, it.status.label, it.avatarUrl, false, null) },
             offline = offline.map { FriendCell(it.userId, it.username, it.status.label, it.avatarUrl, false, null) },
             firstFocus = firstFocus,
+            settleId = settleId,
             onOpen = onOpenMenu,
         )
     }
@@ -756,6 +855,7 @@ private fun SteamPane(
     chatLoading: Boolean,
     chatError: String?,
     chatSending: Boolean,
+    settleId: String?,
     onSelfName: (String) -> Unit,
     onSignedIn: (String) -> Unit,
     onLaunchSteamGame: (String) -> Unit,
@@ -835,6 +935,7 @@ private fun SteamPane(
             online = online.map { FriendCell(it.steamId, it.name, steamStatus(it), it.avatarUrl, true, it.gameId) },
             offline = offline.map { FriendCell(it.steamId, it.name, it.statusLabel, it.avatarUrl, true, it.gameId) },
             firstFocus = firstFocus,
+            settleId = settleId,
             onOpen = onOpenMenu,
         )
     }
@@ -850,6 +951,7 @@ private fun FriendGrid(
     online: List<FriendCell>,
     offline: List<FriendCell>,
     firstFocus: FocusRequester,
+    settleId: String?,
     onOpen: (FriendMenuTarget) -> Unit,
 ) {
     LazyVerticalGrid(
@@ -860,32 +962,50 @@ private fun FriendGrid(
         if (online.isNotEmpty()) {
             item(span = { GridItemSpan(3) }) { Text(onlineTitle, style = redesignMono(11f, 600, LocalAccentColor.current), modifier = Modifier.padding(vertical = canvasPx(6f))) }
             itemsIndexed(online, key = { _, item -> "on-${item.id}" }) { index, item ->
-                FriendOpenRow(item, if (index == 0) firstFocus else null, onOpen)
+                FriendOpenRow(item, index, if (index == 0) firstFocus else null, settleId, onOpen)
             }
         }
         if (offline.isNotEmpty()) {
             item(span = { GridItemSpan(3) }) { Text(offlineTitle, style = redesignMono(11f, 600, SocialMuted), modifier = Modifier.padding(vertical = canvasPx(6f))) }
             itemsIndexed(offline, key = { _, item -> "off-${item.id}" }) { index, item ->
-                FriendOpenRow(item, if (online.isEmpty() && index == 0) firstFocus else null, onOpen)
+                FriendOpenRow(item, online.size + index, if (online.isEmpty() && index == 0) firstFocus else null, settleId, onOpen)
             }
         }
     }
 }
 
 @Composable
-private fun FriendOpenRow(item: FriendCell, focus: FocusRequester?, onOpen: (FriendMenuTarget) -> Unit) {
+private fun FriendOpenRow(item: FriendCell, index: Int, focus: FocusRequester?, settleId: String?, onOpen: (FriendMenuTarget) -> Unit) {
     var bounds by remember { mutableStateOf(Rect.Zero) }
     var focused by remember { mutableStateOf(false) }
-    val scale by androidx.compose.animation.core.animateFloatAsState(if (focused && !LocalReduceEffects.current) 1.08f else 1f, tween(if (LocalReduceEffects.current) 0 else 260, easing = SocialEase), label = "av")
+    val rowFocus = remember { FocusRequester() }
+    val targetFocus = focus ?: rowFocus
+    var rowShown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { rowShown = true }
+    var settle by remember { mutableStateOf(false) }
+    val reduceRow = LocalReduceEffects.current
+    LaunchedEffect(settleId) {
+        if (settleId == item.id) {
+            settle = true
+            delay(if (reduceRow) 0 else 280)
+            settle = false
+        }
+    }
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        if (settle && !LocalReduceEffects.current) 1.06f else if (focused && !LocalReduceEffects.current) 1.08f else 1f,
+        tween(if (LocalReduceEffects.current) 0 else if (settle) 280 else 260, easing = SocialEase),
+        label = "av",
+    )
     Row(
         Modifier
             .fillMaxWidth()
             .height(canvasPx(65f))
-            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .focusRequester(targetFocus)
             .onFocusChanged { focused = it.isFocused }
             .focusOutline(focused = focused)
+            .socialEnter(index + 2, rowShown)
             .clickable {
-                onOpen(FriendMenuTarget(item.id, item.name, item.status, item.avatarUrl, item.steam, item.gameId, bounds))
+                onOpen(FriendMenuTarget(item.id, item.name, item.status, item.avatarUrl, item.steam, item.gameId, bounds, targetFocus))
             }
             .padding(horizontal = canvasPx(8f)),
         verticalAlignment = Alignment.CenterVertically,
@@ -934,10 +1054,12 @@ private fun FriendActionMenu(
     reduce: Boolean,
     accent: Color,
     onBusy: (Boolean) -> Unit,
+    onClosing: () -> Unit,
     onDismissed: () -> Unit,
     actions: List<Pair<String, () -> Unit>>,
 ) {
     val progress = remember { Animatable(0f) }
+    val closeClock = remember { Animatable(0f) }
     var closing by remember { mutableStateOf(false) }
     var focusIndex by remember { mutableIntStateOf(0) }
     var dest by remember { mutableStateOf(Rect.Zero) }
@@ -955,16 +1077,25 @@ private fun FriendActionMenu(
         if (closing) return
         closing = true
         onBusy(true)
+        onClosing()
     }
     LaunchedEffect(closing) {
         if (!closing) return@LaunchedEffect
-        // Options leave first, then the avatar retraces, and the menu hides at 440 ms.
-        delay(if (reduce) 0 else 100)
-        progress.animateTo(0f, tween(if (reduce) 0 else 320, easing = SocialEase))
-        delay(if (reduce) 0 else 20)
+        if (reduce) {
+            onDismissed()
+            return@LaunchedEffect
+        }
+        // Options leave in reverse, 180 ms each with a 30 ms stagger.
+        // After 100 ms the avatar retraces for 320 ms. The menu hides at 440 ms.
+        launch {
+            delay(100)
+            progress.animateTo(0f, tween(320, easing = SocialEase))
+        }
+        closeClock.animateTo(440f, tween(440, easing = LinearEasing))
         onDismissed()
     }
     val t = progress.value
+    val closeMs = closeClock.value
     val destSize = canvasPx(66f)
     Box(
         Modifier
@@ -996,7 +1127,10 @@ private fun FriendActionMenu(
             Spacer(Modifier.height(canvasPx(12f)))
             actions.forEachIndexed { index, (label, action) ->
                 val start = 0.22f + index * 0.055f
-                val shown = ((t - start) / 0.36f).coerceIn(0f, 1f)
+                val enter = ((t - start) / 0.36f).coerceIn(0f, 1f)
+                val leaveStart = (actions.lastIndex - index) * 30f
+                val leave = if (!closing) 0f else ((closeMs - leaveStart) / 180f).coerceIn(0f, 1f)
+                val shown = if (closing) 1f - leave else enter
                 Row(
                     Modifier
                         .fillMaxWidth()
