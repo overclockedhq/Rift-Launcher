@@ -1070,7 +1070,7 @@ enum class GameSystem(
     val extensions: List<String> = emptyList(),
     val isRomSystem: Boolean = true
 ) {
-    SWITCH("Switch", "Eden", listOf("Sudachi"), listOf("nsp", "xci")),
+    SWITCH("Switch", "Eden", listOf("Sudachi"), listOf("nsp", "xci", "nsz", "xcz", "nup", "nx")),
     PS2("PS2", "ARMSX2", listOf("NetherSX2", "AetherSX2", "RetroArch"), listOf("iso", "bin", "chd")),
     PSP("PSP", "PPSSPP", listOf("RetroArch"), listOf("iso", "cso", "chd", "pbp")),
     GAMECUBE("GameCube", "Dolphin", listOf("RetroArch"), listOf("iso", "gcm", "rvz", "ciso")),
@@ -1150,7 +1150,9 @@ data class GameEntry(
      */
     val dlcCount: Int = 0,
     val hasUpdate: Boolean = false,
-    val dlcTitles: List<String> = emptyList()
+    val dlcTitles: List<String> = emptyList(),
+    /** True when the scan found this Switch title in a Switch 2 folder or dump type. */
+    val switch2: Boolean = false,
 )
 
 /** v0.3.4: a PC game the user added by hand to the Steam / PC folder. */

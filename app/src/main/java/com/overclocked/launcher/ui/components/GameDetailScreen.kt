@@ -346,6 +346,7 @@ fun GameDetailScreen(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Switch2Tag(game, modifier = Modifier.padding(top = 6.dp))
                         Text(
                             if (game.id.startsWith("app:")) "Android app"
                             else "${game.system.label} · via $emulatorLabel",

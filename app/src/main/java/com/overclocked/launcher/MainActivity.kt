@@ -126,6 +126,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aure.clustertune.api.contract.ClusterTuneApi
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.data.EmulatorLaunch
+import com.overclocked.launcher.data.DefaultEmulators
+import com.overclocked.launcher.data.EmulatorCatalog
+import com.overclocked.launcher.data.buildHubLaunchSpecs
+import com.overclocked.launcher.data.knownPackages
 import com.overclocked.launcher.data.EnhancedAccess
 import com.overclocked.launcher.data.ResumeDiagnostics
 import com.overclocked.launcher.data.AppCategory
@@ -1268,6 +1272,8 @@ fun LauncherApp(
     val playlists by repository.playlists.collectAsState(initial = emptyList())
     val gameFirstSeen by repository.gameFirstSeen.collectAsState(initial = emptyMap())
     val consoleDefaultEmulators by repository.consoleDefaultEmulators.collectAsState(initial = emptyMap())
+    val emulatorCatalog by DownloadsHub.emulatorCatalog(context).collectAsState(initial = EmulatorCatalog.entries)
+    var downloadsConsole by remember { mutableStateOf<GameSystem?>(null) }
     val consoleDriveModes by repository.consoleDriveModes.collectAsState(initial = emptyMap())
     val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
     // 0.5.6: Rift update state for the Updates home widget (the
@@ -4170,21 +4176,7 @@ fun LauncherApp(
         return ok
     }
 
-    /**
-     * v0.4.0: per-emulator launch templates ([EmulatorLaunch]). Each attempt
-     * is resolved before it is started; any failure returns false so the
-     * caller just opens the emulator.
-     */
-    fun launchFromTemplate(pkg: String, emulatorName: String, game: GameEntry): Boolean = runCatching {
-        val variants = EmulatorLaunch.variantsFor(emulatorName) ?: return false
-        val variant = variants.firstOrNull { pkg in it.packages } ?: variants.first()
-        // ARMSX3 .ps3 / Vita3K .psvita marker files hold the installed game's title id.
-        val marker = if ((variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
-            (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true))
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
-            }.getOrNull() else null
-        val specs = EmulatorLaunch.build(variant, pkg, game.fileUri, game.system, game.title, marker)
+    fun startLaunchSpecs(specs: List<EmulatorLaunch.LaunchSpec>, pkg: String, game: GameEntry): Boolean {
         val pm = context.packageManager
         for (spec in specs) {
             val intent = Intent(spec.action).apply {
@@ -4216,16 +4208,43 @@ fun LauncherApp(
             else pm.queryIntentActivities(intent, 0).firstOrNull()?.activityInfo?.let { intent.setClassName(spec.packageName, it.name); true } == true
             if (resolved && launchTracked(intent, pkg, "game:${game.id}")) return true
         }
-        false
+        return false
+    }
+
+    /**
+     * v0.4.0: per-emulator launch templates ([EmulatorLaunch]). Each attempt
+     * is resolved before it is started; any failure returns false so the
+     * caller just opens the emulator.
+     */
+    fun launchFromTemplate(pkg: String, emulatorName: String, game: GameEntry): Boolean = runCatching {
+        val entry = DefaultEmulators.entryNamed(emulatorName, EmulatorCatalog.entries)
+        val hubLaunch = entry?.androidLaunch
+        if (hubLaunch != null) {
+            val specs = buildHubLaunchSpecs(hubLaunch, pkg, game.fileUri, game.title, game.system)
+            if (startLaunchSpecs(specs, pkg, game)) return@runCatching true
+        }
+        val variants = EmulatorLaunch.variantsFor(emulatorName) ?: return@runCatching false
+        val variant = variants.firstOrNull { pkg in it.packages } ?: variants.first()
+        // ARMSX3 .ps3 / Vita3K .psvita marker files hold the installed game's title id.
+        val marker = if ((variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
+            (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true))
+            runCatching {
+                context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
+            }.getOrNull() else null
+        val specs = EmulatorLaunch.build(variant, pkg, game.fileUri, game.system, game.title, marker).map { spec ->
+            if (spec.action.endsWith(".LAUNCH_ROM")) spec.copy(action = "$pkg.LAUNCH_ROM") else spec
+        }
+        startLaunchSpecs(specs, pkg, game)
     }.getOrDefault(false)
 
     /** Launch an emulator by display name: match an installed app by label/package. */
     /** v0.3.4: installed package for an emulator name: known package ids first, then label / package match. */
     fun emulatorPackage(emulatorName: String): String? {
+        val mapped = DefaultEmulators.entryNamed(emulatorName, EmulatorCatalog.entries)?.knownPackages().orEmpty()
         val known = when (emulatorName) {
             "ARMSX2" -> listOf("com.armsx2", "come.nanodata.armsx2", "come.nanodata.armsx2.debug")
             "X360 Mobile" -> listOf("emu.x360mobile.com", "emu.x360.mobile")
-            else -> EmulatorLaunch.knownPackages(emulatorName)
+            else -> (mapped + EmulatorLaunch.knownPackages(emulatorName)).distinct()
         }
         // v0.4.0: "Xendroid+" also matches "XenDroid Plus" / "XenDroid".
         val names = listOf(emulatorName, emulatorName.replace("+", " Plus"), emulatorName.removeSuffix("+").trim()).distinct()
@@ -4313,11 +4332,18 @@ fun LauncherApp(
      */
     fun emulatorForGame(game: GameEntry): String {
         if (game.launchSpec?.startsWith("droiddeck:") == true) return "DroidDeck"
-        // v0.3.4: a saved choice no longer offered (GameNative left Xbox 360) falls back.
-        val offered = listOf(game.system.defaultEmulator) + game.system.alternates
-        return emulatorChoices[game.id]?.takeIf { it in offered }
-            ?: consoleDefaultEmulators[game.system.name]?.takeIf { it in offered }
-            ?: game.system.defaultEmulator
+        val installed = installedApps.map { it.packageName }.toSet()
+        val choices = DefaultEmulators.installedChoices(game.system, EmulatorCatalog.entries, installed)
+        return DefaultEmulators.resolveForGame(
+            game = game,
+            savedGame = emulatorChoices[game.id],
+            consoleDefaults = consoleDefaultEmulators,
+            installedSwitch = choices,
+            installedSwitch2 = if (game.system == GameSystem.SWITCH) {
+                DefaultEmulators.installedSwitch2Choices(EmulatorCatalog.entries, installed)
+            } else emptyList(),
+            metadata = gameMetadata[game.id],
+        )
     }
 
 
@@ -4428,7 +4454,11 @@ fun LauncherApp(
         val emulator = emulatorForGame(game)
         val pkg = emulatorPackage(emulator)
         if (pkg != null && launchRomDirect(pkg, emulator, game)) return
-        launchEmulator(emulator, trackAs = "game:${game.id}")
+        Toast.makeText(
+            context,
+            "Could not start this game in $emulator.",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     /**
@@ -6714,6 +6744,29 @@ fun LauncherApp(
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
                                 scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
                             },
+                            onSwitch2DefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorCleared = {
+                                scope.launch {
+                                    repository.clearConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                    )
+                                }
+                            },
                             onConsoleDriveModeSelected = { system, mode ->
                                 scope.launch { repository.setConsoleDriveMode(system, mode) }
                             },
@@ -6748,6 +6801,12 @@ fun LauncherApp(
                                 )
                             },
                             onOpenSettings = { screen = Screen.SETTINGS },
+                            onOpenDownloadsForConsole = { system ->
+                                downloadsConsole = system
+                                settingsInitialPage = "DOWNLOADS"
+                                updatePageRequest++
+                                screen = Screen.SETTINGS
+                            },
                             onOpenAccounts = {
                                 settingsInitialPage = "ACCOUNTS"
                                 screen = Screen.SETTINGS
@@ -6965,6 +7024,12 @@ fun LauncherApp(
                                 .focusRequester(settingsContentFocusRequester)
                                 .focusGroup()
                                 .onFocusChanged { settingsContentHasFocus = it.hasFocus }
+                        ) { androidx.compose.runtime.CompositionLocalProvider(
+                            com.overclocked.launcher.ui.components.LocalOpenDownloadsForConsole provides { system ->
+                                downloadsConsole = system
+                                settingsInitialPage = "DOWNLOADS"
+                                updatePageRequest++
+                            },
                         ) { SettingsScreen(
                             onRegisterEntryClaim = { claim ->
                                 if (claim == null) screenEntryClaims.remove(Screen.SETTINGS)
@@ -7013,6 +7078,29 @@ fun LauncherApp(
                             consoleDefaultEmulators = consoleDefaultEmulators,
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
                                 scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
+                            },
+                            onSwitch2DefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorCleared = {
+                                scope.launch {
+                                    repository.clearConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                    )
+                                }
                             },
                             consoleDriveModes = consoleDriveModes,
                             onConsoleDriveModeSelected = { system, mode ->
@@ -7187,6 +7275,7 @@ fun LauncherApp(
                             bottomClearance = dockClearance,
                             repository = repository,
                             initialPage = settingsInitialPage,
+                            downloadsConsole = downloadsConsole,
                             requestedPage = settingsInitialPage,
                             pageRequestCount = updatePageRequest,
                             updateAutoDownload = updateAutoDownload,
@@ -7194,7 +7283,7 @@ fun LauncherApp(
                             onUpdateAvailable = { tag, versionCode ->
                                 updatePrompt = tag to versionCode
                             }
-                        ) }
+                        ) } }
                         Screen.ARTWORK -> ArtworkScreen(
                             games = visibleGames,
                             gameArtwork = gameArtwork,
@@ -7327,9 +7416,33 @@ fun LauncherApp(
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
                                 scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
                             },
+                            onSwitch2DefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorCleared = {
+                                scope.launch {
+                                    repository.clearConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                    )
+                                }
+                            },
                             onConsoleDriveModeSelected = { system, mode ->
                                 scope.launch { repository.setConsoleDriveMode(system, mode) }
                             },
+                            installedApps = installedApps,
                         )
                     }
                     }
@@ -8168,7 +8281,13 @@ fun LauncherApp(
                     onLongPressGreeting = { addWidgetPickerOpen = true },
                     settingsHost = { page ->
                         androidx.compose.runtime.key(page) {
-                            com.overclocked.launcher.ui.screens.SettingsScreen(
+                            androidx.compose.runtime.CompositionLocalProvider(
+                            com.overclocked.launcher.ui.components.LocalOpenDownloadsForConsole provides { system ->
+                                downloadsConsole = system
+                                settingsInitialPage = "DOWNLOADS"
+                                updatePageRequest++
+                            },
+                        ) { com.overclocked.launcher.ui.screens.SettingsScreen(
                             onRegisterEntryClaim = { claim ->
                                 if (claim == null) screenEntryClaims.remove(Screen.SETTINGS)
                                 else screenEntryClaims[Screen.SETTINGS] = claim
@@ -8216,6 +8335,29 @@ fun LauncherApp(
                             consoleDefaultEmulators = consoleDefaultEmulators,
                             onConsoleDefaultEmulatorSelected = { system, emulator ->
                                 scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
+                            },
+                            onSwitch2DefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorSelected = { emulator ->
+                                scope.launch {
+                                    repository.setConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                        emulator,
+                                    )
+                                }
+                            },
+                            onSwitchBothDefaultEmulatorCleared = {
+                                scope.launch {
+                                    repository.clearConsoleDefaultEmulatorKey(
+                                        com.overclocked.launcher.data.Switch2Support.BOTH_KEY,
+                                    )
+                                }
                             },
                             consoleDriveModes = consoleDriveModes,
                             onConsoleDriveModeSelected = { system, mode ->
@@ -8390,6 +8532,7 @@ fun LauncherApp(
                             bottomClearance = 0.dp,
                             repository = repository,
                             initialPage = page,
+                            downloadsConsole = downloadsConsole,
                             requestedPage = page,
                             pageRequestCount = 1,
                             updateAutoDownload = updateAutoDownload,
@@ -8400,7 +8543,7 @@ fun LauncherApp(
                         ,
                             cyberdeckHosted = riftTheme.baseId == "cyber" || riftTheme.id == "cyber",
                             y2kHosted = riftTheme.baseId == "aero" || riftTheme.id == "aero",
-                        )
+                        ) }
                         }
                     },
                 )
@@ -9125,9 +9268,10 @@ fun LauncherApp(
             emulatorPickerGame?.let { game ->
                 EmulatorPickerSheet(
                     game = game,
-                    rememberedEmulator = game.system.offeredOrNull(emulatorChoices[game.id]),
-                    consoleDefaultEmulator = game.system.offeredOrNull(consoleDefaultEmulators[game.system.name])
-                        ?: game.system.defaultEmulator,
+                    rememberedEmulator = emulatorChoices[game.id],
+                    consoleDefaultEmulator = emulatorForGame(game.copy()).let { chosen ->
+                        emulatorChoices[game.id] ?: chosen
+                    },
                     gameDriveMode = gameDriveModes[game.id],
                     onEmulatorChosen = { emulator ->
                         scope.launch { repository.setEmulatorForGame(game.id, emulator) }
@@ -9140,7 +9284,14 @@ fun LauncherApp(
                     },
                     metadata = gameMetadata[game.id],
                     onFetchMetadata = { fetchMetadataFor(game, force = true) },
-                    onDismiss = { emulatorPickerGame = null }
+                    onDismiss = { emulatorPickerGame = null },
+                    installedApps = installedApps,
+                    onOpenDownloads = {
+                        downloadsConsole = game.system
+                        settingsInitialPage = "DOWNLOADS"
+                        updatePageRequest++
+                        screen = Screen.SETTINGS
+                    },
                 )
             }
     }
@@ -11359,7 +11510,7 @@ private sealed interface XMenuTarget {
 }
 
 /** v0.4.0: DroidDeck package ids (current first, then known older / variant ids). */
-internal val DROIDDECK_PACKAGES = listOf("com.droiddeck.launcher", "com.droiddeck", "com.droiddeck.app")
+internal val DROIDDECK_PACKAGES = listOf("com.droiddeck.launcher", "com.droiddeck.launcher.mali", "com.droiddeck", "com.droiddeck.app")
 
 /**
  * Build 36: the rows of the look menu for a pinned Android app. Same three looks as a pinned

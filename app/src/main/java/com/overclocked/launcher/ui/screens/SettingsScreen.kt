@@ -514,6 +514,9 @@ fun SettingsScreen(
     onClock24HourChanged: (Boolean) -> Unit = {},
     consoleDefaultEmulators: Map<String, String> = emptyMap(),
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
+    onSwitch2DefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorCleared: () -> Unit = {},
     consoleDriveModes: Map<String, ClusterTune.DriveMode> = emptyMap(),
     onConsoleDriveModeSelected: (GameSystem, ClusterTune.DriveMode?) -> Unit = { _, _ -> },
     consoleArtwork: Map<String, String> = emptyMap(),
@@ -643,6 +646,7 @@ fun SettingsScreen(
     initialPage: String? = null,
     /** Preview only: Downloads hub tab, "emu", "drv", or "upd". */
     initialDownloadsTab: String? = null,
+    downloadsConsole: GameSystem? = null,
     // v0.4.2: Updates section (About page). Null in render tests — the
     // card is hidden there; MainActivity always passes the repository.
     repository: LauncherRepository? = null,
@@ -749,6 +753,7 @@ fun SettingsScreen(
             requestedPage?.let { name ->
                 page = settingsPageForName(name)
                 if (name == "ABOUT") downloadsTab = "upd"
+                if (name == "DOWNLOADS") downloadsTab = "emu"
             }
         }
     }
@@ -1217,6 +1222,9 @@ fun SettingsScreen(
                                         onMenuBarExpandedChange = { menuBarExpanded = it },
                                         consoleDefaultEmulators = consoleDefaultEmulators,
                                         onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+                                        onSwitch2DefaultEmulatorSelected = onSwitch2DefaultEmulatorSelected,
+                                        onSwitchBothDefaultEmulatorSelected = onSwitchBothDefaultEmulatorSelected,
+                                        onSwitchBothDefaultEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
                                         consoleDriveModes = consoleDriveModes,
                                         onConsoleDriveModeSelected = onConsoleDriveModeSelected,
                                         consoleArtwork = consoleArtwork,
@@ -1321,6 +1329,7 @@ fun SettingsScreen(
                             )
                         } else if (redesign && page == SettingsPage.DOWNLOADS) {
                             SettingsDownloadsHubPage(
+                                initialConsole = downloadsConsole,
                                 tab = when (downloadsTab) {
                                     "drv" -> DownloadsHubTab.DRIVERS
                                     "upd" -> DownloadsHubTab.UPDATES
@@ -1403,6 +1412,9 @@ fun SettingsScreen(
                                             onMenuBarExpandedChange = { menuBarExpanded = it },
                                             consoleDefaultEmulators = consoleDefaultEmulators,
                                             onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+                                            onSwitch2DefaultEmulatorSelected = onSwitch2DefaultEmulatorSelected,
+                                        onSwitchBothDefaultEmulatorSelected = onSwitchBothDefaultEmulatorSelected,
+                                        onSwitchBothDefaultEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
                                             consoleDriveModes = consoleDriveModes,
                                             onConsoleDriveModeSelected = onConsoleDriveModeSelected,
                                             consoleArtwork = consoleArtwork,
@@ -1578,6 +1590,9 @@ fun SettingsScreen(
                                         onMenuBarExpandedChange = { menuBarExpanded = it },
                                         consoleDefaultEmulators = consoleDefaultEmulators,
                                         onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+                                        onSwitch2DefaultEmulatorSelected = onSwitch2DefaultEmulatorSelected,
+                                        onSwitchBothDefaultEmulatorSelected = onSwitchBothDefaultEmulatorSelected,
+                                        onSwitchBothDefaultEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
                                         consoleDriveModes = consoleDriveModes,
                                         onConsoleDriveModeSelected = onConsoleDriveModeSelected,
                                         consoleArtwork = consoleArtwork,
@@ -3947,7 +3962,10 @@ private fun SettingsEntryContent(
     dataFolderPicker: androidx.activity.compose.ManagedActivityResultLauncher<android.net.Uri?, android.net.Uri?>,
     aboutExpanded: Boolean,
     onAboutExpandedChange: (Boolean) -> Unit,
-    versionName: String
+    versionName: String,
+    onSwitch2DefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorCleared: () -> Unit = {},
 ) {
     val selected = selectedEntryId == entry.id
     val flash = flashEntryId == entry.id
@@ -4057,7 +4075,7 @@ private fun SettingsEntryContent(
                         onAccentCustomDialogOpenChange = onAccentCustomDialogOpenChange, onBackgroundDialogOpenChange = onBackgroundDialogOpenChange,
                         onFocusOutlineColorChanged = onFocusOutlineColorChanged, onFocusOutlineStyleChanged = onFocusOutlineStyleChanged, focusOutlineThickness = focusOutlineThickness, onFocusOutlineThicknessChanged = onFocusOutlineThicknessChanged, focusOutlineExpanded = focusOutlineExpanded, onFocusOutlineExpandedChange = onFocusOutlineExpandedChange, onQuickSettingsTogglesChanged = onQuickSettingsTogglesChanged, quickTogglesExpanded = quickTogglesExpanded, onQuickTogglesExpandedChange = onQuickTogglesExpandedChange,
                         menuBarExpanded = menuBarExpanded, onMenuBarExpandedChange = onMenuBarExpandedChange,
-                        consoleDefaultEmulators = consoleDefaultEmulators, onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+                        consoleDefaultEmulators = consoleDefaultEmulators, onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected, onSwitch2DefaultEmulatorSelected = onSwitch2DefaultEmulatorSelected, onSwitchBothDefaultEmulatorSelected = onSwitchBothDefaultEmulatorSelected, onSwitchBothDefaultEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
                         consoleDriveModes = consoleDriveModes, onConsoleDriveModeSelected = onConsoleDriveModeSelected, consoleArtwork = consoleArtwork,
                         onChangeConsoleArtwork = onChangeConsoleArtwork, onScrapeConsoleArtwork = onScrapeConsoleArtwork, onRemoveConsoleArtwork = onRemoveConsoleArtwork,
                         installedApps = installedApps, appGameOverrides = appGameOverrides, onOpenPlatforms = onOpenPlatforms, romFolders = romFolders,
@@ -4265,7 +4283,12 @@ private fun SettingsEntryContent(
         Spacer(modifier = Modifier.height(8.dp))
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             (GameSystem.romSystems + GameSystem.PC).forEach { system ->
-                val currentEmulator = system.offeredOrNull(consoleDefaultEmulators[system.name]) ?: system.defaultEmulator
+                val installedChoices = com.overclocked.launcher.ui.components.rememberInstalledEmulatorChoices(system, installedApps)
+                val currentEmulator = com.overclocked.launcher.data.DefaultEmulators.resolveSaved(
+                    consoleDefaultEmulators[system.name],
+                    installedChoices,
+                    system.defaultEmulator,
+                ) ?: system.defaultEmulator
                 val currentMode = consoleDriveModes[system.name]
                 Card(
                     colors = CardDefaults.cardColors(containerColor = com.overclocked.launcher.ui.components.GlassFill), border = com.overclocked.launcher.ui.theme.TileBorder,
@@ -4299,32 +4322,32 @@ private fun SettingsEntryContent(
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            if (system == GameSystem.PC) "Default front-end" else "Default emulator",
-                            style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextMuted)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            (listOf(system.defaultEmulator) + system.alternates).forEach { emulator ->
-                                val selected = emulator == currentEmulator
-                                Card(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .focusOutline()
-                                        .clickable { onConsoleDefaultEmulatorSelected(system, emulator) },
-                                    colors = CardDefaults.cardColors(
-                                        containerColor = if (selected) accent else Color(0xB324232B)
-                                    ),
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                                ) {
-                                    Text(
-                                        text = emulator,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                        style = com.overclocked.launcher.controlcenter.sans(12.5f, 800, if (selected) accent.readableOn() else OverclockedColors.TextPrimary)
-                                    )
-                                }
-                            }
+                        val openDownloads = com.overclocked.launcher.ui.components.LocalOpenDownloadsForConsole.current
+                        if (system == GameSystem.SWITCH) {
+                            com.overclocked.launcher.ui.components.SwitchConsoleEmulatorSettings(
+                                installedApps = installedApps,
+                                consoleDefaults = consoleDefaultEmulators,
+                                onSwitchDefault = { onConsoleDefaultEmulatorSelected(system, it) },
+                                onSwitch2Default = onSwitch2DefaultEmulatorSelected,
+                                onBothDefault = onSwitchBothDefaultEmulatorSelected,
+                                onClearBoth = onSwitchBothDefaultEmulatorCleared,
+                                onOpenDownloads = { openDownloads(system) },
+                                settingsChrome = true,
+                            )
+                        } else {
+                            Text(
+                                if (system == GameSystem.PC) "Default front-end" else "Default emulator",
+                                style = com.overclocked.launcher.controlcenter.sans(12f, 800, OverclockedColors.TextMuted)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            com.overclocked.launcher.ui.components.DefaultEmulatorChoiceList(
+                                system = system,
+                                choices = installedChoices,
+                                selected = currentEmulator,
+                                onSelect = { onConsoleDefaultEmulatorSelected(system, it) },
+                                onOpenDownloads = { openDownloads(system) },
+                                settingsChrome = true,
+                            )
                         }
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(

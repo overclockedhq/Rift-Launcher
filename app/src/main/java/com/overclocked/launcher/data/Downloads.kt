@@ -170,6 +170,10 @@ data class EmulatorEntry(
     /** When true, the live checker may take a prerelease if no
      *  stable release in the window has a usable APK. */
     val includePrerelease: Boolean = false,
+    /** All known Android package ids, including hub `android.packages`. */
+    val packages: List<String> = emptyList(),
+    /** Hub `android.launch`, used before the built-in launch table. */
+    val androidLaunch: HubLaunchSpec? = null,
 ) {
     /** True when Rift can download the APK straight from the project. */
     val hasDirectDownload: Boolean get() = githubRepo != null || forgejoRepo != null

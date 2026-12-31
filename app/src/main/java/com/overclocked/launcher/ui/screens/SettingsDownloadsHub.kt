@@ -64,6 +64,7 @@ import com.overclocked.launcher.data.DriverEntry
 import com.overclocked.launcher.data.DriversCache
 import com.overclocked.launcher.data.EmulatorCatalog
 import com.overclocked.launcher.data.EmulatorEntry
+import com.overclocked.launcher.data.GameSystem
 import com.overclocked.launcher.data.EmulatorLiveState
 import com.overclocked.launcher.data.GitHubBudget
 import com.overclocked.launcher.data.GpuChip
@@ -138,6 +139,7 @@ internal fun downloadsPreviewFallback(page: SettingsPage, downloadsTab: String):
 
 @Composable
 internal fun SettingsDownloadsHubPage(
+    initialConsole: GameSystem? = null,
     tab: DownloadsHubTab,
     onTabChange: (DownloadsHubTab) -> Unit,
     versionName: String,
@@ -214,7 +216,10 @@ internal fun SettingsDownloadsHubPage(
         else -> "This device · ${detectedGpu?.label?.replace(" (TM)", "")}"
     }
     val visibleEmus = catalog.filter { DownloadsHub.emulatorVisibleForGpu(it, activeGen) }
-    val typedEmus = visibleEmus.filter { typePick == 0 || emulatorSystemType(it) == SYSTEM_TYPE_FILTERS[typePick] }
+    val consoleFiltered = if (initialConsole == null) visibleEmus else visibleEmus.filter { entry ->
+        com.overclocked.launcher.data.DefaultEmulators.catalogForSystem(initialConsole, listOf(entry)).isNotEmpty()
+    }
+    val typedEmus = consoleFiltered.filter { typePick == 0 || emulatorSystemType(it) == SYSTEM_TYPE_FILTERS[typePick] }
     val installedCount = visibleEmus.count { entry ->
         (entry.packageName != null && entry.packageName in installedPkgs) ||
             (entry.altPackageName != null && entry.altPackageName in installedPkgs)

@@ -131,6 +131,11 @@ import com.overclocked.launcher.data.GameMetadata
 import com.overclocked.launcher.data.GameSystem
 import com.overclocked.launcher.data.InstalledApp
 import com.overclocked.launcher.data.offeredOrNull
+import com.overclocked.launcher.data.DefaultEmulators
+import com.overclocked.launcher.data.isSwitch2Game
+import com.overclocked.launcher.data.EmulatorCatalog
+import com.overclocked.launcher.ui.components.rememberInstalledEmulatorChoices
+import com.overclocked.launcher.ui.components.DefaultEmulatorChoiceList
 import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.ui.components.GameRowCard
@@ -362,6 +367,9 @@ fun LibraryScreen(
     onExternalConsoleConsumed: () -> Unit = {},
     onChangeEmulator: (GameEntry) -> Unit,
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
+    onSwitch2DefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorCleared: () -> Unit = {},
     onConsoleDriveModeSelected: (GameSystem, ClusterTune.DriveMode?) -> Unit = { _, _ -> },
     onPinGame: (GameEntry) -> Unit,
     onHideGame: (GameEntry) -> Unit,
@@ -370,6 +378,7 @@ fun LibraryScreen(
     onOpenFileLocation: (GameEntry) -> Unit,
     onReportCompat: (GameEntry) -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenDownloadsForConsole: (GameSystem) -> Unit = {},
     onOpenAccounts: () -> Unit = {},
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
@@ -709,9 +718,24 @@ fun LibraryScreen(
         if (game.id.startsWith("app:")) "Android app" else
         // v0.4.0: non-Steam DroidDeck imports always launch through DroidDeck.
         if (game.launchSpec?.startsWith("droiddeck:") == true) "DroidDeck" else
-        game.system.offeredOrNull(emulatorChoices[game.id])
-            ?: game.system.offeredOrNull(consoleDefaultEmulators[game.system.name])
-            ?: game.system.defaultEmulator
+        run {
+            val installed = installedApps.map { it.packageName }.toSet()
+            val choices = DefaultEmulators.installedChoices(
+                game.system,
+                EmulatorCatalog.entries,
+                installed,
+            )
+            DefaultEmulators.resolveForGame(
+                game = game,
+                savedGame = emulatorChoices[game.id],
+                consoleDefaults = consoleDefaultEmulators,
+                installedSwitch = choices,
+                installedSwitch2 = if (game.system == GameSystem.SWITCH) {
+                    DefaultEmulators.installedSwitch2Choices(EmulatorCatalog.entries, installed)
+                } else emptyList(),
+                metadata = gameMetadata[game.id],
+            )
+        }
 
     // Only systems with a linked folder appear — unlinked ones stay hidden.
     val linkedSystems = GameSystem.romSystems.filter { romFolders[it.name].orEmpty().isNotEmpty() }
@@ -1125,8 +1149,11 @@ fun LibraryScreen(
                 consoleArtwork = consoleArtwork,
                 consoleArtworkFit = consoleArtworkFit,
                 emulatorLabelForSystem = { system ->
-                    system.offeredOrNull(consoleDefaultEmulators[system.name])
-                        ?: system.defaultEmulator
+                    DefaultEmulators.resolveSaved(
+                        consoleDefaultEmulators[system.name],
+                        DefaultEmulators.installedChoices(system, EmulatorCatalog.entries, installedApps.map { it.packageName }.toSet()),
+                        system.defaultEmulator,
+                    ) ?: system.defaultEmulator
                 },
                 consoleTileSpans = consoleTileSpans,
                 focusRequesters = consoleFocusRequesters,
@@ -1990,9 +2017,28 @@ fun LibraryScreen(
         // Shelf Shift V2, setup rows open console options.
         overlaySystem?.let { system ->
             val systemGames = games.filter { it.system == system }
-            val systemEmulator = system.offeredOrNull(consoleDefaultEmulators[system.name])
-                ?: system.defaultEmulator
+            val shelfChoices = rememberInstalledEmulatorChoices(system, installedApps)
+            val switch2Choices = if (system == GameSystem.SWITCH) {
+                rememberInstalledEmulatorChoices(system, installedApps, hubLabel = "Switch 2")
+            } else emptyList()
+            val systemEmulator = com.overclocked.launcher.data.DefaultEmulators.resolveSaved(
+                consoleDefaultEmulators[system.name], shelfChoices, system.defaultEmulator,
+            ) ?: system.defaultEmulator
+            val switch2Emulator = com.overclocked.launcher.data.DefaultEmulators.resolveSaved(
+                consoleDefaultEmulators[com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY],
+                switch2Choices,
+                com.overclocked.launcher.data.Switch2Support.BUILT_IN_DEFAULT,
+            ) ?: com.overclocked.launcher.data.Switch2Support.BUILT_IN_DEFAULT
             ConsoleShelfDetail(
+                emulatorChoices = shelfChoices,
+                switch2EmulatorLabel = switch2Emulator,
+                switch2EmulatorChoices = switch2Choices,
+                onSwitch2EmulatorSelected = onSwitch2DefaultEmulatorSelected,
+                onSwitchBothEmulatorSelected = onSwitchBothDefaultEmulatorSelected,
+                onSwitchBothEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
+                consoleDefaults = consoleDefaultEmulators,
+                installedApps = installedApps,
+                onOpenDownloads = { onOpenDownloadsForConsole(system) },
                 system = system,
                 games = systemGames,
                 playtime = playtime,
@@ -3471,6 +3517,10 @@ private fun CoverFlowGames(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        com.overclocked.launcher.ui.components.Switch2Tag(
+                            game,
+                            modifier = Modifier.padding(top = 4.dp).align(Alignment.CenterHorizontally),
+                        )
                     }
                 }
             }
@@ -4022,6 +4072,7 @@ private fun OpenConsoleGameTile(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 8.dp)
         )
+        com.overclocked.launcher.ui.components.Switch2Tag(game, modifier = Modifier.padding(top = 4.dp))
         if (metaText != null) {
             Text(
                 metaText,
@@ -4165,7 +4216,9 @@ fun EmulatorPickerSheet(
     onDriveModeChosen: (ClusterTune.DriveMode?) -> Unit,
     metadata: GameMetadata? = null,
     onFetchMetadata: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
+    onOpenDownloads: () -> Unit = {},
 ) {
 
     ModalBottomSheet(
@@ -4181,7 +4234,8 @@ fun EmulatorPickerSheet(
             consoleDefaultEmulator = consoleDefaultEmulator, gameDriveMode = gameDriveMode,
             onEmulatorChosen = onEmulatorChosen, onUseConsoleDefault = onUseConsoleDefault,
             onDriveModeChosen = onDriveModeChosen, metadata = metadata,
-            onFetchMetadata = onFetchMetadata, onDismiss = onDismiss
+            onFetchMetadata = onFetchMetadata, onDismiss = onDismiss,
+            installedApps = installedApps, onOpenDownloads = onOpenDownloads,
         )
     }
 }
@@ -4198,7 +4252,9 @@ internal fun EmulatorPickerContent(
     onDriveModeChosen: (ClusterTune.DriveMode?) -> Unit,
     metadata: GameMetadata? = null,
     onFetchMetadata: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
+    onOpenDownloads: () -> Unit = {},
 ) {
     val accent = LocalAccentColor.current
     var pickedMode by remember(game.id) { mutableStateOf(gameDriveMode) }
@@ -4206,9 +4262,12 @@ internal fun EmulatorPickerContent(
     var sheetHasFocus by remember { mutableStateOf(false) }
     val sheetHasFocusState = androidx.compose.runtime.rememberUpdatedState(sheetHasFocus)
     val sheetView = androidx.compose.ui.platform.LocalView.current
-    val emulators = remember(game.id) {
-        (listOf(game.system.defaultEmulator) + game.system.alternates).distinct()
-    }
+    val pickerChoices = rememberInstalledEmulatorChoices(
+        game.system,
+        installedApps,
+        hubLabel = if (game.isSwitch2Game(metadata)) "Switch 2" else null,
+    )
+    val emulators = pickerChoices.map { it.name }
     val fetchButtonShown = metadata == null || !metadata.hasAnything
     LaunchedEffect(game.id) {
         repeat(20) {
@@ -4230,6 +4289,7 @@ internal fun EmulatorPickerContent(
             Kicker("Game details · ${game.system.label}")
             Spacer(modifier = Modifier.height(8.dp))
             Text(game.title, style = com.overclocked.launcher.controlcenter.riftTitle(26f, 800, OverclockedColors.TextPrimary))
+            com.overclocked.launcher.ui.components.Switch2Tag(game, metadata, modifier = Modifier.padding(top = 6.dp))
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 "${game.system.label} · via ${rememberedEmulator ?: "$consoleDefaultEmulator (console default)"}",
@@ -4310,31 +4370,17 @@ internal fun EmulatorPickerContent(
             Spacer(modifier = Modifier.height(16.dp))
             Kicker("Emulator for this game")
             Spacer(modifier = Modifier.height(8.dp))
-            emulators.forEachIndexed { index, emulator ->
-                val isPicked = emulator == rememberedEmulator
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .then(if (!fetchButtonShown && index == 0) Modifier.focusRequester(firstFocus) else Modifier)
-                        .focusOutline()
-                        .clickable {
-                            onEmulatorChosen(emulator)
-                            onDismiss()
-                        },
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (isPicked) accent else com.overclocked.launcher.ui.theme.tileCardColor()
-                    ), border = com.overclocked.launcher.ui.theme.TileBorder
-                ) {
-                    Text(
-                        text = emulator + if (isPicked) "  ·  remembered" else "",
-                        modifier = Modifier.padding(14.dp),
-                        style = OverclockedTypography.bodyLarge,
-                        color = if (isPicked) accent.readableOn() else OverclockedColors.TextPrimary
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-            }
+            DefaultEmulatorChoiceList(
+                system = game.system,
+                choices = pickerChoices,
+                selected = rememberedEmulator ?: consoleDefaultEmulator,
+                onSelect = { emulator ->
+                    onEmulatorChosen(emulator)
+                    onDismiss()
+                },
+                onOpenDownloads = onOpenDownloads,
+                emptyLabel = if (game.isSwitch2Game(metadata)) "Switch 2" else game.system.label,
+            )
             Card(
                 modifier = Modifier
                     .fillMaxWidth()

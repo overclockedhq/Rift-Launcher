@@ -49,6 +49,10 @@ data class EmulatorHubEntry(
     val notes: String = "",
     /** Hub `logo.src`, usually a site-relative path such as `/emu-logos/eden.svg`. */
     val logoSrc: String = "",
+    /** Hub `android.packages`, empty when the site has not published any. */
+    val androidPackages: List<String> = emptyList(),
+    /** Hub `android.launch`, null when missing or invalid. */
+    val androidLaunch: HubLaunchSpec? = null,
 )
 
 enum class CatalogSource { REMOTE, CACHE, BUNDLED }
@@ -103,6 +107,8 @@ internal fun sanitizeHubEntry(obj: JsonObject): EmulatorHubEntry? {
         links = hubLinks(obj["links"]),
         notes = obj.string("notes").trim(),
         logoSrc = hubLogoSrc(obj["logo"]),
+        androidPackages = parseHubAndroid(obj["android"] as? JsonObject).packages,
+        androidLaunch = parseHubAndroid(obj["android"] as? JsonObject).launch,
     )
 }
 
@@ -168,6 +174,9 @@ fun materializeCatalog(
             ?: defaultReleaseUrl(githubRepo, forgejoRepo, forgejoHost)
             ?: return@mapIndexedNotNull null
         val notes = sanitizeUiCopy(hub.notes)
+        val mapped = EmulatorPackages.packagesFor(hub.id, hub.androidPackages)
+        val primary = mapped.firstOrNull() ?: base?.packageName
+        val alternate = mapped.getOrNull(1) ?: base?.altPackageName
         EmulatorEntry(
             id = hub.id,
             name = hub.name.ifBlank { base?.name ?: hub.id },
@@ -179,8 +188,10 @@ fun materializeCatalog(
             note = notes.ifBlank { base?.note },
             logoRes = base?.logoRes,
             logoUrl = resolveEmulatorLogoUrl(hub.logoSrc),
-            packageName = base?.packageName,
-            altPackageName = base?.altPackageName,
+            packageName = primary,
+            altPackageName = alternate?.takeIf { it != primary },
+            packages = mapped.ifEmpty { listOfNotNull(base?.packageName, base?.altPackageName) },
+            androidLaunch = hub.androidLaunch,
             forgejoRepo = forgejoRepo,
             forgejoHost = forgejoHost,
             apkPattern = base?.apkPattern,

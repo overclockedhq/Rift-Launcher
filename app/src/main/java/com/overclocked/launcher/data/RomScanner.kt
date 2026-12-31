@@ -78,6 +78,10 @@ object RomScanner {
                         if (ext.isEmpty() || ext !in system.extensions) continue
                         val stem = name.substringBeforeLast('.').lowercase()
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val switch2 = system == GameSystem.SWITCH && (
+                            Switch2Support.detect(docUri.toString() + " " + docId + " " + treeUri.toString(), cleanRomTitle(name)) ||
+                                ext in setOf("nup", "nx")
+                            )
                         candidates.add(
                             Candidate(
                                 entry = GameEntry(
@@ -85,7 +89,8 @@ object RomScanner {
                                     title = cleanRomTitle(name),
                                     system = system,
                                     emulatorOptions = listOf(system.defaultEmulator) + system.alternates,
-                                    fileUri = docUri.toString()
+                                    fileUri = docUri.toString(),
+                                    switch2 = switch2,
                                 ),
                                 stem = stem,
                                 ext = ext
@@ -283,7 +288,7 @@ object RomScanner {
         GameSystem.WII to listOf("nintendo wii", "wii"),
         GameSystem.N64 to listOf("nintendo 64", "n64"),
         GameSystem.GBA to listOf("game boy advance", "gameboy advance", "gba"),
-        GameSystem.SWITCH to listOf("nintendo switch", "switch", "nsw"),
+        GameSystem.SWITCH to listOf("nintendo switch 2", "switch 2", "switch2", "nsw2", "nintendo switch", "switch", "nsw"),
         GameSystem.DREAMCAST to listOf("sega dreamcast", "dreamcast", "dc"),
         GameSystem.SATURN to listOf("sega saturn", "saturn"),
         GameSystem.NES to listOf("nintendo entertainment system", "nes"),
@@ -348,17 +353,30 @@ object RomScanner {
      * An empty map means the folder was read fine and simply holds
      * no system subfolders.
      */
-    fun matchSubfolders(context: Context, treeUri: Uri): Map<GameSystem, String>? {
-        val result = mutableMapOf<GameSystem, String>()
+    fun matchSubfolders(context: Context, treeUri: Uri): Map<GameSystem, String>? =
+        matchSubfolderLists(context, treeUri)?.mapValues { it.value.first() }
+
+    /**
+     * Same match as [matchSubfolders], but keeps every folder for a
+     * system. Switch and Switch 2 folders both map to Switch, and both
+     * need to stay linked so a parent ROM folder can hold each one.
+     */
+    fun matchSubfolderLists(context: Context, treeUri: Uri): Map<GameSystem, List<String>>? {
+        val result = mutableMapOf<GameSystem, MutableList<String>>()
         try {
             val authority = treeUri.authority ?: return null
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
             val directChildren = listChildDirs(context, treeUri, rootId) ?: return null
+            fun add(system: GameSystem, docId: String) {
+                val uri = DocumentsContract.buildTreeDocumentUri(authority, docId).toString()
+                val list = result.getOrPut(system) { mutableListOf() }
+                if (uri !in list) list.add(uri)
+            }
             // Direct subfolders first — they win over nested matches.
             for ((docId, name) in directChildren) {
                 val system = matchSystem(name) ?: continue
-                if (system in result) continue
-                result[system] = DocumentsContract.buildTreeDocumentUri(authority, docId).toString()
+                if (system != GameSystem.SWITCH && system in result) continue
+                add(system, docId)
             }
             // One level deeper, for a wrapper folder (e.g. `roms/`).
             for ((docId, name) in directChildren) {
@@ -366,8 +384,8 @@ object RomScanner {
                 val nestedChildren = listChildDirs(context, treeUri, docId) ?: return null
                 for ((nestedId, nestedName) in nestedChildren) {
                     val system = matchSystem(nestedName) ?: continue
-                    if (system in result) continue
-                    result[system] = DocumentsContract.buildTreeDocumentUri(authority, nestedId).toString()
+                    if (system != GameSystem.SWITCH && system in result) continue
+                    add(system, nestedId)
                 }
             }
         } catch (e: Exception) {

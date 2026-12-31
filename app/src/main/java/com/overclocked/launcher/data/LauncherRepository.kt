@@ -1823,8 +1823,18 @@ class LauncherRepository(private val context: Context) {
         }
 
     suspend fun setConsoleDefaultEmulator(system: GameSystem, emulator: String) {
+        setConsoleDefaultEmulatorKey(system.name, emulator)
+    }
+
+    suspend fun setConsoleDefaultEmulatorKey(key: String, emulator: String) {
         val current = consoleDefaultEmulators.first().toMutableMap()
-        current[system.name] = emulator
+        current[key] = emulator
+        context.launcherDataStore.edit { it[consoleDefaultEmulatorsKey] = json.encodeToString(current) }
+    }
+
+    suspend fun clearConsoleDefaultEmulatorKey(key: String) {
+        val current = consoleDefaultEmulators.first().toMutableMap()
+        if (current.remove(key) == null) return
         context.launcherDataStore.edit { it[consoleDefaultEmulatorsKey] = json.encodeToString(current) }
     }
 
@@ -3349,8 +3359,9 @@ class LauncherRepository(private val context: Context) {
         val parentUriString = parentRomFolder.first() ?: return@withContext emptyMap()
         val treeUri = runCatching { Uri.parse(parentUriString) }.getOrNull()
             ?: return@withContext emptyMap()
-        val matches = RomScanner.matchSubfolders(context, treeUri)
+        val matchLists = RomScanner.matchSubfolderLists(context, treeUri)
             ?: return@withContext null
+        val matches = matchLists.mapValues { it.value.first() }
         val oldMatchedFolders = parentMatchedFolders.first().toMutableMap()
         if (matches.isEmpty() && oldMatchedFolders.isNotEmpty()) {
             return@withContext null
@@ -3373,27 +3384,30 @@ class LauncherRepository(private val context: Context) {
             }
         }
         // Current matches: add new ones, update renamed/moved ones.
-        for ((system, childUriString) in matches) {
+        // Switch keeps every matching folder so a Switch 2 folder
+        // beside the Switch folder stays linked to the same console.
+        for ((system, childUris) in matchLists) {
             if (system.name in unlinked) continue
+            val childUriString = childUris.first()
             val oldUri = oldMatchedFolders[system.name]
-            if (oldUri != null) {
-                if (oldUri != childUriString) {
-                    val folders = currentFolders[system.name].orEmpty().toMutableList()
-                    val index = folders.indexOf(oldUri)
-                    if (index >= 0) folders[index] = childUriString
-                    else if (childUriString !in folders) folders.add(childUriString)
-                    currentFolders[system.name] = folders
-                    changed = true
-                }
-            } else {
-                val folders = currentFolders[system.name].orEmpty().toMutableList()
-                if (childUriString !in folders) {
-                    folders.add(childUriString)
-                    currentFolders[system.name] = folders
-                    changed = true
-                }
-                matched.add(system.name)
+            val folders = currentFolders[system.name].orEmpty().toMutableList()
+            if (oldUri != null && oldUri != childUriString) {
+                val index = folders.indexOf(oldUri)
+                if (index >= 0) folders[index] = childUriString
+                else if (childUriString !in folders) folders.add(childUriString)
+                changed = true
+            } else if (oldUri == null && childUriString !in folders) {
+                folders.add(childUriString)
+                changed = true
             }
+            for (extra in childUris.drop(1)) {
+                if (extra !in folders) {
+                    folders.add(extra)
+                    changed = true
+                }
+            }
+            if (folders.isNotEmpty()) currentFolders[system.name] = folders
+            matched.add(system.name)
         }
         val newMatchedFolders = matches
             .filterKeys { it.name in matched }
@@ -3445,7 +3459,12 @@ class LauncherRepository(private val context: Context) {
             if (!system.isRomSystem) continue
             for (treeUriString in treeUriStrings) {
                 val treeUri = runCatching { Uri.parse(treeUriString) }.getOrNull() ?: continue
-                val found = if (parentTreeUri != null && matches[system] == treeUriString) {
+                val parentManaged = parentTreeUri != null && (
+                    matches[system] == treeUriString ||
+                        (system.name in parentMatchedSystems.first() &&
+                            treeUriString in folders[system.name].orEmpty())
+                    )
+                val found = if (parentManaged) {
                     // Parent-managed: scan inside the matched console
                     // subfolder, through the granted parent tree URI.
                     val childDocId = runCatching {
