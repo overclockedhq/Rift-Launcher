@@ -6968,7 +6968,7 @@ private fun DriverDownloadPill(
     val ring = (0.22f * u).dp
     Box(
         Modifier
-            .then(if (focused) Modifier.border(ring, Color.White, RoundedCornerShape(999.dp)) else Modifier)
+            .then(if (focused) Modifier.focusOutline(cornerRadius = 999.dp, focused = true) else Modifier)
             .padding(ring)
     ) {
         Row(
@@ -7009,7 +7009,7 @@ private fun DriverFoldRow(expanded: Boolean, hiddenCount: Int, onToggle: () -> U
     ) {
         Box(
             Modifier
-                .then(if (focused) Modifier.border(ring, Color.White, RoundedCornerShape(999.dp)) else Modifier)
+                .then(if (focused) Modifier.focusOutline(cornerRadius = 999.dp, focused = true) else Modifier)
                 .padding(ring)
         ) {
             Text(
@@ -7059,7 +7059,7 @@ private fun DriverCloseHint(focusRequester: FocusRequester, onClose: () -> Unit,
     val ring = (0.22f * u).dp
     Box(
         Modifier
-            .then(if (focused) Modifier.border(ring, Color.White, RoundedCornerShape(999.dp)) else Modifier)
+            .then(if (focused) Modifier.focusOutline(cornerRadius = 999.dp, focused = true) else Modifier)
             .padding(ring)
     ) {
         Row(

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.overclocked.launcher.ui.components
 
 import androidx.compose.ui.platform.testTag
@@ -16,6 +18,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable as foundationCombinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusGroup
@@ -1018,19 +1021,17 @@ fun HomeWidgetsSection(
                                     .offset(x = gridLeftDp + cellDp * col, y = cellDp * row)
                                     .size(cellDp)
                                     .padding(4.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (cellFocused) Color.White.copy(alpha = 0.05f)
-                                        else Color.Transparent
-                                    )
-                                    // Observer, outline, and requester MUST sit before
-                                    // .focusable() so Compose binds them to the focus
-                                    // target node.
+                                    // Outline sits outside the clip so the Home ring is not cut off.
                                     .onFocusChanged {
                                         cellFocused = it.isFocused
                                         if (it.isFocused) reportEmptyCellFocus(col, row)
                                     }
                                     .focusOutline(12.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (cellFocused) Color.White.copy(alpha = 0.05f)
+                                        else Color.Transparent
+                                    )
                                     .focusRequester(
                                         emptyCellRequesters.getOrPut("$EMPTY_CELL_PREFIX$col:$row") {
                                             androidx.compose.ui.focus.FocusRequester()
@@ -1637,8 +1638,6 @@ fun HomeWidgetsSection(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .height(artH.dp)
-                                                        .clip(RoundedCornerShape(11.dp))
-                                                        .background(Color.White.copy(alpha = 0.05f))
                                                         .registerResumeTile(resumeKey)
                                                         .focusProperties { canFocus = !editing }
                                                         .then(
@@ -1652,7 +1651,10 @@ fun HomeWidgetsSection(
                                                                 FocusedHomeItem(widgetId = widget.id, gameId = g.id)
                                                             )
                                                         }
-                                                        .combinedClickable(
+                                                        .focusOutline(11.dp)
+                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .background(Color.White.copy(alpha = 0.05f))
+                                                        .foundationCombinedClickable(
                                                             onClick = { if (!editing) onLaunchGame(g) },
                                                             onLongClick = { onPickUp(widget) }
                                                         )
@@ -1700,9 +1702,6 @@ fun HomeWidgetsSection(
                                                     modifier = Modifier
                                                         .width((appArtH * 62f / 84f).dp)
                                                         .height(appArtH.dp)
-                                                        .clip(RoundedCornerShape(11.dp))
-                                                        .background(Color.White.copy(alpha = 0.05f))
-                                                        .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
                                                         .registerResumeTile("app:${a.packageName}")
                                                         .focusProperties { canFocus = !editing }
                                                         .then(
@@ -1716,7 +1715,11 @@ fun HomeWidgetsSection(
                                                                 FocusedHomeItem(widgetId = widget.id, appPackage = a.packageName)
                                                             )
                                                         }
-                                                        .combinedClickable(
+                                                        .focusOutline(11.dp)
+                                                        .clip(RoundedCornerShape(11.dp))
+                                                        .background(Color.White.copy(alpha = 0.05f))
+                                                        .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(12.dp))
+                                                        .foundationCombinedClickable(
                                                             onClick = { if (!editing) onLaunchApp(a.packageName) },
                                                             onLongClick = { onPickUp(widget) }
                                                         )
@@ -3055,7 +3058,6 @@ private fun HomeWidgetCard(
         Card(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(HomeWidgetShape)
                 .then(preClickable)
                 .then(
                     if (clickable) Modifier
@@ -3077,8 +3079,11 @@ private fun HomeWidgetCard(
                             }
                             if (it.isFocused) onFocused()
                         }
-                        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-                    else Modifier
+                        // Draw the Home ring outside the rounded clip.
+                        .focusOutline(20.dp)
+                        .clip(HomeWidgetShape)
+                        .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    else Modifier.clip(HomeWidgetShape)
                 ),
             shape = HomeWidgetShape,
             colors = CardDefaults.cardColors(containerColor = Color.Transparent),
@@ -3396,14 +3401,15 @@ private fun JumpBackInHeroCard(
                                         modifier = Modifier
                                             .focusProperties { canFocus = !editing }
                                             .focusRequester(playFocus)
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(accent)
                                             .onFocusChanged {
                                                 resumeFocused = it.isFocused
                                                 primaryFocusReporter(it.isFocused)
                                                 if (it.isFocused) onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game.id))
                                             }
-                                            .combinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp)
+                                            .focusOutline(999.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(accent)
+                                            .foundationCombinedClickable(onClick = { if (!editing) onLaunchGame(game) }, onLongClick = onPickUp)
                                             .padding(horizontal = 14.dp, vertical = 7.dp)
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -3492,11 +3498,12 @@ private fun JumpBackInRailCell(
     }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.05f))
             .focusProperties { canFocus = !editing }
             .onFocusChanged { if (it.isFocused) onFocused() }
-            .combinedClickable(
+            .focusOutline(12.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .foundationCombinedClickable(
                 onClick = { if (!editing) onLaunchGame(game) },
                 onLongClick = onPickUp
             )
@@ -3633,7 +3640,6 @@ private fun StatWidgetCard(
         modifier = Modifier
             .fillMaxWidth()
             .height(size.heightDp.dp)
-            .clip(RoundedCornerShape(16.dp))
             .focusProperties { canFocus = !editing }
             .then(
                 if (primaryFocusRequester != null) {
@@ -3644,7 +3650,9 @@ private fun StatWidgetCard(
                 primaryFocusReporter(it.isFocused)
                 if (it.isFocused) onFocused()
             }
-            .combinedClickable(
+            .focusOutline(16.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .foundationCombinedClickable(
                 onClick = { if (!editing) onTap() },
                 onLongClick = onLongPress
             )
@@ -5284,14 +5292,18 @@ private fun HomeAccentChip(
     val homeEditing = LocalHomeEditing.current
     val shape = RoundedCornerShape(999.dp)
     var m = modifier
-        .clip(shape)
-        .background(accent.copy(alpha = 0.15f), shape)
-        .border(1.dp, accent.copy(alpha = 0.55f), shape)
     if (onClick != null) {
         m = m.focusProperties { canFocus = !homeEditing }
             .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
             .focusOutline(999.dp)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clip(shape)
+            .background(accent.copy(alpha = 0.15f), shape)
+            .border(1.dp, accent.copy(alpha = 0.55f), shape)
+            .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        m = m.clip(shape)
+            .background(accent.copy(alpha = 0.15f), shape)
+            .border(1.dp, accent.copy(alpha = 0.55f), shape)
     }
     Box(m.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
         Text(
@@ -5315,14 +5327,18 @@ private fun HomePlainChip(
     val homeEditing = LocalHomeEditing.current
     val shape = RoundedCornerShape(999.dp)
     var m = modifier
-        .clip(shape)
-        .background(Color.White.copy(alpha = 0.06f), shape)
-        .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
     if (onClick != null) {
         m = m.focusProperties { canFocus = !homeEditing }
             .onFocusChanged { if (it.isFocused) onFocused?.invoke() }
             .focusOutline(999.dp)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.06f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+            .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
+    } else {
+        m = m.clip(shape)
+            .background(Color.White.copy(alpha = 0.06f), shape)
+            .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
     }
     Box(m.padding(horizontal = 10.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
         Text(text, style = sans(10.5f, 800, Color(0xFFE8E5EC)), maxLines = 1)
@@ -7608,9 +7624,6 @@ private fun QuickTogglesWidgetCard(
                 QUICK_TOGGLE_GROUPS.forEachIndexed { index, (id, label) ->
                     Row(
                         modifier = Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
-                            .border(1.dp, if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
                             .focusProperties { canFocus = !editing }
                             .then(
                                 if (index == 0 && primaryFocusRequester != null) {
@@ -7622,7 +7635,10 @@ private fun QuickTogglesWidgetCard(
                                 if (it.isFocused) onFocused()
                             }
                             .focusOutline(10.dp)
-                            .combinedClickable(onClick = { toggleGroup(id) }, onLongClick = onLongPress)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, if (id in chosenSet) LocalAccentColor.current.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
+                            .foundationCombinedClickable(onClick = { toggleGroup(id) }, onLongClick = onLongPress)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -7761,13 +7777,6 @@ private fun ToggleChip(
     }
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(if (on) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f), shape)
-            .border(
-                1.dp,
-                if (on) accent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.10f),
-                shape
-            )
             .focusProperties { canFocus = !homeEditing }
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
@@ -7775,7 +7784,14 @@ private fun ToggleChip(
                 if (it.isFocused) onFocused()
             }
             .focusOutline(12.dp)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .clip(shape)
+            .background(if (on) accent.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f), shape)
+            .border(
+                1.dp,
+                if (on) accent.copy(alpha = 0.60f) else Color.White.copy(alpha = 0.10f),
+                shape
+            )
+            .foundationCombinedClickable(onClick = onClick, onLongClick = onLongPress)
             .padding(horizontal = 11.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start
@@ -8038,8 +8054,6 @@ private fun CaptureThumb(
     Box(
         modifier = modifier
             .aspectRatio(16f / 10f)
-            .clip(RoundedCornerShape(11.dp))
-            .background(Color.White.copy(alpha = 0.05f))
             .focusProperties { canFocus = !homeEditing }
             .then(
                 if (isPrimary && primaryFocusRequester != null) {
@@ -8051,7 +8065,9 @@ private fun CaptureThumb(
                 if (it.isFocused) onFocused()
             }
             .focusOutline(11.dp)
-            .combinedClickable(onClick = onClick, onLongClick = onLongPress),
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .foundationCombinedClickable(onClick = onClick, onLongClick = onLongPress),
         contentAlignment = Alignment.Center
     ) {
         if (thumb != null) {
@@ -8669,16 +8685,6 @@ private fun RaUnlockRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(
-                if (first) RaGold.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.045f),
-                shape
-            )
-            .border(
-                1.dp,
-                if (first) RaGold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
-                shape
-            )
             .focusProperties { canFocus = !editing }
             .then(
                 if (first && primaryFocusRequester != null) {
@@ -8690,7 +8696,17 @@ private fun RaUnlockRow(
                 if (it.isFocused) onFocused()
             }
             .focusOutline(14.dp)
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .clip(shape)
+            .background(
+                if (first) RaGold.copy(alpha = 0.06f) else Color.White.copy(alpha = 0.045f),
+                shape
+            )
+            .border(
+                1.dp,
+                if (first) RaGold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.10f),
+                shape
+            )
+            .foundationCombinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -8793,16 +8809,6 @@ private fun MilestoneUnlockRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(
-                if (first) accent.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.045f),
-                shape
-            )
-            .border(
-                1.dp,
-                if (first) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
-                shape
-            )
             .focusProperties { canFocus = !editing }
             .then(
                 if (first && primaryFocusRequester != null) {
@@ -8814,7 +8820,17 @@ private fun MilestoneUnlockRow(
                 if (it.isFocused) onFocused()
             }
             .focusOutline(14.dp)
-            .combinedClickable(onClick = onTap, onLongClick = onLongPress)
+            .clip(shape)
+            .background(
+                if (first) accent.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.045f),
+                shape
+            )
+            .border(
+                1.dp,
+                if (first) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f),
+                shape
+            )
+            .foundationCombinedClickable(onClick = onTap, onLongClick = onLongPress)
             .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -9350,13 +9366,13 @@ private fun PickForMeWidgetCard(
                             // that redraws without launching.
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
                                     .focusProperties { canFocus = !editing }
                                     .onFocusChanged { if (it.isFocused) onFocused() }
                                     .focusOutline(999.dp)
-                                    .combinedClickable(onClick = { if (!editing) reroll() }, onLongClick = onLongPress)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+                                    .foundationCombinedClickable(onClick = { if (!editing) reroll() }, onLongClick = onLongPress)
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -9591,8 +9607,6 @@ private fun PickForMePills(
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(accent)
                 .focusProperties { canFocus = !editing }
                 .then(
                     if (primaryFocusRequester != null) {
@@ -9604,7 +9618,9 @@ private fun PickForMePills(
                     if (it.isFocused) onFocused()
                 }
                 .focusOutline(14.dp)
-                .combinedClickable(
+                .clip(RoundedCornerShape(999.dp))
+                .background(accent)
+                .foundationCombinedClickable(
                     onClick = { if (!editing) onPlay() },
                     onLongClick = onLongPress
                 )
@@ -9618,13 +9634,13 @@ private fun PickForMePills(
         }
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color.Black.copy(alpha = 0.55f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
                 .focusProperties { canFocus = !editing }
                 .onFocusChanged { if (it.isFocused) onFocused() }
                 .focusOutline(14.dp)
-                .combinedClickable(
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color.Black.copy(alpha = 0.55f))
+                .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(999.dp))
+                .foundationCombinedClickable(
                     onClick = { if (!editing) onReroll() },
                     onLongClick = onLongPress
                 )
@@ -9711,18 +9727,18 @@ private fun FreeThisWeekWidgetCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
                     .then(
                         if (hasPicks) {
                             Modifier
                                 .focusProperties { canFocus = !editing }
                                 .onFocusChanged { if (it.isFocused) onFocused() }
                                 .focusOutline(12.dp)
-                                .combinedClickable(
+                                .clip(RoundedCornerShape(12.dp))
+                                .foundationCombinedClickable(
                                     onClick = { if (current != null) openUrl(current.issueUrl) },
                                     onLongClick = onLongPress
                                 )
-                        } else Modifier
+                        } else Modifier.clip(RoundedCornerShape(12.dp))
                     )
             ) {
                 // Round 2: the kicker and the ends date shared
@@ -9812,7 +9828,6 @@ private fun FreeThisWeekWidgetCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
                                 .focusProperties { canFocus = !editing }
                                 .then(
                                     if (index == 0 && primaryFocusRequester != null) {
@@ -9824,7 +9839,8 @@ private fun FreeThisWeekWidgetCard(
                                     if (it.isFocused) onFocused()
                                 }
                                 .focusOutline(12.dp)
-                                .combinedClickable(
+                                .clip(RoundedCornerShape(12.dp))
+                                .foundationCombinedClickable(
                                     onClick = { openUrl(pick.claimUrl) },
                                     onLongClick = onLongPress
                                 )
@@ -9916,18 +9932,18 @@ private fun FreeThisWeekWidgetCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
                     .then(
                         if (hasPicks) {
                             Modifier
                                 .focusProperties { canFocus = !editing }
                                 .onFocusChanged { if (it.isFocused) onFocused() }
                                 .focusOutline(12.dp)
-                                .combinedClickable(
+                                .clip(RoundedCornerShape(12.dp))
+                                .foundationCombinedClickable(
                                     onClick = { if (current != null) openUrl(current.issueUrl) },
                                     onLongClick = onLongPress
                                 )
-                        } else Modifier
+                        } else Modifier.clip(RoundedCornerShape(12.dp))
                     )
             ) {
                 Text(

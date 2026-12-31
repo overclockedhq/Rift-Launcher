@@ -58,6 +58,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -85,6 +86,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -772,8 +774,11 @@ fun LibraryScreen(
     var subViewEntryClaim by remember { mutableStateOf<(() -> Boolean)?>(null) }
     val emptyCardFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val libraryGridState = rememberLazyGridState()
+    val glassLibraryNow = isGlassTheme(LocalRiftTheme.current)
     val claimEntry: () -> Boolean = {
-        if (overlaySystem != null || openCollection != null || detailGame != null || fullDetailGame != null || menuGame != null) {
+        if (overlaySystem != null || detailGame != null || fullDetailGame != null || menuGame != null) {
+            false
+        } else if (openCollection != null && !glassLibraryNow) {
             false
         } else if (coverFlowActive || pickerActive || playlistsActive || listActive || allGamesActive) {
             subViewEntryClaim?.invoke() == true
@@ -902,7 +907,7 @@ fun LibraryScreen(
         // above, the library beneath (tabs, picker, grids)
         // cannot take focus; closing the layer restores it.
         val libraryUnderlayBlocked = overlaySystem != null ||
-            (openCollection != null && com.overclocked.launcher.ui.theme.isGlassTheme(com.overclocked.launcher.ui.theme.LocalRiftTheme.current)) ||
+            (openCollection != null && !com.overclocked.launcher.ui.theme.isGlassTheme(com.overclocked.launcher.ui.theme.LocalRiftTheme.current)) ||
             detailGame != null || fullDetailGame != null || menuGame != null
         Box(
             modifier = Modifier
@@ -984,8 +989,8 @@ fun LibraryScreen(
                         // view switcher sits below the
                         // status bar again (two header
                         // rows), so content clears both.
-                        top = if (coverDetailOpen) 56.dp else 96.dp,
-                        bottom = if (coverDetailOpen) 12.dp else (bottomClearance - 20.dp).coerceAtLeast(8.dp)
+                        top = if (coverDetailOpen) 56.dp else com.overclocked.launcher.ui.components.canvasPx(168f),
+                        bottom = if (coverDetailOpen) 12.dp else 8.dp
                     )
             )
         } else if (listActive && isGlassTheme(LocalRiftTheme.current)) {
@@ -1008,23 +1013,25 @@ fun LibraryScreen(
                             .then(if (index == 0) Modifier.focusRequester(listFocus) else Modifier)
                             .onFocusChanged { focused = it.isFocused }
                             .background(if (focused) LocalAccentColor.current.copy(alpha = 0.12f) else Color.Transparent)
+                            .focusOutline()
                             .clickable { detailGame = game }
-                            .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(16f))
-                            .height(com.overclocked.launcher.ui.components.canvasPx(118f)),
+                            .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(14f), vertical = com.overclocked.launcher.ui.components.canvasPx(10f))
+                            .height(com.overclocked.launcher.ui.components.canvasPx(200f)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (focused) Box(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(3f)).height(com.overclocked.launcher.ui.components.canvasPx(72f)).background(LocalAccentColor.current))
-                        Text("%02d".format(index + 1), style = com.overclocked.launcher.controlcenter.mono(13f, 700, LocalAccentColor.current))
-                        Spacer(Modifier.width(12.dp))
-                        val art = com.overclocked.launcher.ui.components.rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameArtwork[game.id], 128)
-                        Box(Modifier.size(com.overclocked.launcher.ui.components.canvasPx(60f), com.overclocked.launcher.ui.components.canvasPx(84f)).background(Color(0xFF1C1B21))) {
+                        if (focused) Box(Modifier.padding(start = com.overclocked.launcher.ui.components.canvasPx(8f)).width(com.overclocked.launcher.ui.components.canvasPx(4f)).height(com.overclocked.launcher.ui.components.canvasPx(96f)).background(LocalAccentColor.current))
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                        Text("%02d".format(index + 1), style = com.overclocked.launcher.controlcenter.mono(18f, 700, LocalAccentColor.current))
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(16f)))
+                        val art = com.overclocked.launcher.ui.components.rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameArtwork[game.id], 256)
+                        Box(Modifier.size(com.overclocked.launcher.ui.components.canvasPx(108f), com.overclocked.launcher.ui.components.canvasPx(150f)).background(Color(0xFF1C1B21))) {
                             if (art != null) androidx.compose.foundation.Image(art, game.title, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
                         Column {
-                            Text(game.title, style = com.overclocked.launcher.ui.components.redesignTitle(28f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(16f, 500, LocalAccentColor.current), maxLines = 1)
-                            Text("${played}m", style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, Color(0xFF9A98A6)), maxLines = 1)
+                            Text(game.title, style = com.overclocked.launcher.ui.components.redesignTitle(46f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(26f, 500, LocalAccentColor.current), maxLines = 1)
+                            Text("${played}m", style = com.overclocked.launcher.ui.components.redesignBody(22f, 500, Color(0xFF9A98A6)), maxLines = 1)
                         }
                     }
                 }
@@ -1179,10 +1186,13 @@ fun LibraryScreen(
             // These pages own a weighted card grid. Nesting that grid in a
             // LazyVerticalGrid item gives it unbounded height, so the cards
             // measure to zero while the stats above them still draw.
+            val config = androidx.compose.ui.platform.LocalConfiguration.current
+            val pageScale = min(config.screenWidthDp / 1024f, config.screenHeightDp / 576f)
+            CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides pageScale) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(top = com.overclocked.launcher.ui.components.canvasPx(196f)),
+                    .padding(top = com.overclocked.launcher.ui.components.canvasPx(104f)),
             ) {
                 if (subTab == LibrarySubTab.MILESTONES) {
                     com.overclocked.launcher.ui.components.MilestonesTab(
@@ -1215,6 +1225,7 @@ fun LibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+            }
             }
         } else {
         LazyVerticalGrid(
@@ -3385,7 +3396,6 @@ private fun CoverFlowGames(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(0.67f)
-                                .clip(com.overclocked.launcher.ui.theme.themeTileShape(12.dp))
                                 .then(if (com.overclocked.launcher.ui.theme.themeBaseId() == "cyber") Modifier.cyberGlitchSafe() else Modifier)
                                 .focusRequester(focusRequesterFor(game.id))
                                 .onPreviewKeyEvent { e ->
@@ -3746,6 +3756,7 @@ private fun ConsoleOpenToolbar(
     Row(
         Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(top = 4.dp, bottom = 12.dp)
             .drawBehind {
                 drawLine(
@@ -3808,13 +3819,16 @@ private fun ConsoleOpenTabGroup(
 ) {
     val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val target = positions[selected]
+    var focusedIndex by remember { mutableIntStateOf(-1) }
+    val mark = if (focusedIndex >= 0) focusedIndex else selected
+    val focusedTarget = positions[mark]
     val underlineX by animateFloatAsState(
-        targetValue = target?.first ?: 0f,
+        targetValue = focusedTarget?.first ?: 0f,
         animationSpec = tween(if (reduce) 0 else 280, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
         label = "console-tab-x"
     )
     val underlineW by animateFloatAsState(
-        targetValue = target?.second ?: 0f,
+        targetValue = focusedTarget?.second ?: 0f,
         animationSpec = tween(if (reduce) 0 else 280, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)),
         label = "console-tab-w"
     )
@@ -3839,7 +3853,11 @@ private fun ConsoleOpenTabGroup(
                             .onGloballyPositioned { coords ->
                                 positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
                             }
-                            .onFocusChanged { focused = it.isFocused }
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                if (it.isFocused) focusedIndex = index
+                                else if (focusedIndex == index) focusedIndex = -1
+                            }
                             .foundationClickable(
                                 indication = null,
                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -3926,8 +3944,8 @@ private fun OpenConsoleGameTile(
                     ambientShadowColor = accent.copy(alpha = 0.35f)
                     spotShadowColor = accent.copy(alpha = 0.35f)
                 }
-                .focusOutline(cornerRadius = 14.dp, focused = focused, outset = 4.dp)
                 .clip(shape)
+                .focusOutline(focused = focused)
                 .registerResumeTile(resumeKey)
         ) {
             if (art != null) {

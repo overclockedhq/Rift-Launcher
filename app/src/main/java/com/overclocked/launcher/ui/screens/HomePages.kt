@@ -643,11 +643,11 @@ private fun AddPageOption(
     Box(
         modifier = modifier
             .height(148.dp)
+            .focusOutline()
             .clip(shape)
             .background(OverclockedColors.CardElevated)
             .border(1.5.dp, accent.copy(alpha = 0.65f), shape)
             .clickable { onClick() }
-            .focusOutline()
     ) {
         Column(
             modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -727,6 +727,7 @@ fun PagesOverviewDialog(
                             modifier = Modifier
                                 .width(220.dp)
                                 .height(176.dp)
+                                .focusOutline()
                                 .clip(shape)
                                 .background(OverclockedColors.CardElevated)
                                 .border(
@@ -736,7 +737,6 @@ fun PagesOverviewDialog(
                                     shape
                                 )
                                 .clickable { onSelectPage(index); onDismiss() }
-                                .focusOutline()
                                 .padding(14.dp)
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
@@ -774,10 +774,10 @@ fun PagesOverviewDialog(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .size(34.dp)
+                                        .focusOutline()
                                         .clip(CircleShape)
                                         .background(Color.Black.copy(alpha = 0.45f))
-                                        .clickable { onDeletePage(index) }
-                                        .focusOutline(),
+                                        .clickable { onDeletePage(index) },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
@@ -795,11 +795,11 @@ fun PagesOverviewDialog(
                         modifier = Modifier
                             .width(160.dp)
                             .height(176.dp)
+                            .focusOutline()
                             .clip(addShape)
                             .background(OverclockedColors.CardElevated)
                             .border(1.5.dp, accent.copy(alpha = 0.65f), addShape)
                             .clickable { onAddPage(); onDismiss() }
-                            .focusOutline()
                             .padding(14.dp),
                         contentAlignment = Alignment.Center
                     ) {

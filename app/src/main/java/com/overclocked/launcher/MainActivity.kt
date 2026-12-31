@@ -5758,7 +5758,15 @@ fun LauncherApp(
         // reads the same color / style directly, so it draws even if
         // the indication chain does not.
         LocalFocusOutlineColor provides Color(resolvedFocusArgb),
-        LocalFocusOutlineStyle provides focusOutlineStyle,
+        // Home keeps the full tracing ring. Glass defaults other screens to
+        // corner brackets, and those brackets sit on the square corners that
+        // Home cards clip away, so the Home ring has to stay the full outline
+        // unless the user picked a style.
+        LocalFocusOutlineStyle provides if (screen == Screen.HOME && focusOutlineStyleChoice == null) {
+            FocusOutlineStyle.FULL
+        } else {
+            focusOutlineStyle
+        },
         LocalFocusOutlineThickness provides focusOutlineThickness,
         com.overclocked.launcher.ui.components.LocalGamesWidgetStyle provides gamesWidgetStyle,
         com.overclocked.launcher.ui.components.LocalFavoriteGameIds provides favoriteGameIds,

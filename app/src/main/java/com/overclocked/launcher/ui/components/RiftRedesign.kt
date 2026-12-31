@@ -200,7 +200,7 @@ private fun HeaderTab(
         )
         val density = LocalDensity.current
         val underlineW by animateDpAsState(
-            targetValue = if (selected || focused) with(density) { labelW.toDp() } else 0.dp,
+            targetValue = if (selected || focused) with(density) { labelW.coerceAtLeast(1f).toDp() } else 0.dp,
             animationSpec = tween(if (LocalReduceEffects.current) 0 else 300, easing = RedesignEase),
             label = "tab-uline",
         )
@@ -208,13 +208,13 @@ private fun HeaderTab(
             Modifier
                 .onGloballyPositioned { if (labelW == 0f) labelW = it.size.width.toFloat() }
                 .width(if (labelW > 0f) with(density) { labelW.toDp() } else canvasPx(48f))
-                .height(canvasPx(3f)),
+                .height(canvasPx(4f)),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 Modifier
                     .width(underlineW)
-                    .height(canvasPx(3f))
+                    .height(canvasPx(4f))
                     .background(if (selected || focused) accent else Color.Transparent, RoundedCornerShape(canvasPx(3f))),
             )
         }

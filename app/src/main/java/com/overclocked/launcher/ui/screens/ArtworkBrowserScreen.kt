@@ -647,9 +647,10 @@ fun ArtworkBrowserScreen(
                                             Modifier
                                                 .onFocusChanged { focused = it.isFocused }
                                                 .graphicsLayer { translationY = -lift; scaleX = if (focused && !reduce) 1.035f else 1f; scaleY = scaleX }
+                                                .focusOutline(focused = focused)
                                                 .clickable { selectedUrl = image.url },
                                         ) {
-                                            Box(Modifier.fillMaxWidth().aspectRatio(artType.cardAspect).background(Color(0xFF1C1B21)).then(if (selectedUrl == image.url || focused) Modifier.border(com.overclocked.launcher.ui.components.canvasPx(2f), accent) else Modifier)) {
+                                            Box(Modifier.fillMaxWidth().aspectRatio(artType.cardAspect).background(Color(0xFF1C1B21))) {
                                                 if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                                             }
                                             Text(r.gameName, style = com.overclocked.launcher.ui.components.redesignBody(14f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)

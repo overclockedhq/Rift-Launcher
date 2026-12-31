@@ -1042,6 +1042,7 @@ private fun ArtworkGameListRedesign(
                     Column(
                         Modifier
                             .onFocusChanged { focused = it.isFocused }
+                            .focusOutline(focused = focused)
                             .clickable { onBrowse(game) },
                     ) {
                         Box(
@@ -1049,8 +1050,7 @@ private fun ArtworkGameListRedesign(
                                 .fillMaxWidth()
                                 .height(com.overclocked.launcher.ui.components.canvasPx(220f))
                                 .clip(RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(12f)))
-                                .background(Color(0xFF1C1B21))
-                                .then(if (focused) Modifier.border(com.overclocked.launcher.ui.components.canvasPx(3f), LocalAccentColor.current, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(12f))) else Modifier),
+                                .background(Color(0xFF1C1B21)),
                         ) {
                             if (art != null) Image(art, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }

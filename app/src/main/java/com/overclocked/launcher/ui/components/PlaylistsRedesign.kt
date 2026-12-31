@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +56,7 @@ import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.clickable
+import com.overclocked.launcher.ui.theme.focusOutline
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -162,14 +164,18 @@ internal fun PlaylistsRedesign(
         }
     }
 
+    val issueFocus = remember { FocusRequester() }
     LaunchedEffect(openCollection) {
         if (openCollection != null) {
             val index = issues.indexOfFirst { it.key == openCollection.key }
             if (index >= 0) selected = index
         }
     }
-    LaunchedEffect(Unit) {
-        onRegisterEntryClaim { runCatching { coverFocus.requestFocus(); true }.getOrDefault(false) }
+    LaunchedEffect(openCollection?.key) {
+        onRegisterEntryClaim {
+            val target = if (openCollection != null) issueFocus else coverFocus
+            runCatching { target.requestFocus(); true }.getOrDefault(false)
+        }
     }
     BackHandler(enabled = openCollection != null) { closeIssue() }
     BackHandler(enabled = openCollection == null) { onBack() }
@@ -188,7 +194,7 @@ internal fun PlaylistsRedesign(
                 Modifier.fillMaxSize().padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(8f), bottom = canvasPx(88f)),
                 horizontalArrangement = Arrangement.spacedBy(canvasPx(56f)),
             ) {
-                IssueEditorial(issue, playtime, Modifier.width(canvasPx(560f)).fillMaxHeight())
+                IssueEditorial(issue, playtime, Modifier.width(canvasPx(500f)).fillMaxHeight())
                 IssueCover(
                     issue = issue,
                     coverGame = coverGame,
@@ -220,7 +226,7 @@ internal fun PlaylistsRedesign(
                     },
                     onSurpriseFocus = { rollSurprise() },
                     onNewPlaylist = onNewPlaylist,
-                    modifier = Modifier.width(canvasPx(470f)).fillMaxHeight(),
+                    modifier = Modifier.width(canvasPx(430f)).fillMaxHeight(),
                 )
             }
             ModalHints(
@@ -255,6 +261,7 @@ internal fun PlaylistsRedesign(
                     if (issue.key == "surprise") surprisePick?.let(onLaunchGame) else issue.games.firstOrNull()?.let(onLaunchGame)
                 },
                 onSurprise = { surprisePick?.let(onOpenGame) },
+                firstFocus = issueFocus,
             )
         }
     }
@@ -276,25 +283,25 @@ private fun IssueEditorial(issue: RackIssue, playtime: Map<String, PlaytimeEntry
             }
         }
         Spacer(Modifier.height(canvasPx(22f)))
-        Text(issue.title, style = redesignTitle(104f, 700), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(canvasPx(18f)))
-        Text(issue.subtitle, style = redesignBody(24f, 500, RedesignSecondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(canvasPx(40f)))
+        Text(issue.title, style = redesignTitle(112f, 700), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(canvasPx(16f)))
+        Text(issue.subtitle, style = redesignBody(26f, 500, RedesignSecondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(canvasPx(28f)))
         RedesignHairline()
-        Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(22f)), horizontalArrangement = Arrangement.spacedBy(canvasPx(64f))) {
+        Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(26f)), horizontalArrangement = Arrangement.spacedBy(canvasPx(48f))) {
             StatBlock("GAMES", "${issue.games.size}")
             StatBlock("TOTAL TIME", formatPlaytime(minutes))
             StatBlock("LAST PLAYED", lastPlayedLabel(issue.games, playtime))
         }
         RedesignHairline()
-        Spacer(Modifier.height(canvasPx(30f)))
-        Text("CONTENTS", style = redesignMono(13f))
-        Spacer(Modifier.height(canvasPx(10f)))
+        Spacer(Modifier.height(canvasPx(28f)))
+        Text("CONTENTS", style = redesignMono(15f))
+        Spacer(Modifier.height(canvasPx(12f)))
         issue.games.take(4).forEachIndexed { index, game ->
-            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(11f)), verticalAlignment = Alignment.CenterVertically) {
-                Text("%02d".format(index + 1), style = redesignMono(15f, 600, accent), modifier = Modifier.width(canvasPx(26f)))
-                Spacer(Modifier.width(canvasPx(18f)))
-                Text(game.title, style = redesignBody(21f, 500, RedesignSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(16f)), verticalAlignment = Alignment.CenterVertically) {
+                Text("%02d".format(index + 1), style = redesignMono(17f, 600, accent), modifier = Modifier.width(canvasPx(28f)))
+                Spacer(Modifier.width(canvasPx(16f)))
+                Text(game.title, style = redesignBody(24f, 500, RedesignSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Canvas(Modifier.weight(1f).padding(horizontal = canvasPx(12f)).height(canvasPx(8f))) {
                     val y = size.height * 0.7f
                     var x = 0f
@@ -321,7 +328,7 @@ private fun StatBlock(label: String, value: String) {
     Column {
         Text(label, style = redesignMono(13f))
         Spacer(Modifier.height(canvasPx(8f)))
-        Text(value, style = redesignTitle(34f, 600, accent))
+        Text(value, style = redesignTitle(38f, 600, accent))
     }
 }
 
@@ -348,11 +355,13 @@ private fun IssueCover(
     val density = LocalDensity.current.density
     val month = LocalDate.now().month.getDisplayName(TextStyle.FULL, Locale.US).uppercase(Locale.US)
     val extra = (issue.games.size - 3).coerceAtLeast(0)
-    Box(modifier, contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val coverH = (maxHeight - canvasPx(8f)).coerceAtLeast(canvasPx(520f))
+        val coverW = coverH * (530f / 724f)
         Box(
             Modifier
-                .width(canvasPx(530f))
-                .height(canvasPx(724f))
+                .width(coverW)
+                .height(coverH)
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused }
                 .redesignFocusLift(focused, 8f, 1.025f)
@@ -368,12 +377,24 @@ private fun IssueCover(
                 }
                 .shadow(canvasPx(24f), RoundedCornerShape(canvasPx(6f)))
                 .clip(RoundedCornerShape(canvasPx(6f)))
-                .border(if (focused) canvasPx(3f) else 1.dp, if (focused) accent else Color.White.copy(alpha = 0.06f), RoundedCornerShape(canvasPx(6f)))
+                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(canvasPx(6f)))
                 .background(Color(0xFF1C1B21))
+                .focusOutline()
                 .clickable(onClick = onOpen),
         ) {
             if (art != null) Image(art, issue.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(canvasPx(14f))
+                    .fillMaxHeight()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                            listOf(Color.White.copy(alpha = 0.10f), Color.Black.copy(alpha = 0.25f)),
+                        ),
+                    ),
+            )
             Column(Modifier.fillMaxSize().padding(canvasPx(22f))) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column {
@@ -474,15 +495,16 @@ private fun IssueIndex(
     val reduce = LocalReduceEffects.current
     Column(modifier.padding(top = canvasPx(6f))) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("PICK A TAB", style = redesignMono(13f))
-            Text("ISSUES", style = redesignMono(13f))
+            Text("PICK A TAB", style = redesignMono(15f))
+            Text("ISSUES", style = redesignMono(15f))
         }
-        Spacer(Modifier.height(canvasPx(8f)))
+        Spacer(Modifier.height(canvasPx(10f)))
         issues.forEachIndexed { index, row ->
             var focused by remember { mutableStateOf(false) }
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .weight(1f)
                     .onFocusChanged {
                         val gained = it.isFocused && !focused
                         focused = it.isFocused
@@ -491,21 +513,24 @@ private fun IssueIndex(
                     }
                     .graphicsLayer { translationX = if (focused && !reduce) 6f else 0f }
                     .background(if (focused) accent.copy(alpha = 0.12f) else Color.Transparent)
+                    .focusOutline()
                     .clickable { onOpen(index) }
-                    .padding(horizontal = canvasPx(18f), vertical = canvasPx(24f)),
+                    .padding(horizontal = canvasPx(16f), vertical = canvasPx(12f)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (index == selected) Box(Modifier.width(canvasPx(3f)).height(canvasPx(36f)).background(accent))
-                else Spacer(Modifier.width(canvasPx(3f)))
-                Spacer(Modifier.width(canvasPx(16f)))
-                Text(row.number, style = redesignMono(16f, 600, if (index == selected) accent else RedesignMuted), modifier = Modifier.width(canvasPx(52f)))
-                Text(row.title, style = redesignTitle(32f, 600, if (index == selected || focused) RedesignText else RedesignSecondary), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${row.games.size} GAMES · ${if (row.auto) "AUTO" else "PLAYLIST"}", style = redesignMono(14f))
+                if (focused || index == selected) Box(Modifier.padding(start = canvasPx(6f)).width(canvasPx(4f)).height(canvasPx(42f)).background(accent))
+                else Spacer(Modifier.width(canvasPx(10f)))
+                Spacer(Modifier.width(canvasPx(12f)))
+                Text(row.number, style = redesignMono(18f, 600, if (index == selected) accent else RedesignMuted), modifier = Modifier.width(canvasPx(52f)))
+                Column(Modifier.weight(1f)) {
+                    Text(row.title, style = redesignTitle(34f, 600, if (index == selected || focused) RedesignText else RedesignSecondary), maxLines = 2)
+                    Text("${row.games.size} GAMES · ${if (row.auto) "AUTO" else "PLAYLIST"}", style = redesignMono(15f))
+                }
             }
             RedesignHairline()
         }
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onNewPlaylist).padding(horizontal = canvasPx(18f), vertical = canvasPx(18f)),
+            Modifier.fillMaxWidth().focusOutline().clickable(onClick = onNewPlaylist).padding(horizontal = canvasPx(18f), vertical = canvasPx(20f)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("+", style = redesignTitle(34f, 400, accent), modifier = Modifier.width(canvasPx(52f)))
@@ -527,10 +552,15 @@ private fun IssueContents(
     onOpenGame: (GameEntry) -> Unit,
     onLaunch: () -> Unit,
     onSurprise: () -> Unit,
+    firstFocus: FocusRequester,
 ) {
     val accent = LocalAccentColor.current
-    val first = remember { FocusRequester() }
+    val first = firstFocus
     var focusedGame by remember { mutableStateOf(issue.games.firstOrNull()) }
+    LaunchedEffect(issue.key, issue.games.size) {
+        kotlinx.coroutines.delay(40)
+        runCatching { first.requestFocus() }
+    }
     val minutes = issue.games.sumOf { playtime["game:${it.id}"]?.totalMinutes ?: 0 }
     Box(Modifier.fillMaxSize().padding(start = canvasPx(64f), end = canvasPx(64f), bottom = canvasPx(96f))) {
         Row(Modifier.fillMaxSize()) {
@@ -605,6 +635,7 @@ private fun IssueContents(
                                     focused = it.isFocused
                                     if (it.isFocused) focusedGame = game
                                 }
+                                .focusOutline()
                                 .clickable { onOpenGame(game) }
                                 .padding(bottom = canvasPx(18f)),
                         ) {
@@ -613,7 +644,6 @@ private fun IssueContents(
                                     .size(canvasPx(104f), canvasPx(144f))
                                     .redesignFocusLift(focused, 5f, 1.035f)
                                     .clip(RoundedCornerShape(canvasPx(4f)))
-                                    .border(if (focused) canvasPx(3f) else 0.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(canvasPx(4f)))
                                     .background(Color(0xFF1C1B21)),
                             ) {
                                 if (art != null) Image(art, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
