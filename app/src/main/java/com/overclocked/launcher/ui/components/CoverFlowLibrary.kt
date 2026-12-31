@@ -259,6 +259,7 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
             modifier = Modifier
                 .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
+                .clipToBounds()
                 .then(if (glass) Modifier.clip(RoundedCornerShape(with(density) { (18f * scale).toDp() })) else Modifier)
         )
     }
@@ -907,6 +908,7 @@ fun CoverFlowLibrary(
                     modifier = Modifier
                         .offset { IntOffset(left.roundToInt(), topY.roundToInt()) }
                         .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
+                        .clipToBounds()
                 )
             }
             // Floating metadata column: starts at 35.5% of the
@@ -1219,10 +1221,13 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgre
     val art = large ?: small
     Box(
         modifier
-            .background(Color(0xFF16151B))
+            .clipToBounds()
             .consumeAllPointers(),
         contentAlignment = Alignment.Center
     ) {
+        if (art == null) {
+            Box(Modifier.fillMaxSize().background(Color(0xFF1C1B21)))
+        }
         if (art != null) Image(
             bitmap = art, contentDescription = null,
             // Mockup crop: the art fills the full height, zoomed
@@ -1237,6 +1242,7 @@ private fun CoverFlowDetailArt(artworkPath: String?, progress: Float, menuProgre
                 ColorMatrix().apply { setToSaturation(1f - 0.18f * menuProgress) }
             ),
             modifier = Modifier.fillMaxSize().graphicsLayer {
+                compositingStrategy = CompositingStrategy.ModulateAlpha
                 val s = 1f + 0.06f * menuProgress
                 scaleX = s; scaleY = s
             }
@@ -1682,10 +1688,9 @@ internal fun CoverFlowDetailPanel(
                         }
                         .focusGroup()
                         .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
                             alpha = 1f - m
                             translationX = -detailSlidePx * m
-                            scaleX = 1f
-                            scaleY = 1f
                         }
                 ) {
                     DetailScrollBody(
@@ -1710,6 +1715,7 @@ internal fun CoverFlowDetailPanel(
                         .focusGroup()
                         .onFocusChanged { menuHasFocus = it.hasFocus }
                         .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
                             alpha = m
                             translationX = optionsSlidePx * (1f - m)
                         }

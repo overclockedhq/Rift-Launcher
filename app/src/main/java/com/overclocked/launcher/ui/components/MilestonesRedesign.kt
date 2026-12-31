@@ -164,17 +164,86 @@ internal fun MilestonesRedesign(
         }
     }
 
+    val totalMinutes = playtime.entries.filter { it.key.startsWith("game:") }.sumOf { it.value.totalMinutes }
+    val timeSpent = states.firstOrNull { it.def.id == "total-10" } ?: next
+    val hoursPlayed = totalMinutes / 60f
     Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
         if (detail == null) {
+            Spacer(Modifier.height(canvasPx(18f)))
+            playingUnlock?.let { unlocked ->
+                UnlockCelebration(
+                    state = unlocked,
+                    reduce = reduce,
+                    onFinished = { playingUnlock = null },
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().height(canvasPx(156f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(Modifier.width(canvasPx(470f)), verticalAlignment = Alignment.CenterVertically) {
+                    ProgressRing(overallPercent, sizePx = 118f)
+                    Spacer(Modifier.width(canvasPx(18f)))
+                    Column {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text("$unlocked", style = redesignTitle(58f, 600))
+                            Text(" / ${states.size}", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                        }
+                        Text("milestone types unlocked", style = redesignBody(18f, 500, RedesignMuted))
+                    }
+                }
+                StatDivider()
+                Row(Modifier.width(canvasPx(320f)), verticalAlignment = Alignment.CenterVertically) {
+                    FlameMark()
+                    Spacer(Modifier.width(canvasPx(14f)))
+                    Column {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text("$streak", style = redesignTitle(58f, 600))
+                            Text(" days", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                        }
+                        Text("Current streak · Best $bestStreak", style = redesignBody(18f, 500, RedesignMuted))
+                    }
+                }
+                StatDivider()
+                Row(Modifier.width(canvasPx(560f)).clickable { section = MsSection.ACCOUNT }, verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (next?.def?.id == "total-10") "NEXT CLOSEST · +${next.def.points} PTS" else "TIME WELL SPENT",
+                            style = redesignMono(15f, 700, accent),
+                        )
+                        Text("Time Well Spent", style = redesignTitle(29f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            timeSpent?.progressText?.ifBlank { null }?.let { "$it · ${timeSpent.remainingText}" }
+                                ?: "${"%.1f".format(hoursPlayed)} hrs played",
+                            style = redesignBody(18f, 500, RedesignMuted),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    ProgressRing(((timeSpent?.progressFraction ?: 1f) * 100).toInt(), sizePx = 80f)
+                }
+                StatDivider()
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text("%,d".format(points), style = redesignTitle(58f, 600))
+                    Text("Rift points", style = redesignBody(18f, 500, RedesignMuted))
+                    Text("Milestones %,d · Achievements %,d".format(milestonePoints, raPoints), style = redesignMono(15f, 600, RedesignMuted))
+                }
+            }
+            RedesignHairline()
             Spacer(Modifier.height(canvasPx(8f)))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().height(canvasPx(66f)), verticalAlignment = Alignment.CenterVertically) {
                 RedesignUnderlineTabs(
                     labels = listOf("Your games", "Account milestones", "All categories"),
                     selected = section.ordinal,
                     onSelect = { section = MsSection.entries[it] },
                     modifier = Modifier.weight(1f),
+                    fontPx = 24f,
                 )
-                if (section == MsSection.ACCOUNT) {
+                if (section == MsSection.GAMES) {
+                    Text("SORT", style = redesignMono(13f))
+                    Spacer(Modifier.width(canvasPx(16f)))
+                    RedesignUnderlineTabs(MsSortMode.entries.map { it.label }, sort.ordinal, { sort = MsSortMode.entries[it] }, fontPx = 19f)
+                } else if (section == MsSection.ACCOUNT) {
                     Text(
                         if (ochq.linked) "${ochq.username ?: "Signed in"} · ${if (ochq.syncing) "Syncing" else "Synced"}"
                         else "Overclocked HQ",
@@ -183,61 +252,19 @@ internal fun MilestonesRedesign(
                     )
                 }
             }
-            playingUnlock?.let { unlocked ->
-                UnlockCelebration(
-                    state = unlocked,
-                    reduce = reduce,
-                    onFinished = { playingUnlock = null },
-                )
-            }
+            RedesignHairline()
             Spacer(Modifier.height(canvasPx(16f)))
             when (section) {
                 MsSection.GAMES -> {
-                    Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(8f)), verticalAlignment = Alignment.CenterVertically) {
-                        ProgressRing(overallPercent, sizePx = 118f)
-                        Spacer(Modifier.width(canvasPx(14f)))
-                        Column {
-                            Text("$unlocked / ${states.size}", style = redesignTitle(32f, 700))
-                            Text("milestone types unlocked", style = redesignBody(14f, 500, RedesignMuted))
-                        }
-                        StatDivider()
-                        FlameMark()
-                        Spacer(Modifier.width(canvasPx(10f)))
-                        Column {
-                            Text("$streak days", style = redesignTitle(32f, 700))
-                            Text("Current streak · Best $bestStreak", style = redesignBody(14f, 500, RedesignMuted))
-                        }
-                        StatDivider()
-                        Column(Modifier.weight(1f).clickable { section = MsSection.ACCOUNT }) {
-                            Text(
-                                if (next == null) "NEXT CLOSEST" else "NEXT CLOSEST · +${next.def.points} PTS",
-                                style = redesignMono(12f, 700, accent),
-                            )
-                            Text(next?.def?.title ?: "All caught up", style = redesignTitle(22f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(next?.remainingText?.ifBlank { next.progressText } ?: "No milestone left", style = redesignBody(14f, 500, RedesignMuted), maxLines = 1)
-                        }
-                        if (next != null) ProgressRing((next.progressFraction * 100).toInt(), sizePx = 80f)
-                        StatDivider()
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("%,d".format(points), style = redesignTitle(36f, 700))
-                            Text("Rift points", style = redesignBody(14f, 500, RedesignMuted))
-                            Text("Milestones $milestonePoints · Achievements $raPoints", style = redesignMono(12f, 600, RedesignMuted))
-                        }
-                    }
-                    Spacer(Modifier.height(canvasPx(14f)))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("SORT", style = redesignMono(13f))
-                        RedesignUnderlineTabs(MsSortMode.entries.map { it.label }, sort.ordinal, { sort = MsSortMode.entries[it] }, fontPx = 16f)
-                    }
-                    Spacer(Modifier.height(canvasPx(12f)))
+                    Spacer(Modifier.height(canvasPx(4f)))
                     if (sortedRows.isEmpty()) {
                         Text("No games yet. Link a ROM folder to start tracking milestones.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                     } else {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(5),
                             state = rememberLazyGridState(),
-                            horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
-                            verticalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                            horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
+                            verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
                             modifier = Modifier.weight(1f),
                         ) {
                             itemsIndexed(sortedRows, key = { _, row -> row.game.id }) { index, row ->
@@ -250,6 +277,7 @@ internal fun MilestonesRedesign(
                                     percent = row.percent,
                                     focusRequester = if (index == 0) firstFocus else null,
                                     onClick = { detailGameId = row.game.id },
+                                    landscape = true,
                                 )
                             }
                         }
@@ -380,7 +408,7 @@ internal fun GameProgressCard(
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(canvasPx(if (landscape) 148f else 174f))
+                .height(canvasPx(174f))
                 .clip(RoundedCornerShape(canvasPx(16f)))
                 .background(Color(0xFF1C1B21))
                 .then(if (focused) Modifier.border(canvasPx(3f), LocalAccentColor.current, RoundedCornerShape(canvasPx(16f))) else Modifier)
@@ -404,7 +432,7 @@ internal fun GameProgressCard(
 
 @Composable
 private fun StatDivider() {
-    Box(Modifier.padding(horizontal = canvasPx(22f)).width(1.dp).height(canvasPx(64f)).background(RedesignLine))
+    Box(Modifier.padding(horizontal = canvasPx(28f)).width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
 }
 
 @Composable

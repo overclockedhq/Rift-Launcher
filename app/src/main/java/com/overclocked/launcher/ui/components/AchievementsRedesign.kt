@@ -67,6 +67,11 @@ internal fun AchievementsRedesign(
     val accent = LocalAccentColor.current
     val username by RetroAchievements.username.collectAsState()
     val raPoints by RiftPoints.raPoints.collectAsState()
+    val milestonePoints = remember(playtime, games) {
+        com.overclocked.launcher.data.Milestones.totalPoints(
+            com.overclocked.launcher.data.Milestones.evaluate(playtime, games, emptySet()),
+        )
+    }
     var states by remember { mutableStateOf<Map<String, RetroAchievements.ResolveResult>>(emptyMap()) }
     var sort by remember { mutableStateOf(AchSortMode.RECENT) }
     var detailId by remember { mutableStateOf<String?>(null) }
@@ -122,59 +127,81 @@ internal fun AchievementsRedesign(
 
     Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
         if (detailGame == null || detailProgress == null) {
-            Spacer(Modifier.height(canvasPx(8f)))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(22f))) {
-                ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 72f)
-                Column {
-                    Text("LIBRARY PROGRESS", style = redesignMono(12f, 700, RedesignMuted))
-                    Text("$unlocked / $total", style = redesignTitle(32f, 700))
-                    Text("achievements unlocked", style = redesignBody(14f, 500, RedesignMuted))
+            Spacer(Modifier.height(canvasPx(18f)))
+            Row(Modifier.fillMaxWidth().height(canvasPx(156f)), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.width(canvasPx(530f)), verticalAlignment = Alignment.CenterVertically) {
+                    ProgressRing(if (total == 0) 0 else unlocked * 100 / total, sizePx = 118f)
+                    Spacer(Modifier.width(canvasPx(18f)))
+                    Column {
+                        Text("LIBRARY PROGRESS", style = redesignMono(15f, 700, RedesignMuted))
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text("$unlocked", style = redesignTitle(58f, 600))
+                            Text(" / $total", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                        }
+                        Text("achievements unlocked", style = redesignBody(18f, 500, RedesignMuted))
+                    }
                 }
-                Column {
-                    Text("$earnedPts / $allPts", style = redesignTitle(32f, 700))
-                    Text("RetroAchievements points", style = redesignBody(14f, 500, RedesignMuted))
+                Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+                Column(Modifier.width(canvasPx(420f)).padding(start = canvasPx(28f))) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("$earnedPts", style = redesignTitle(58f, 600))
+                        Text(" / $allPts", style = redesignTitle(28f, 500, RedesignMuted), modifier = Modifier.padding(bottom = canvasPx(8f)))
+                    }
+                    Text("RetroAchievements points", style = redesignBody(18f, 500, RedesignMuted))
                 }
-                Column {
-                    Text("$mastered", style = redesignTitle(32f, 700))
-                    Text("Games mastered", style = redesignBody(14f, 500, RedesignMuted))
+                Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+                Column(Modifier.width(canvasPx(260f)).padding(start = canvasPx(28f))) {
+                    Text("$mastered", style = redesignTitle(58f, 600))
+                    Text("Games mastered", style = redesignBody(18f, 500, RedesignMuted))
                 }
-                Column {
-                    Text("${ok.size}", style = redesignTitle(32f, 700))
-                    Text("Games tracked", style = redesignBody(14f, 500, RedesignMuted))
+                Box(Modifier.width(canvasPx(1f)).height(canvasPx(92f)).background(RedesignLine))
+                Column(Modifier.width(canvasPx(260f)).padding(start = canvasPx(28f))) {
+                    Text("${ok.size}", style = redesignTitle(58f, 600))
+                    Text("Games tracked", style = redesignBody(18f, 500, RedesignMuted))
                 }
                 Spacer(Modifier.weight(1f))
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(if (refreshing) "Refreshing..." else "Refresh", style = redesignTitle(16f, 600, accent), modifier = Modifier.clickable {
-                        if (refreshing || username == null) return@clickable
-                        refreshing = true
-                        scope.launch {
-                            raGames.forEach { game ->
-                                val result = RetroAchievements.refreshProgress(context, game, force = true)
-                                val progress = result?.progress
-                                if (progress != null) states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
-                                if (result != null) {
-                                    com.overclocked.launcher.data.enqueueRaUnlockToasts(game.id, game.title, result.newlyUnlocked, result.pointsAwarded)
+                    Text(
+                        if (refreshing) "Refreshing" else "Refresh",
+                        style = redesignTitle(18f, 600, accent),
+                        modifier = Modifier.clickable {
+                            if (refreshing || username == null) return@clickable
+                            refreshing = true
+                            scope.launch {
+                                raGames.forEach { game ->
+                                    val result = RetroAchievements.refreshProgress(context, game, force = true)
+                                    val progress = result?.progress
+                                    if (progress != null) states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
+                                    if (result != null) {
+                                        com.overclocked.launcher.data.enqueueRaUnlockToasts(game.id, game.title, result.newlyUnlocked, result.pointsAwarded)
+                                    }
                                 }
+                                refreshing = false
                             }
-                            refreshing = false
-                        }
-                    })
-                    Text("RetroAchievements synced", style = redesignBody(13f, 500, RedesignMuted))
+                        },
+                    )
+                    Text(if (refreshing) "Syncing RetroAchievements" else "RetroAchievements synced", style = redesignBody(16f, 500, RedesignMuted))
                 }
             }
-            Spacer(Modifier.height(canvasPx(14f)))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 16f)
-                Text("Rift points  %,d".format(raPoints), style = redesignTitle(16f, 700, accent))
+            RedesignHairline()
+            Spacer(Modifier.height(canvasPx(8f)))
+            Row(Modifier.fillMaxWidth().height(canvasPx(66f)), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 19f)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("Rift points", style = redesignBody(16f, 500, RedesignMuted))
+                    Spacer(Modifier.width(canvasPx(10f)))
+                    Text("%,d".format(milestonePoints + raPoints), style = redesignTitle(22f, 600))
+                }
             }
-            Spacer(Modifier.height(canvasPx(12f)))
+            RedesignHairline()
+            Spacer(Modifier.height(canvasPx(16f)))
             when {
                 username == null -> Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                 sorted.isEmpty() -> Text("No RetroAchievements games in this library.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
                 else -> LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
-                    horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
-                    verticalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(30f)),
+                    verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
                     modifier = Modifier.weight(1f),
                 ) {
                     itemsIndexed(sorted, key = { _, game -> game.id }) { index, game ->
