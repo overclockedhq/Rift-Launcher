@@ -106,12 +106,12 @@ xbased
 {"packages":["com.crazyriddler.xbased","com.crazyriddler.xbased.dev"],"launch":{"component":"com.crazyriddler.xbased.XbasedSetup","action":"android.intent.action.VIEW","data":"content","mime":"*/*","flags":["grant_read","new_task","clear_task"]}}
 
 bachata
-{"packages":["com.bachatas4.android"]}
-Package is named on the official Play link in the Bachata S4 README. Launch activity is UNCONFIRMED. Rift has no PS4 console, so this row is Downloads only.
+{"packages":["com.bachatas4.android","com.bachatas4.android.github"]}
+Official 0.2.8 GitHub APK package is com.bachatas4.android.github. Play package is com.bachatas4.android. Rift's built-in recipe starts DirectLaunchActivity with game_id when a CUSA or PPSA id is known. Do not paste a hub launch block that sends the game title as game_id.
 
 capyps5
 {"packages":["org.capyps5.emulator","org.capyps5.emulator.debug"]}
-Open only. GameActivity is not exported. Rift has no PS5 console.
+Open only. GameActivity is not exported. MainActivity can read launch_elf for adb, but Rift keeps PS5 open-only.
 
 armsx3
 {"packages":["com.armsx3","com.armsx3.play"],"launch":{"component":"com.armsx2.MainActivity","action":"android.intent.action.VIEW","data":"path","extras":{"path":"path"},"flags":["new_task","clear_task"]}}

@@ -520,6 +520,17 @@ object Retroshelf {
         GameSystem.C64 -> "c64"
         GameSystem.MSX -> "msx"
         GameSystem.PC -> "pc"
+        GameSystem.PS4 -> "ps4"
+        GameSystem.PS5 -> "ps5"
+        GameSystem.ATARI7800 -> "atari7800"
+        GameSystem.ATARI_LYNX -> "atarilynx"
+        GameSystem.ATARI_JAGUAR -> "atarijaguar"
+        GameSystem.VIRTUAL_BOY -> "virtualboy"
+        GameSystem.POKEMON_MINI -> "pokemini"
+        GameSystem.THREEDO -> "3do"
+        GameSystem.NEOGEO_CD -> "neogeocd"
+        GameSystem.DOS -> "dos"
+        GameSystem.MAC -> "mac"
     }
 
     private fun isLauncherOrEmulator(pkg: String): Boolean {

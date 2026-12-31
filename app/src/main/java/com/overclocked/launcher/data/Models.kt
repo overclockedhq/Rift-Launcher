@@ -1106,11 +1106,26 @@ enum class GameSystem(
     MSX("MSX", "RetroArch", emptyList(), listOf("mx1", "mx2", "rom")),
     // v0.3.4: the Steam / PC folder. Its "emulators" are the PC front-ends;
     // GameNative moved here from Xbox 360 (it runs PC games).
-    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck", "Winlator"), emptyList(), isRomSystem = false);
+    PC("Steam / PC", "GameNative", listOf("GameHub", "DroidDeck", "Winlator"), emptyList(), isRomSystem = false),
+    // Added at the end so saved console order and enum names stay stable.
+    PS4("PS4", "Bachata S4", emptyList(), listOf("pkg", "zar", "iso")),
+    PS5("PS5", "CapyPS5", emptyList(), listOf("pkg", "zar")),
+    ATARI7800("Atari 7800", "RetroArch", emptyList(), listOf("a78", "bin")),
+    ATARI_LYNX("Atari Lynx", "RetroArch", emptyList(), listOf("lnx", "lyx", "o")),
+    ATARI_JAGUAR("Atari Jaguar", "RetroArch", emptyList(), listOf("j64", "jag", "rom", "abs", "cof", "bin")),
+    VIRTUAL_BOY("Virtual Boy", "RetroArch", emptyList(), listOf("vb", "vboy")),
+    POKEMON_MINI("Pokemon Mini", "RetroArch", emptyList(), listOf("min")),
+    THREEDO("3DO", "RetroArch", emptyList(), listOf("iso", "cue", "chd", "bin")),
+    NEOGEO_CD("Neo Geo CD", "RetroArch", emptyList(), listOf("cue", "chd", "iso", "bin")),
+    DOS("DOS", "RetroArch", listOf("Magic DOSBox"), listOf("zip", "dosz", "exe", "bat", "conf", "com", "iso", "cue", "img", "ima", "m3u")),
+    // Mac games stay inside Machlator. Not a ROM folder system.
+    MAC("Mac", "Machlator", emptyList(), emptyList(), isRomSystem = false);
 
     companion object {
         /** The systems folder scanning covers, in library order. */
         val romSystems: List<GameSystem> = entries.filter { it.isRomSystem }
+        /** Steam / PC and Mac shelves, which are not ROM folders. */
+        val shelfSystems: List<GameSystem> = romSystems + entries.filter { !it.isRomSystem }
     }
 }
 

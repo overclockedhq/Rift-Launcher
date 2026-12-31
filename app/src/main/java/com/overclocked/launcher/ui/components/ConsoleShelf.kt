@@ -210,6 +210,17 @@ internal fun consoleShortName(system: GameSystem): String = when (system) {
     GameSystem.C64 -> "C64"
     GameSystem.MSX -> "MSX"
     GameSystem.PC -> "STEAM"
+    GameSystem.PS4 -> "PS4"
+    GameSystem.PS5 -> "PS5"
+    GameSystem.ATARI7800 -> "7800"
+    GameSystem.ATARI_LYNX -> "LYNX"
+    GameSystem.ATARI_JAGUAR -> "JAGUAR"
+    GameSystem.VIRTUAL_BOY -> "VB"
+    GameSystem.POKEMON_MINI -> "MINI"
+    GameSystem.THREEDO -> "3DO"
+    GameSystem.NEOGEO_CD -> "NEO CD"
+    GameSystem.DOS -> "DOS"
+    GameSystem.MAC -> "MAC"
 }
 
 /**
@@ -443,7 +454,8 @@ private fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
                 dpad(0.12f, 0.62f, 0.03f)
             }
             GameSystem.PSP, GameSystem.GBA, GameSystem.GB, GameSystem.GBC,
-            GameSystem.GAME_GEAR, GameSystem.NGPC, GameSystem.WONDERSWAN -> {
+            GameSystem.GAME_GEAR, GameSystem.NGPC, GameSystem.WONDERSWAN,
+            GameSystem.ATARI_LYNX, GameSystem.POKEMON_MINI -> {
                 rr(0.08f, 0.18f, 0.84f, 0.64f, 0.06f)
                 rr(0.32f, 0.28f, 0.36f, 0.44f, 0.02f, faint)
                 dpad(0.20f, 0.50f, 0.04f)
@@ -476,7 +488,7 @@ private fun ConsoleLineArt(system: GameSystem, modifier: Modifier = Modifier) {
                 dot(0.76f, 0.46f); dot(0.24f, 0.46f)
                 line(0.20f, 0.80f, 0.80f, 0.80f, faint)
             }
-            GameSystem.PC -> {
+            GameSystem.PC, GameSystem.MAC, GameSystem.DOS -> {
                 rr(0.36f, 0.06f, 0.28f, 0.88f, 0.03f)
                 circle(0.50f, 0.30f, 0.07f, faint)
                 line(0.42f, 0.52f, 0.58f, 0.52f, faint)
@@ -1259,6 +1271,7 @@ internal fun ConsoleShelfDetail(
     onPickFolder: () -> Unit,
     onUnlinkFolder: (String) -> Unit,
     onAddPcGame: () -> Unit,
+    onOpenMachlator: () -> Unit = {},
     onPickDroidDeckFolder: () -> Unit,
     onChangeArtwork: () -> Unit,
     onScrapeArtwork: () -> Unit,
@@ -1407,8 +1420,11 @@ internal fun ConsoleShelfDetail(
         gameLogoArtwork = gameLogoArtwork,
         beatenGameIds = beatenGameIds,
         emulatorLabel = emulatorLabel,
-        foldersLabel = if (!system.isRomSystem) (if (droidDeckFolderLinked) "DroidDeck linked" else "Not linked")
-        else folders.size.toString() + " linked",
+        foldersLabel = when {
+            system == GameSystem.MAC -> "Machlator library"
+            !system.isRomSystem -> if (droidDeckFolderLinked) "DroidDeck linked" else "Not linked"
+            else -> folders.size.toString() + " linked"
+        },
         profileLabel = if (system == GameSystem.SWITCH) "Drive mode" else "Performance",
         profileValue = driveMode?.label ?: "Default",
         tileSpan = tileSpan,
@@ -1419,7 +1435,8 @@ internal fun ConsoleShelfDetail(
         onSetup = { state = ConsoleShelfState.OPTIONS },
     )
     val short = consoleShortName(system)
-    val isPc = !system.isRomSystem
+    val isPc = system == GameSystem.PC
+    val isMac = system == GameSystem.MAC
     val profileLabel = if (system == GameSystem.SWITCH) "Drive mode" else "Performance"
     BoxWithConstraints(
         modifier = modifier
@@ -1537,8 +1554,11 @@ internal fun ConsoleShelfDetail(
                             )
                             Spacer(Modifier.height(unit * 0.25f))
                             Text(
-                                if (isPc) "All games · via $emulatorLabel"
-                                else "All games · ${folders.size} ROM folder${if (folders.size == 1) "" else "s"} · via $emulatorLabel",
+                                when {
+                                    isMac -> "Opens Machlator. The game does not start from Rift."
+                                    isPc -> "All games · via $emulatorLabel"
+                                    else -> "All games · ${folders.size} ROM folder${if (folders.size == 1) "" else "s"} · via $emulatorLabel"
+                                },
                                 style = sans(uSp * 1.25f, 500, OverclockedColors.TextMuted),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1615,10 +1635,21 @@ internal fun ConsoleShelfDetail(
                                 }
                                 item(key = "rail-setup-folders") {
                                     ConsoleSetupRow(
-                                        label = if (isPc) "DroidDeck folder" else "ROM folders",
-                                        sub = if (isPc) "Steam library source" else "Scanned for games & art",
-                                        chip = if (isPc) (if (droidDeckFolderLinked) "Linked" else "Not linked")
-                                        else "${folders.size} linked",
+                                        label = when {
+                                            isMac -> "Machlator"
+                                            isPc -> "DroidDeck folder"
+                                            else -> "ROM folders"
+                                        },
+                                        sub = when {
+                                            isMac -> "Opens the emulator only. The game does not start."
+                                            isPc -> "Steam library source"
+                                            else -> "Scanned for games & art"
+                                        },
+                                        chip = when {
+                                            isMac -> "Open"
+                                            isPc -> if (droidDeckFolderLinked) "Linked" else "Not linked"
+                                            else -> "${folders.size} linked"
+                                        },
                                         unit = unit, uSp = uSp,
                                         onClick = { state = ConsoleShelfState.OPTIONS },
                                         onYPress = {
@@ -1643,7 +1674,11 @@ internal fun ConsoleShelfDetail(
                                 item(key = "rail-add-folder") {
                                     var addFocused by remember { mutableStateOf(false) }
                                     Text(
-                                        if (isPc) "+ Add PC game" else "+ Add folder",
+                                        when {
+                                            isMac -> "Open Machlator"
+                                            isPc -> "+ Add PC game"
+                                            else -> "+ Add folder"
+                                        },
                                         style = sans(uSp * 1.2f, 600, if (addFocused) Color.White else accent),
                                         modifier = Modifier
                                             .focusRequester(addFolderFocus)
@@ -1654,7 +1689,13 @@ internal fun ConsoleShelfDetail(
                                             .foundationClickable(
                                                 indication = null,
                                                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                                            ) { if (isPc) onAddPcGame() else onPickFolder() }
+                                            ) {
+                                                when {
+                                                    isMac -> onOpenMachlator()
+                                                    isPc -> onAddPcGame()
+                                                    else -> onPickFolder()
+                                                }
+                                            }
                                             .padding(vertical = unit * 0.7f)
                                     )
                                 }
@@ -1802,7 +1843,9 @@ internal fun ConsoleShelfDetail(
                                 )
                             }
                             val manageItems = buildList {
-                                if (isPc) {
+                                if (isMac) {
+                                    add(ShelfManageData(CcIcons.Disk, "Open Machlator", null, false, onOpenMachlator))
+                                } else if (isPc) {
                                     add(
                                         ShelfManageData(
                                             CcIcons.Disk, "DroidDeck folder",
@@ -1835,7 +1878,7 @@ internal fun ConsoleShelfDetail(
                                     else Spacer(Modifier.weight(1f))
                                 }
                             }
-                            if (foldersExpanded && !isPc) {
+                            if (foldersExpanded && !isPc && !isMac) {
                                 item(key = "options-folders") {
                                     Column(
                                         Modifier

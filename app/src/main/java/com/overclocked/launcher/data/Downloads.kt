@@ -367,6 +367,40 @@ object EmulatorCatalog {
             altPackageName = "com.seleuco.mame4droid"
         ),
         EmulatorEntry(
+            id = "bachata", name = "Bachata S4", systems = "PS4",
+            githubRepo = "JICA98/Bachata-S4", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=com.bachatas4.android",
+            pcOnly = false,
+            description = "Experimental PS4 emulation for ARM64 Android.",
+            packageName = "com.bachatas4.android",
+            altPackageName = "com.bachatas4.android.github"
+        ),
+        EmulatorEntry(
+            id = "capyps5", name = "CapyPS5", systems = "PS5",
+            githubRepo = "Ghael-V/CapyPS5", apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://github.com/Ghael-V/CapyPS5/releases",
+            pcOnly = false,
+            description = "PS5 emulator for Android. Opens without starting the game from Rift.",
+            packageName = "org.capyps5.emulator",
+            altPackageName = "org.capyps5.emulator.debug"
+        ),
+        EmulatorEntry(
+            id = "magic-dosbox", name = "Magic DOSBox", systems = "DOS",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=bruenor.magicbox",
+            pcOnly = false,
+            description = "DOSBox for Android. Starts games already in its own collection.",
+            packageName = "bruenor.magicbox"
+        ),
+        EmulatorEntry(
+            id = "magic-dosbox-lite", name = "Magic DOSBox Lite", systems = "DOS",
+            githubRepo = null, apkPick = ApkPick.SINGLE,
+            fallbackUrl = "https://play.google.com/store/apps/details?id=bruenor.magicbox.free",
+            pcOnly = false,
+            description = "Free Magic DOSBox build. Starts games already in its own collection.",
+            packageName = "bruenor.magicbox.free"
+        ),
+        EmulatorEntry(
             id = "machlator", name = "Machlator", systems = "Mac games",
             githubRepo = "K1rAQu/Machlator", apkPick = ApkPick.PLAIN,
             fallbackUrl = "https://github.com/K1rAQu/Machlator/releases",
