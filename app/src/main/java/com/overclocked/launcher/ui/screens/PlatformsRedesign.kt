@@ -90,7 +90,11 @@ internal fun PlatformsRedesign(
     consoleDefaultEmulators: Map<String, String> = emptyMap(),
     consoleDriveModes: Map<String, com.overclocked.launcher.clustertune.ClusterTune.DriveMode> = emptyMap(),
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
+    onSwitch2DefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorCleared: () -> Unit = {},
     onConsoleDriveModeSelected: (GameSystem, com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit = { _, _ -> },
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
 ) {
     val accent = LocalAccentColor.current
     val systems = GameSystem.romSystems + GameSystem.PC
@@ -130,10 +134,16 @@ internal fun PlatformsRedesign(
                 artworkPath = consoleArtwork[open.name],
                 scraped = games.count { it.system == open && gameArtwork[it.id] != null },
                 emulator = consoleDefaultEmulators[open.name]?.takeIf { it.isNotBlank() } ?: open.defaultEmulator,
+                switch2Emulator = consoleDefaultEmulators[com.overclocked.launcher.data.Switch2Support.DEFAULT_KEY].orEmpty(),
+                installedApps = installedApps,
                 driveMode = consoleDriveModes[open.name],
                 scanning = scanning,
                 first = first,
                 onEmulator = { onConsoleDefaultEmulatorSelected(open, it) },
+                onSwitch2Emulator = onSwitch2DefaultEmulatorSelected,
+                onSwitchBothEmulator = onSwitchBothDefaultEmulatorSelected,
+                onClearSwitchBoth = onSwitchBothDefaultEmulatorCleared,
+                consoleDefaults = consoleDefaultEmulators,
                 onDrive = { onConsoleDriveModeSelected(open, it) },
                 onAddFolder = { onAddFolder(open) },
                 onReplaceFolder = { onReplaceFolder(open, it) },
@@ -256,10 +266,16 @@ private fun PlatformDetail(
     artworkPath: String?,
     scraped: Int,
     emulator: String,
+    switch2Emulator: String = "",
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
     driveMode: com.overclocked.launcher.clustertune.ClusterTune.DriveMode?,
     scanning: Boolean,
     first: FocusRequester,
     onEmulator: (String) -> Unit,
+    onSwitch2Emulator: (String) -> Unit = {},
+    onSwitchBothEmulator: (String) -> Unit = {},
+    onClearSwitchBoth: () -> Unit = {},
+    consoleDefaults: Map<String, String> = emptyMap(),
     onDrive: (com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit,
     onAddFolder: () -> Unit,
     onReplaceFolder: (String) -> Unit,
@@ -325,13 +341,34 @@ private fun PlatformDetail(
                             onDrive(com.overclocked.launcher.clustertune.ClusterTune.DriveMode.entries.firstOrNull { it.label == label })
                         },
                     )
-                    ConsoleUnderlineChoice(
-                        label = if (system == GameSystem.PC) "Default front-end" else "Default emulator",
-                        options = (listOf(system.defaultEmulator) + system.alternates).distinct(),
-                        selected = emulator,
-                        firstFocus = null,
-                        onSelect = onEmulator,
-                    )
+                    val openDownloads = com.overclocked.launcher.ui.components.LocalOpenDownloadsForConsole.current
+                    if (system == GameSystem.SWITCH) {
+                        com.overclocked.launcher.ui.components.SwitchConsoleEmulatorSettings(
+                            installedApps = installedApps,
+                            consoleDefaults = consoleDefaults,
+                            onSwitchDefault = onEmulator,
+                            onSwitch2Default = onSwitch2Emulator,
+                            onBothDefault = onSwitchBothEmulator,
+                            onClearBoth = onClearSwitchBoth,
+                            onOpenDownloads = { openDownloads(system) },
+                        )
+                    } else {
+                        val installedChoices = com.overclocked.launcher.ui.components.rememberInstalledEmulatorChoices(system, installedApps)
+                        val resolvedEmulator = com.overclocked.launcher.data.DefaultEmulators.resolveSaved(
+                            emulator, installedChoices, system.defaultEmulator,
+                        ) ?: emulator
+                        Text(
+                            if (system == GameSystem.PC) "Default front-end" else "Default emulator",
+                            style = redesignMono(12f, 700, Color(0xFF9A98A6)),
+                        )
+                        com.overclocked.launcher.ui.components.DefaultEmulatorChoiceList(
+                            system = system,
+                            choices = installedChoices,
+                            selected = resolvedEmulator,
+                            onSelect = onEmulator,
+                            onOpenDownloads = { openDownloads(system) },
+                        )
+                    }
                     Spacer(Modifier.height(canvasPx(8f)))
                     Text("MANAGE", style = redesignMono(12f, 700, Color(0xFF9A98A6)))
                     val manage = buildList {

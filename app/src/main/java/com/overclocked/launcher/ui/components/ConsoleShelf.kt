@@ -1232,6 +1232,15 @@ internal fun ConsoleShelfDetail(
     gameFirstSeen: Map<String, Long>,
     beatenGameIds: Set<String>,
     emulatorLabel: String,
+    emulatorChoices: List<com.overclocked.launcher.data.DefaultEmulatorChoice> = emptyList(),
+    switch2EmulatorLabel: String = "",
+    switch2EmulatorChoices: List<com.overclocked.launcher.data.DefaultEmulatorChoice> = emptyList(),
+    onSwitch2EmulatorSelected: (String) -> Unit = {},
+    onSwitchBothEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothEmulatorCleared: () -> Unit = {},
+    consoleDefaults: Map<String, String> = emptyMap(),
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
+    onOpenDownloads: () -> Unit = {},
     folders: List<String>,
     driveMode: ClusterTune.DriveMode?,
     tileSpan: Int,
@@ -1762,14 +1771,28 @@ internal fun ConsoleShelfDetail(
                                 )
                             }
                             item(key = "options-emulator") {
-                                ConsoleUnderlineChoice(
-                                    label = "Default emulator",
-                                    description = "Used when a game has no override",
-                                    options = (listOf(system.defaultEmulator) + system.alternates).distinct(),
-                                    selected = emulatorLabel,
-                                    firstFocus = null,
-                                    onSelect = onEmulatorSelected,
-                                )
+                                if (system == GameSystem.SWITCH) {
+                                    SwitchConsoleEmulatorSettings(
+                                        installedApps = installedApps,
+                                        consoleDefaults = consoleDefaults,
+                                        onSwitchDefault = onEmulatorSelected,
+                                        onSwitch2Default = onSwitch2EmulatorSelected,
+                                        onBothDefault = onSwitchBothEmulatorSelected,
+                                        onClearBoth = onSwitchBothEmulatorCleared,
+                                        onOpenDownloads = onOpenDownloads,
+                                        titleStylePrimary = true,
+                                    )
+                                } else {
+                                    Text("Default emulator", style = sans(16f, 700, OverclockedColors.TextPrimary))
+                                    Text("Used when a game has no override", style = sans(12f, 500, OverclockedColors.TextMuted))
+                                    DefaultEmulatorChoiceList(
+                                        system = system,
+                                        choices = emulatorChoices,
+                                        selected = emulatorLabel,
+                                        onSelect = onEmulatorSelected,
+                                        onOpenDownloads = onOpenDownloads,
+                                    )
+                                }
                             }
                             item(key = "options-manage-label") {
                                 Text(

@@ -64,8 +64,10 @@ The published file is a dict with `checked` and `emulators`:
 | `links` | Official pages. The first `https` URL is the link-out when there is no direct APK. |
 | `notes` | Hub notes shown as the row description. |
 | `logo.src` | Official logo. Site-relative paths such as `/emu-logos/eden.svg` resolve against `https://overclockedhq.com`. PNG and SVG both load. |
+| `android.packages` | Optional Android package ids. Merged with Rift's built-in mapping so the site can add a variant without an app update. |
+| `android.launch` | Optional launch recipe: `component`, `action`, `data` (`none`, `content`, `file`, `path`), `mime`, `extras`, `flags`, and per-system overrides. Invalid values are dropped. |
 
-Other hub fields such as `latest`, `apk`, `guide`, and `compat` are ignored.
+Other hub fields such as `latest`, `apk`, `guide`, and `compat` are ignored. See `docs/hub-android-fields.txt` for the schema and ready-to-paste blocks.
 
 ## Bundled overlay
 

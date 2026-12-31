@@ -85,6 +85,70 @@ object EmulatorLaunch {
     private val EDEN = listOf(
         Variant(listOf("dev.eden.eden_emulator", "dev.legacy.eden_emulator"), listOf("org.yuzu.yuzu_emu.activities.EmulationActivity"), NFC_TECH, dataArg = Arg.CONTENT)
     )
+    /** Eden stable, nightly, and Eden Duo share the yuzu EmulationActivity VIEW/NFC entry. */
+    private val EDEN_FAMILY = listOf(
+        Variant(
+            listOf(
+                "dev.eden.eden_emulator", "dev.legacy.eden_emulator",
+                "dev.eden.eden_emulator.nightly", "dev.legacy.eden_emulator.nightly",
+                "dev.igawa6.edenduo", "dev.igawa6.edenduo.dev",
+            ),
+            listOf("org.yuzu.yuzu_emu.activities.EmulationActivity"), NFC_TECH, dataArg = Arg.CONTENT,
+        ),
+        Variant(
+            listOf(
+                "dev.eden.eden_emulator", "dev.legacy.eden_emulator",
+                "dev.eden.eden_emulator.nightly", "dev.legacy.eden_emulator.nightly",
+                "dev.igawa6.edenduo", "dev.igawa6.edenduo.dev",
+            ),
+            listOf("org.yuzu.yuzu_emu.activities.EmulationActivity"), VIEW, dataArg = Arg.CONTENT,
+        ),
+    )
+    /** Lemon: VIEW of a content URI on EmulationActivity, same yuzu-family handoff. */
+    private val LEMON = listOf(
+        Variant(
+            listOf(
+                "dev.lemon.lemon_emulator", "dev.lemon.lemon_emulator.nightly",
+                "dev.lemon.lemon_emulator.lite", "dev.legacy.lemon_emulator",
+            ),
+            listOf("dev.lemon.lemon_emu.activities.EmulationActivity"), VIEW,
+            dataArg = Arg.CONTENT, mime = "application/octet-stream",
+        ),
+    )
+    private val WATERMELON = listOf(
+        Variant(
+            listOf(
+                "me.magnum.melondualds", "me.magnum.melondualds.playstore",
+                "me.magnum.melondualds.nightly", "me.magnum.melondualds.playstore.nightly",
+                "me.magnum.melondualds.dev",
+            ),
+            listOf("me.magnum.melonds.ui.emulator.EmulatorActivity"),
+            "me.magnum.melondualds.LAUNCH_ROM",
+            extraKey = "uri", extraArg = Arg.CONTENT,
+        ),
+    )
+    private val XBASED = listOf(
+        Variant(
+            listOf("com.crazyriddler.xbased", "com.crazyriddler.xbased.dev"),
+            listOf("com.crazyriddler.xbased.XbasedSetup"), VIEW,
+            dataArg = Arg.CONTENT, mime = "*/*",
+        ),
+    )
+    private fun frontendLaunch(packages: List<String>): List<Variant> = packages.flatMap { pkg ->
+        listOf(
+            Variant(
+                listOf(pkg), listOf("$pkg.Launch"), VIEW,
+                extraKey = "game", extraArg = Arg.PATH,
+            ),
+            Variant(
+                listOf(pkg), listOf("$pkg.Launch"), VIEW,
+                dataArg = Arg.CONTENT,
+            ),
+        )
+    }
+    private val BANANA = frontendLaunch(listOf("dev.bananative.app", "dev.nxnative.android.play", "dev.nxnative.android"))
+    private val ASTERWAKE = frontendLaunch(listOf("dev.asterwake.android", "dev.nxnative.android.play", "dev.nxnative.android"))
+    private val PEANUTS = frontendLaunch(listOf("dev.nxnative.android.peanuts", "dev.nxnative.android"))
     private val SUDACHI = listOf(
         Variant(listOf("org.sudachi.sudachi_emu", "org.sudachi.sudachi_emu.ea"), listOf("org.sudachi.sudachi_emu.activities.EmulationActivity"), NFC_TECH, dataArg = Arg.CONTENT)
     )
@@ -242,10 +306,12 @@ object EmulatorLaunch {
             n.startsWith("dolphin") -> DOLPHIN
             n == "aethersx2" || n == "nethersx2" -> AETHER
             n.startsWith("duckstation") -> DUCKSTATION
-            n == "eden" || n == "yuzu" -> EDEN
+            n == "eden" || n == "yuzu" || n == "edennightly" || n == "edenduo" -> EDEN_FAMILY
+            n == "lemon" -> LEMON
             n.startsWith("sudachi") -> SUDACHI
             n == "azahar" || n == "lime3ds" || n.startsWith("citra") -> CITRA_FAMILY
             n == "melonds" -> MELONDS
+            n == "watermelonds" -> WATERMELON
             n == "drastic" -> DRASTIC
             n == "flycast" -> FLYCAST
             n.startsWith("mupen64plus") -> MUPEN
@@ -260,6 +326,10 @@ object EmulatorLaunch {
             n == "x360mobile" -> X360MOBILE
             n == "yabasanshiro" -> YABA
             n == "hakux" -> HAKUX
+            n == "xbased" -> XBASED
+            n == "banananative" -> BANANA
+            n == "asterwake" -> ASTERWAKE
+            n == "peanutsnative" -> PEANUTS
             else -> null
         }
     }

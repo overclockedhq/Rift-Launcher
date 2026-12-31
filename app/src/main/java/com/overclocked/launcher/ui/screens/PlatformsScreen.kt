@@ -139,7 +139,11 @@ fun PlatformsScreen(
     consoleDefaultEmulators: Map<String, String> = emptyMap(),
     consoleDriveModes: Map<String, com.overclocked.launcher.clustertune.ClusterTune.DriveMode> = emptyMap(),
     onConsoleDefaultEmulatorSelected: (GameSystem, String) -> Unit = { _, _ -> },
+    onSwitch2DefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorSelected: (String) -> Unit = {},
+    onSwitchBothDefaultEmulatorCleared: () -> Unit = {},
     onConsoleDriveModeSelected: (GameSystem, com.overclocked.launcher.clustertune.ClusterTune.DriveMode?) -> Unit = { _, _ -> },
+    installedApps: List<com.overclocked.launcher.data.InstalledApp> = emptyList(),
     playtime: Map<String, com.overclocked.launcher.data.PlaytimeEntry> = emptyMap(),
     onPickConsoleArtwork: (GameSystem) -> Unit = {},
     onScrapeConsoleArtwork: (GameSystem) -> Unit = {},
@@ -170,7 +174,11 @@ fun PlatformsScreen(
         consoleDefaultEmulators = consoleDefaultEmulators,
         consoleDriveModes = consoleDriveModes,
         onConsoleDefaultEmulatorSelected = onConsoleDefaultEmulatorSelected,
+        onSwitch2DefaultEmulatorSelected = onSwitch2DefaultEmulatorSelected,
+        onSwitchBothDefaultEmulatorSelected = onSwitchBothDefaultEmulatorSelected,
+        onSwitchBothDefaultEmulatorCleared = onSwitchBothDefaultEmulatorCleared,
         onConsoleDriveModeSelected = onConsoleDriveModeSelected,
+        installedApps = installedApps,
     )
     if (com.overclocked.launcher.ui.theme.isGlassTheme()) return
     val accent = LocalAccentColor.current
