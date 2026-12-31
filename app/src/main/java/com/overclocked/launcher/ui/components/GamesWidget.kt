@@ -61,6 +61,7 @@ import com.overclocked.launcher.ui.theme.HomeGlassBorder
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.homeGlassBackground
 import com.overclocked.launcher.ui.theme.homeGlassBorderOverlay
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -68,6 +69,7 @@ import com.overclocked.launcher.data.TileSize
 import com.overclocked.launcher.data.cellRows
 import com.overclocked.launcher.data.gridRows
 import com.overclocked.launcher.data.spanCols
+import com.overclocked.launcher.ui.theme.clickable
 
 /** v0.3.3: the home Games widget style (Settings > Games), provided by MainActivity. */
 val LocalGamesWidgetStyle = compositionLocalOf { GamesWidgetStyle.BOX_ART }
@@ -174,13 +176,17 @@ fun GamesLibraryWidgetCard(
                 val covers = ordered.map { rememberArtworkBitmap(LocalContext.current, gameArtwork[it.id] ?: gameHeroArtwork[it.id], 240) }
                 KitGamesFace(
                     cols = size.spanCols(),
-                    rows = size.gridRows(),
+                    // Content receives the rendered tile, so the
+                    // wall/row switch counts square cells, matching
+                    // the Dec 19 box-art rule below.
+                    rows = size.cellRows(LocalHomeCellDp.current),
                     count = games.size,
                     covers = covers,
                     games = ordered,
                     artwork = gameArtwork,
                     heroArtwork = gameHeroArtwork,
                     editing = editing,
+                    focused = cardFocused,
                     firstCoverFocus = primaryFocusRequester ?: firstCoverFocus,
                     onCoverFocused = {
                         cardFocused = true
@@ -459,12 +465,17 @@ const val GAME_COVER_HEIGHT_DP = 150
  * endlessly (modulo the library). Fallback per capsule: grid art, hero, title.
  */
 @Composable
-private fun BoxArtCarousel(
+internal fun BoxArtCarousel(
     entries: List<GameEntry>,
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String>,
     focused: Boolean = false,
-    modifier: Modifier
+    modifier: Modifier,
+    editing: Boolean = false,
+    firstCoverFocus: FocusRequester? = null,
+    onCoverFocused: ((GameEntry) -> Unit)? = null,
+    onCoverActivate: () -> Unit = {},
+    onCoverBlur: () -> Unit = {},
 ) {
     if (entries.isEmpty()) return
     val n = entries.size
@@ -499,6 +510,7 @@ private fun BoxArtCarousel(
             }
         }
     }
+    val primaryIndex = state.firstVisibleItemIndex
     LazyRow(
         state = state,
         modifier = modifier,
@@ -508,16 +520,19 @@ private fun BoxArtCarousel(
         items(count = Int.MAX_VALUE, contentType = { "art-tile" }) { i ->
             val g = entries[i % n]
             val shape = RoundedCornerShape(12.dp)
-            ArtTile(
+            BoxArtCover(
                 game = g,
                 path = gameArtwork[g.id] ?: gameHeroArtwork[g.id],
-                fits = emptyMap(),
+                accent = accent,
+                shape = shape,
                 modifier = Modifier
                     .fillMaxHeight()
-                    .aspectRatio(2f / 3f)
-                    .clip(shape)
-                    .border(1.dp, Color(0x24FFFFFF), shape),
-                accent = accent
+                    .aspectRatio(2f / 3f),
+                editing = editing,
+                focusRequester = if (i == primaryIndex) firstCoverFocus else null,
+                onCoverFocused = onCoverFocused,
+                onCoverActivate = onCoverActivate,
+                onCoverBlur = onCoverBlur,
             )
         }
     }
@@ -538,13 +553,18 @@ private fun BoxArtCarousel(
  * grid art, hero, title — same as the row.
  */
 @Composable
-private fun BoxArtWall(
+internal fun BoxArtWall(
     entries: List<GameEntry>,
     gameArtwork: Map<String, String>,
     gameHeroArtwork: Map<String, String>,
     columns: Int,
     focused: Boolean,
-    modifier: Modifier
+    modifier: Modifier,
+    editing: Boolean = false,
+    firstCoverFocus: FocusRequester? = null,
+    onCoverFocused: ((GameEntry) -> Unit)? = null,
+    onCoverActivate: () -> Unit = {},
+    onCoverBlur: () -> Unit = {},
 ) {
     if (entries.isEmpty()) return
     val n = entries.size
@@ -596,6 +616,7 @@ private fun BoxArtWall(
                     }
                 }
             }
+            val primaryIndex = state.firstVisibleItemIndex
             LazyColumn(
                 state = state,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -605,19 +626,62 @@ private fun BoxArtWall(
                 items(count = Int.MAX_VALUE, contentType = { "art-tile" }) { i ->
                     val g = entries[(i + column * 3) % n]
                     val shape = RoundedCornerShape(8.dp)
-                    ArtTile(
+                    BoxArtCover(
                         game = g,
                         path = gameArtwork[g.id] ?: gameHeroArtwork[g.id],
-                        fits = emptyMap(),
+                        accent = accent,
+                        shape = shape,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(2f / 3f)
-                            .clip(shape)
-                            .border(1.dp, Color(0x24FFFFFF), shape),
-                        accent = accent
+                            .aspectRatio(2f / 3f),
+                        editing = editing,
+                        focusRequester = if (column == 0 && i == primaryIndex) firstCoverFocus else null,
+                        onCoverFocused = onCoverFocused,
+                        onCoverActivate = onCoverActivate,
+                        onCoverBlur = onCoverBlur,
                     )
                 }
             }
         }
     }
+}
+
+/** One carousel or wall capsule. Glass kit faces pass cover-focus
+ * callbacks so the tile keeps the #253 inner focus stop; the
+ * non-glass card stays the single focus target. */
+@Composable
+private fun BoxArtCover(
+    game: GameEntry,
+    path: String?,
+    accent: Color,
+    shape: RoundedCornerShape,
+    modifier: Modifier,
+    editing: Boolean,
+    focusRequester: FocusRequester?,
+    onCoverFocused: ((GameEntry) -> Unit)?,
+    onCoverActivate: () -> Unit,
+    onCoverBlur: () -> Unit,
+) {
+    val interactive = onCoverFocused != null
+    ArtTile(
+        game = game,
+        path = path,
+        fits = emptyMap(),
+        modifier = modifier
+            .clip(shape)
+            .border(1.dp, Color(0x24FFFFFF), shape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .then(
+                if (interactive) {
+                    Modifier
+                        .focusProperties { canFocus = !editing }
+                        .onFocusChanged {
+                            if (it.isFocused) onCoverFocused(game)
+                            else if (!it.hasFocus) onCoverBlur()
+                        }
+                        .then(if (!editing) Modifier.clickable(onClick = onCoverActivate) else Modifier)
+                } else Modifier
+            ),
+        accent = accent,
+    )
 }
