@@ -3532,7 +3532,7 @@ private fun ConsoleOpenToolbar(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = 10.dp, bottom = 16.dp)
+            .padding(top = 4.dp, bottom = 12.dp)
             .drawBehind {
                 drawLine(
                     Color.White.copy(alpha = 0.09f),
@@ -3541,7 +3541,7 @@ private fun ConsoleOpenToolbar(
                     strokeWidth = 1.dp.toPx()
                 )
             },
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(28.dp),
         verticalAlignment = Alignment.Bottom
     ) {
         ConsoleOpenTabGroup(
@@ -3611,13 +3611,13 @@ private fun ConsoleOpenTabGroup(
             maxLines = 1
         )
         Box(Modifier.padding(top = 6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 options.forEachIndexed { index, option ->
                     var focused by remember { mutableStateOf(false) }
                     Text(
                         option,
                         style = com.overclocked.launcher.controlcenter.sans(
-                            15f,
+                            13.5f,
                             600,
                             if (index == selected || focused) Color.White else Color(0xFF8F8D99)
                         ),

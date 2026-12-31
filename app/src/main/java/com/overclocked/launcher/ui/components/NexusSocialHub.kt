@@ -36,12 +36,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +103,8 @@ fun NexusSocialHub(
     onOpenGamerCard: () -> Unit,
     onOpenSettings: () -> Unit,
     onContentFocusChanged: (Boolean) -> Unit = {},
+    headerFocus: FocusRequester? = null,
+    onRegisterDirectionHandler: (((Key) -> Boolean)?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val link by Ochq.state.collectAsState()
@@ -115,6 +119,11 @@ fun NexusSocialHub(
             if (sectionKey == NexusSection.FRIENDS) firstFocus else FocusRequester()
         }
     }
+    val profileFocus = remember { FocusRequester() }
+    var menuFocused by remember { mutableStateOf(true) }
+    var profileFocused by remember { mutableStateOf(false) }
+    var contentFocused by remember { mutableStateOf(false) }
+    var headerFocused by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { Ochq.init(context) }
     LaunchedEffect(link.linked) {
@@ -145,6 +154,91 @@ fun NexusSocialHub(
     val online = social.onlineFriends
     val unread = social.unreadTotal
 
+    fun focusMenu(target: NexusSection = section) {
+        section = target
+        menuFocused = true
+        profileFocused = false
+        contentFocused = false
+        headerFocused = false
+        runCatching { menuFocus.getValue(target).requestFocus() }
+    }
+    fun focusProfile() {
+        profileFocused = true
+        menuFocused = false
+        contentFocused = false
+        headerFocused = false
+        runCatching { profileFocus.requestFocus() }
+    }
+    fun focusContent() {
+        contentFocused = true
+        menuFocused = false
+        profileFocused = false
+        headerFocused = false
+        onContentFocusChanged(true)
+        runCatching { contentFocus.requestFocus() }
+    }
+    val currentSection by rememberUpdatedState(section)
+    val currentMenuFocused by rememberUpdatedState(menuFocused)
+    val currentProfileFocused by rememberUpdatedState(profileFocused)
+    val currentContentFocused by rememberUpdatedState(contentFocused)
+    DisposableEffect(link.linked) {
+        if (!link.linked) {
+            onRegisterDirectionHandler(null)
+            onDispose { onRegisterDirectionHandler(null) }
+        } else {
+            onRegisterDirectionHandler { key ->
+                val order = NexusSection.entries
+                val index = order.indexOf(currentSection).coerceAtLeast(0)
+                when (key) {
+                    Key.DirectionDown -> when {
+                        headerFocused -> { focusProfile(); true }
+                        currentProfileFocused -> { focusMenu(); true }
+                        currentContentFocused -> false
+                        else -> {
+                            val next = order.getOrNull(index + 1)
+                            if (next != null) focusMenu(next) else focusMenu(currentSection)
+                            true
+                        }
+                    }
+                    Key.DirectionUp -> when {
+                        currentContentFocused -> false
+                        currentProfileFocused -> {
+                            headerFocused = true
+                            profileFocused = false
+                            menuFocused = false
+                            headerFocus?.let { runCatching { it.requestFocus() } }
+                            true
+                        }
+                        index <= 0 -> { focusProfile(); true }
+                        else -> { focusMenu(order[index - 1]); true }
+                    }
+                    Key.DirectionRight -> when {
+                        currentContentFocused -> false
+                        else -> { focusContent(); true }
+                    }
+                    Key.DirectionLeft -> when {
+                        currentContentFocused -> { focusMenu(); true }
+                        else -> false
+                    }
+                    Key.Menu -> {
+                        headerFocused = true
+                        profileFocused = false
+                        menuFocused = false
+                        contentFocused = false
+                        true
+                    }
+                    else -> false
+                }
+            }
+            onDispose { onRegisterDirectionHandler(null) }
+        }
+    }
+    LaunchedEffect(link.linked) {
+        if (!link.linked) return@LaunchedEffect
+        kotlinx.coroutines.delay(80)
+        focusMenu(NexusSection.FRIENDS)
+    }
+
     if (compact) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             NexusProfileCard(
@@ -158,6 +252,8 @@ fun NexusSocialHub(
                 device = device,
                 synced = link.linked,
                 compact = true,
+                focus = profileFocus,
+                onFocused = { profileFocused = it; if (it) { menuFocused = false; contentFocused = false } },
                 onOpenGamerCard = onOpenGamerCard,
             )
             NexusNav(
@@ -176,7 +272,15 @@ fun NexusSocialHub(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .onFocusChanged { onContentFocusChanged(it.hasFocus) }
+                    .onFocusChanged {
+                        contentFocused = it.hasFocus
+                        if (it.hasFocus) {
+                            menuFocused = false
+                            profileFocused = false
+                            headerFocused = false
+                        }
+                        onContentFocusChanged(it.hasFocus)
+                    }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown &&
                             (event.key == Key.DirectionLeft || event.key == Key.ButtonB)
@@ -214,6 +318,8 @@ fun NexusSocialHub(
                     device = device,
                     synced = link.linked,
                     compact = false,
+                    focus = profileFocus,
+                    onFocused = { profileFocused = it; if (it) { menuFocused = false; contentFocused = false } },
                     onOpenGamerCard = onOpenGamerCard,
                 )
                 NexusNav(
@@ -234,7 +340,15 @@ fun NexusSocialHub(
                 Modifier
                     .weight(0.68f)
                     .fillMaxHeight()
-                    .onFocusChanged { onContentFocusChanged(it.hasFocus) }
+                    .onFocusChanged {
+                        contentFocused = it.hasFocus
+                        if (it.hasFocus) {
+                            menuFocused = false
+                            profileFocused = false
+                            headerFocused = false
+                        }
+                        onContentFocusChanged(it.hasFocus)
+                    }
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown &&
                             (event.key == Key.DirectionLeft || event.key == Key.ButtonB)
@@ -321,6 +435,8 @@ private fun NexusProfileCard(
     device: String,
     synced: Boolean,
     compact: Boolean,
+    focus: FocusRequester? = null,
+    onFocused: (Boolean) -> Unit = {},
     onOpenGamerCard: () -> Unit,
 ) {
     Column(
@@ -373,6 +489,8 @@ private fun NexusProfileCard(
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color.White.copy(alpha = 0.04f))
                 .border(1.dp, Color.White.copy(alpha = 0.07f), RoundedCornerShape(14.dp))
+                .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                .onFocusChanged { onFocused(it.isFocused) }
                 .ccClick { onOpenGamerCard() }
                 .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
