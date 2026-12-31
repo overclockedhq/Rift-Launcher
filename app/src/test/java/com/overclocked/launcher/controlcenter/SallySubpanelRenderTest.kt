@@ -54,6 +54,27 @@ class SallySubpanelRenderTest {
     private val accent = Color(0xFFE05C5C)
 
     @Test
+    fun allAppsIconFlightMid() = paparazzi.snapshot("all-apps-icon-flight-mid-832") {
+        GlassFrame {
+            AllAppsMenuSheet(
+                app = InstalledApp("com.activision.callofduty.shooter", "Call of Duty", AppCategory.GAMES, autoGame = true),
+                isFavorite = false,
+                isGame = true,
+                isPinned = false,
+                hasCustomArtwork = true,
+                onLaunch = {}, onToggleFavorite = {}, onTogglePin = {}, onEditArtwork = {},
+                onEditMetadata = {}, onSetGame = {}, onSetCategory = {}, onResetArtwork = {},
+                onAppInfo = {}, onUninstall = {}, onDismiss = {},
+                sourceBounds = androidx.compose.ui.geometry.Rect(92f, 268f, 168f, 344f),
+                previewHeaderBounds = androidx.compose.ui.geometry.Rect(40f, 78f, 86f, 124f),
+                previewSettled = true,
+                previewFocus = "launch",
+                previewFlight = 0.5f,
+            )
+        }
+    }
+
+    @Test
     fun allAppsSheetLaunch() = paparazzi.snapshot("all-apps-sheet-832") {
         GlassFrame {
             AllAppsMenuSheet(

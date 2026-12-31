@@ -174,7 +174,7 @@ fun CcGamerCardPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(40.dp).clickableNoRing(onClose), contentAlignment = Alignment.Center) {
-                Text("‹", style = riftTitle(28f, 400, GcMuted))
+                androidx.compose.material3.Icon(SallyStrokeIcons.Left, contentDescription = null, tint = GcMuted, modifier = Modifier.size(28.dp))
             }
             Spacer(Modifier.width(18.dp))
             Text("Gamer Card", style = riftTitle(38f, 600, GcInk).copy(letterSpacing = (-0.95f).sp), modifier = Modifier.weight(1f))

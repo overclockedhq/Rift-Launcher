@@ -363,7 +363,14 @@ private fun JlHeader(on: Boolean, accent: Color, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).ccClick(8.dp, onClick = onBack), contentAlignment = Alignment.Center) {
-            Text("‹", style = riftTitle(28f, 400, JlMuted))
+            Canvas(Modifier.size(28.dp)) {
+                val p = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(size.width * 15f / 24f, size.height * 5f / 24f)
+                    lineTo(size.width * 8f / 24f, size.height * 12f / 24f)
+                    lineTo(size.width * 15f / 24f, size.height * 19f / 24f)
+                }
+                drawPath(p, JlMuted, style = Stroke(1.7.dp.toPx(), cap = StrokeCap.Round))
+            }
         }
         Spacer(Modifier.width(18.dp))
         Text("Joystick light", style = riftTitle(38f, 600, JlInk).copy(letterSpacing = (-0.95f).sp), modifier = Modifier.weight(1f))
@@ -413,10 +420,30 @@ private fun StickPreview(label: String, rgb: Int, lit: Boolean, bright: Float) {
                 .background(Brush.radialGradient(listOf(color, Color.Transparent)), CircleShape),
         )
         Canvas(Modifier.size(176.dp).graphicsLayer { this.alpha = 0.5f + 0.5f * bright }) {
+            val s = size.minDimension / 190f
+            val cx = size.width / 2f
+            val cy = size.height / 2f
             val ring = if (lit) color else Color(0xFF3A3842)
-            drawCircle(ring, radius = size.minDimension * 0.42f, style = Stroke(10.dp.toPx()))
-            drawCircle(if (lit) color else Color(0xFF23222A), radius = size.minDimension * 0.28f)
-            drawCircle(Color.White.copy(alpha = 0.18f), radius = size.minDimension * 0.10f, center = Offset(size.width * 0.42f, size.height * 0.40f))
+            val cap = if (lit) color else Color(0xFF23222A)
+            drawCircle(Color(0xFF2C2A33), radius = 80f * s, center = Offset(cx, cy), style = Stroke(10f * s))
+            drawCircle(ring, radius = 80f * s, center = Offset(cx, cy), style = Stroke(5f * s))
+            drawCircle(Color(0xFF1A191F), radius = 58f * s, center = Offset(cx, cy))
+            drawCircle(Color(0xFF2C2A33), radius = 58f * s, center = Offset(cx, cy), style = Stroke(1f * s))
+            drawCircle(cap, radius = 46f * s, center = Offset(cx, cy))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)),
+                    center = Offset(cx, cy - 4f * s),
+                    radius = 46f * s,
+                ),
+                radius = 46f * s,
+                center = Offset(cx, cy),
+            )
+            drawOval(
+                Color.White.copy(alpha = 0.22f),
+                topLeft = Offset(cx - 29f * s, cy - 26f * s),
+                size = androidx.compose.ui.geometry.Size(32f * s, 18f * s),
+            )
         }
         Text(label, style = mono(12f, 500, JlMuted, 0.10f), modifier = Modifier.align(Alignment.BottomCenter).background(Color(0xFF121116)).padding(horizontal = 8.dp))
     }

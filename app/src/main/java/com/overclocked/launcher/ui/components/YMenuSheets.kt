@@ -1105,6 +1105,9 @@ fun AllAppsMenuSheet(
     previewFocus: String = "launch",
     previewExpandTreat: Boolean = false,
     previewExpandCategory: Boolean = false,
+    previewFlight: Float? = null,
+    previewHeaderBounds: androidx.compose.ui.geometry.Rect? = null,
+    onSourceHidden: (Boolean) -> Unit = {},
 ) {
     AllAppsOptionsSheet(
         app = app,
@@ -1128,5 +1131,8 @@ fun AllAppsMenuSheet(
         previewFocus = previewFocus,
         previewExpandTreat = previewExpandTreat,
         previewExpandCategory = previewExpandCategory,
+        previewFlight = previewFlight,
+        previewHeaderBounds = previewHeaderBounds,
+        onSourceHidden = onSourceHidden,
     )
 }

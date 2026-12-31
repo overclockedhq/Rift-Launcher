@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -120,6 +121,9 @@ fun AllAppsOptionsSheet(
     previewFocus: String = "launch",
     previewExpandTreat: Boolean = false,
     previewExpandCategory: Boolean = false,
+    previewFlight: Float? = null,
+    previewHeaderBounds: Rect? = null,
+    onSourceHidden: (Boolean) -> Unit = {},
 ) {
     val accent = LocalAccentColor.current
     val reduce = LocalReduceEffects.current || previewSettled
@@ -136,32 +140,58 @@ fun AllAppsOptionsSheet(
     var pinToast by remember { mutableStateOf(false) }
     val bounds = remember { mutableStateMapOf<SheetFocus, Rect>() }
     val rootFocus = remember { FocusRequester() }
-    val sheetY = remember { Animatable(if (previewSettled) 0f else 1f) }
-    val dim = remember { Animatable(if (previewSettled) 1f else 0f) }
-    val overshoot = remember { Animatable(if (previewSettled) 0f else 0f) }
+    val sheetY = remember { Animatable(if (previewSettled && previewFlight == null) 0f else 1f) }
+    val dim = remember { Animatable(if (previewSettled && previewFlight == null) 1f else 0f) }
+    val flight = remember { Animatable(previewFlight ?: if (previewSettled) 1f else 0f) }
+    var headerBounds by remember { mutableStateOf<Rect?>(null) }
+    var flying by remember { mutableStateOf(previewFlight != null || (!previewSettled && sourceBounds != null)) }
+    val flightOpenEase = CubicBezierEasing(0.12f, 0.72f, 0.25f, 1f)
+    val flightCloseEase = CubicBezierEasing(0.4f, 0f, 0.4f, 1f)
 
     fun closeThen(after: () -> Unit) {
         if (closing) return
         closing = true
         scope.launch {
             if (!reduce) {
+                flying = sourceBounds != null
+                onSourceHidden(flying)
                 launch { dim.animateTo(0f, tween(200, easing = CloseEase)) }
+                launch { if (flying) flight.animateTo(0f, tween(200, easing = flightCloseEase)) }
                 sheetY.animateTo(1f, tween(200, easing = CloseEase))
             }
+            onSourceHidden(false)
             after()
             onDismiss()
         }
     }
 
     LaunchedEffect(Unit) {
-        if (!previewSettled && !reduce) {
+        if (previewFlight != null) {
+            sheetY.snapTo(0f)
+            dim.snapTo(1f)
+            flying = true
+            onSourceHidden(true)
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
+            flight.snapTo(previewFlight)
+        } else if (!previewSettled && !reduce) {
             launch { dim.animateTo(1f, tween(320, easing = SheetEase)) }
             sheetY.snapTo(1f)
+            if (sourceBounds != null) {
+                flying = true
+                onSourceHidden(true)
+                flight.snapTo(0f)
+                launch { flight.animateTo(1f, tween(320, easing = flightOpenEase)) }
+            }
             sheetY.animateTo(-0.008f, tween(250, easing = CubicBezierEasing(0.12f, 0.72f, 0.25f, 1f)))
             sheetY.animateTo(0f, tween(70, easing = SheetEase))
+            flying = false
+            onSourceHidden(false)
         } else {
             sheetY.snapTo(0f)
             dim.snapTo(1f)
+            flight.snapTo(1f)
+            flying = false
         }
         delay(50)
         if (!previewSettled) runCatching { rootFocus.requestFocus() }
@@ -265,7 +295,7 @@ fun AllAppsOptionsSheet(
                 Box(Modifier.fillMaxWidth().padding(top = canvasPx(14f)), contentAlignment = Alignment.TopCenter) {
                     Box(Modifier.size(canvasPx(48f), canvasPx(3f)).background(Color.White.copy(alpha = 0.16f), RoundedCornerShape(2.dp)))
                 }
-                HeaderRow(app, favorite, gameFlag, accent)
+                HeaderRow(app, favorite, gameFlag, accent, hideIcon = flying, onIconBounds = { headerBounds = it })
                 ActionRow(
                     favorite, pinned, accent, focus,
                     onLaunch = { onLaunch(); closeThen {} },
@@ -337,17 +367,43 @@ fun AllAppsOptionsSheet(
                 FooterRow(pinToast, app.label, accent)
             }
         }
+        val from = sourceBounds
+        val to = headerBounds ?: previewHeaderBounds
+        if (flying && from != null && to != null) {
+            val t = flight.value
+            val x = from.left + (to.left - from.left) * t
+            val y = from.top + (to.top - from.top) * t
+            val w = from.width + (to.width - from.width) * t
+            val h = from.height + (to.height - from.height) * t
+            Box(
+                Modifier
+                    .zIndex(4f)
+                    .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                    .size(with(LocalDensity.current) { w.toDp() }, with(LocalDensity.current) { h.toDp() }),
+            ) {
+                AppIconTile(app.label, app.icon, with(LocalDensity.current) { w.toDp() }, packageName = app.packageName)
+            }
+        }
     }
     }
 }
 
 @Composable
-private fun HeaderRow(app: InstalledApp, favorite: Boolean, game: Boolean, accent: Color) {
+private fun HeaderRow(
+    app: InstalledApp,
+    favorite: Boolean,
+    game: Boolean,
+    accent: Color,
+    hideIcon: Boolean,
+    onIconBounds: (Rect) -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().height(canvasPx(172f)).padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(40f), bottom = canvasPx(28f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AppIconTile(app.label, app.icon, canvasPx(104f), packageName = app.packageName)
+        Box(Modifier.onGloballyPositioned { onIconBounds(it.boundsInRoot()) }.graphicsLayer { alpha = if (hideIcon) 0f else 1f }) {
+            AppIconTile(app.label, app.icon, canvasPx(104f), packageName = app.packageName)
+        }
         Spacer(Modifier.width(canvasPx(28f)))
         Column(Modifier.weight(1f)) {
             Text(app.label, style = riftTitle(canvasSp(50f), 600, SheetInk).copy(letterSpacing = canvasSp(-1.5f).sp, lineHeight = canvasSp(58f).sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -356,7 +412,7 @@ private fun HeaderRow(app: InstalledApp, favorite: Boolean, game: Boolean, accen
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(CcIcons.Star, null, tint = if (favorite) accent else SheetMuted, modifier = Modifier.size(canvasPx(21f)))
+                Icon(SallyStrokeIcons.Star, null, tint = if (favorite) accent else SheetMuted, modifier = Modifier.size(canvasPx(21f)))
                 Spacer(Modifier.width(canvasPx(8f)))
                 Text(if (favorite) "Favorite" else "Not a favorite", style = sans(canvasSp(20f), 500, if (favorite) accent else SheetMuted))
             }
@@ -397,13 +453,13 @@ private fun ActionRow(
             contentAlignment = Alignment.Center,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(CcIcons.Play, null, tint = Color(0xFF171116), modifier = Modifier.size(canvasPx(22f)))
+                Icon(SallyStrokeIcons.Play, null, tint = Color(0xFF171116), modifier = Modifier.size(canvasPx(22f)))
                 Spacer(Modifier.width(canvasPx(8f)))
                 Text("Launch", style = riftTitle(canvasSp(23f), 600, Color(0xFF171116)))
             }
         }
         TextAction(
-            icon = CcIcons.Star,
+            icon = SallyStrokeIcons.Star,
             label = if (favorite) "Unfavorite" else "Favorite",
             active = favorite,
             focused = focus == SheetFocus.FAVORITE,
@@ -414,7 +470,7 @@ private fun ActionRow(
             onClick = onFavorite,
         )
         TextAction(
-            icon = if (pinned) CcIcons.Check else CcIcons.Pin,
+            icon = if (pinned) SallyStrokeIcons.Check else SallyStrokeIcons.Pin,
             label = if (pinned) "Pinned to home" else "Pin to home",
             active = pinned,
             focused = focus == SheetFocus.PIN,
@@ -484,16 +540,16 @@ private fun EditColumn(
             )
         }
     }
-    SheetRow(SheetFocus.ART, CcIcons.ImageIcon, "Edit artwork", "SteamGridDB and your own images", null, false, accent, focus, bounds, onFocus, onArt)
-    SheetRow(SheetFocus.META, CcIcons.Pencil, "Edit metadata", "Name and details Rift shows", null, false, accent, focus, bounds, onFocus, onMeta)
-    SheetRow(SheetFocus.TREAT, CcIcons.Swap, "Treat as", "Show this in your games or your apps", if (gameFlag) "Game" else "App", treatOpen, accent, focus, bounds, onFocus, onTreat)
+    SheetRow(SheetFocus.ART, SallyStrokeIcons.Image, "Edit artwork", "SteamGridDB and your own images", null, false, accent, focus, bounds, onFocus, onArt)
+    SheetRow(SheetFocus.META, SallyStrokeIcons.Edit, "Edit metadata", "Name and details Rift shows", null, false, accent, focus, bounds, onFocus, onMeta)
+    SheetRow(SheetFocus.TREAT, SallyStrokeIcons.Swap, "Treat as", "Show this in your games or your apps", if (gameFlag) "Game" else "App", treatOpen, accent, focus, bounds, onFocus, onTreat)
     if (treatOpen) {
         SegmentRow(SheetFocus.TREAT_SEG, listOf("App", "Game"), if (gameFlag) "Game" else "App", accent, bounds, onFocus) {
             onSetGame(it == "Game")
         }
     }
     if (customArt) {
-        SheetRow(SheetFocus.RESET, CcIcons.Refresh, "Reset artwork", "Restore the app's own icon", null, false, accent, focus, bounds, onFocus, onReset)
+        SheetRow(SheetFocus.RESET, SallyStrokeIcons.Reset, "Reset artwork", "Restore the app's own icon", null, false, accent, focus, bounds, onFocus, onReset)
     }
 }
 
@@ -512,7 +568,7 @@ private fun RightColumn(
 ) {
     SectionHead("CATEGORY", null)
     val catLabel = categorySheetLabel(category)
-    SheetRow(SheetFocus.CATEGORY, CcIcons.Star, "Category", "Which All Apps filter this appears under", catLabel, categoryOpen, accent, focus, bounds, onFocus, onCategory)
+    SheetRow(SheetFocus.CATEGORY, SallyStrokeIcons.Tag, "Category", "Which All Apps filter this appears under", catLabel, categoryOpen, accent, focus, bounds, onFocus, onCategory)
     if (categoryOpen) {
         SegmentRow(SheetFocus.CATEGORY_SEG, listOf("All", "Emulators", "Games", "Media", "Tools"), catLabel, accent, bounds, onFocus) { pick ->
             onSetCategory(
@@ -528,8 +584,8 @@ private fun RightColumn(
     }
     Spacer(Modifier.height(canvasPx(24f)))
     SectionHead("SYSTEM", "Android's own screens for this app")
-    SheetRow(SheetFocus.INFO, CcIcons.Info, "App info", "Storage, permissions and version", null, false, accent, focus, bounds, onFocus, onInfo)
-    SheetRow(SheetFocus.UNINSTALL, CcIcons.Trash, "Uninstall", "Remove this app from your device", null, false, accent, focus, bounds, onFocus, onUninstall, danger = true)
+    SheetRow(SheetFocus.INFO, SallyStrokeIcons.Info, "App info", "Storage, permissions and version", null, false, accent, focus, bounds, onFocus, onInfo)
+    SheetRow(SheetFocus.UNINSTALL, SallyStrokeIcons.Trash, "Uninstall", "Remove this app from your device", null, false, accent, focus, bounds, onFocus, onUninstall, danger = true)
 }
 
 @Composable
@@ -579,9 +635,9 @@ private fun SheetRow(
         if (value != null) {
             Text(value, style = sans(canvasSp(20f), 500, accent))
             Spacer(Modifier.width(canvasPx(8f)))
-            Text("⌄", style = sans(canvasSp(20f), 500, SheetMuted), modifier = Modifier.rotate(chev))
+            Icon(SallyStrokeIcons.Down, null, tint = SheetMuted, modifier = Modifier.size(canvasPx(20f)).rotate(chev))
         } else {
-            Text("›", style = sans(canvasSp(22f), 500, SheetMuted))
+            Icon(SallyStrokeIcons.Right, null, tint = SheetMuted, modifier = Modifier.size(canvasPx(20f)))
         }
     }
 }

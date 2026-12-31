@@ -183,6 +183,7 @@ fun AppDrawerTab(
     var category by remember { mutableStateOf(AppCategory.ALL) }
     var menuApp by remember { mutableStateOf<InstalledApp?>(null) }
     val menuIconBounds = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
+    var hiddenFlightPkg by remember { mutableStateOf<String?>(null) }
     var focusedApp by remember { mutableStateOf<InstalledApp?>(null) }
     var lastMenuPkg by remember { mutableStateOf<String?>(null) }
     val appFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -595,6 +596,7 @@ fun AppDrawerTab(
                                     }
                                 },
                                 onIconBounds = { menuIconBounds[app.packageName] = it },
+                                hideIcon = hiddenFlightPkg == app.packageName,
                                 modifier = Modifier
                                     .focusRequester(
                                         appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }
@@ -666,7 +668,8 @@ fun AppDrawerTab(
             onAppInfo = { onAppInfo(target) },
             onUninstall = { onUninstall(target) },
             onDismiss = { menuApp = null },
-            sourceBounds = menuIconBounds[target.packageName]
+            sourceBounds = menuIconBounds[target.packageName],
+            onSourceHidden = { hidden -> hiddenFlightPkg = if (hidden) target.packageName else null },
         )
     }
 }
@@ -1032,6 +1035,7 @@ private fun GridAppTile(
     onFocused: () -> Unit,
     onHoverFocus: () -> Unit,
     onIconBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {},
+    hideIcon: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     fun px(v: Float) = (v * scale).dp
@@ -1135,7 +1139,7 @@ private fun GridAppTile(
             contentAlignment = Alignment.Center
         ) {
             val shape = RoundedCornerShape(iconRadius)
-            Box(Modifier.size(iconSize).clip(shape)) {
+            Box(Modifier.size(iconSize).clip(shape).graphicsLayer { alpha = if (hideIcon) 0f else 1f }) {
                 AppIconTile(app.label, app.icon, iconSize, packageName = app.packageName)
                 if (focused && shine.value > 0f && shine.value < 1f) {
                     Box(
