@@ -108,6 +108,8 @@ private val XyOnAccent = Color(0xFF171116)
 
 internal enum class CtxSlot { OPTIONS, ORGANIZE, ARTWORK, ADD, LOOK, FALLBACK }
 
+internal val LocalXyFocusOverlayReady = androidx.compose.runtime.compositionLocalOf { false }
+
 internal data class XyPreviewArt(
     val coverPath: String? = null,
     val heroPath: String? = null,
@@ -127,6 +129,7 @@ internal data class XyPreviewArt(
 @Composable
 internal fun XyWideMenuHost(
     homeMode: Boolean,
+    widgetMode: Boolean = false,
     title: String,
     subtitle: String,
     headerThumb: @Composable () -> Unit,
@@ -159,6 +162,7 @@ internal fun XyWideMenuHost(
     preview: XyPreviewArt,
     previewSettled: Boolean = false,
     previewFocus: String? = null,
+    homeGridPreview: (@Composable (Int, HomeLayoutMode, Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val inspection = LocalInspectionMode.current
@@ -166,6 +170,7 @@ internal fun XyWideMenuHost(
     val body: @Composable () -> Unit = {
         XyWideMenuBody(
             homeMode = homeMode,
+            widgetMode = widgetMode,
             title = title,
             subtitle = subtitle,
             headerThumb = headerThumb,
@@ -198,6 +203,7 @@ internal fun XyWideMenuHost(
             preview = preview,
             settled = settled,
             previewFocus = previewFocus,
+            homeGridPreview = homeGridPreview,
             onDismiss = onDismiss,
         )
     }
@@ -215,6 +221,7 @@ internal fun XyWideMenuHost(
 @Composable
 private fun XyWideMenuBody(
     homeMode: Boolean,
+    widgetMode: Boolean = false,
     title: String,
     subtitle: String,
     headerThumb: @Composable () -> Unit,
@@ -247,6 +254,7 @@ private fun XyWideMenuBody(
     preview: XyPreviewArt,
     settled: Boolean,
     previewFocus: String?,
+    homeGridPreview: (@Composable (Int, HomeLayoutMode, Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val accent = LocalAccentColor.current
@@ -306,7 +314,12 @@ private fun XyWideMenuBody(
     var closing by remember { mutableStateOf(false) }
     LaunchedEffect(currentPage) { deleteArmed = false }
 
-    val initialFocus = previewFocus ?: if (homeMode) "addwidget" else if (openRow != null) "open" else leftOptionRows.firstOrNull()?.let { rowId(it) } ?: "tab-0"
+    val initialFocus = previewFocus ?: when {
+        homeMode -> "addwidget"
+        widgetMode && sizeOptions != null -> "size-$savedSize"
+        openRow != null -> "open"
+        else -> leftOptionRows.firstOrNull()?.let { rowId(it) } ?: contextualRows.firstOrNull()?.let { rowId(it) } ?: "tab-0"
+    }
     var focusId by remember { mutableStateOf(initialFocus) }
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     val requesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -352,10 +365,10 @@ private fun XyWideMenuBody(
         }
     }
 
-    val tabs = if (homeMode) {
-        listOf("add" to "Add", "look" to "Look", "layout" to "Layout", "pages" to "Pages")
-    } else {
-        listOf("options" to "Options", "style" to "Pin style", "organize" to "Organize")
+    val tabs = when {
+        homeMode -> listOf("add" to "Add", "look" to "Look", "layout" to "Layout", "pages" to "Pages")
+        widgetMode -> listOf("options" to "Options", "organize" to "Arrange")
+        else -> listOf("options" to "Options", "style" to "Pin style", "organize" to "Organize")
     }
 
     fun tabFor(id: String): Int {
@@ -581,7 +594,7 @@ private fun XyWideMenuBody(
                     },
             ) {
                 XyLivePreview(
-                    homeMode = homeMode,
+                    homeMode = homeMode || widgetMode,
                     wallBmp = wallBmp,
                     homeBackground = preview.homeBackground,
                     coverBmp = coverBmp,
@@ -605,6 +618,7 @@ private fun XyWideMenuBody(
                     hidden = contextualRows.any { it.label == "Unhide" },
                     focusId = focusId,
                     pages = pages,
+                    homeGridPreview = homeGridPreview,
                 )
             }
         }
@@ -658,6 +672,12 @@ private fun XyWideMenuBody(
                         if (homeMode) {
                             Icon(CcIcons.Home, null, tint = accent, modifier = Modifier.size(canvasPx(48f)))
                             Spacer(Modifier.width(canvasPx(22f)))
+                        } else if (widgetMode) {
+                            Box(
+                                Modifier.size(canvasPx(72f)),
+                                contentAlignment = Alignment.Center,
+                            ) { headerThumb() }
+                            Spacer(Modifier.width(canvasPx(22f)))
                         } else {
                             Box(
                                 Modifier
@@ -669,21 +689,15 @@ private fun XyWideMenuBody(
                             Spacer(Modifier.width(canvasPx(26f)))
                         }
                         Column(Modifier.weight(1f)) {
-                            Text(
-                                title,
-                                style = riftTitle(
-                                    canvasSp(if (homeMode) 52f else 43f),
-                                    600,
-                                    XyText,
-                                    lineHeight = if (homeMode) 56f / 52f else 46f / 43f,
-                                ),
-                                maxLines = 2,
+                            XyFitTitle(
+                                text = title,
+                                homeMode = homeMode,
                             )
                             Spacer(Modifier.height(canvasPx(8f)))
                             Text(subtitle, style = sans(canvasSp(18f), 500, XyMuted), maxLines = 2)
                         }
                         Text(
-                            if (homeMode) "HOME OPTIONS" else "GAME OPTIONS",
+                            if (homeMode) "HOME OPTIONS" else if (widgetMode) "WIDGET OPTIONS" else "GAME OPTIONS",
                             style = mono(canvasSp(14f), 500, XyMuted, 0.10f),
                         )
                     }
@@ -701,23 +715,49 @@ private fun XyWideMenuBody(
                     )
                 }
                 var bodyOrigin by remember { mutableStateOf(Offset.Zero) }
+                var bodyPlaced by remember { mutableStateOf(false) }
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxWidth()
                         .padding(horizontal = padH)
-                        .onGloballyPositioned { bodyOrigin = it.boundsInRoot().topLeft },
+                        .onGloballyPositioned {
+                            bodyOrigin = it.boundsInRoot().topLeft
+                            bodyPlaced = true
+                        },
                 ) {
                     val indicator = bounds[focusId]
-                    if (indicator != null && focusId != "open" && focusId != "addwidget" && !focusId.startsWith("tab-")) {
-                        val x by animateFloatAsState(indicator.left - bodyOrigin.x, tween(if (reduce) 100 else 180, easing = XyEase), label = "fx")
-                        val y by animateFloatAsState(indicator.top - bodyOrigin.y, tween(if (reduce) 100 else 180, easing = XyEase), label = "fy")
-                        val w by animateFloatAsState(indicator.width, tween(if (reduce) 100 else 180, easing = XyEase), label = "fw")
-                        val h by animateFloatAsState(indicator.height, tween(if (reduce) 100 else 180, easing = XyEase), label = "fh")
+                    val overlayReady = indicator != null && bodyPlaced &&
+                        focusId != "open" && focusId != "addwidget" && !focusId.startsWith("tab-")
+                    if (overlayReady && indicator != null) {
+                        val targetX = indicator.left - bodyOrigin.x
+                        val targetY = indicator.top - bodyOrigin.y
+                        val targetW = indicator.width
+                        val targetH = indicator.height
+                        val overlayX = remember { Animatable(targetX) }
+                        val overlayY = remember { Animatable(targetY) }
+                        val overlayW = remember { Animatable(targetW) }
+                        val overlayH = remember { Animatable(targetH) }
+                        var overlayPrimed by remember { mutableStateOf(false) }
+                        LaunchedEffect(targetX, targetY, targetW, targetH, reduce) {
+                            if (!overlayPrimed) {
+                                overlayX.snapTo(targetX)
+                                overlayY.snapTo(targetY)
+                                overlayW.snapTo(targetW)
+                                overlayH.snapTo(targetH)
+                                overlayPrimed = true
+                            } else {
+                                val spec = tween<Float>(if (reduce) 100 else 180, easing = XyEase)
+                                launch { overlayX.animateTo(targetX, spec) }
+                                launch { overlayY.animateTo(targetY, spec) }
+                                launch { overlayW.animateTo(targetW, spec) }
+                                overlayH.animateTo(targetH, spec)
+                            }
+                        }
                         Box(
                             Modifier
-                                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
-                                .size(with(density) { w.toDp() }, with(density) { h.toDp() })
+                                .offset { IntOffset(overlayX.value.roundToInt(), overlayY.value.roundToInt()) }
+                                .size(with(density) { overlayW.value.toDp() }, with(density) { overlayH.value.toDp() })
                                 .background(
                                     Brush.horizontalGradient(listOf(accent.copy(alpha = 0.17f), accent.copy(alpha = 0.03f))),
                                     RoundedCornerShape(topEnd = canvasPx(5f), bottomEnd = canvasPx(5f)),
@@ -725,6 +765,7 @@ private fun XyWideMenuBody(
                                 .drawBehind { drawRect(accent, size = androidx.compose.ui.geometry.Size(focusBarPx, size.height)) },
                         )
                     }
+                    androidx.compose.runtime.CompositionLocalProvider(LocalXyFocusOverlayReady provides overlayReady) {
                     val scroll = !twoCol
                     Column(
                         Modifier
@@ -753,7 +794,7 @@ private fun XyWideMenuBody(
                                 reduce = reduce,
                                 settled = settled,
                             )
-                        } else {
+                        } else if (!widgetMode) {
                             XyGameBody(
                                 twoCol = twoCol,
                                 openRow = openRow,
@@ -782,8 +823,26 @@ private fun XyWideMenuBody(
                                 reduce = reduce,
                                 settled = settled,
                             )
+                        } else if (widgetMode) {
+                            XyWidgetBody(
+                                twoCol = twoCol,
+                                contextualRows = contextualRows,
+                                arrangeRows = arrangeRows,
+                                fallbackRows = fallbackRows,
+                                sizeLabel = sizeLabel,
+                                sizeOptions = sizeOptions,
+                                savedSize = savedSize,
+                                pages = pages,
+                                moveToPageCurrent = moveToPageCurrent,
+                                focusId = focusId,
+                                bounds = bounds,
+                                requester = ::requester,
+                                onFocus = ::onFocusId,
+                                onActivate = { activate(it, true) },
+                            )
                         }
                     }
+                    } // LocalXyFocusOverlayReady
                 }
                 Row(
                     Modifier
@@ -913,5 +972,43 @@ private fun XySectionTabs(
                     .background(accent),
             )
         }
+    }
+}
+
+@Composable
+private fun XyFitTitle(text: String, homeMode: Boolean) {
+    val mockupPx = if (homeMode) 52f else 43f
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val tracking = (if (homeMode) -1.6f else -1.2f) * canvasScale()
+    val lineHeight = if (homeMode) 56f / 52f else 46f / 43f
+    val spPerPx = canvasSp(1f)
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val maxWidthPx = constraints.maxWidth
+        fun styleAt(px: Float) = riftTitle(
+            px * spPerPx,
+            600,
+            XyText,
+            lineHeight = lineHeight,
+        ).copy(letterSpacing = androidx.compose.ui.unit.TextUnit(tracking, androidx.compose.ui.unit.TextUnitType.Sp))
+        var sizePx = mockupPx
+        val unbounded = androidx.compose.ui.unit.Constraints(maxWidth = androidx.compose.ui.unit.Constraints.Infinity)
+        var layout = measurer.measure(text = text, style = styleAt(sizePx), maxLines = 1, softWrap = false, constraints = unbounded)
+        if (layout.size.width > maxWidthPx) {
+            var lo = 12f
+            var hi = mockupPx
+            repeat(14) {
+                val mid = (lo + hi) / 2f
+                val measured = measurer.measure(text = text, style = styleAt(mid), maxLines = 1, softWrap = false, constraints = unbounded)
+                if (measured.size.width <= maxWidthPx) lo = mid else hi = mid
+            }
+            sizePx = lo
+        }
+        Text(
+            text,
+            style = styleAt(sizePx),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+        )
     }
 }

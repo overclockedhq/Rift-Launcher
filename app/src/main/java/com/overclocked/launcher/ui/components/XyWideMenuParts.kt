@@ -1,6 +1,8 @@
 package com.overclocked.launcher.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -8,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable as foundationClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,12 +23,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,12 +49,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.min
+import kotlin.math.roundToInt
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.controlcenter.CcIcons
 import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.riftTitle
@@ -63,7 +76,6 @@ import com.overclocked.launcher.data.HomePageKind
 import com.overclocked.launcher.data.resolvedFace
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.readableOn
-import kotlin.math.roundToInt
 
 private val XyText = Color(0xFFF2F1F5)
 private val XyMuted = Color(0xFF8F8D99)
@@ -468,7 +480,12 @@ private fun XyActionButton(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = if (focused || accentIcon) accent else XyMuted, modifier = Modifier.size(canvasPx(23f)))
+        val pop = rememberXyTogglePop(accentIcon)
+        Icon(
+            icon, null,
+            tint = if (focused || accentIcon) accent else XyMuted,
+            modifier = Modifier.size(canvasPx(23f)).graphicsLayer { scaleX = pop; scaleY = pop },
+        )
         Spacer(Modifier.width(canvasPx(12f)))
         Text(label, style = riftTitle(canvasSp(21f), 500, XyText))
     }
@@ -506,12 +523,16 @@ internal fun XyFlatRow(
             .height(canvasPx(h))
             .drawBehind { drawLine(XyLine, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
             .xyFocusable(id, focusId, bounds, requester, onFocus, onActivate)
-            .background(if (focused) LocalAccentColor.current.copy(alpha = 0.10f) else Color.Transparent)
             .padding(horizontal = canvasPx(16f)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(canvasPx(16f)),
     ) {
-        Icon(icon, null, tint = if (focused || danger) accent else XyMuted, modifier = Modifier.size(canvasPx(24f)))
+        val pop = rememberXyTogglePop(if (label == "Mark as beaten") value else null, enabled = label == "Mark as beaten")
+        Icon(
+            icon, null,
+            tint = if (focused || danger) accent else XyMuted,
+            modifier = Modifier.size(canvasPx(24f)).graphicsLayer { scaleX = pop; scaleY = pop },
+        )
         Column(Modifier.weight(1f)) {
             Text(label, style = sans(canvasSp(if (reset) 18f else 20f), if (reset) 500 else 600, if (danger) accent else XyText))
             if (!sublabel.isNullOrBlank() && !reset && !compact) {
@@ -679,6 +700,152 @@ internal fun XyPinFace(
 }
 
 @Composable
+private fun rememberXyTogglePop(trigger: Any?, enabled: Boolean = true): Float {
+    val pop = remember { Animatable(1f) }
+    var primed by remember { mutableStateOf(false) }
+    val reducePop = LocalReduceEffects.current
+    LaunchedEffect(trigger) {
+        if (!primed) {
+            primed = true
+            return@LaunchedEffect
+        }
+        if (!enabled || reducePop) return@LaunchedEffect
+        pop.snapTo(1f)
+        pop.animateTo(
+            1f,
+            keyframes {
+                durationMillis = 380
+                1f at 0
+                1.3f at 152 using XyEase
+                1f at 380 using XyEase
+            },
+        )
+    }
+    return pop.value
+}
+
+@Composable
+private fun Modifier.xyFocusChrome(focused: Boolean): Modifier {
+    val accent = LocalAccentColor.current
+    val bar = canvasPx(3f)
+    return if (!focused) this else this.drawBehind {
+        drawRect(
+            Brush.horizontalGradient(listOf(accent.copy(alpha = 0.17f), accent.copy(alpha = 0.03f))),
+        )
+        drawRect(accent, size = androidx.compose.ui.geometry.Size(bar.toPx(), size.height))
+    }
+}
+
+@Composable
+internal fun XyScaledHomeGrid(content: @Composable () -> Unit) {
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val screenW = with(density) { config.screenWidthDp.dp.roundToPx() }.coerceAtLeast(1)
+    val screenH = with(density) { config.screenHeightDp.dp.roundToPx() }.coerceAtLeast(1)
+    Layout(
+        content = {
+            Box(Modifier.requiredSize(config.screenWidthDp.dp, config.screenHeightDp.dp)) { content() }
+        },
+        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(canvasPx(12f))),
+    ) { measurables, constraints ->
+        val placeable = measurables.first().measure(Constraints.fixed(screenW, screenH))
+        val scale = min(
+            constraints.maxWidth / screenW.toFloat(),
+            constraints.maxHeight / screenH.toFloat(),
+        ).coerceAtLeast(0.05f)
+        val dx = ((constraints.maxWidth - screenW * scale) / 2f).roundToInt()
+        val dy = ((constraints.maxHeight - screenH * scale) / 2f).roundToInt()
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable.placeWithLayer(dx, dy) {
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin(0f, 0f)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun XyWidgetBody(
+    twoCol: Boolean,
+    contextualRows: List<CtxRow>,
+    arrangeRows: List<CtxRow>,
+    fallbackRows: List<CtxRow>,
+    sizeLabel: String,
+    sizeOptions: List<String>?,
+    savedSize: Int,
+    pages: List<HomePage>,
+    moveToPageCurrent: Int?,
+    focusId: String,
+    bounds: MutableMap<String, Rect>,
+    requester: (String) -> FocusRequester,
+    onFocus: (String) -> Unit,
+    onActivate: (String) -> Unit,
+) {
+    val left: @Composable () -> Unit = {
+        Column(Modifier.padding(top = canvasPx(24f))) {
+            if (sizeOptions != null) {
+                XySection(sizeLabel, false)
+                val names = listOf("Small", "Medium", "Large")
+                XyTextSegments(
+                    ids = sizeOptions.indices.map { "size-$it" },
+                    labels = sizeOptions.mapIndexed { i, s -> "$s  ${names.getOrElse(i) { s }}" },
+                    selected = savedSize,
+                    focusId = focusId,
+                    bounds = bounds,
+                    requester = requester,
+                    onFocus = onFocus,
+                    onActivate = onActivate,
+                )
+                Spacer(Modifier.height(canvasPx(28f)))
+            }
+            XySection("Options", false)
+            contextualRows.forEach { row ->
+                XyFlatRow(rowId(row), row.icon, row.label, row.sublabel, row.monoValue, row.chevron, row.danger, focusId, bounds, requester, onFocus, onActivate, tall = true)
+            }
+            fallbackRows.forEach { row ->
+                XyFlatRow(rowId(row), row.icon, row.label, row.sublabel, row.monoValue, row.chevron, row.danger, focusId, bounds, requester, onFocus, onActivate)
+            }
+        }
+    }
+    val right: @Composable () -> Unit = {
+        Column(Modifier.padding(top = canvasPx(24f))) {
+            XySection("Arrange", false)
+            arrangeRows.filter { !it.danger }.forEach { row ->
+                XyFlatRow(rowId(row), row.icon, row.label, row.sublabel, row.monoValue, row.chevron, false, focusId, bounds, requester, onFocus, onActivate, compact = true)
+            }
+            if (moveToPageCurrent != null && pages.size > 1) {
+                Spacer(Modifier.height(canvasPx(18f)))
+                XySection("Move to page", false, value = pages.getOrNull(moveToPageCurrent)?.name)
+                XyTextSegments(
+                    ids = pages.indices.map { "move-$it" },
+                    labels = pages.map { it.name },
+                    selected = moveToPageCurrent,
+                    focusId = focusId,
+                    bounds = bounds,
+                    requester = requester,
+                    onFocus = onFocus,
+                    onActivate = onActivate,
+                )
+            }
+            arrangeRows.filter { it.danger }.forEach { row ->
+                Spacer(Modifier.height(canvasPx(8f)))
+                XyFlatRow(rowId(row), row.icon, row.label, row.sublabel, null, false, true, focusId, bounds, requester, onFocus, onActivate, compact = true)
+            }
+        }
+    }
+    if (twoCol) {
+        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(canvasPx(64f))) {
+            Box(Modifier.weight(1f)) { left() }
+            Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = canvasPx(8f)).background(XyLine))
+            Box(Modifier.weight(1f)) { right() }
+        }
+    } else {
+        Column { left(); right() }
+    }
+}
+
+@Composable
 private fun Modifier.xyFocusable(
     id: String,
     focusId: String,
@@ -693,6 +860,13 @@ private fun Modifier.xyFocusable(
     .onGloballyPositioned { bounds[id] = it.boundsInRoot() }
     .foundationClickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onActivate(id) }
     .focusable()
+    .then(
+        if (!primary && focusId == id && !LocalXyFocusOverlayReady.current) {
+            Modifier.xyFocusChrome(true)
+        } else {
+            Modifier
+        },
+    )
 
 @Composable
 private fun XyLayoutDiagram(mode: HomeLayoutMode, selected: Boolean) {
@@ -759,6 +933,7 @@ internal fun XyLivePreview(
     hidden: Boolean,
     focusId: String,
     pages: List<HomePage>,
+    homeGridPreview: (@Composable (Int, HomeLayoutMode, Int) -> Unit)? = null,
 ) {
     val accent = LocalAccentColor.current
     val hideCover = resetFocus == "reset-cover" || resetFocus?.contains("box") == true || resetFocus?.contains("icon") == true
@@ -821,6 +996,24 @@ internal fun XyLivePreview(
                     style = sans(canvasSp(20f), 500, Color(0xFFEEEEEE)),
                 )
             }
+        } else if (homeGridPreview != null) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(start = canvasPx(16f), end = canvasPx(16f), top = canvasPx(84f), bottom = canvasPx(168f))
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(canvasPx(12f)))
+                    .focusProperties { canFocus = false },
+            ) {
+                XyScaledHomeGrid {
+                    homeGridPreview(transparency, layout, page)
+                }
+            }
+            Text(
+                listOf("↓  SCROLL DOWN FOR MORE", "→  SCROLL RIGHT FOR MORE", "PAGES     ${page + 1} / $pageCount")[layout.ordinal],
+                style = mono(canvasSp(13f), 500, Color(0xFFE4E1E8), 0.08f),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = canvasPx(190f)),
+            )
         } else {
             val tileBg = when (transparency) {
                 0 -> Color(0xFF1B1920)

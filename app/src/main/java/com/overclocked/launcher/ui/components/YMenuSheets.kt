@@ -153,12 +153,14 @@ fun HomeMenuSheet(
     jumpTitle: String = "Need for Speed Underground 2",
     jumpArtPath: String? = null,
     neighborArt: List<Pair<String, String?>> = emptyList(),
+    homeGridPreview: (@Composable (Int, com.overclocked.launcher.data.HomeLayoutMode, Int) -> Unit)? = null,
 ) {
     if (wideLayout) {
         val lookLabel = look?.label
         val sizeLabelText = sizeOptions?.getOrNull(sizeSelectedIndex)
         XyWideMenuHost(
             homeMode = showHomeSections,
+            widgetMode = !showHomeSections && look == null && pinStyleSection == null,
             title = headerTitle ?: contextualTitle ?: "Home",
             subtitle = headerSub ?: buildString {
                 if (!showHomeSections) {
@@ -212,6 +214,7 @@ fun HomeMenuSheet(
             ),
             previewSettled = previewSettled,
             previewFocus = previewFocus,
+            homeGridPreview = homeGridPreview,
             onDismiss = onDismiss,
         )
         return

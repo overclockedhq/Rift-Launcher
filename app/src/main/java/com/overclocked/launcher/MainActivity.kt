@@ -6275,15 +6275,43 @@ fun LauncherApp(
                 // from an empty first frame. Settings still covers it with its
                 // own opaque background, so the page looks the same.
                 val homeWallpaperVisible = screen == Screen.HOME || screen == Screen.LIBRARY || screen == Screen.APPS
+                val xyMenuOpen = homeLayoutMenuOpen || xWidgetPanelOpen || xMenuTarget != null
+                val xyRecede by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (xyMenuOpen && screen == Screen.HOME && !reduceEffects) 1f else 0f,
+                    animationSpec = androidx.compose.animation.core.tween(
+                        durationMillis = if (xyMenuOpen) 420 else 220,
+                        easing = if (xyMenuOpen) {
+                            androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+                        } else {
+                            androidx.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.8f, 0.5f)
+                        },
+                    ),
+                    label = "xyHomeRecede",
+                )
+                val xyRecedeShift = com.overclocked.launcher.ui.components.canvasPxValue(20f)
                 HomeBackgroundLayer(
                     background = homeBackground,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().graphicsLayer {
+                        val s = 1f - 0.025f * xyRecede
+                        scaleX = s
+                        scaleY = s
+                        translationX = -xyRecedeShift * xyRecede
+                    },
                     readabilityVeil = homeWallpaperVisible && screen != Screen.APPS,
                     playing = homeWallpaperVisible && !libraryGameDetailOpen,
                     liveView = !(screen == Screen.LIBRARY && libraryGameDetailOpen),
                 )
                 if (homeWallpaperVisible) {
-                    com.overclocked.launcher.ui.theme.ThemeBackdropLayer(Modifier.fillMaxSize())
+                    com.overclocked.launcher.ui.theme.ThemeBackdropLayer(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            if (screen == Screen.HOME) {
+                                val s = 1f - 0.025f * xyRecede
+                                scaleX = s
+                                scaleY = s
+                                translationX = -xyRecedeShift * xyRecede
+                            }
+                        },
+                    )
                 }
                 // Dec 19 bottom-gap fix: the Cover Flow detail
                 // backdrop (scrim + full-height art) renders here
@@ -8118,7 +8146,18 @@ fun LauncherApp(
                         if (targetScreen == Screen.SETTINGS || targetScreen == Screen.ARTWORK || targetScreen == Screen.PLATFORMS) {
                             com.overclocked.launcher.ui.components.SettingsBackground(Modifier.fillMaxSize())
                         }
-                        LauncherTabScreens(targetScreen)
+                        Box(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                if (targetScreen == Screen.HOME) {
+                                    val s = 1f - 0.025f * xyRecede
+                                    scaleX = s
+                                    scaleY = s
+                                    translationX = -xyRecedeShift * xyRecede
+                                }
+                            },
+                        ) {
+                            LauncherTabScreens(targetScreen)
+                        }
                     }
                 }
 
@@ -8830,7 +8869,12 @@ fun LauncherApp(
                 hiddenGameIds = hiddenGameIds,
                 favoriteAppPackages = favoriteAppPackages,
                 driveModeCompact = driveModeCompact,
-                gamesWidgetStyle = gamesWidgetStyle
+                gamesWidgetStyle = gamesWidgetStyle,
+                installedApps = installedApps,
+                gameArtwork = gameArtwork,
+                driveModeUi = driveModeUi,
+                jumpBackInGame = jumpBackInGame,
+                jumpBackInRanked = jumpBackInRanked,
             )
             // Home refresh (Dec 19): A-on-widget detail panel +
             // add-to-playlist picker. Extracted to
@@ -10193,7 +10237,12 @@ private fun HomeOptionsSheets(
     hiddenGameIds: Set<String>,
     favoriteAppPackages: Set<String>,
     driveModeCompact: Boolean,
-    gamesWidgetStyle: com.overclocked.launcher.data.GamesWidgetStyle
+    gamesWidgetStyle: com.overclocked.launcher.data.GamesWidgetStyle,
+    installedApps: List<InstalledApp> = emptyList(),
+    gameArtwork: Map<String, String> = emptyMap(),
+    driveModeUi: com.overclocked.launcher.ui.components.DriveModeUi? = null,
+    jumpBackInGame: GameEntry? = null,
+    jumpBackInRanked: List<GameEntry> = emptyList(),
 ) {
     if (homeLayoutMenuOpen) {
         // Hosted outside LauncherApp (64KB invoke limit);
@@ -10226,7 +10275,12 @@ private fun HomeOptionsSheets(
             onRemoveWidget = onRemoveWidget,
             onAddWidgetPicker = onAddWidgetPicker,
             onPickPhoto = onPickPhoto,
-            onCurrentPageChange = onCurrentPageChange
+            onCurrentPageChange = onCurrentPageChange,
+            installedApps = installedApps,
+            gameArtwork = gameArtwork,
+            driveModeUi = driveModeUi,
+            jumpBackInGame = jumpBackInGame,
+            jumpBackInRanked = jumpBackInRanked,
         )
     }
     // Fix round (Note 12): X's widget panel — the same
@@ -10275,7 +10329,12 @@ private fun HomeOptionsSheets(
             hiddenGameIds = hiddenGameIds,
             favoriteAppPackages = favoriteAppPackages,
             driveModeCompact = driveModeCompact,
-            gamesWidgetStyle = gamesWidgetStyle
+            gamesWidgetStyle = gamesWidgetStyle,
+            installedApps = installedApps,
+            gameArtwork = gameArtwork,
+            driveModeUi = driveModeUi,
+            jumpBackInGame = jumpBackInGame,
+            jumpBackInRanked = jumpBackInRanked,
         )
     }
 }
@@ -10336,10 +10395,27 @@ private fun HomeLayoutMenuSheetHost(
     favoriteAppPackages: Set<String> = emptySet(),
     driveModeCompact: Boolean = false,
     gamesWidgetStyle: com.overclocked.launcher.data.GamesWidgetStyle =
-        com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART
+        com.overclocked.launcher.data.GamesWidgetStyle.BOX_ART,
+    installedApps: List<InstalledApp> = emptyList(),
+    gameArtwork: Map<String, String> = emptyMap(),
+    driveModeUi: com.overclocked.launcher.ui.components.DriveModeUi? = null,
+    jumpBackInGame: GameEntry? = null,
+    jumpBackInRanked: List<GameEntry> = emptyList(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val pinnedItems by repository.pinnedItems.collectAsState(initial = emptyList())
+    val gameHeroArtwork by repository.gameHeroArtwork.collectAsState(initial = emptyMap())
+    val gameIconArtwork by repository.gameIconArtwork.collectAsState(initial = emptyMap())
+    val gameArtworkFit by repository.gameArtworkFit.collectAsState(initial = emptyMap())
+    val statsStripVisible by repository.statsStripVisible.collectAsState(initial = true)
+    val hiddenStats by repository.hiddenStats.collectAsState(initial = emptySet())
+    val statSizes by repository.statSizes.collectAsState(initial = emptyMap())
+    val statOrder by repository.statOrder.collectAsState(initial = listOf("storage", "games"))
+    val batterySamples by repository.batterySamples.collectAsState(initial = emptyList())
+    val driveModeVisible by repository.driveModeVisible.collectAsState(initial = true)
+    val driveModeSize by repository.driveModeSize.collectAsState(initial = TileSize(1f, 64f))
+    val driveModeAtTop by repository.driveModeAtTop.collectAsState(initial = false)
             // Round 2: same sheet as Y over a game/app; the band
             // carries the focused widget's own rows. Fix round:
             // widget rows exist only in the X panel — Y's Home
@@ -11270,8 +11346,92 @@ private fun HomeLayoutMenuSheetHost(
                         }
                     }
                 },
-                wideLayout = !isWidgetSheet,
+                wideLayout = true,
                 homeBackground = homeBackground,
+                homeGridPreview = { transparency, layout, page ->
+                    val solid = transparency == 0
+                    val alpha = when (transparency) {
+                        2 -> 0.45f
+                        else -> 1f
+                    }
+                    val continuous = layout == com.overclocked.launcher.data.HomeLayoutMode.SCROLL_RIGHT
+                    val canvasCols = HOME_GRID_COLUMNS * (homePages.size + 1)
+                    val pageWidgets = if (continuous) {
+                        homeWidgets.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                    } else {
+                        homeWidgets.filter { it.page == page }
+                    }
+                    val pagePinned = if (continuous) {
+                        pinnedItems.map { it.copy(gridCol = it.page * HOME_GRID_COLUMNS + it.gridCol.coerceAtLeast(0)) }
+                    } else {
+                        pinnedItems.filter { it.page == page }
+                    }
+                    val previewDrive = driveModeUi ?: com.overclocked.launcher.ui.components.DriveModeUi(
+                        status = com.overclocked.launcher.clustertune.ClusterTune.Status.Unavailable(null),
+                        currentMode = com.overclocked.launcher.clustertune.ClusterTune.DriveMode.BALANCED,
+                        applying = false,
+                        note = "",
+                        showInstallAction = false,
+                        showOpenAction = false,
+                        onApply = {},
+                        onOpenClusterTune = {},
+                        onInstallClusterTune = {},
+                    )
+                    val config = androidx.compose.ui.platform.LocalConfiguration.current
+                    val metrics = com.overclocked.launcher.data.homeGridMetrics(
+                        viewportWidthDp = config.screenWidthDp.toFloat(),
+                        viewportHeightDp = config.screenHeightDp.toFloat(),
+                        statsStripVisible = statsStripVisible,
+                        statSizes = statSizes,
+                        hiddenStats = hiddenStats,
+                        statOrder = statOrder,
+                        driveModeVisible = driveModeVisible,
+                        driveModeAtTop = driveModeAtTop,
+                        driveModeSize = driveModeSize,
+                        bottomClearanceDp = 0f,
+                        dockHidden = true,
+                        fixedHeight = layout != com.overclocked.launcher.data.HomeLayoutMode.SCROLL_DOWN,
+                    )
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.overclocked.launcher.ui.theme.LocalSolidTiles provides solid,
+                        com.overclocked.launcher.ui.theme.LocalTileAlpha provides alpha,
+                    ) {
+                        com.overclocked.launcher.ui.screens.UnifiedHomeScreen(
+                            games = visibleGames,
+                            pinnedItems = pagePinned,
+                            widgets = pageWidgets,
+                            apps = installedApps,
+                            playtime = playtime,
+                            jumpBackInGame = jumpBackInGame,
+                            jumpBackInRanked = jumpBackInRanked,
+                            driveModeUi = previewDrive,
+                            statsStripVisible = statsStripVisible && (continuous || page == 0),
+                            hiddenStats = hiddenStats,
+                            statSizes = statSizes,
+                            statOrder = statOrder,
+                            batterySamples = batterySamples,
+                            driveModeCompact = driveModeCompact,
+                            driveModeVisible = driveModeVisible && (continuous || page == 0),
+                            driveModeSize = driveModeSize,
+                            driveModeAtTop = driveModeAtTop,
+                            onLaunchApp = {},
+                            onOpenLibrary = {},
+                            onLaunchGame = {},
+                            dockHidden = true,
+                            verticalScrollEnabled = layout == com.overclocked.launcher.data.HomeLayoutMode.SCROLL_DOWN,
+                            gridColumns = if (continuous) canvasCols else HOME_GRID_COLUMNS,
+                            canvasWidth = if (continuous) {
+                                (metrics.horizontalPaddingDp + canvasCols * metrics.cellWidthDp).dp
+                            } else {
+                                null
+                            },
+                            gameArtwork = gameArtwork,
+                            gameHeroArtwork = gameHeroArtwork,
+                            gameIconArtwork = gameIconArtwork,
+                            gameArtworkFit = gameArtworkFit,
+                        )
+                    }
+                },
             )
 }
 

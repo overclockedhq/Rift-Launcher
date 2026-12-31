@@ -18,6 +18,7 @@ import app.cash.paparazzi.Paparazzi
 import com.android.resources.Density
 import com.android.resources.ScreenOrientation
 import com.overclocked.launcher.controlcenter.CcIcons
+import com.overclocked.launcher.controlcenter.Fake
 import com.overclocked.launcher.data.BuiltInThemes
 import com.overclocked.launcher.data.GameHomeLook
 import com.overclocked.launcher.data.HomeLayoutMode
@@ -26,6 +27,7 @@ import com.overclocked.launcher.data.HomePageKind
 import com.overclocked.launcher.data.RiftThemeLive
 import com.overclocked.launcher.data.applyLiveTokens
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.screens.UnifiedHomeScreen
 import java.io.File
 import org.junit.Before
 import org.junit.Rule
@@ -156,6 +158,29 @@ class XyMenusRenderTest {
             onTileTransparency = {},
             wideLayout = true,
             look = GameHomeLook.LOGO,
+            homeGridPreview = { transparency, layout, _ ->
+                val solid = transparency == 0
+                val alpha = if (transparency == 2) 0.45f else 1f
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.overclocked.launcher.ui.theme.LocalSolidTiles provides solid,
+                    com.overclocked.launcher.ui.theme.LocalTileAlpha provides alpha,
+                ) {
+                    UnifiedHomeScreen(
+                        games = Fake.games,
+                        pinnedItems = Fake.pinned,
+                        widgets = Fake.widgets,
+                        apps = Fake.apps,
+                        playtime = Fake.playtime,
+                        driveModeUi = Fake.drive,
+                        onLaunchApp = {},
+                        onOpenLibrary = {},
+                        onLaunchGame = {},
+                        dockHidden = true,
+                        verticalScrollEnabled = layout == HomeLayoutMode.SCROLL_DOWN,
+                        gameArtwork = Fake.art,
+                    )
+                }
+            },
             coverPath = asset("cover.jpg"),
             heroPath = asset("hero.jpg"),
             logoPath = asset("logo.png"),
