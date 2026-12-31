@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -81,7 +83,7 @@ import kotlinx.coroutines.launch
 
 private val SheetEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 private val CloseEase = CubicBezierEasing(0.4f, 0f, 0.8f, 0.5f)
-private val SheetBg = Color(0xFF121116)
+private val SheetBg = Color(0xFF16151B)
 private val SheetInk = Color(0xFFF2F1F5)
 private val SheetMuted = Color(0xFF8F8D99)
 private val SheetLine = Color.White.copy(alpha = 0.08f)
@@ -98,6 +100,7 @@ private enum class SheetFocus {
  * open / close motion from the prototype. Every existing All Apps callback
  * stays wired.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun AllAppsOptionsSheet(
     app: InstalledApp,
@@ -214,7 +217,7 @@ fun AllAppsOptionsSheet(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color(0xFF050408).copy(alpha = 0.60f * dim.value))
+                .background(Color(0xFF050408).copy(alpha = 0.78f * dim.value))
                 .clickable { closeThen {} },
         )
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -230,15 +233,18 @@ fun AllAppsOptionsSheet(
                     .height(sheetH)
                     .graphicsLayer { translationY = sheetY.value * size.height }
                     .clip(RoundedCornerShape(topStart = canvasPx(28f), topEnd = canvasPx(28f)))
+                    .background(SheetBg)
                     .background(
                         Brush.radialGradient(
-                            listOf(accent.copy(alpha = 0.09f), SheetBg),
+                            listOf(accent.copy(alpha = 0.09f), Color.Transparent),
                             center = Offset(80f, 0f),
                             radius = 800f,
                         ),
                     )
                     .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = canvasPx(28f), topEnd = canvasPx(28f)))
                     .focusRequester(rootFocus)
+                    .focusProperties { exit = { androidx.compose.ui.focus.FocusRequester.Cancel } }
+                    .focusGroup()
                     .focusable()
                     .onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false

@@ -2,6 +2,8 @@ package com.overclocked.launcher.ui.components
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable as foundationCombinedClickable
+import com.overclocked.launcher.ui.theme.focusOutline
 import com.overclocked.launcher.ui.theme.combinedClickable
 import com.overclocked.launcher.ui.theme.clickable
 import androidx.compose.foundation.background
@@ -322,10 +324,11 @@ fun DriveModeCardBody(
     val tiny = effectiveSize.heightDp <= 90f
     val ready = ui.status is ClusterTune.Status.Ready
     val hasInnerButtons = ready || ui.showInstallAction || ui.showOpenAction
-    val cardIsPrimary = !hasInnerButtons
+    val glassKit = com.overclocked.launcher.ui.theme.isGlassTheme()
+    val cardIsPrimary = glassKit || !hasInnerButtons
     androidx.compose.runtime.SideEffect {
         if (focusRequester == null) {
-            innerControlsReporter(hasInnerButtons && (ready || (ui.showInstallAction && ui.showOpenAction)))
+            innerControlsReporter(!glassKit && hasInnerButtons && (ready || (ui.showInstallAction && ui.showOpenAction)))
         }
     }
     val cardRequester = focusRequester ?: if (cardIsPrimary) primaryFocusRequester else null
@@ -361,32 +364,55 @@ fun DriveModeCardBody(
             null
         }
     if (com.overclocked.launcher.ui.theme.isGlassTheme()) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = HomeGlassBorder,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
+        var driveFocused by remember { mutableStateOf(false) }
+        val driveLiftPx = with(LocalDensity.current) { 2.dp.toPx() }
+        val driveLifted = driveFocused && !homeEditing
+        Box(
+            Modifier
                 .fillMaxWidth()
                 .height(effectiveSize.heightDp.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .focusProperties { canFocus = cardIsPrimary && !homeEditing }
-                .then(if (cardRequester != null) Modifier.focusRequester(cardRequester) else Modifier)
-                .onFocusChanged {
-                    if (cardIsPrimary) {
-                        onFocusChanged(it.isFocused)
-                        if (focusRequester == null) primaryFocusReporter(it.isFocused)
-                    }
-                    if (it.isFocused) onFocused()
-                    if (!it.hasFocus) onFocusLost()
-                }
-                .then(if (!homeEditing) Modifier.focusOutline(20.dp) else Modifier)
-                .combinedClickable(onClick = {}, onLongClick = onLongPress),
+                .graphicsLayer { clip = false },
         ) {
-            Box(Modifier.fillMaxSize().homeKitSurface()) {
-                KitDriveFace(
-                    (effectiveSize.widthFraction * 12f).toInt().coerceAtLeast(1),
-                    (effectiveSize.heightDp / 96f).toInt().coerceAtLeast(1),
-                    ui.currentMode?.label ?: "Balanced",
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = HomeGlassBorder,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = if (driveLifted) -driveLiftPx else 0f
+                        clip = false
+                    }
+                    .focusProperties { canFocus = cardIsPrimary && !homeEditing }
+                    .then(if (cardRequester != null) Modifier.focusRequester(cardRequester) else Modifier)
+                    .onFocusChanged {
+                        driveFocused = it.isFocused || it.hasFocus
+                        if (cardIsPrimary) {
+                            onFocusChanged(it.isFocused)
+                            if (focusRequester == null) primaryFocusReporter(it.isFocused)
+                        }
+                        if (it.isFocused) onFocused()
+                        if (!it.hasFocus) onFocusLost()
+                    }
+                    .then(Modifier.foundationCombinedClickable(onClick = {}, onLongClick = onLongPress)),
+            ) {
+                Box(Modifier.fillMaxSize().homeKitSurface()) {
+                    KitDriveFace(
+                        (effectiveSize.widthFraction * 12f).toInt().coerceAtLeast(1),
+                        (effectiveSize.heightDp / 96f).toInt().coerceAtLeast(1),
+                        ui.currentMode?.label ?: "Balanced",
+                    )
+                }
+            }
+            if (!homeEditing) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            translationY = if (driveLifted) -driveLiftPx else 0f
+                            clip = false
+                        }
+                        .focusOutline(12.dp, focused = driveLifted),
                 )
             }
         }

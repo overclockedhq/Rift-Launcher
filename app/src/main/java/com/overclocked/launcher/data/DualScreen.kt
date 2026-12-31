@@ -412,6 +412,7 @@ object DualScreenBus {
     @Volatile var coverFlowPlaylist: ((String) -> Unit)? = null
     @Volatile var coverFlowEmulator: ((String) -> Unit)? = null
     @Volatile var coverFlowFetchMetadata: ((String) -> Unit)? = null
+    @Volatile var coverFlowMenu: ((String) -> Unit)? = null
 
     private val _hover = MutableStateFlow<DualHero?>(null)
     /** Hover hero: the focused game while browsing Games, Home or Achievements. */

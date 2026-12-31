@@ -1206,12 +1206,12 @@ fun GameSystem.offeredOrNull(choice: String?): String? =
 
 /** v0.4.0 (31): per-game presentation of a pinned home game tile (home only). */
 enum class GameHomeLook(val label: String) {
-    AUTO("Auto"), COVER("Box cover"), HERO("Hero image"), LOGO("Logo");
+    AUTO("Auto"), COVER("Box art"), HERO("Hero"), LOGO("Hero + Logo");
     companion object { fun of(name: String?) = entries.firstOrNull { it.name == name } ?: AUTO }
 }
 
 /** Widget-conformance fix round (Dec 19, 2026): the face Auto picks for a tile. */
-enum class HomeArtFace { ICON, BOX, HERO_LOGO }
+enum class HomeArtFace { ICON, BOX, HERO, HERO_LOGO }
 
 /**
  * Resolve a stored look to the face a tile of this measured size should draw.
@@ -1222,7 +1222,8 @@ enum class HomeArtFace { ICON, BOX, HERO_LOGO }
 fun GameHomeLook.resolvedFace(widthDp: Float, heightDp: Float): HomeArtFace {
     when (this) {
         GameHomeLook.COVER -> return HomeArtFace.BOX
-        GameHomeLook.HERO, GameHomeLook.LOGO -> return HomeArtFace.HERO_LOGO
+        GameHomeLook.HERO -> return HomeArtFace.HERO
+        GameHomeLook.LOGO -> return HomeArtFace.HERO_LOGO
         GameHomeLook.AUTO -> Unit
     }
     if (widthDp <= 0f || heightDp <= 0f) return HomeArtFace.BOX
@@ -1239,6 +1240,7 @@ fun GameHomeLook.resolvedFace(widthDp: Float, heightDp: Float): HomeArtFace {
 fun GameHomeLook.resolvedLook(widthDp: Float, heightDp: Float): GameHomeLook =
     when (resolvedFace(widthDp, heightDp)) {
         HomeArtFace.BOX -> GameHomeLook.COVER
+        HomeArtFace.HERO -> GameHomeLook.HERO
         HomeArtFace.HERO_LOGO -> GameHomeLook.LOGO
         HomeArtFace.ICON -> GameHomeLook.COVER
     }

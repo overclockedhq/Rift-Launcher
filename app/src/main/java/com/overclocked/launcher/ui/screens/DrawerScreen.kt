@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -551,11 +552,14 @@ fun AppDrawerTab(
                         .width(px(1768f))
                         .height(px(716f))
                         .graphicsLayer { clip = false }
+                        .focusProperties { canFocus = menuApp == null }
                 ) {
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties { canFocus = menuApp == null },
                         contentPadding = PaddingValues(
                             start = px(20f),
                             end = px(20f),
@@ -602,6 +606,7 @@ fun AppDrawerTab(
                                     .focusRequester(
                                         appFocusRequesters.getOrPut(app.packageName) { FocusRequester() }
                                     )
+                                    .focusProperties { canFocus = menuApp == null }
                             )
                         }
                     }

@@ -7485,6 +7485,23 @@ fun LauncherApp(
                                 scope.launch { repository.setConsoleDriveMode(system, mode) }
                             },
                             installedApps = installedApps,
+                            onReportCompat = { game ->
+                                com.overclocked.launcher.data.CompatReports.openManual(
+                                    context,
+                                    com.overclocked.launcher.data.CompatReports.Draft(
+                                        gameId = game.id,
+                                        game = game.title,
+                                        platform = game.system.label,
+                                        emulatorLabel = emulatorForGame(game),
+                                        packageName = null,
+                                        fileUri = game.fileUri,
+                                        sessionMinutes = 0,
+                                        fps = com.overclocked.launcher.data.SessionFpsRecorder.last(),
+                                        manual = true,
+                                    ),
+                                    com.overclocked.launcher.data.Ochq.state.value.linked,
+                                )
+                            },
                         )
                     }
                     }

@@ -289,6 +289,9 @@ fun CoverFlowLibrary(
     onLaunchGame: (GameEntry) -> Unit,
     onToggleFavorite: (GameEntry) -> Unit,
     onFetchMetadata: (GameEntry) -> Unit,
+    onOpenGameMenu: (GameEntry) -> Unit = {},
+    gameMenuOpen: Boolean = false,
+    onFocusedGame: (GameEntry) -> Unit = {},
     modifier: Modifier = Modifier,
     /** Dec 19 Y menu: the detail's own manage layer data + actions (existing app actions, wired through). */
     beatenGameIds: Set<String> = emptySet(),
@@ -375,10 +378,9 @@ fun CoverFlowLibrary(
         if (yPressRequests != lastYPress) {
             lastYPress = yPressRequests
             if (selected != null) {
-                detailMenuOpen = !detailMenuOpen
-                RiftEditFocus.log(
-                    "coverflow Y (counter) -> menuOpen=$detailMenuOpen game=${games.getOrNull(selected!!)?.id}"
-                )
+                games.getOrNull(selected!!)?.let(onOpenGameMenu)
+            } else {
+                games.getOrNull(target)?.let(onOpenGameMenu)
             }
         }
     }
@@ -417,6 +419,7 @@ fun CoverFlowLibrary(
         if (!dualCoverActive) return@LaunchedEffect
         val idx = (selected ?: target).coerceIn(0, games.lastIndex)
         val g = games.getOrNull(idx) ?: return@LaunchedEffect
+        onFocusedGame(g)
         val pt = playtime["game:" + g.id]
         val bus = com.overclocked.launcher.data.DualScreenBus
         bus.hover(
@@ -442,6 +445,7 @@ fun CoverFlowLibrary(
             }
         }
         bus.coverFlowEmulator = { id -> games.firstOrNull { it.id == id }?.let(onChangeEmulator) }
+        bus.coverFlowMenu = { id -> games.firstOrNull { it.id == id }?.let(onOpenGameMenu) }
         bus.coverFlowFetchMetadata = { id -> games.firstOrNull { it.id == id }?.let(onFetchMetadata) }
         bus.setCoverFlowDetail(
             com.overclocked.launcher.data.DualScreenBus.CoverFlowDetail(
@@ -652,14 +656,12 @@ fun CoverFlowLibrary(
                             Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.ButtonA -> {
                                 if (down && e.nativeKeyEvent.repeatCount == 0) select(target); true
                             }
-                            // Bug 18 (Dec 20): Y while browsing
-                            // does nothing. It used to open the
-                            // old game-details screen — removed;
-                            // A opens the new detail, and Y
-                            // inside the detail opens the
-                            // manage layer. Consumed so no other
-                            // handler acts on it either.
-                            Key.ButtonY -> true
+                            Key.ButtonY -> {
+                                if (down && e.nativeKeyEvent.repeatCount == 0) {
+                                    games.getOrNull(target)?.let(onOpenGameMenu)
+                                }
+                                true
+                            }
                             else -> false
                         }
                     }
@@ -706,7 +708,11 @@ fun CoverFlowLibrary(
                         }
                     }
                     .pointerInput(last) {
-                        detectTapGestures { tap ->
+                        detectTapGestures(
+                            onLongPress = {
+                                games.getOrNull(target)?.let(onOpenGameMenu)
+                            },
+                            onTap = { tap ->
                             val rel = tap.x - effectiveGeo.cx
                             val p = position.value
                             if (abs(rel) <= effectiveGeo.coverW / 2f && abs(p - p.roundToInt()) < 0.2f) {
@@ -726,7 +732,8 @@ fun CoverFlowLibrary(
                                 } ?: order.lastOrNull()
                                 if (hit != null) goTo(hit)
                             }
-                        }
+                            },
+                        )
                     }
             ) {
                 val lo = (base - side).coerceAtLeast(0)
@@ -946,6 +953,8 @@ fun CoverFlowLibrary(
                 menuOpen = detailMenuOpen,
                 menuProgress = menuAnim.value,
                 onMenuOpenChange = { detailMenuOpen = it },
+                onOpenGameMenu = onOpenGameMenu,
+                gameMenuOpen = gameMenuOpen,
                 onLaunch = { onLaunchGame(game) },
                 onToggleFavorite = { onToggleFavorite(game) },
                 onToggleBeaten = { onToggleBeaten(game) },
@@ -1318,6 +1327,8 @@ internal fun CoverFlowDetailPanel(
     menuOpen: Boolean = false,
     menuProgress: Float = 0f,
     onMenuOpenChange: (Boolean) -> Unit = {},
+    onOpenGameMenu: (GameEntry) -> Unit = {},
+    gameMenuOpen: Boolean = false,
     onLaunch: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleBeaten: () -> Unit = {},
@@ -1392,10 +1403,11 @@ internal fun CoverFlowDetailPanel(
     // a tap on non-focusable art), pull it back to the layer
     // owner and log the escape. Y itself no longer depends on
     // focus (activity counter), but D-pad travel does.
-    LaunchedEffect(panelHasFocus, menuOpen) {
+    LaunchedEffect(panelHasFocus, menuOpen, gameMenuOpen) {
+        if (gameMenuOpen) return@LaunchedEffect
         if (!panelHasFocus) {
             kotlinx.coroutines.delay(140)
-            if (!panelHasFocusState.value) {
+            if (!panelHasFocusState.value && !gameMenuOpen) {
                 requestDetailFocusRetrying(targetIsMenu = menuOpenState.value)
                 RiftEditFocus.log("coverflow detail heal menuOpen=${menuOpenState.value}")
             }
@@ -1408,8 +1420,12 @@ internal fun CoverFlowDetailPanel(
             // can never escape to the carousel or dock behind
             // it — escaped focus was how scrolling killed Y.
             .focusProperties {
-                exit = { FocusRequester.Cancel }
-                enter = { if (menuOpenState.value) firstChipFocus else launchFocus }
+                exit = { if (gameMenuOpen) FocusRequester.Default else FocusRequester.Cancel }
+                enter = {
+                    if (gameMenuOpen) FocusRequester.Cancel
+                    else if (menuOpenState.value) firstChipFocus
+                    else launchFocus
+                }
             }
             .focusGroup()
             .onFocusChanged { panelHasFocus = it.hasFocus }
@@ -1458,7 +1474,7 @@ internal fun CoverFlowDetailPanel(
                     // Exactly one of the two paths can fire per
                     // press, so no double-toggle.
                     down && key == Key.ButtonY && e.nativeKeyEvent.repeatCount == 0 -> {
-                        onMenuOpenChange(!menuOpen)
+                        onOpenGameMenu(game)
                         true
                     }
                     down && key == Key.ButtonB -> {

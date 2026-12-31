@@ -607,6 +607,10 @@ class ControlCenterController(
     }
 
     override fun stickTarget(t: JoystickLight.Target) = stickWrite { JoystickLight.setTarget(ctx, t) }
+    override fun stickEditTarget(t: JoystickLight.Target) {
+        JoystickLight.setEditTarget(ctx, t)
+        ui = ui.copy(stick = stickState())
+    }
     override fun stickColor(rgb: Int) = stickWrite { JoystickLight.setColor(ctx, rgb) }
     override fun stickBrightness(v: Float) = stickWrite { JoystickLight.setBrightness(ctx, v) }
     override fun stickColors(left: Int, right: Int, target: JoystickLight.Target) =

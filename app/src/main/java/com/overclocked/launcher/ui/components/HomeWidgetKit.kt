@@ -32,6 +32,7 @@ import com.overclocked.launcher.controlcenter.mono
 import com.overclocked.launcher.controlcenter.riftTitle
 import com.overclocked.launcher.controlcenter.sans
 import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.clickable
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.LocalSolidTiles
 import com.overclocked.launcher.ui.theme.LocalTileAlpha
@@ -252,13 +253,18 @@ fun KitHairline(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun KitPrimaryButton(label: String, modifier: Modifier = Modifier) {
+fun KitPrimaryButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
     val accent = LocalAccentColor.current
     Row(
         modifier
             .height(canvasPx(48f))
             .clip(RoundedCornerShape(canvasPx(6f)))
             .background(accent)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = canvasPx(24f)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(canvasPx(8f)),
@@ -268,8 +274,12 @@ fun KitPrimaryButton(label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun KitTextAction(label: String, key: String? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
+fun KitTextAction(label: String, key: String? = null, onClick: (() -> Unit)? = null) {
+    Row(
+        Modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(canvasPx(8f)),
+    ) {
         if (key != null) {
             Text(key, style = kitMono(12f, 500, HomeKit.MutedLabel, 0f))
         }

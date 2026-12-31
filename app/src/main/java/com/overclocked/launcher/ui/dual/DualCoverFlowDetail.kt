@@ -106,6 +106,9 @@ fun DualCoverFlowDetail(detail: DualScreenBus.CoverFlowDetail, modifier: Modifie
                 CoverAction("Playlist", Color.White.copy(alpha = 0.12f), Color.White, Modifier.weight(1f)) {
                     DualScreenBus.coverFlowPlaylist?.invoke(detail.game.id)
                 }
+                CoverAction("Menu", Color.White.copy(alpha = 0.12f), Color.White, Modifier.weight(1f)) {
+                    DualScreenBus.coverFlowMenu?.invoke(detail.game.id)
+                }
             }
             Spacer(Modifier.height(12.dp))
             Column(
