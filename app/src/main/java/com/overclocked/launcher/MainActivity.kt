@@ -442,6 +442,12 @@ class MainActivity : ComponentActivity() {
             }
             // R2 (right trigger) opens the quick-settings panel (v0.1.5).
             KeyEvent.KEYCODE_BUTTON_R2 -> {
+                if (com.overclocked.launcher.ui.components.XyTriggerBus.ownsTriggers) {
+                    if (event.repeatCount == 0) {
+                        com.overclocked.launcher.ui.components.XyTriggerBus.onTrigger?.invoke(1)
+                    }
+                    return true
+                }
                 quickSettingsRequests.value += 1
                 return true
             }
@@ -449,6 +455,12 @@ class MainActivity : ComponentActivity() {
             // + Discord friends. A different keycode from the LB bumper
             // (KEYCODE_BUTTON_L1), so the two never clash.
             KeyEvent.KEYCODE_BUTTON_L2 -> {
+                if (com.overclocked.launcher.ui.components.XyTriggerBus.ownsTriggers) {
+                    if (event.repeatCount == 0) {
+                        com.overclocked.launcher.ui.components.XyTriggerBus.onTrigger?.invoke(-1)
+                    }
+                    return true
+                }
                 socialPanelRequests.value += 1
                 return true
             }
@@ -9498,26 +9510,31 @@ private fun GameXPanel(
         listOf(
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.Play,
-                "Open", "Launch it now", primary = true, badge = "A"
+                "Open", "Launch it now", primary = true, badge = "A",
+                id = "open", slot = "options"
             ) { onLaunchGame(game) },
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.Info,
-                "Game details", "About, milestones and more", chevron = true
+                "Game details", "About, milestones and more", chevron = true,
+                id = "details", slot = "options"
             ) { onOpenGameDetails(game) },
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
-                "Edit artwork", "SteamGridDB and your own images", chevron = true
+                "Edit artwork", "SteamGridDB and your own images", chevron = true,
+                id = "artwork", slot = "options"
             ) { onEditArtwork(game) },
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.Star,
                 "Favorite",
-                if (favorite) "On — tap to remove" else "Off — tap to add",
-                toggle = favorite, dismissOnClick = false
+                if (favorite) "On, tap to remove" else "Off, tap to add",
+                toggle = favorite, dismissOnClick = false,
+                id = "favorite", slot = "options"
             ) { scope.launch { repository.setGameFavorite(game.id, !favorite) } },
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.EyeOff,
                 if (hidden) "Unhide" else "Hide",
-                if (hidden) "Show it on Home again" else "Off Home, still in the library"
+                if (hidden) "Show it on Home again" else "Off Home, still in the library",
+                id = "hide", slot = "options"
             ) { scope.launch { repository.setGameHidden(game.id, !hidden) } }
         ) + buildList {
             // Fix round (Note 4): the old Look
@@ -9526,7 +9543,8 @@ private fun GameXPanel(
             if (gameArtwork[game.id] != null) add(
                 com.overclocked.launcher.ui.components.CtxRow(
                     com.overclocked.launcher.controlcenter.CcIcons.Refresh,
-                    "Reset box cover", "Back to no cover art"
+                    "Reset box cover", "Back to no cover art",
+                    id = "reset-cover", slot = "artwork", dismissOnClick = false
                 ) {
                     scope.launch {
                         repository.setGameArtworkSlot(
@@ -9539,7 +9557,8 @@ private fun GameXPanel(
             if (gameHeroArtwork[game.id] != null) add(
                 com.overclocked.launcher.ui.components.CtxRow(
                     com.overclocked.launcher.controlcenter.CcIcons.Refresh,
-                    "Reset hero image", "Back to no hero art"
+                    "Reset hero image", "Back to no hero art",
+                    id = "reset-hero", slot = "artwork", dismissOnClick = false
                 ) {
                     scope.launch {
                         repository.setGameArtworkSlot(
@@ -9552,7 +9571,8 @@ private fun GameXPanel(
             if (gameLogoArtwork[game.id] != null) add(
                 com.overclocked.launcher.ui.components.CtxRow(
                     com.overclocked.launcher.controlcenter.CcIcons.Refresh,
-                    "Reset logo", "Back to no logo art"
+                    "Reset logo", "Back to no logo art",
+                    id = "reset-logo", slot = "artwork", dismissOnClick = false
                 ) {
                     scope.launch {
                         repository.setGameArtworkSlot(
@@ -9571,15 +9591,17 @@ private fun GameXPanel(
                     if (inPlaylists > 0) "In $inPlaylists already"
                     else "Put it on a list",
                     chevron = true,
-                    monoValue = if (inPlaylists > 0) "In $inPlaylists" else null
+                    monoValue = if (inPlaylists > 0) "In $inPlaylists" else null,
+                    id = "playlist", slot = "organize"
                 ) { onAddToPlaylist(game) }
             )
             add(
                 com.overclocked.launcher.ui.components.CtxRow(
                     com.overclocked.launcher.controlcenter.CcIcons.Check,
                     "Mark as beaten",
-                    if (beaten) "Beaten — tap to clear" else "Finished it? Mark it",
-                    toggle = beaten, dismissOnClick = false
+                    if (beaten) "Beaten, tap to clear" else "Finished it? Mark it",
+                    toggle = beaten, dismissOnClick = false,
+                    id = "beaten", slot = "organize"
                 ) { scope.launch { repository.setGameBeaten(game.id, !beaten) } }
             )
             if (gameWidget != null) {
@@ -9588,7 +9610,8 @@ private fun GameXPanel(
                         com.overclocked.launcher.controlcenter.CcIcons.Swap,
                         "Move",
                         "Pick it up and place it",
-                        chevron = true
+                        chevron = true,
+                        id = "move", slot = "organize"
                     ) { onPickUpWidget(gameWidget) }
                 )
                 add(
@@ -9596,7 +9619,8 @@ private fun GameXPanel(
                         com.overclocked.launcher.controlcenter.CcIcons.Trash,
                         "Remove from Home",
                         "The game stays in your library",
-                        danger = true
+                        danger = true,
+                        id = "remove", slot = "organize"
                     ) { onRemoveWidget(gameWidget) }
                 )
             } else if (heroWidget != null) {
@@ -9725,7 +9749,15 @@ private fun GameXPanel(
                 }
                 onCurrentPageChange(page)
             }
-        }
+        },
+        wideLayout = true,
+        look = look,
+        onLook = { picked ->
+            scope.launch { repository.setGameHomeLook(game.id, picked) }
+        },
+        coverPath = gameArtwork[game.id],
+        heroPath = gameHeroArtwork[game.id],
+        logoPath = gameLogoArtwork[game.id],
     )
 }
 
@@ -9803,7 +9835,8 @@ private fun AppXPanel(
         listOf(
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.Play,
-                "Open", "Open it now", primary = true
+                "Open", "Open it now", primary = true,
+                id = "open", slot = "options"
             ) { onLaunchApp(packageName) },
             com.overclocked.launcher.ui.components.CtxRow(
                 com.overclocked.launcher.controlcenter.CcIcons.ImageIcon,
@@ -9982,7 +10015,15 @@ private fun AppXPanel(
                 }
                 onCurrentPageChange(page)
             }
-        }
+        },
+        wideLayout = true,
+        look = appLook,
+        onLook = { picked ->
+            scope.launch { repository.setAppHomeLook(packageName, picked) }
+        },
+        coverPath = appArtwork[packageName],
+        heroPath = appHeroArtwork[packageName],
+        logoPath = appLogoArtwork[packageName],
     )
 }
 
@@ -11228,7 +11269,9 @@ private fun HomeLayoutMenuSheetHost(
                             }
                         }
                     }
-                }
+                },
+                wideLayout = !isWidgetSheet,
+                homeBackground = homeBackground,
             )
 }
 
