@@ -1,0 +1,369 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.Milestones
+import com.overclocked.launcher.data.PlaySessions
+import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RiftPoints
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
+import com.overclocked.launcher.ui.theme.clickable
+import androidx.compose.runtime.collectAsState
+
+private enum class MsSection { GAMES, ACCOUNT, CATEGORIES }
+private enum class MsSortMode(val label: String) { RECENT("Recently played"), CLOSEST("Closest to next milestone"), AZ("A to Z") }
+
+@Composable
+internal fun MilestonesRedesign(
+    playtime: Map<String, PlaytimeEntry>,
+    games: List<GameEntry>,
+    beatenGameIds: Set<String>,
+    gameArtwork: Map<String, String>,
+    milestoneStates: List<Milestones.State>?,
+    comebackGameIds: Set<String>,
+    gameFirstSeen: Map<String, Long>,
+    trackingStartMs: Long,
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    val states = milestoneStates ?: remember(playtime, games, beatenGameIds) { Milestones.evaluate(playtime, games, beatenGameIds) }
+    val raPoints by RiftPoints.raPoints.collectAsState()
+    var section by remember { mutableStateOf(MsSection.GAMES) }
+    var sort by remember { mutableStateOf(MsSortMode.RECENT) }
+    var tier by remember { mutableStateOf(Milestones.Tier.CHASE) }
+    var detailGameId by remember { mutableStateOf<String?>(null) }
+    var detailFilter by remember { mutableIntStateOf(0) }
+    var focusedState by remember { mutableStateOf<Milestones.State?>(null) }
+    val firstFocus = remember { FocusRequester() }
+
+    val playedDays = remember(playtime) {
+        playtime.entries.filter { it.key.startsWith("game:") && it.value.sessions > 0 }.flatMap { it.value.playedDays }.toSet()
+    }
+    val today = System.currentTimeMillis() / 86_400_000L
+    val streak = PlaySessions.currentStreak(playedDays, today)
+    val next = Milestones.nextMilestone(states)
+    val unlocked = states.count { it.unlocked }
+    val points = Milestones.totalPoints(states) + raPoints
+
+    data class GameRow(val game: GameEntry, val states: List<Milestones.State>, val percent: Int, val lastPlayed: Long)
+    val rows = remember(games, playtime, states, comebackGameIds, gameFirstSeen, trackingStartMs) {
+        val backlogEarned = states.firstOrNull { it.def.id == "backlog-breaker" }?.unlocked == true
+        games.map { game ->
+            val entry = playtime["game:${game.id}"]
+            val firstSeen = gameFirstSeen[game.id] ?: 0L
+            val backlogAgeDays = if (firstSeen > 0L && (entry?.sessions ?: 0) == 0) {
+                ((System.currentTimeMillis() - maxOf(firstSeen, trackingStartMs)) / 86_400_000L).toInt().coerceAtLeast(0)
+            } else 0
+            val gameStates = Milestones.forGame(
+                entry, game.title,
+                Milestones.GameMilestoneExtras(
+                    comebackEarned = game.id in comebackGameIds,
+                    backlogEarned = backlogEarned && (entry?.sessions ?: 0) > 0 && firstSeen > 0L &&
+                        ((entry?.lastPlayedEpochMs ?: 0L) - maxOf(firstSeen, trackingStartMs)) >= 90L * 86_400_000L,
+                    backlogAgeDays = backlogAgeDays,
+                ),
+            )
+            GameRow(game, gameStates, Milestones.percentOf(gameStates), entry?.lastPlayedEpochMs ?: 0L)
+        }
+    }
+    val sortedRows = remember(rows, sort) {
+        when (sort) {
+            MsSortMode.RECENT -> rows.sortedByDescending { it.lastPlayed }
+            MsSortMode.CLOSEST -> rows.sortedByDescending { row -> row.states.filter { !it.unlocked }.maxOfOrNull { it.progressFraction } ?: 0f }
+            MsSortMode.AZ -> rows.sortedBy { it.game.title.lowercase() }
+        }
+    }
+    val detail = rows.firstOrNull { it.game.id == detailGameId }
+
+    BackHandler(enabled = detailGameId != null) { detailGameId = null }
+    LaunchedEffect(Unit) {
+        onRegisterEntryClaim {
+            runCatching { firstFocus.requestFocus(); true }.getOrDefault(false)
+        }
+    }
+
+    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
+        if (detail == null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text("Milestones", style = redesignTitle(42f, 700))
+                    Text("Your history, one milestone at a time", style = redesignBody(16f, 500, RedesignMuted))
+                }
+            }
+            Spacer(Modifier.height(canvasPx(18f)))
+            RedesignUnderlineTabs(
+                labels = listOf("Your games", "Account milestones", "All categories"),
+                selected = section.ordinal,
+                onSelect = { section = MsSection.entries[it] },
+            )
+            Spacer(Modifier.height(canvasPx(16f)))
+            when (section) {
+                MsSection.GAMES -> {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
+                        SummaryStat("$unlocked / ${states.size}", "milestone types unlocked", accent)
+                        SummaryStat("$streak days", "Current streak", accent)
+                        SummaryStat(next?.def?.title ?: "All caught up", next?.let { it.remainingText.ifBlank { it.progressText } } ?: "No milestone left", accent, Modifier.weight(1f).clickable { section = MsSection.ACCOUNT })
+                        SummaryStat("$points", "Rift points", accent)
+                    }
+                    Spacer(Modifier.height(canvasPx(14f)))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("SORT", style = redesignMono(13f))
+                        RedesignUnderlineTabs(MsSortMode.entries.map { it.label }, sort.ordinal, { sort = MsSortMode.entries[it] }, fontPx = 16f)
+                    }
+                    Spacer(Modifier.height(canvasPx(12f)))
+                    if (sortedRows.isEmpty()) {
+                        Text("No games yet. Link a ROM folder to start tracking milestones.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(5),
+                            state = rememberLazyGridState(),
+                            horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                            verticalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            itemsIndexed(sortedRows, key = { _, row -> row.game.id }) { index, row ->
+                                GameProgressCard(
+                                    title = row.game.title,
+                                    subtitle = row.game.system.label,
+                                    artPath = gameArtwork[row.game.id],
+                                    percent = row.percent,
+                                    focusRequester = if (index == 0) firstFocus else null,
+                                    onClick = { detailGameId = row.game.id },
+                                )
+                            }
+                        }
+                    }
+                }
+                MsSection.ACCOUNT, MsSection.CATEGORIES -> {
+                    val pool = if (section == MsSection.ACCOUNT) {
+                        states.filter { it.def.category != Milestones.Category.PER_GAME }
+                    } else states
+                    RedesignUnderlineTabs(Milestones.Tier.entries.map { it.label }, tier.ordinal, { tier = Milestones.Tier.entries[it] }, fontPx = 16f)
+                    Spacer(Modifier.height(canvasPx(12f)))
+                    val shown = pool.filter { it.def.tier == tier }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                        if (shown.isEmpty()) Text("No milestones in this group.", style = redesignBody(18f, 500, RedesignMuted))
+                        shown.forEachIndexed { index, state ->
+                            MilestoneRow(state, if (index == 0) firstFocus else null)
+                        }
+                        Spacer(Modifier.height(canvasPx(12f)))
+                        Text(
+                            "Honest by design. Milestones use only what Rift tracks. Rift cannot see inside a game, and earned badges stay earned.",
+                            style = redesignBody(15f, 500, RedesignMuted),
+                        )
+                    }
+                }
+            }
+        } else {
+            MilestoneDetail(
+                title = detail.game.title,
+                artPath = gameArtwork[detail.game.id],
+                states = detail.states,
+                filter = detailFilter,
+                onFilter = { detailFilter = it },
+                focused = focusedState,
+                onFocus = { focusedState = it },
+                firstFocus = firstFocus,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryStat(value: String, label: String, accent: Color, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(value, style = redesignTitle(28f, 700, accent), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = redesignBody(14f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+internal fun ProgressRing(percent: Int, modifier: Modifier = Modifier, animate: Boolean = true) {
+    val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    val fill by animateFloatAsState(
+        targetValue = (percent.coerceIn(0, 100)) / 100f,
+        animationSpec = tween(if (!animate || reduce) 0 else 900, easing = RedesignEase),
+        label = "ring",
+    )
+    val strokePx = with(androidx.compose.ui.platform.LocalDensity.current) { canvasPx(4f).toPx() }
+    Box(modifier.size(canvasPx(54f)), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawArc(Color.White.copy(alpha = 0.08f), -90f, 360f, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+            drawArc(accent, -90f, 360f * fill, false, style = Stroke(strokePx, cap = StrokeCap.Round))
+        }
+        Text("$percent%", style = redesignMono(12f, 700, RedesignText))
+    }
+}
+
+@Composable
+internal fun GameProgressCard(
+    title: String,
+    subtitle: String,
+    artPath: String?,
+    percent: Int,
+    focusRequester: FocusRequester?,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artPath, 384)
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        Modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .redesignFocusLift(focused)
+            .clickable(onClick = onClick),
+    ) {
+        Box(Modifier.fillMaxWidth().height(canvasPx(168f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21))) {
+            if (art != null) {
+                androidx.compose.foundation.Image(art, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+            ProgressRing(percent, Modifier.align(Alignment.BottomEnd).padding(canvasPx(8f)))
+        }
+        Spacer(Modifier.height(canvasPx(8f)))
+        Text(title, style = redesignTitle(16f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun MilestoneRow(state: Milestones.State, focus: FocusRequester?) {
+    var focused by remember { mutableStateOf(false) }
+    val accent = LocalAccentColor.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .onFocusChanged { focused = it.isFocused }
+            .redesignFocusLift(focused, 2f, 1f)
+            .clickable { }
+            .padding(vertical = canvasPx(12f)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(state.def.title, style = redesignTitle(20f, 600, if (state.unlocked) RedesignOk else RedesignText))
+            Text(state.def.description, style = redesignBody(14f, 500, RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(14f, 500, RedesignSecondary))
+        }
+        Text("+${state.def.points} pts", style = redesignTitle(16f, 700, accent))
+    }
+    RedesignHairline()
+}
+
+@Composable
+private fun MilestoneDetail(
+    title: String,
+    artPath: String?,
+    states: List<Milestones.State>,
+    filter: Int,
+    onFilter: (Int) -> Unit,
+    focused: Milestones.State?,
+    onFocus: (Milestones.State) -> Unit,
+    firstFocus: FocusRequester,
+) {
+    val context = LocalContext.current
+    val art = rememberArtworkBitmap(context, artPath, 512)
+    val shown = when (filter) {
+        1 -> states.filter { it.unlocked }
+        2 -> states.filter { !it.unlocked }
+        else -> states
+    }
+    Row(Modifier.fillMaxSize()) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (art != null) androidx.compose.foundation.Image(art, title, Modifier.size(canvasPx(92f)).clip(RoundedCornerShape(canvasPx(8f))), contentScale = ContentScale.Crop)
+                Spacer(Modifier.width(canvasPx(16f)))
+                Column(Modifier.weight(1f)) {
+                    Text(title, style = redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${states.count { it.unlocked }} of ${states.size} earned", style = redesignBody(16f, 500, RedesignMuted))
+                }
+                ProgressRing(Milestones.percentOf(states))
+            }
+            Spacer(Modifier.height(canvasPx(16f)))
+            RedesignUnderlineTabs(listOf("All ${states.size}", "Earned ${states.count { it.unlocked }}", "Locked ${states.count { !it.unlocked }}"), filter, onFilter, fontPx = 16f)
+            Spacer(Modifier.height(canvasPx(12f)))
+            if (shown.isEmpty()) {
+                Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
+            } else {
+                LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)), verticalArrangement = Arrangement.spacedBy(canvasPx(12f))) {
+                    itemsIndexed(shown, key = { _, state -> state.def.id }) { index, state ->
+                        var focusedNow by remember { mutableStateOf(false) }
+                        Column(
+                            Modifier
+                                .then(if (index == 0) Modifier.focusRequester(firstFocus) else Modifier)
+                                .onFocusChanged { focusedNow = it.isFocused; if (it.isFocused) onFocus(state) }
+                                .redesignFocusLift(focusedNow, 2f, 1.01f)
+                                .clickable { onFocus(state) }
+                                .padding(canvasPx(8f)),
+                        ) {
+                            Text(state.def.title, style = redesignTitle(16f, 600, if (state.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (state.unlocked) "Earned" else state.progressText, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
+        Column(Modifier.width(canvasPx(360f)).padding(start = canvasPx(20f))) {
+            val item = focused ?: shown.firstOrNull()
+            if (item == null) {
+                Text("Select a milestone.", style = redesignBody(16f, 500, RedesignMuted))
+            } else {
+                Text(item.def.title, style = redesignTitle(24f, 700))
+                Spacer(Modifier.height(canvasPx(8f)))
+                Text(item.def.description, style = redesignBody(16f, 500, RedesignSecondary))
+                Spacer(Modifier.height(canvasPx(12f)))
+                Text(if (item.unlocked) "Earned" else item.progressText, style = redesignBody(16f, 600, RedesignText))
+                Text("+${item.def.points} pts", style = redesignTitle(18f, 700, LocalAccentColor.current))
+            }
+        }
+    }
+}

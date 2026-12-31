@@ -4252,7 +4252,7 @@ private fun SettingsEntryContent(
         "droiddeck_folder" -> row(onPickDroidDeckFolder) { SettingsValueTrailing(if (droidDeckFolder == null) "Pick folder" else "$droidDeckGameCount games") }
         "platforms" -> Box(Modifier.focusRequester(platformsRowFocus)) { SettingsRowShell(entry, selected, flash, child, true, onSelectEntry, onRowPositioned, { if (inSearch) onJump(entry) else { onRestorePlatformsFocusChange(true); onOpenPlatforms() } }) { SettingsValueTrailing(if (romFolders.isEmpty()) "Manage platforms" else "${romFolders.size} linked") } }
         "per_console" -> {
-            row({ if (inSearch) onJump(entry) else onPerConsoleExpandedChange(!perConsoleExpanded) }) { SettingsFoldTrailing(perConsoleExpanded, "${GameSystem.romSystems.size + 1} consoles") }
+            row({ if (inSearch) onJump(entry) else { onRestorePlatformsFocusChange(true); onOpenPlatforms() } }) { SettingsValueTrailing("${GameSystem.romSystems.size + 1} consoles") }
             if (!inSearch && perConsoleExpanded) {
                 Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.22f)).padding(start = 34.dp, end = 14.dp, top = 8.dp, bottom = 12.dp)) {
     if (perConsoleExpanded) {
@@ -5500,7 +5500,40 @@ if (profileDialogOpen) {
             onDismissRequest = { onBackgroundDialogOpenChange( false) },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Box(
+            HomeBackgroundRedesign(
+                homeBackground = homeBackground,
+                lockBackground = lockBackground,
+                wallpapers = stockWallpapers,
+                previewWallpaper = previewWallpaper,
+                onPreviewWallpaperChange = onPreviewWallpaperChange,
+                applyTarget = applyTarget,
+                onApplyTargetChange = onApplyTargetChange,
+                downloaded = { wallpaper -> wallpaper.id in downloadedWallpapers },
+                progress = wallpaperProgress,
+                onDownload = { wallpaper ->
+                    if (wallpaper.id !in wallpaperProgress) {
+                        wallpaperProgress[wallpaper.id] = 0f
+                        wallpaperScope.launch {
+                            val ok = StockWallpapers.download(context.applicationContext, wallpaper) { p ->
+                                wallpaperProgress[wallpaper.id] = p
+                            }
+                            wallpaperProgress.remove(wallpaper.id)
+                            if (!ok) wallpaperDownloadFailed = wallpaper.label
+                        }
+                    }
+                },
+                onApply = {
+                    previewWallpaper?.let { onStockBackgroundSelected(it.stockUri, applyTarget) }
+                },
+                onCancel = { onBackgroundDialogOpenChange(false) },
+                onBuiltIn = onBuiltInBackgroundSelected,
+                onPickImage = onPickBackgroundImage,
+                onRemoveImage = onRemoveCustomBackground,
+                onPickGif = onPickBackgroundGif,
+                onRemoveGif = onRemoveBackgroundGif,
+                onDelete = { wallpaperDeleteTarget = it },
+            )
+            if (false) Box(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .fillMaxHeight(0.95f)

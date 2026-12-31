@@ -178,6 +178,18 @@ fun AchievementsTab(
      */
     dualMirror: Boolean = false,
 ) {
+    if (!dualMirror && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        AchievementsRedesign(
+            games = games,
+            gameArtwork = gameArtwork,
+            playtime = playtime,
+            focusGameId = focusGameId,
+            onFocusConsumed = onFocusConsumed,
+            onRegisterEntryClaim = onRegisterEntryClaim,
+            modifier = modifier,
+        )
+        return
+    }
     val context = LocalContext.current
     val username by RetroAchievements.username.collectAsState()
     var states by remember { mutableStateOf<Map<String, RetroAchievements.ResolveResult>>(emptyMap()) }

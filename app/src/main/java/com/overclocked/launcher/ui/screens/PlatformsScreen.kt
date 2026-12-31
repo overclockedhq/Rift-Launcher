@@ -134,8 +134,28 @@ fun PlatformsScreen(
     consoleArtwork: Map<String, String> = emptyMap(),
     onScrapeConsole: (GameSystem) -> Unit = {},
     onRescan: () -> Unit = {},
-    scanning: Boolean = false
+    scanning: Boolean = false,
+    startOnConsoles: Boolean = false,
 ) {
+    PlatformsRedesign(
+        romFolders = romFolders,
+        parentRomFolder = parentRomFolder,
+        parentMatchedSystems = parentMatchedSystems,
+        games = games,
+        consoleArtwork = consoleArtwork,
+        gameArtwork = gameArtwork,
+        onAddFolder = onAddFolder,
+        onReplaceFolder = onReplaceFolder,
+        onRemoveFolder = onRemoveFolder,
+        onOpenDroidDeck = onOpenDroidDeck,
+        onBack = onBack,
+        onScrapeConsole = onScrapeConsole,
+        onRescan = onRescan,
+        scanning = scanning,
+        bottomClearance = bottomClearance,
+        startOnConsoles = startOnConsoles,
+    )
+    return
     val accent = LocalAccentColor.current
     var showAddPlatform by remember { mutableStateOf(false) }
     var rescannedSystems by remember { mutableStateOf<Set<String>>(emptySet()) }

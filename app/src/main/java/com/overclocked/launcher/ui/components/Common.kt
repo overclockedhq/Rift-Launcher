@@ -1761,8 +1761,8 @@ fun HomeBackgroundLayer(
                 "Live wallpaper not downloaded. Download it in Settings, Home background.",
                 style = com.overclocked.launcher.controlcenter.mono(10f, 500, Color.White.copy(alpha = 0.7f)),
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 96.dp)
+                    .align(Alignment.BottomStart)
+                    .padding(start = 24.dp, bottom = 148.dp)
                     .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
                     .padding(horizontal = 12.dp, vertical = 5.dp)
             )

@@ -142,7 +142,7 @@ import kotlinx.coroutines.launch
  */
 private const val SPINE_SLICE = 0.11f
 /** Angle of a side cover, in degrees (the classic look is about 60 to 70). */
-private const val SIDE_ANGLE = 62f
+private const val SIDE_ANGLE = 57f
 /** How far back a side cover sits (scale), and how much it is shaded. */
 private const val SIDE_SCALE = 0.86f
 private const val SIDE_SHADE = 0.42f
@@ -480,7 +480,7 @@ fun CoverFlowLibrary(
         scope.launch {
             position.animateTo(
                 target.toFloat(),
-                spring(dampingRatio = 0.86f, stiffness = if (fast) 520f else 260f)
+                spring(dampingRatio = 0.78f, stiffness = if (fast) 220f else 155f)
             )
         }
     }

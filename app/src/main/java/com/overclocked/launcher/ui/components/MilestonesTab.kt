@@ -218,6 +218,21 @@ fun MilestonesTab(
      */
     dualMirror: Boolean = false,
 ) {
+    if (!dualMirror && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        MilestonesRedesign(
+            playtime = playtime,
+            games = games,
+            beatenGameIds = beatenGameIds,
+            gameArtwork = gameArtwork,
+            milestoneStates = milestoneStates,
+            comebackGameIds = comebackGameIds,
+            gameFirstSeen = gameFirstSeen,
+            trackingStartMs = trackingStartMs,
+            onRegisterEntryClaim = onRegisterEntryClaim,
+            modifier = modifier,
+        )
+        return
+    }
     val context = LocalContext.current
     val accent = LocalAccentColor.current
     val username by RetroAchievements.username.collectAsState()
