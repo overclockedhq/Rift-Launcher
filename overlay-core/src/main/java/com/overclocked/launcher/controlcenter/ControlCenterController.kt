@@ -585,6 +585,7 @@ class ControlCenterController(
 
     override fun openStickDetail() {
         if (!isAyn) return
+        runCatching { JoystickLight.logAynKeys(ctx) }
         ui = ui.copy(stickDetail = true, wifiDetail = false, stick = stickState())
     }
 
@@ -608,6 +609,10 @@ class ControlCenterController(
     override fun stickTarget(t: JoystickLight.Target) = stickWrite { JoystickLight.setTarget(ctx, t) }
     override fun stickColor(rgb: Int) = stickWrite { JoystickLight.setColor(ctx, rgb) }
     override fun stickBrightness(v: Float) = stickWrite { JoystickLight.setBrightness(ctx, v) }
+    override fun stickColors(left: Int, right: Int, target: JoystickLight.Target) =
+        stickWrite { JoystickLight.setStickColors(ctx, left, right, target) }
+    override fun stickSaturation(v: Float) = stickWrite { JoystickLight.setSaturation(ctx, v) }
+    override fun stickVividness(v: Float) = stickWrite { JoystickLight.setVividness(ctx, v) }
 
     /** Opens AYN's own settings app (guarded); closes the overlay first so the settings screen is visible. */
     fun openAynLightSettings() {

@@ -1079,11 +1079,8 @@ private fun PageThumbGrid(tileCount: Int) {
 }
 
 /**
- * The All Apps Y / long-press menu. Launch, Favorite and Pin come
- * first as one actions row; Edit is expanded inline on the left
- * (artwork, metadata, game/app classification, Reset artwork only
- * when custom art exists); Set category and System sit on the
- * right, Uninstall last.
+ * The All Apps Y / long-press menu. Restyled to Sally's options sheet.
+ * Every existing callback stays wired from DrawerScreen.
  */
 @Composable
 fun AllAppsMenuSheet(
@@ -1102,329 +1099,40 @@ fun AllAppsMenuSheet(
     onResetArtwork: () -> Unit,
     onAppInfo: () -> Unit,
     onUninstall: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    sourceBounds: androidx.compose.ui.geometry.Rect? = null,
+    previewSettled: Boolean = false,
+    previewFocus: String = "launch",
+    previewExpandTreat: Boolean = false,
+    previewExpandCategory: Boolean = false,
+    previewFlight: Float? = null,
+    previewHeaderBounds: androidx.compose.ui.geometry.Rect? = null,
+    onSourceHidden: (Boolean) -> Unit = {},
 ) {
-    val accent = LocalAccentColor.current
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(50)
-        runCatching { firstFocus.requestFocus() }
-    }
-    // In-place edits reflect immediately; the caller's app snapshot
-    // only refreshes on the next list emit.
-    var favorite by remember(app.packageName) { mutableStateOf(isFavorite) }
-    var pinned by remember(app.packageName) { mutableStateOf(isPinned) }
-    var gameFlag by remember(app.packageName) { mutableStateOf(isGame) }
-    var category by remember(app.packageName) { mutableStateOf<AppCategory?>(app.category) }
-
-    MenuSheet(
+    AllAppsOptionsSheet(
+        app = app,
+        isFavorite = isFavorite,
+        isGame = isGame,
+        isPinned = isPinned,
+        hasCustomArtwork = hasCustomArtwork,
+        onLaunch = onLaunch,
+        onToggleFavorite = onToggleFavorite,
+        onTogglePin = onTogglePin,
+        onEditArtwork = onEditArtwork,
+        onEditMetadata = onEditMetadata,
+        onSetGame = onSetGame,
+        onSetCategory = onSetCategory,
+        onResetArtwork = onResetArtwork,
+        onAppInfo = onAppInfo,
+        onUninstall = onUninstall,
         onDismiss = onDismiss,
-        footerHints = listOf(
-            ControllerHint("A", "Select", MenuSheetColors.Green),
-            ControllerHint("B", "Back", OverclockedColors.Bad),
-            ControllerHint("Y", "Menu", MenuSheetColors.Gold),
-            ControllerHint("Stick / D-pad", "Navigate", null)
-        ),
-        header = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                        .border(1.dp, MenuSheetColors.Line, RoundedCornerShape(15.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    AppIconTile(app.label, app.icon, 46.dp, packageName = app.packageName)
-                }
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
-                    Text(
-                        app.label,
-                        style = riftTitle(25f, 700, MenuSheetColors.Text),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            app.packageName,
-                            style = mono(12f, 500, MenuSheetColors.Faint),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        // Favorite pill.
-                        Row(
-                            modifier = Modifier
-                                .background(
-                                    if (favorite) MenuSheetColors.Gold.copy(alpha = 0.13f)
-                                    else MenuSheetColors.Row,
-                                    RoundedCornerShape(999.dp)
-                                )
-                                .border(
-                                    1.dp,
-                                    if (favorite) MenuSheetColors.Gold.copy(alpha = 0.42f)
-                                    else MenuSheetColors.Line,
-                                    RoundedCornerShape(999.dp)
-                                )
-                                .padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                CcIcons.Star,
-                                contentDescription = null,
-                                tint = if (favorite) MenuSheetColors.Gold else MenuSheetColors.Faint,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                if (favorite) "Favorite" else "Not a favorite",
-                                style = sans(
-                                    11.5f, 800,
-                                    if (favorite) MenuSheetColors.Gold else MenuSheetColors.Faint
-                                ),
-                                maxLines = 1
-                            )
-                        }
-                        // Type pill.
-                        Box(
-                            modifier = Modifier
-                                .background(MenuSheetColors.Row, RoundedCornerShape(999.dp))
-                                .border(1.dp, MenuSheetColors.Line, RoundedCornerShape(999.dp))
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                if (gameFlag) "Game" else "App",
-                                style = sans(11.5f, 800, MenuSheetColors.Faint),
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    ) {
-        // Primary actions: Launch · Favorite · Pin.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(top = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(9.dp)
-        ) {
-            SheetButton(
-                "Launch", CcIcons.Play,
-                onClick = { onLaunch(); onDismiss() },
-                modifier = Modifier.weight(1.25f).heightIn(min = 50.dp).focusRequester(firstFocus),
-                primary = true
-            )
-            SheetButton(
-                if (favorite) "Unfavorite" else "Favorite", CcIcons.Star,
-                onClick = { favorite = !favorite; onToggleFavorite() },
-                modifier = Modifier.weight(1f).heightIn(min = 50.dp)
-            )
-            SheetButton(
-                if (pinned) "Pinned to home" else "Pin to home",
-                if (pinned) CcIcons.Check else CcIcons.Pin,
-                onClick = { pinned = !pinned; onTogglePin() },
-                modifier = Modifier.weight(1f).heightIn(min = 50.dp)
-            )
-        }
-
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val twoColumns = maxWidth >= 840.dp
-            val editColumn: @Composable () -> Unit = {
-                SheetSection(
-                    title = "Edit",
-                    note = "How ${app.label} looks and what Rift treats it as — no submenu to dig through.",
-                    first = true
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MenuSheetColors.Row)
-                                .border(1.dp, MenuSheetColors.Line, RoundedCornerShape(14.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AppIconTile(app.label, app.icon, 40.dp, packageName = app.packageName)
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                if (hasCustomArtwork) "Custom artwork set" else "Stock icon",
-                                style = sans(13.5f, 800, MenuSheetColors.Text)
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                if (hasCustomArtwork) "It shows on the squircle tile in All Apps and on Home."
-                                else "The app's own icon shows until you pick artwork.",
-                                style = sans(12f, 500, MenuSheetColors.Muted, lineHeight = 1.5f)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MenuActionRow(
-                            icon = CcIcons.ImageIcon,
-                            label = "Edit artwork",
-                            sublabel = "SteamGridDB and your own images",
-                            chevron = true,
-                            onClick = { onEditArtwork(); onDismiss() }
-                        )
-                        MenuActionRow(
-                            icon = CcIcons.Pencil,
-                            label = "Edit metadata",
-                            sublabel = "Name and details Rift shows",
-                            chevron = true,
-                            onClick = { onEditMetadata(); onDismiss() }
-                        )
-                        MenuActionRow(
-                            icon = CcIcons.Swap,
-                            label = if (gameFlag) "Mark as app" else "Mark as game",
-                            sublabel = if (gameFlag) "Currently treated as a game"
-                            else "Currently treated as an app",
-                            monoValue = if (gameFlag) "GAME" else "APP",
-                            onClick = { gameFlag = !gameFlag; onSetGame(gameFlag) }
-                        )
-                    }
-                    if (hasCustomArtwork) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onResetArtwork(); onDismiss() }
-                                .focusOutline()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                CcIcons.Refresh,
-                                contentDescription = null,
-                                tint = MenuSheetColors.Danger,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "Reset artwork",
-                                style = sans(13f, 800, MenuSheetColors.Danger)
-                            )
-                        }
-                    }
-                }
-            }
-            val rightColumn: @Composable (Boolean) -> Unit = { rightFirst ->
-                SheetSection(
-                    title = "Set category",
-                    value = when (category) {
-                        null -> "All"
-                        AppCategory.GAMES -> "Games"
-                        else -> category?.label
-                    },
-                    note = "Which All Apps filter ${app.label} lives under.",
-                    first = rightFirst
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        SheetPill(
-                            label = "All",
-                            selected = category == null,
-                            onClick = { category = null; onSetCategory(null) }
-                        )
-                        SheetPill(
-                            label = "Emulators",
-                            selected = category == AppCategory.EMULATORS,
-                            onClick = { category = AppCategory.EMULATORS; onSetCategory(AppCategory.EMULATORS) }
-                        )
-                        SheetPill(
-                            label = "Games",
-                            selected = category == AppCategory.GAMES,
-                            onClick = { category = AppCategory.GAMES; onSetCategory(AppCategory.GAMES) }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(7.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        SheetPill(
-                            label = "Media",
-                            selected = category == AppCategory.MEDIA,
-                            onClick = { category = AppCategory.MEDIA; onSetCategory(AppCategory.MEDIA) }
-                        )
-                        SheetPill(
-                            label = "Tools",
-                            selected = category == AppCategory.TOOLS,
-                            onClick = { category = AppCategory.TOOLS; onSetCategory(AppCategory.TOOLS) }
-                        )
-                    }
-                }
-                SheetSection(
-                    title = "System",
-                    note = "Android's own screens for this app."
-                ) {
-                    MenuActionRow(
-                        icon = CcIcons.Info,
-                        label = "App info",
-                        sublabel = "Storage, permissions and version",
-                        chevron = true,
-                        onClick = { onAppInfo(); onDismiss() }
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 46.dp)
-                            .background(MenuSheetColors.Danger.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                            .border(1.dp, MenuSheetColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onUninstall(); onDismiss() }
-                            .focusOutline()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            CcIcons.Trash,
-                            contentDescription = null,
-                            tint = MenuSheetColors.Danger,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            "Uninstall",
-                            style = sans(13f, 800, MenuSheetColors.Danger)
-                        )
-                    }
-                }
-            }
-            if (twoColumns) {
-                Row(modifier = Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Max)) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1.04f)
-                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)
-                    ) { editColumn() }
-                    Box(
-                        Modifier
-                            .width(1.dp)
-                            .fillMaxHeight()
-                            .background(MenuSheetColors.Line)
-                    )
-                    Column(
-                        modifier = Modifier
-                            .weight(0.96f)
-                            .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 22.dp)
-                    ) { rightColumn(true) }
-                }
-            } else {
-                Column(modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
-                    editColumn()
-                    rightColumn(false)
-                }
-            }
-        }
-    }
+        sourceBounds = sourceBounds,
+        previewSettled = previewSettled,
+        previewFocus = previewFocus,
+        previewExpandTreat = previewExpandTreat,
+        previewExpandCategory = previewExpandCategory,
+        previewFlight = previewFlight,
+        previewHeaderBounds = previewHeaderBounds,
+        onSourceHidden = onSourceHidden,
+    )
 }

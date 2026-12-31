@@ -388,12 +388,7 @@ fun GamerCardPanel(accent: Color, onClose: () -> Unit) {
         delay(40)
         runCatching { focus.requestFocus() }
     }
-    GamerCardExpanded(
-        accent = accent,
-        onClose = onClose,
-        embedded = true,
-        panelFocus = focus,
-    )
+    CcGamerCardPanel(accent = accent, onClose = onClose)
 }
 
 @Composable

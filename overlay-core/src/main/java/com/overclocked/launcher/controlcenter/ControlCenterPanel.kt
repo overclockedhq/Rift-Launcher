@@ -230,15 +230,18 @@ private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier)
             if (refresh && ui.view != CcView.CURVE && !ui.stickDetail && !ui.wifiDetail && !ui.config.hidden(CcSection.HEADER)) {
                 RefreshHeader(ui, ui.view == CcView.EDIT, ui.accent) { actions.tile(TileId.FPS) }
             }
+            val stickPanel = ui.view == CcView.OPEN && ui.stickDetail
             val scrollMod = Modifier.then(
-                if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll)
-            ).then(if (refresh) Modifier.padding(horizontal = 36.dp) else Modifier)
-            if (refresh) {
+                if (ui.view == CcView.CURVE || stickPanel) Modifier else Modifier.verticalScroll(scroll)
+            ).then(if (refresh && !stickPanel) Modifier.padding(horizontal = 36.dp) else Modifier)
+            if (stickPanel) {
+                Box(Modifier.weight(1f).fillMaxSize()) { StickLightView(ui, actions) }
+            } else if (refresh) {
                 Box(Modifier.weight(1f)) {
                     RefreshScrollFade {
                         Column(scrollMod.fillMaxSize()) {
                             when (ui.view) {
-                                CcView.OPEN -> if (ui.stickDetail) StickLightView(ui, actions) else if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
+                                CcView.OPEN -> if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
                                 CcView.EDIT -> EditView(ui, actions)
                                 CcView.CURVE -> CurveView(ui, actions)
                             }
@@ -249,14 +252,14 @@ private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier)
             } else {
                 Column(Modifier.weight(1f).then(if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll))) {
                     when (ui.view) {
-                        CcView.OPEN -> if (ui.stickDetail) StickLightView(ui, actions) else if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
+                        CcView.OPEN -> if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
                         CcView.EDIT -> EditView(ui, actions)
                         CcView.CURVE -> CurveView(ui, actions)
                     }
                 }
             }
             if (!refresh) Spacer(Modifier.height(8.dp))
-            when (ui.view) {
+            if (!stickPanel) when (ui.view) {
                 CcView.OPEN -> if (refresh) Box(Modifier.padding(horizontal = 36.dp)) { RefreshFooter(actions, false) } else OpenFooter(actions)
                 CcView.EDIT -> if (refresh) Box(Modifier.padding(horizontal = 36.dp)) { RefreshFooter(actions, true) } else EditFooter(actions)
                 CcView.CURVE -> CurveFooter(actions)
@@ -1252,78 +1255,10 @@ internal fun Modifier.ccLongClick(onClick: () -> Unit, onLongClick: () -> Unit):
         )
 }
 
-/** Joystick light panel: on/off, Both / Left / Right, 7 color presets, brightness. Mirrors AYN's Joystick light panel. */
+/** Joystick light panel: Sally sub-panel at AYN stock parity. Tap toggles the tile; hold opens this panel. */
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.StickLightView(ui: CcUi, a: CcActions) {
-    val accent = ui.accent
-    val st = ui.stick
-    val on = st?.on == true
-    val target = st?.target ?: JoystickLight.Target.BOTH
-    val failed = ui.tiles.firstOrNull { it.id == TileId.STICK }?.failed == true
-    Header("Joystick light", "", ui.clock, accent)
-    Row(
-        Modifier.fillMaxWidth().background(Cc.Card2.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
-            .border(1.dp, if (on) accent.copy(alpha = 0.55f) else Cc.Line, RoundedCornerShape(16.dp))
-            .ccClick(16.dp) { a.stickPower(!on) }.padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val c = st?.color?.let { Color(0xFF000000.toInt() or it) } ?: accent
-        Box(Modifier.size(36.dp).background(if (on) c else Cc.OrbOff, CircleShape), contentAlignment = Alignment.Center) {
-            CcIcon(CcIcons.Led, if (on) Color.White else Cc.Muted, 18.dp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Joystick light", style = riftTitle(18f, 800, Cc.Ink))
-            Text(if (failed) "Failed" else if (on) "On" else "Off", style = mono(11f, 700, if (failed) Cc.Bad else if (on) accent else Cc.Muted, 0.08f))
-        }
-        Box(Modifier.width(52.dp).height(28.dp).background(if (on) accent else Cc.OrbOff, Pill).padding(3.dp), contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart) {
-            Box(Modifier.size(22.dp).background(Color.White, CircleShape))
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-    Text("CONTROL TARGETS", style = mono(10.5f, 700, accent, 0.12f))
-    Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(JoystickLight.Target.BOTH to "Both", JoystickLight.Target.LEFT to "Left", JoystickLight.Target.RIGHT to "Right").forEach { (t, label) ->
-            val sel = target == t && on
-            Box(
-                Modifier.weight(1f).height(40.dp).background(if (sel) accent else Cc.Card2, Pill)
-                    .border(1.dp, if (sel) accent else Cc.Line, Pill).ccClick { a.stickTarget(t) },
-                contentAlignment = Alignment.Center,
-            ) { Text(label, style = sans(13f, 800, if (sel) Color.White else Cc.Ink)) }
-        }
-    }
-    if (st?.colorSupported == true) {
-    Spacer(Modifier.height(12.dp))
-    Text("COLOR OPTIONS", style = mono(10.5f, 700, accent, 0.12f))
-    Spacer(Modifier.height(6.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        JoystickLight.presets.forEach { p ->
-            val sel = st?.color == p.rgb
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.ccClick(12.dp) { a.stickColor(p.rgb) }.padding(4.dp)) {
-                Box(
-                    Modifier.size(34.dp).background(Color(0xFF000000.toInt() or p.rgb), CircleShape)
-                        .border(if (sel) 3.dp else 1.dp, if (sel) accent else Color.White.copy(alpha = 0.25f), CircleShape)
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(p.label, style = mono(9f, 600, if (sel) accent else Cc.Muted), maxLines = 1)
-            }
-        }
-    }
-    }
-    if (st?.brightnessSupported == true) {
-        Spacer(Modifier.height(12.dp))
-        SliderRow(CcIcons.Led, "Brightness", st.brightness, accent) { a.stickBrightness(it) }
-    }
-    Spacer(Modifier.height(12.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.height(40.dp).background(accent, Pill).ccClick { (a as? ControlCenterController)?.openAynLightSettings() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text("Open AYN settings", style = sans(13f, 800, Color.White))
-        }
-        Box(Modifier.height(40.dp).background(Cc.Card2, Pill).border(1.dp, Cc.Line, Pill).ccClick { a.closeStickDetail() }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            Text("Back", style = sans(13f, 800, Cc.Ink))
-        }
-    }
+private fun StickLightView(ui: CcUi, a: CcActions) {
+    JoystickLightPanel(ui, a)
 }
 
 /** Wi-Fi detail inside the control center (mockup cc-wifi state). */
