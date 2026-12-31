@@ -232,9 +232,9 @@ fun NotificationsPanel(
             // re-places it.
             kotlinx.coroutines.delay(50)
             runCatching { primaryFocusTarget().requestFocus() }
-            anim.animateTo(1f, androidx.compose.animation.core.tween(360, easing = EmphasizedDecelerate))
+            anim.animateTo(1f, androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
         } else {
-            anim.animateTo(0f, androidx.compose.animation.core.tween(280, easing = EmphasizedAccelerate))
+            anim.animateTo(0f, androidx.compose.animation.core.tween(200, easing = androidx.compose.animation.core.CubicBezierEasing(0.4f, 0f, 0.6f, 1f)))
             onClosed()
         }
     }
@@ -317,7 +317,7 @@ fun NotificationsPanel(
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = anim.value }
-            .background(if (overlay.themed) overlay.scrim else Color(0x80080710))
+            .background(Color(0x7A050408))
             .pointerInput(Unit) { detectTapGestures { onClose() } }
     )
     var containerBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -329,14 +329,23 @@ fun NotificationsPanel(
         val cb = containerBounds
         val pillNow = anchor?.bounds?.takeIf { cb != null }?.translate(-cb!!.left, -cb.top)
         val rootW = constraints.maxWidth.toFloat()
+        val fit = minOf(constraints.maxWidth / 1920f, constraints.maxHeight / 1080f)
         val topPad = pillNow?.let { with(density) { it.top.coerceAtLeast(0f).toDp() } } ?: 14.dp
         val endPad = pillNow?.let { with(density) { (rootW - it.right).coerceAtLeast(0f).toDp() } } ?: 22.dp
         Column(
             Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = topPad, end = endPad, bottom = 70.dp)
-                .width(720.dp)
-                .fillMaxHeight()
+                .align(Alignment.Center)
+                .width(with(density) { (constraints.maxWidth * 1640f / 1920f).toDp() })
+                .height(with(density) { (constraints.maxHeight * 840f / 1080f).toDp() })
+                .graphicsLayer {
+                    val t = anim.value
+                    translationY = -24f * fit * (1f - t)
+                    val s = 0.96f + 0.04f * t
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                    alpha = (t / 0.55f).coerceIn(0f, 1f)
+                }
                 .onGloballyPositioned { panelBounds = it.boundsInRoot() }
                 // Accent glow and glass surface drawn on the morphing rect.
                 .drawBehind {
@@ -345,14 +354,7 @@ fun NotificationsPanel(
                     val glowColor = if (overlay.themed) overlay.themeAccent else accent
                     drawGlowRoundRect(r, rad, glowColor.copy(alpha = androidx.compose.ui.util.lerp(0.32f, 0.18f, t)), androidx.compose.ui.util.lerp(14.dp.toPx(), 40.dp.toPx(), t))
                 }
-                .graphicsLayer {
-                    val (r, rad) = morphRect(anim.value, size.width, size.height)
-                    this.shape = object : androidx.compose.ui.graphics.Shape {
-                        override fun createOutline(size: androidx.compose.ui.geometry.Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density) =
-                            androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(r, androidx.compose.ui.geometry.CornerRadius(rad)))
-                    }
-                    clip = true
-                }
+                .clip(RoundedCornerShape((28f * fit).dp))
                 .drawBehind {
                     val t = anim.value
                     val (r, rad) = morphRect(t, size.width, size.height)
@@ -689,9 +691,9 @@ private fun UpdateAlertRow(
         Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(alert.atMs)), style = mono(11f, 600, Cc.Muted))
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.size(24.dp).background(Cc.OrbOff, CircleShape).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
+            Modifier.size(24.dp).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
             contentAlignment = Alignment.Center,
-        ) { Text("×", style = sans(12f, 800, Cc.Muted)) }
+        ) { Text("×", style = sans(16f, 500, Cc.Muted)) }
     }
 }
 
@@ -699,7 +701,7 @@ private fun UpdateAlertRow(
 private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, onOpen: () -> Unit, onDismiss: () -> Unit) {
     Row(
         modifier.fillMaxWidth()
-            .themedOverlayCard(14.dp, Cc.Card2.copy(alpha = 0.55f), Cc.Line)
+            .background(Color.Transparent)
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (e.key) {
@@ -732,9 +734,9 @@ private fun NoteRow(n: PostedNotification, accent: Color, modifier: Modifier, on
         Text(SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(n.postedMs)), style = mono(11f, 600, Cc.Muted))
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.size(24.dp).background(Cc.OrbOff, CircleShape).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
+            Modifier.size(24.dp).focusProperties { canFocus = false }.ccClick(onClick = onDismiss),
             contentAlignment = Alignment.Center,
-        ) { Text("×", style = sans(12f, 800, Cc.Muted)) }
+        ) { Text("×", style = sans(16f, 500, Cc.Muted)) }
     }
 }
 

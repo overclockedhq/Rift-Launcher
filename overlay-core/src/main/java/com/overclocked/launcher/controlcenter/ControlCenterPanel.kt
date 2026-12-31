@@ -135,7 +135,9 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
     val menuOpen by CcPanelState.overlayMenuOpenFlow.collectAsState()
     val gamerCardOpen by CcPanelState.ccGamerCardOpenFlow.collectAsState()
     val menuAllowed = ui.view == CcView.OPEN && !ui.wifiDetail && !ui.stickDetail && !gamerCardOpen
+    var menuMounted by remember { mutableStateOf(false) }
     val showMenu = menuOpen && menuAllowed
+    LaunchedEffect(showMenu) { if (showMenu) menuMounted = true }
     var menuAnchor by remember { mutableStateOf<Rect?>(null) }
     var panelRoot by remember { mutableStateOf(Offset.Zero) }
     // Dec 16: tapping the live overlay opens the panel with its overlay options open.
@@ -184,9 +186,10 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                     }
                 }
             }
-            if (showMenu) {
-                if (refresh) RefreshOverlayPopover(ui, actions, accent)
-                else OverlayOptionsDropdown(ui, actions, if (cfg.hidden(CcSection.HEADER)) null else menuAnchor)
+            if (menuMounted) {
+                if (refresh) RefreshOverlayPopover(ui, actions, accent, closing = !showMenu) { menuMounted = false }
+                else if (showMenu) OverlayOptionsDropdown(ui, actions, if (cfg.hidden(CcSection.HEADER)) null else menuAnchor)
+                else menuMounted = false
             }
             // If the header module was removed in edit mode, keep the options reachable at the top right.
             if (cfg.hidden(CcSection.HEADER) && !showMenu && menuAllowed) {
@@ -1639,6 +1642,7 @@ private const val FreeCols = 4
 private fun freeSpan(key: String): Int = when {
     key.startsWith("TILE_") || key in METER_KEYS || key == CcSection.RAM.name -> 1
     key == CcSection.BRIGHTNESS.name -> FreeCols
+    key == "TILE_HZ120" || key == "TILE_SCREEN_RECORD" -> 2
     else -> FreeCols
 }
 
@@ -1854,14 +1858,14 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
               )
               if (!edit) Box(Modifier.matchParentSize().focusable())
             }
-            CcSection.BATTERY -> if (LocalCcRefresh.current) RefreshBattery(s, ui.sessionLabel) else BatteryReadouts(s, accent)
-            CcSection.PERF -> if (LocalCcRefresh.current) RefreshPerf(ui, a) else PerfSection(ui, a, false)
-            CcSection.FAN -> if (LocalCcRefresh.current) RefreshFan(ui, a) else FanSection(ui, a, false)
-            CcSection.CLUSTER -> if (LocalCcRefresh.current) RefreshCluster(ui, a) else ClusterSection(ui, a, false)
+            CcSection.BATTERY -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(5)) { RefreshBattery(s, ui.sessionLabel) } else BatteryReadouts(s, accent)
+            CcSection.PERF -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(6)) { RefreshPerf(ui, a) } else PerfSection(ui, a, false)
+            CcSection.FAN -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(8)) { RefreshFan(ui, a) } else FanSection(ui, a, false)
+            CcSection.CLUSTER -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(7)) { RefreshCluster(ui, a) } else ClusterSection(ui, a, false)
             CcSection.METRICS -> {}
-            CcSection.BRIGHTNESS -> if (LocalCcRefresh.current) RefreshBrightness(ui.brightness, accent) { a.brightness(it) } else SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
-            CcSection.RADIO -> if (LocalCcRefresh.current) RefreshRadio(ui, a, accent) else RadioRow(ui, a)
-            CcSection.ACTIONS -> if (LocalCcRefresh.current) RefreshActions(ui, a, accent) else Actions(ui, a)
+            CcSection.BRIGHTNESS -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(3)) { RefreshBrightness(ui.brightness, accent) { a.brightness(it) } } else SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
+            CcSection.RADIO -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(1)) { RefreshRadio(ui, a, accent) } else RadioRow(ui, a)
+            CcSection.ACTIONS -> if (LocalCcRefresh.current) Box(Modifier.refreshEnter(10)) { RefreshActions(ui, a, accent) } else Actions(ui, a)
             CcSection.BLADE_SPACE -> if (edit) Box(
                 Modifier.fillMaxWidth().height(BladeToastClearance).dashedOutline(accent.copy(alpha = 0.5f), 12.dp),
                 contentAlignment = Alignment.Center,
@@ -1910,7 +1914,22 @@ object CcScrollFollow {
     fun follow(edit: Boolean) {
         val key = (if (edit) editHighlight else focused) ?: return
         val req = requesters[key] ?: return
-        scope.launch { kotlinx.coroutines.delay(30); runCatching { req.bringIntoView() } }
+        scope.launch {
+            kotlinx.coroutines.delay(30)
+            val sc = scroll
+            if (sc != null) {
+                val coords = items[key] ?: return@launch
+                val y = coords.positionInRoot().y
+                val delta = when {
+                    y < 140f -> (sc.value + y - 160f).toInt()
+                    y > 860f -> (sc.value + y - 700f).toInt()
+                    else -> sc.value
+                }
+                sc.animateScrollTo(delta.coerceIn(0, sc.maxValue), androidx.compose.animation.core.tween(480, easing = CcEase))
+            } else {
+                runCatching { req.bringIntoView() }
+            }
+        }
     }
 }
 

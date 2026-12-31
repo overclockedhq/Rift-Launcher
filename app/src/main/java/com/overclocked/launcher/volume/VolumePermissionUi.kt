@@ -87,7 +87,7 @@ internal fun VolumePermissionPrompt(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .background(Color(0xFF121116).copy(alpha = 0.66f * scrim.value)),
+            .background(Color(0xA8121116).copy(alpha = scrim.value)),
     ) {
         val scale = overlayScale(constraints.maxWidth, constraints.maxHeight, uiScale)
         CompositionLocalProvider(LocalDensity provides Density(scale, 1f)) {

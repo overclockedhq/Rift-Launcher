@@ -35,8 +35,9 @@ object ResumeMath {
 
     // ---- Through the Tear (mockup renderDive, t: 0 home -> 1 game) ----
 
-    const val DIVE_MS = 700
-    const val SEAL_MS = 650
+    const val DIVE_MS = 880
+    const val DIVE_FIRE_MS = 320
+    const val SEAL_MS = 600
     const val PULSE_MS = 2_800
 
     /** Camera scale: a slow lean-in, then real momentum through the surface. */

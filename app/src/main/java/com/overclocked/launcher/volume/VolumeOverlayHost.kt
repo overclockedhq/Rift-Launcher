@@ -71,10 +71,10 @@ fun VolumeOverlayHost() {
         val serviceOn = VolumeAccessibilityService.isEnabled(context)
         if (enabled && !serviceOn && (state.visible || state.hiding)) {
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
-                val scale = overlayScale(constraints.maxWidth, constraints.maxHeight, uiScale)
                 val density = androidx.compose.ui.platform.LocalDensity.current
-                val overlayW = with(density) { ((if (state.expanded) 360f else 80f) * scale).toDp() }
-                val overlayH = with(density) { (432f * scale).toDp() }
+                val panelScale = overlayPanelScale(constraints.maxWidth, constraints.maxHeight, uiScale)
+                val overlayW = with(density) { (((if (state.expanded) VOLUME_EXPANDED_W else VOLUME_COMPACT_W) + VOLUME_TRAVEL) * panelScale).toDp() }
+                val overlayH = with(density) { (VOLUME_HEIGHT * panelScale).toDp() }
                 Box(
                     Modifier
                         .align(androidx.compose.ui.Alignment.CenterEnd)
@@ -86,6 +86,19 @@ fun VolumeOverlayHost() {
             }
         }
         if (showPrompt) {
+            val hostView = androidx.compose.ui.platform.LocalView.current
+            DisposableEffect(hostView) {
+                val parent = hostView.parent as? android.view.ViewGroup
+                val behind = parent?.let { group ->
+                    (0 until group.childCount).map { group.getChildAt(it) }.firstOrNull { it !== hostView }
+                }
+                if (behind != null && android.os.Build.VERSION.SDK_INT >= 31) {
+                    behind.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(12f, 12f, android.graphics.Shader.TileMode.CLAMP))
+                }
+                onDispose {
+                    if (behind != null && android.os.Build.VERSION.SDK_INT >= 31) behind.setRenderEffect(null)
+                }
+            }
             VolumePermissionPrompt(uiScale = uiScale) {
                 showPrompt = false
             }
@@ -137,9 +150,9 @@ internal object VolumeKeys {
         if (!state.visible || state.hiding) return
         if (VolumeAccessibilityService.isEnabled(activity)) return
         val metrics = activity.resources.displayMetrics
-        val scale = overlayScale(metrics.widthPixels, metrics.heightPixels, currentUiScale(activity))
-        val overlayW = (if (state.expanded) 360f else 80f) * scale
-        val overlayH = 432f * scale
+        val scale = overlayPanelScale(metrics.widthPixels, metrics.heightPixels, currentUiScale(activity))
+        val overlayW = (if (state.expanded) VOLUME_EXPANDED_W else VOLUME_COMPACT_W) * scale
+        val overlayH = VOLUME_HEIGHT * scale
         val left = metrics.widthPixels - overlayW
         val top = (metrics.heightPixels - overlayH) / 2f
         val inside = event.rawX >= left && event.rawY >= top && event.rawY <= top + overlayH

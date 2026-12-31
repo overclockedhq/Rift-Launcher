@@ -486,7 +486,7 @@ private fun ScreenPreview(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = redesignTitle(16f, 600))
             Row {
-                Text("Previewing · ", style = redesignBody(11f, 500, Color(0xFF8F8D99)))
+                Text("Previewing · Active ", style = redesignBody(11f, 500, Color(0xFF8F8D99)))
                 Text(candidate?.label ?: candidateColor?.label ?: active, style = redesignBody(11f, 600, LocalAccentColor.current), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }

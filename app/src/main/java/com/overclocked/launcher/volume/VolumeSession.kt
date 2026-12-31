@@ -31,6 +31,31 @@ internal data class VolumeUiState(
  * overlay fully hides, the rocker returns to Media.
  */
 internal object VolumeSession {
+    fun dndEnabled(context: Context): Boolean {
+        val nm = runCatching { context.getSystemService(android.app.NotificationManager::class.java) }.getOrNull() ?: return false
+        return runCatching { nm.currentInterruptionFilter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL }.getOrDefault(false)
+    }
+
+    fun toggleDnd(context: Context) {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if (!nm.isNotificationPolicyAccessGranted) {
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            return
+        }
+        val next = if (dndEnabled(context)) {
+            android.app.NotificationManager.INTERRUPTION_FILTER_ALL
+        } else {
+            android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        }
+        runCatching { nm.setInterruptionFilter(next) }
+        bumpInput()
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val _state = MutableStateFlow(VolumeUiState())
     val state: StateFlow<VolumeUiState> = _state.asStateFlow()

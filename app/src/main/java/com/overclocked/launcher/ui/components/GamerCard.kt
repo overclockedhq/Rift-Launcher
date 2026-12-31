@@ -528,7 +528,8 @@ private fun GamerCardExpandedBody(
     }
     val deviceLine = when {
         remoteCard != null -> remoteCard.username.ifBlank { "Gamer Card" }
-        model.syncedDevices > 0 -> "Synced across ${model.syncedDevices} handhelds"
+        model.syncedDevices == 1 -> "Synced across 1 handheld"
+        model.syncedDevices > 1 -> "Synced across ${model.syncedDevices} handhelds"
         else -> model.stats.deviceLabel.ifBlank { "This handheld" }
     }
 
@@ -572,10 +573,10 @@ private fun GamerCardExpandedBody(
             .verticalScroll(rememberScrollState())
     } else {
         Modifier
-            .width(720.dp)
+            .width(820.dp)
             .clip(RoundedCornerShape(28.dp))
-            .background(Cc.Bg.copy(alpha = 0.96f))
-            .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(28.dp))
+            .background(Color(0xF7121116))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(28.dp))
             .clickable { }
             .padding(22.dp)
             .verticalScroll(rememberScrollState())
@@ -637,15 +638,7 @@ private fun GamerCardExpandedBody(
                         Text(remoteError, style = sans(12f, 600, Cc.Muted))
                     }
                 }
-                Text(
-                    "Close",
-                    style = sans(13f, 700, Cc.Muted),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Cc.Line, RoundedCornerShape(12.dp))
-                        .clickable(onClick = onClose)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
+                // Close lives in the footer. The header pill is removed.
             }
 
             if (editing && !viewingRemote) {

@@ -453,6 +453,16 @@ fun ArtworkBrowserScreen(
             artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
         }
     }
+    val tabIndexLatest = androidx.compose.runtime.rememberUpdatedState(tabIndex)
+    androidx.compose.runtime.DisposableEffect(tabLabels) {
+        com.overclocked.launcher.ArtworkShoulderBus.ownsShoulders = true
+        com.overclocked.launcher.ArtworkShoulderBus.onShoulder = { step ->
+            chooseArtworkTab(tabIndexLatest.value + step)
+        }
+        onDispose {
+            com.overclocked.launcher.ArtworkShoulderBus.onShoulder = null
+        }
+    }
     androidx.compose.runtime.CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides canvasScale) {
     Column(
         modifier = modifier
@@ -482,10 +492,17 @@ fun ArtworkBrowserScreen(
                     else -> false
                 }
             }
-            .padding(start = com.overclocked.launcher.ui.components.canvasPx(48f), end = com.overclocked.launcher.ui.components.canvasPx(48f), top = com.overclocked.launcher.ui.components.canvasPx(72f), bottom = com.overclocked.launcher.ui.components.canvasPx(8f))
+            .padding(start = com.overclocked.launcher.ui.components.canvasPx(48f), end = com.overclocked.launcher.ui.components.canvasPx(48f), top = com.overclocked.launcher.ui.components.canvasPx(72f), bottom = com.overclocked.launcher.ui.components.canvasPx(72f))
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("< Back", style = com.overclocked.launcher.ui.components.redesignTitle(20f, 600, accent), modifier = Modifier.clickable(onClick = onClose))
+            Text(
+                "Back",
+                style = com.overclocked.launcher.ui.components.redesignTitle(20f, 700, Color(0xFF161116)),
+                modifier = Modifier
+                    .background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f)))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(16f), vertical = com.overclocked.launcher.ui.components.canvasPx(8f)),
+            )
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(16f)))
             Text("Artwork: $title", style = com.overclocked.launcher.ui.components.redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("LB", style = com.overclocked.launcher.ui.components.redesignMono(12f))
@@ -494,7 +511,7 @@ fun ArtworkBrowserScreen(
                 labels = tabLabels,
                 selected = tabIndex,
                 onSelect = { index -> chooseArtworkTab(index) },
-                fontPx = 20f,
+                fontPx = 26f,
                 underlinePx = 2f,
             )
             Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
@@ -537,7 +554,8 @@ fun ArtworkBrowserScreen(
                         Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
                         Text(
                             if (entry == ArtSource.UPLOAD) "+ Upload icon" else entry.label,
-                            style = com.overclocked.launcher.ui.components.redesignTitle(24f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
+                            style = com.overclocked.launcher.ui.components.redesignTitle(28f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
+                            maxLines = 1,
                         )
                     }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))

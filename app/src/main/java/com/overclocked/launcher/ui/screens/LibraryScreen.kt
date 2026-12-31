@@ -3759,8 +3759,7 @@ private fun ConsoleOpenToolbar(
     Row(
         Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(top = 4.dp, bottom = 12.dp, end = 48.dp)
+            .padding(top = 4.dp, bottom = 12.dp, end = 8.dp)
             .drawBehind {
                 drawLine(
                     Color.White.copy(alpha = 0.09f),
@@ -3769,7 +3768,7 @@ private fun ConsoleOpenToolbar(
                     strokeWidth = 1.dp.toPx()
                 )
             },
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Bottom
     ) {
         ConsoleOpenTabGroup(
@@ -3842,7 +3841,7 @@ private fun ConsoleOpenTabGroup(
             maxLines = 1
         )
         Box(Modifier.padding(top = 6.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 options.forEachIndexed { index, option ->
                     var focused by remember { mutableStateOf(false) }
                     Text(

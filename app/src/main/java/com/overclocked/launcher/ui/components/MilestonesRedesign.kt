@@ -303,8 +303,13 @@ internal fun MilestonesRedesign(
                         Spacer(Modifier.height(canvasPx(12f)))
                         val shown = pool.filter { it.def.tier == tier }
                         if (shown.isEmpty()) Text("No milestones in this group.", style = redesignBody(18f, 500, RedesignMuted))
-                        shown.forEachIndexed { index, state ->
-                            MilestoneRow(state, if (index == 0) firstFocus else null)
+                        shown.chunked(2).forEachIndexed { rowIndex, pair ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
+                                pair.forEachIndexed { col, state ->
+                                    Box(Modifier.weight(1f)) { MilestoneRow(state, if (rowIndex == 0 && col == 0) firstFocus else null) }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
                         }
                         Spacer(Modifier.height(canvasPx(12f)))
                         Text(

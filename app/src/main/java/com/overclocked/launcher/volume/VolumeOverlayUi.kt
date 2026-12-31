@@ -78,6 +78,7 @@ internal fun VolumeOverlayPanel(
     state: VolumeUiState,
     uiScale: Float,
     inApp: Boolean = false,
+    previewSettled: Boolean = false,
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -85,28 +86,35 @@ internal fun VolumeOverlayPanel(
         val screenW: Float
         val screenH: Float
         if (inApp) {
-            screenW = widthPx
-            screenH = heightPx
+            val dm = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics
+            screenW = dm.widthPixels.toFloat()
+            screenH = dm.heightPixels.toFloat()
         } else {
             val dm = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics
             screenW = dm.widthPixels.toFloat()
             screenH = dm.heightPixels.toFloat()
         }
-        val scale = overlayScale(screenW.roundToInt(), screenH.roundToInt(), uiScale)
+        val scale = overlayPanelScale(screenW.roundToInt(), screenH.roundToInt(), uiScale)
         CompositionLocalProvider(LocalDensity provides Density(scale, 1f)) {
-            VolumeOverlayStage(state = state)
+            VolumeOverlayStage(state = state, previewSettled = previewSettled)
         }
     }
 }
 
 @Composable
-private fun VolumeOverlayStage(state: VolumeUiState) {
+private fun VolumeOverlayStage(state: VolumeUiState, previewSettled: Boolean = false) {
     val reduced = VolumeSession.reducedMotion()
-    val slide = remember { Animatable(32f) }
-    val fade = remember { Animatable(0f) }
+    val slide = remember { Animatable(if (previewSettled) 0f else 32f) }
+    val fade = remember { Animatable(if (previewSettled) 1f else 0f) }
     var shown by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.visible, state.hiding) {
+    LaunchedEffect(state.visible, state.hiding, previewSettled) {
+        if (previewSettled) {
+            shown = true
+            slide.snapTo(0f)
+            fade.snapTo(1f)
+            return@LaunchedEffect
+        }
         if (state.visible && !state.hiding) {
             shown = true
             if (reduced) {
@@ -135,7 +143,7 @@ private fun VolumeOverlayStage(state: VolumeUiState) {
     if (!state.visible && !state.hiding && fade.value == 0f) return
 
     val width by animateFloatAsState(
-        targetValue = if (state.expanded) 360f else 80f,
+        targetValue = if (state.expanded) VOLUME_EXPANDED_W else VOLUME_COMPACT_W,
         animationSpec = tween(if (reduced) 1 else 300, easing = Ease),
         label = "overlayWidth",
     )
@@ -176,7 +184,7 @@ private fun VolumeOverlayStage(state: VolumeUiState) {
                 .offset { IntOffset(slide.value.roundToInt(), 0) }
                 .graphicsLayer { alpha = fade.value }
                 .width(width.dp)
-                .height(432.dp)
+                .height(VOLUME_HEIGHT.dp)
                 .pointerInput(Unit) {
                     detectTapGestures { VolumeSession.bumpInput() }
                 },
@@ -273,7 +281,10 @@ private fun GlassLayer(expanded: Boolean, blur: Boolean, modifier: Modifier) {
                     0.22f to Color(0xFF121116).copy(alpha = mid),
                     1f to Color(0xFF121116).copy(alpha = right),
                 ),
-            ),
+            )
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            },
     )
 }
 
@@ -514,7 +525,7 @@ private fun ExpandedPane(
     reduced: Boolean,
     modifier: Modifier,
 ) {
-    val items = 6
+    val items = 7
     Column(modifier) {
         StaggerItem(0, state.expanded, reduced) {
             Text(
@@ -571,6 +582,27 @@ private fun ExpandedPane(
         }
         Spacer(Modifier.weight(1f))
         StaggerItem(5, state.expanded, reduced) {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val dndOn = VolumeSession.dndEnabled(context)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .pointerInput(dndOn) { detectTapGestures { VolumeSession.toggleDnd(context) } },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (dndOn) "Do Not Disturb on" else "Do Not Disturb",
+                    style = TextStyle(
+                        fontFamily = RiftTitleFont,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        color = if (dndOn) Accent else Muted,
+                    ),
+                )
+            }
+        }
+        StaggerItem(6, state.expanded, reduced) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -847,40 +879,51 @@ internal fun VolumeGlyph(
         val sx = this.size.width / 24f
         val sy = this.size.height / 24f
         fun p(x: Float, y: Float) = Offset(x * sx, y * sy)
+        // Sally prototype paths, 24x24 viewBox, stroke 1.7, round caps.
+        val protoStroke = Stroke(width = 1.7f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         if (stream != VolumeStream.MEDIA) {
             val bell = Path().apply {
-                moveTo(18f * sx, 8f * sy)
-                cubicTo(18f * sx, 4.7f * sy, 15.3f * sx, 2f * sy, 12f * sx, 2f * sy)
-                cubicTo(8.7f * sx, 2f * sy, 6f * sx, 4.7f * sy, 6f * sx, 8f * sy)
-                cubicTo(6f * sx, 15f * sy, 3f * sx, 15f * sy, 3f * sx, 17f * sy)
-                lineTo(21f * sx, 17f * sy)
-                cubicTo(21f * sx, 15f * sy, 18f * sx, 15f * sy, 18f * sx, 8f * sy)
+                moveTo(6f * sx, 8f * sy)
+                cubicTo(6f * sx, 4.7f * sy, 8.7f * sx, 2f * sy, 12f * sx, 2f * sy)
+                cubicTo(15.3f * sx, 2f * sy, 18f * sx, 4.7f * sy, 18f * sx, 8f * sy)
+                cubicTo(18f * sx, 15f * sy, 21f * sx, 15f * sy, 21f * sx, 17f * sy)
+                lineTo(3f * sx, 17f * sy)
+                cubicTo(3f * sx, 15f * sy, 6f * sx, 15f * sy, 6f * sx, 8f * sy)
             }
-            drawPath(bell, color, style = stroke)
-            drawLine(color, p(10f, 21f), p(14f, 21f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-            if (muted) {
-                drawLine(color, p(3f, 3f), p(21f, 21f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawPath(bell, color, style = protoStroke)
+            val clapper = Path().apply {
+                moveTo(10.3f * sx, 21f * sy)
+                cubicTo(10.7f * sx, 21.6f * sy, 11.3f * sx, 22f * sy, 12f * sx, 22f * sy)
+                cubicTo(12.7f * sx, 22f * sy, 13.3f * sx, 21.6f * sy, 13.7f * sx, 21f * sy)
             }
+            drawPath(clapper, color, style = protoStroke)
+            if (muted) drawLine(color, p(4f, 4f), p(20f, 20f), strokeWidth = protoStroke.width, cap = StrokeCap.Round)
         } else {
             val speaker = Path().apply {
                 moveTo(11f * sx, 5f * sy)
                 lineTo(6f * sx, 9f * sy)
-                lineTo(3f * sx, 9f * sy)
-                lineTo(3f * sx, 15f * sy)
+                lineTo(2f * sx, 9f * sy)
+                lineTo(2f * sx, 15f * sy)
                 lineTo(6f * sx, 15f * sy)
                 lineTo(11f * sx, 19f * sy)
                 close()
             }
-            drawPath(speaker, color, style = stroke)
-            if (muted) {
-                drawLine(color, p(16f, 9f), p(22f, 15f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-                drawLine(color, p(22f, 9f), p(16f, 15f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+            drawPath(speaker, color, style = protoStroke)
+            if (muted || percent <= 0) {
+                drawLine(color, p(22f, 9f), p(16f, 15f), strokeWidth = protoStroke.width, cap = StrokeCap.Round)
+                drawLine(color, p(16f, 9f), p(22f, 15f), strokeWidth = protoStroke.width, cap = StrokeCap.Round)
             } else {
-                if (percent > 0) {
-                    drawArc(color, -50f, 100f, false, topLeft = Offset(12.2f * sx, 7.2f * sy), size = Size(8.2f * sx, 9.6f * sy), style = stroke)
+                val wave1 = Path().apply {
+                    moveTo(15.5f * sx, 8.5f * sy)
+                    cubicTo(16.8f * sx, 9.8f * sy, 16.8f * sx, 14.2f * sy, 15.5f * sx, 15.5f * sy)
                 }
+                drawPath(wave1, color, style = protoStroke)
                 if (percent > 45) {
-                    drawArc(color, -55f, 110f, false, topLeft = Offset(13.4f * sx, 4.2f * sy), size = Size(12.4f * sx, 15.6f * sy), style = stroke)
+                    val wave2 = Path().apply {
+                        moveTo(19f * sx, 5f * sy)
+                        cubicTo(21.5f * sx, 7.5f * sy, 21.5f * sx, 16.5f * sy, 19f * sx, 19f * sy)
+                    }
+                    drawPath(wave2, color, style = protoStroke)
                 }
             }
         }
