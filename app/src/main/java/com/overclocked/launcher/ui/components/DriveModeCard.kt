@@ -360,6 +360,38 @@ fun DriveModeCardBody(
         } else {
             null
         }
+    if (com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+            border = HomeGlassBorder,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(effectiveSize.heightDp.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .focusProperties { canFocus = cardIsPrimary && !homeEditing }
+                .then(if (cardRequester != null) Modifier.focusRequester(cardRequester) else Modifier)
+                .onFocusChanged {
+                    if (cardIsPrimary) {
+                        onFocusChanged(it.isFocused)
+                        if (focusRequester == null) primaryFocusReporter(it.isFocused)
+                    }
+                    if (it.isFocused) onFocused()
+                    if (!it.hasFocus) onFocusLost()
+                }
+                .then(if (!homeEditing) Modifier.focusOutline(20.dp) else Modifier)
+                .combinedClickable(onClick = {}, onLongClick = onLongPress),
+        ) {
+            Box(Modifier.fillMaxSize().homeKitSurface()) {
+                KitDriveFace(
+                    (effectiveSize.widthFraction * 12f).toInt().coerceAtLeast(1),
+                    (effectiveSize.heightDp / 96f).toInt().coerceAtLeast(1),
+                    ui.currentMode?.label ?: "Balanced",
+                )
+            }
+        }
+        return
+    }
     Card(
         colors = CardDefaults.cardColors(containerColor = Color.Transparent), border = HomeGlassBorder,
         shape = com.overclocked.launcher.ui.theme.ClusterTuneCardShape,

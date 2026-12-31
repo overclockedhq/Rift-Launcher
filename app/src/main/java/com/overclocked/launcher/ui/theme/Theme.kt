@@ -125,14 +125,14 @@ val TileBorder: androidx.compose.foundation.BorderStroke
  * like [tileCardColor] does (solid under [LocalReduceEffects]
  * / [LocalSolidTiles]).
  */
-val HomeWidgetRadius = 20.dp
+val HomeWidgetRadius = 12.dp
 
 /** Glass gradient stops at their mockup alphas (before tile-transparency scaling). */
-val HomeGlassTop = Color(0xE01C1C25)
-val HomeGlassBottom = Color(0xEB111117)
+val HomeGlassTop = Color(0xE025232B)
+val HomeGlassBottom = Color(0xE817161C)
 
-/** Glass hairline, rgba(255,255,255,.11). */
-val HomeGlassBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1CFFFFFF))
+/** Glass hairline, rgba(255,255,255,.08). */
+val HomeGlassBorder = androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF))
 
 /** Glass gradient top stop at the tile-transparency setting. */
 @Composable

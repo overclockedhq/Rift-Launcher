@@ -370,6 +370,46 @@ fun AddWidgetPickerSheet(
     onAddFreeThisWeek: (TileSize, HomePlacement) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
+    if (com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        WidgetPickerRedesign(
+            games = games,
+            apps = apps,
+            widgets = widgets,
+            jumpBackInGame = jumpBackInGame,
+            gameArtwork = gameArtwork,
+            gameHeroArtwork = gameHeroArtwork,
+            homeBackground = homeBackground,
+            controllerType = controllerType,
+            onBuiltInBackgroundSelected = onBuiltInBackgroundSelected,
+            onStockBackgroundSelected = onStockBackgroundSelected,
+            onAddClock = onAddClock,
+            onPickPhoto = onPickPhoto,
+            onAddGame = onAddGame,
+            onAddHero = onAddHero,
+            onAddJumpBackIn = onAddJumpBackIn,
+            onAddFavorites = onAddFavorites,
+            onAddApp = onAddApp,
+            onAddPlaytime = onAddPlaytime,
+            onAddGames = onAddGames,
+            onAddStorageStat = onAddStorageStat,
+            onAddDriveModes = onAddDriveModes,
+            onAddAchievementPoints = onAddAchievementPoints,
+            onAddAchievementGame = onAddAchievementGame,
+            onAddStorage = onAddStorage,
+            onAddUpdates = onAddUpdates,
+            onAddBatteryForecast = onAddBatteryForecast,
+            onAddTodaySession = onAddTodaySession,
+            onAddThermals = onAddThermals,
+            onAddQuickToggles = onAddQuickToggles,
+            onAddRecentCaptures = onAddRecentCaptures,
+            onAddRaNextUnlock = onAddRaNextUnlock,
+            onAddUpNext = onAddUpNext,
+            onAddPickForMe = onAddPickForMe,
+            onAddFreeThisWeek = onAddFreeThisWeek,
+            onDismiss = onDismiss,
+        )
+        return
+    }
     val context = LocalContext.current
     // The real square-cell size: presets and previews derive
     // from it so picker footprints match migrated tiles.
