@@ -86,6 +86,7 @@ object StockWallpapers {
     fun parse(text: String): List<StockWallpaper> = runCatching {
         json.decodeFromString(StockWallpaperManifest.serializer(), text).wallpapers
             .filter { it.id.isNotBlank() && it.file.isNotBlank() && it.id !in ALIASES }
+            .distinctBy { it.id }
     }.getOrElse { emptyList() }
 
     /** The bundled manifest (always available). */

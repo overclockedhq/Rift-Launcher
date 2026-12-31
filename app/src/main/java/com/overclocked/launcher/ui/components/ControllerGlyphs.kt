@@ -88,30 +88,16 @@ fun isDpadKey(key: String) = key == "D-pad" || key == "D-padLR" || key == "D-pad
 @Composable
 fun ButtonGlyph(key: String, xboxColor: Color?, size: Dp = 18.dp, fontSp: Float = 9.5f) {
     val type = LocalControllerType.current
-    val theme = com.overclocked.launcher.ui.theme.LocalRiftTheme.current
     if (isDpadKey(key)) { DpadGlyph(key, size); return }
     if (!isFace(key)) { KeyCap(controllerKeyLabel(key, type) ?: key, size, fontSp); return }
-    val glyphOverride = com.overclocked.launcher.data.RiftCustomizationStore.current().glyphOverride
-    val useThemeGlyphs = glyphOverride != com.overclocked.launcher.data.GlyphOverride.FOLLOW_THEME ||
-        theme.id != com.overclocked.launcher.data.RiftThemePack.GLASS_ID
-    if (useThemeGlyphs) {
-        ThemedFaceGlyph(key, theme, size, fontSp)
-        return
-    }
-    when (type) {
-        ControllerType.XBOX_360 -> Box(
-            Modifier.size(size).background(xboxColor ?: Color(0xFF3A3942), CircleShape),
-            contentAlignment = Alignment.Center
-        ) { Text(key, style = mono(fontSp, 700, Color(0xFF121116))) }
-        ControllerType.NINTENDO -> Box(
-            Modifier.size(size).background(NsChip, CircleShape).border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) { Text(controllerKeyLabel(key, type) ?: key, style = mono(fontSp, 700, NsInk)) }
-        ControllerType.PLAYSTATION -> Box(
-            Modifier.size(size).background(PsChip, CircleShape).border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) { PsSymbol(key, Modifier.size(size * 0.56f)) }
-    }
+    // Sally's hint rings: thin stroke in the button color, letter in
+    // that color, transparent fill. Layout still picks the printed label.
+    val ring = xboxColor ?: Color(0xFFC9C6D2)
+    val label = controllerKeyLabel(key, type) ?: key
+    Box(
+        Modifier.size(size).border(1.5.dp, ring, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = mono(fontSp, 700, ring)) }
 }
 
 @Composable
@@ -193,23 +179,20 @@ private fun PsSymbol(key: String, modifier: Modifier) {
  */
 @Composable
 private fun DpadGlyph(key: String, size: Dp) {
+    val ink = Color(0xFFC9C6D2)
     Box(
-        Modifier.height(size).background(Color(0xFF3A3942), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp),
+        Modifier.size(size).border(1.5.dp, ink, CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Canvas(Modifier.size(size * 0.72f)) {
+        Canvas(Modifier.size(size * 0.62f)) {
             val s = this.size.minDimension
             val arm = s * 0.34f // arm thickness
-            val ink = Color(0xFFE8E6EE)
             val lrAlpha = if (key == "D-padUD") 0.32f else 1f
             val udAlpha = if (key == "D-padLR") 0.32f else 1f
-            // Vertical bar (up/down arms)
             drawRect(ink.copy(alpha = udAlpha), topLeft = Offset((s - arm) / 2f, 0f), size = Size(arm, s))
-            // Horizontal bar (left/right arms)
             drawRect(ink.copy(alpha = lrAlpha), topLeft = Offset(0f, (s - arm) / 2f), size = Size(s, arm))
-            // Direction chevrons on the emphasized axis
             val chev = s * 0.16f
-            val dark = Color(0xFF3A3942)
+            val dark = Color(0xFF121116)
             if (key == "D-padLR") {
                 val left = Path().apply {
                     moveTo(arm * 0.85f, s / 2f - chev)
@@ -248,9 +231,9 @@ private fun DpadGlyph(key: String, size: Dp) {
 @Composable
 private fun KeyCap(label: String, size: Dp, fontSp: Float) {
     Box(
-        Modifier.height(size).background(Color(0xFF3A3942), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp),
+        Modifier.height(size).border(1.5.dp, Color(0xFFC9C6D2), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp),
         contentAlignment = Alignment.Center
-    ) { Text(label, style = mono(fontSp - 0.5f, 700, Color(0xFFE8E6EE))) }
+    ) { Text(label, style = mono(fontSp - 0.5f, 700, Color(0xFFC9C6D2))) }
 }
 
 /** A hint key, possibly several ("LB RB"), each drawn as a glyph for the current layout. */

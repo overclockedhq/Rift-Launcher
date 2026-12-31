@@ -259,6 +259,7 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
             modifier = Modifier
                 .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .requiredSize(with(density) { w.toDp() }, with(density) { h.toDp() })
+                .then(if (glass) Modifier.clip(RoundedCornerShape(with(density) { (18f * scale).toDp() })) else Modifier)
         )
     }
 }
@@ -354,10 +355,11 @@ fun CoverFlowLibrary(
     var detailMenuOpen by remember { mutableStateOf(false) }
     val menuAnim = remember { Animatable(0f) }
     LaunchedEffect(detailMenuOpen) {
-        menuAnim.animateTo(
+            menuAnim.animateTo(
             if (detailMenuOpen) 1f else 0f,
             tween(380, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f))
         )
+        menuAnim.snapTo(if (detailMenuOpen) 1f else 0f)
     }
     LaunchedEffect(selected != null) { onDetailOpenChanged(selected != null) }
     // Bug 19 + R2 Bug 1: focus-independent Y fallback.
@@ -502,6 +504,7 @@ fun CoverFlowLibrary(
             detailMenuOpen = false
             selected = index
             open.animateTo(1f, tween(560, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            if (selected != null) open.snapTo(1f)
         }
     }
     fun closeDetail() {
@@ -562,16 +565,23 @@ fun CoverFlowLibrary(
         // Mockup covers are 380x532 on a 1920x1080 canvas. Size from the
         // laid-out area so a handheld still gets the same share of the screen
         // even when pixel density would otherwise shrink the carousel.
-        val coverH = (areaH * 0.72f).coerceIn(hPx * 0.42f, hPx * 0.62f)
-        val coverW = coverH * (380f / 532f)
+        val screenH = with(density) { androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp.toPx() }
+        val fit = min(wPx / 1920f, screenH / 1080f)
+        var coverH = 532f * fit
+        var coverW = 380f * fit
+        if (coverH > areaH * 0.92f) {
+            val shrink = (areaH * 0.92f) / coverH
+            coverH *= shrink
+            coverW *= shrink
+        }
         val coverScale = coverH / 532f
         val geo = CfGeo(
             cx = wPx / 2f,
-            top = (18f * coverScale).coerceAtLeast(0f),
+            top = (188f * fit - with(density) { 96.dp.toPx() }).coerceAtLeast(0f),
             coverW = coverW, coverH = coverH,
             firstOffset = coverW * (375f / 380f),
             sideStep = coverW * (139f / 380f),
-            reflH = coverH * 0.18f
+            reflH = coverH * (125f / 532f)
         )
         // 0.5.6 transition fix: opening a detail makes LibraryScreen
         // shrink this view's top/bottom padding (and hide its
@@ -925,6 +935,7 @@ fun CoverFlowLibrary(
                 metadata = gameMetadata[game.id],
                 emulatorLabel = emulatorLabelFor(game),
                 playtimeMinutes = playtime["game:${game.id}"]?.totalMinutes ?: 0,
+                artworkPath = gameArtwork[game.id],
                 favorite = isFavorite(game),
                 beaten = game.id in beatenGameIds,
                 playlists = playlists,
@@ -1291,6 +1302,7 @@ internal fun CoverFlowDetailPanel(
     metadata: GameMetadata?,
     emulatorLabel: String,
     playtimeMinutes: Int = 0,
+    artworkPath: String? = null,
     favorite: Boolean,
     beaten: Boolean = false,
     playlists: List<Playlist> = emptyList(),
@@ -1474,15 +1486,16 @@ internal fun CoverFlowDetailPanel(
                 }
             }
     ) {
-        Text(
-            if (m > 0.5f) "OPTIONS  ·  ${game.system.label.uppercase()}"
-            else "${game.system.label.uppercase()}  ·  ${emulatorLabel.uppercase()}",
-            style = mono(11f, 600, accent, spacingEm = 0.18f), maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(5.dp))
+        if (m <= 0.5f) {
+            Text(
+                "${game.system.label.uppercase()}  ·  ${emulatorLabel.uppercase()}",
+                style = mono(11f, 600, accent, spacingEm = 0.18f), maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(5.dp))
+        }
         Text(
             game.title,
-            style = riftTitle(30f - 5.8f * m, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
+            style = riftTitle(if (m > 0.5f) 42f else 30f, 700, OverclockedColors.TextPrimary, lineHeight = 1.05f),
             maxLines = 2, overflow = TextOverflow.Ellipsis
         )
         // Meta line + button row collapse away as the Y menu
@@ -1680,6 +1693,7 @@ internal fun CoverFlowDetailPanel(
                         metadata = metadata,
                         playtimeEntry = playtimeEntry,
                         playtimeMinutes = playtimeMinutes,
+                        artworkPath = artworkPath,
                         scrollState = scrollState,
                         onViewport = { viewportPx = it }
                     )
@@ -1805,6 +1819,7 @@ private fun DetailScrollBody(
     metadata: GameMetadata?,
     playtimeEntry: PlaytimeEntry?,
     playtimeMinutes: Int,
+    artworkPath: String?,
     scrollState: androidx.compose.foundation.ScrollState,
     onViewport: (Int) -> Unit
 ) {
@@ -1841,9 +1856,13 @@ private fun DetailScrollBody(
                         .fillMaxWidth()
                         .height(videoH)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black)
+                        .background(Color(0xFF1C1B21))
                         .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp))
                 ) {
+                    val fallback = rememberArtworkLoad(LocalContext.current, artworkPath, 512).bitmap
+                    if (fallback != null) {
+                        Image(fallback, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
                     GamePreviewVideo(
                         url = video,
                         gameId = game.id,
@@ -2058,7 +2077,7 @@ private fun DetailYMenu(
             },
             style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f)
         )
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(10.dp))
         PerfChipRow(
             label = "Drive mode",
             sub = "CPU / GPU profile",
@@ -2067,7 +2086,6 @@ private fun DetailYMenu(
             firstFocus = firstChipFocus,
             onSelect = onDriveModeSelected
         )
-        Spacer(Modifier.height(7.dp))
         PerfChipRow(
             label = "Fan mode",
             sub = "Cooling profile",
@@ -2076,7 +2094,7 @@ private fun DetailYMenu(
             firstFocus = null,
             onSelect = onFanModeSelected
         )
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(18.dp))
         Column(
             Modifier.graphicsLayer {
                 alpha = group2
@@ -2084,7 +2102,7 @@ private fun DetailYMenu(
             }
         ) {
             Text("MANAGE", style = mono(10.5f, 600, OverclockedColors.TextMuted, spacingEm = 0.22f))
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(10.dp))
             val rows = listOf(
                 ManageRowData(CcIcons.Hz, "Change emulator", emulatorLabel, false, onChangeEmulator),
                 ManageRowData(CcIcons.Pin, "Pin to home", if (pinned) "Pinned" else "Off", false, onPinGame),
@@ -2094,13 +2112,13 @@ private fun DetailYMenu(
                 ManageRowData(CcIcons.EyeOff, "Hide", null, true, onHideGame)
             )
             rows.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     pair.forEach { row ->
                         ManageRow(row, Modifier.weight(1f))
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
-                Spacer(Modifier.height(7.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -2123,15 +2141,14 @@ private fun ManageRow(data: ManageRowData, modifier: Modifier = Modifier) {
     val dangerColor = Color(0xFFF0A49C)
     Row(
         modifier
-            .background(if (focused) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (focused) accent.copy(alpha = 0.14f) else Color.Transparent)
             .drawBehind {
                 if (focused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
                 drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
             }
             .onFocusChanged { focused = it.isFocused }
-            .focusOutline()
             .clickable(onClick = data.onClick)
-            .padding(horizontal = 13.dp, vertical = 12.dp),
+            .padding(horizontal = 13.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -2142,7 +2159,7 @@ private fun ManageRow(data: ManageRowData, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(9.dp))
         Text(
             data.label,
-            style = sans(13.5f, 700, if (data.danger) dangerColor else OverclockedColors.TextPrimary),
+            style = sans(14f, 500, if (data.danger) dangerColor else OverclockedColors.TextPrimary),
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (data.value != null) {
@@ -2166,16 +2183,22 @@ private fun <T> PerfChipRow(
 ) {
     val accent = LocalAccentColor.current
     val lightAccent = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
-    val driveChips = label.contains("Drive", ignoreCase = true)
+    var rowFocused by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 9.dp),
+            .onFocusChanged { rowFocused = it.hasFocus }
+            .background(if (rowFocused) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .drawBehind {
+                if (rowFocused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
+            }
+            .padding(horizontal = 12.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column {
-            Text(label, style = sans(14f, 800, OverclockedColors.TextPrimary), maxLines = 1)
-            Text(sub, style = sans(11f, 600, OverclockedColors.TextMuted), maxLines = 1)
+            Text(label, style = sans(16f, 700, OverclockedColors.TextPrimary), maxLines = 1)
+            Text(sub, style = sans(12f, 500, OverclockedColors.TextMuted), maxLines = 1)
         }
         Spacer(Modifier.width(12.dp))
         FlowRow(
@@ -2186,15 +2209,14 @@ private fun <T> PerfChipRow(
             options.forEachIndexed { index, (text, value) ->
                 val isSelected = value == selected
                 var focused by remember { mutableStateOf(false) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.overclocked.launcher.ui.theme.LocalFocusOutlineStyle provides com.overclocked.launcher.data.FocusOutlineStyle.CORNERS
+                ) {
                 Box(
                     Modifier
                         .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
-                        .graphicsLayer {
-                            val s = if (focused) 1.06f else 1f
-                            scaleX = s; scaleY = s
-                        }
                         .onFocusChanged { focused = it.isFocused }
-                        .focusOutline()
+                        .focusOutline(cornerRadius = 4.dp, outset = 3.dp)
                         .clickable { onSelect(value) }
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                         .drawBehind {
@@ -2209,9 +2231,10 @@ private fun <T> PerfChipRow(
                 ) {
                     Text(
                         text,
-                        style = sans(12f, 700, if (isSelected) lightAccent else OverclockedColors.TextPrimary.copy(alpha = 0.85f)),
+                        style = sans(13f, 600, if (isSelected) lightAccent else OverclockedColors.TextPrimary.copy(alpha = 0.85f)),
                         maxLines = 1
                     )
+                }
                 }
                 Spacer(Modifier.width(6.dp))
             }

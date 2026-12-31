@@ -1,15 +1,12 @@
 package com.overclocked.launcher.ui.components
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -34,17 +32,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.overclocked.launcher.data.GameEntry
@@ -54,6 +55,10 @@ import com.overclocked.launcher.data.PlaytimeEntry
 import com.overclocked.launcher.ui.theme.LocalAccentColor
 import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import com.overclocked.launcher.ui.theme.clickable
+import java.time.LocalDate
+import java.time.format.TextStyle
+import java.util.Locale
+import kotlinx.coroutines.launch
 
 private data class RackIssue(
     val key: String,
@@ -62,6 +67,7 @@ private data class RackIssue(
     val games: List<GameEntry>,
     val auto: Boolean,
     val playlist: Playlist?,
+    val number: String,
 )
 
 @Composable
@@ -71,6 +77,8 @@ internal fun PlaylistsRedesign(
     allGames: List<GameEntry>,
     playtime: Map<String, PlaytimeEntry>,
     gameArtwork: Map<String, String>,
+    gameMetadata: Map<String, GameMetadata> = emptyMap(),
+    userName: String = "",
     onOpenCollection: (PlaylistCollection) -> Unit,
     onSurprise: () -> Unit,
     onNewPlaylist: () -> Unit,
@@ -85,10 +93,22 @@ internal fun PlaylistsRedesign(
 ) {
     val issues = remember(favorites, collections, allGames) {
         buildList {
-            add(RackIssue(favorites.key, favorites.title, favorites.subtitle, favorites.games, true, null))
-            add(RackIssue("surprise", "Surprise me", "One random game from your whole library.", allGames, true, null))
-            collections.forEach { collection ->
-                add(RackIssue(collection.key, collection.title, collection.subtitle, collection.games, collection is PlaylistCollection.Auto, (collection as? PlaylistCollection.User)?.playlist))
+            add(RackIssue(favorites.key, favorites.title, favorites.subtitle, favorites.games, true, null, "036"))
+            add(RackIssue("surprise", "Surprise me", "One random game from your whole library.", allGames, true, null, "109"))
+            collections.forEachIndexed { index, collection ->
+                val number = when (collection.key) {
+                    "continue" -> "071"
+                    "most-played" -> "092"
+                    else -> "%03d".format(120 + index)
+                }
+                add(
+                    RackIssue(
+                        collection.key, collection.title, collection.subtitle, collection.games,
+                        collection is PlaylistCollection.Auto,
+                        (collection as? PlaylistCollection.User)?.playlist,
+                        number,
+                    ),
+                )
             }
         }
     }
@@ -97,30 +117,36 @@ internal fun PlaylistsRedesign(
     val issue = issues.getOrNull(safe)
     val coverFocus = remember { FocusRequester() }
     val reduce = LocalReduceEffects.current
-    val accent = LocalAccentColor.current
-    val turn = remember { androidx.compose.animation.core.Animatable(0f) }
+    val turn = remember { Animatable(0f) }
     var returning by remember { mutableStateOf(false) }
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
+    var surprisePick by remember { mutableStateOf(allGames.randomOrNull()) }
+    var surpriseRoll by remember { mutableIntStateOf(0) }
+
+    fun rollSurprise() {
+        if (allGames.isEmpty()) return
+        val next = if (allGames.size == 1) allGames.first() else allGames.filter { it.id != surprisePick?.id }.random()
+        surprisePick = next
+        surpriseRoll++
+    }
+
     fun openIssue() {
         val current = issue ?: return
         if (current.key == "surprise") {
-            onSurprise()
+            surprisePick?.let(onOpenGame)
             return
         }
         val collection = when (current.key) {
             favorites.key -> favorites
             else -> collections.firstOrNull { it.key == current.key }
         } ?: return
-        if (reduce) {
+        if (reduce) onOpenCollection(collection) else scope.launch {
+            turn.animateTo(1f, tween(430, easing = RedesignEase))
             onOpenCollection(collection)
-        } else {
-            scope.launch {
-                turn.animateTo(1f, tween(430, easing = RedesignEase))
-                onOpenCollection(collection)
-                turn.snapTo(0f)
-            }
+            turn.snapTo(0f)
         }
     }
+
     fun closeIssue() {
         if (reduce) {
             onCloseIssue()
@@ -155,49 +181,57 @@ internal fun PlaylistsRedesign(
         return
     }
 
-    Box(modifier.fillMaxSize().background(Color(0xFF121116)).padding(horizontal = canvasPx(64f))) {
+    val coverGame = if (issue.key == "surprise") surprisePick else issue.games.firstOrNull()
+    Box(modifier.fillMaxSize().background(Color(0xFF121116))) {
         if (openCollection == null) {
-            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
-                IssueEditorial(issue, playtime, Modifier.weight(0.9f))
+            Row(
+                Modifier.fillMaxSize().padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(8f), bottom = canvasPx(88f)),
+                horizontalArrangement = Arrangement.spacedBy(canvasPx(56f)),
+            ) {
+                IssueEditorial(issue, playtime, Modifier.width(canvasPx(560f)).fillMaxHeight())
                 IssueCover(
                     issue = issue,
-                    artPath = issue.games.firstOrNull()?.let { gameArtwork[it.id] },
+                    coverGame = coverGame,
+                    artPath = coverGame?.let { gameArtwork[it.id] },
+                    thumbs = issue.games.take(3).mapNotNull { gameArtwork[it.id] },
+                    userName = userName,
+                    surprise = issue.key == "surprise",
+                    roll = surpriseRoll,
                     focusRequester = coverFocus,
                     onOpen = { openIssue() },
                     turn = turn.value,
                     returning = returning,
-                    modifier = Modifier.weight(0.8f),
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
-                Column(Modifier.weight(0.8f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(canvasPx(4f))) {
-                    Text("ISSUES", style = redesignMono(13f))
-                    issues.forEachIndexed { index, row ->
-                        var focused by remember { mutableStateOf(false) }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .onFocusChanged {
-                                    focused = it.isFocused
-                                    if (it.isFocused) selected = index
-                                }
-                                .graphicsLayer { translationX = if (focused && !reduce) 6f else 0f }
-                                .clickable { selected = index }
-                                .padding(vertical = canvasPx(12f)),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (index == safe) Box(Modifier.width(canvasPx(3f)).height(canvasPx(28f)).background(accent))
-                            Spacer(Modifier.width(canvasPx(10f)))
-                            Text(issueNumber(row, playtime), style = redesignMono(13f, 600, accent))
-                            Spacer(Modifier.width(canvasPx(12f)))
-                            Column(Modifier.weight(1f)) {
-                                Text(row.title, style = redesignTitle(22f, 600, if (index == safe) RedesignText else RedesignMuted), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${row.games.size} games · ${if (row.auto) "Auto" else "Playlist"}", style = redesignMono(12f))
+                IssueIndex(
+                    issues = issues,
+                    selected = safe,
+                    onSelect = { selected = it },
+                    onOpen = { index ->
+                        selected = index
+                        if (issues[index].key == "surprise") surprisePick?.let(onOpenGame) else {
+                            val next = issues[index]
+                            val collection = when (next.key) {
+                                favorites.key -> favorites
+                                else -> collections.firstOrNull { it.key == next.key }
                             }
+                            if (collection != null) onOpenCollection(collection)
                         }
-                        RedesignHairline()
-                    }
-                    Text("+ New playlist", style = redesignTitle(18f, 600, accent), modifier = Modifier.clickable(onClick = onNewPlaylist).padding(vertical = canvasPx(12f)))
-                }
+                    },
+                    onSurpriseFocus = { rollSurprise() },
+                    onNewPlaylist = onNewPlaylist,
+                    modifier = Modifier.width(canvasPx(470f)).fillMaxHeight(),
+                )
             }
+            ModalHints(
+                listOf(
+                    ControllerHint("D-pad", "Navigate"),
+                    ControllerHint("A", "Open issue"),
+                    ControllerHint("Y", "Options"),
+                    ControllerHint("B", "Back"),
+                ),
+                Modifier.align(Alignment.BottomStart).padding(start = canvasPx(64f), bottom = canvasPx(28f)),
+            )
         } else {
             IssueContents(
                 issue = issue,
@@ -205,19 +239,22 @@ internal fun PlaylistsRedesign(
                 selected = safe,
                 playtime = playtime,
                 gameArtwork = gameArtwork,
+                gameMetadata = gameMetadata,
                 onSelect = { index ->
                     selected = index
                     val next = issues[index]
+                    if (next.key == "surprise") return@IssueContents
                     val collection = when (next.key) {
                         favorites.key -> favorites
-                        "surprise" -> null
                         else -> collections.firstOrNull { it.key == next.key }
                     }
                     if (collection != null) onOpenCollection(collection)
                 },
                 onOpenGame = onOpenGame,
-                onLaunch = { if (issue.key == "surprise") onSurprise() else issue.games.firstOrNull()?.let(onLaunchGame) },
-                onOptions = { issue.playlist?.let(onPlaylistOptions) },
+                onLaunch = {
+                    if (issue.key == "surprise") surprisePick?.let(onLaunchGame) else issue.games.firstOrNull()?.let(onLaunchGame)
+                },
+                onSurprise = { surprisePick?.let(onOpenGame) },
             )
         }
     }
@@ -227,63 +264,95 @@ internal fun PlaylistsRedesign(
 private fun IssueEditorial(issue: RackIssue, playtime: Map<String, PlaytimeEntry>, modifier: Modifier) {
     val accent = LocalAccentColor.current
     val minutes = issue.games.sumOf { playtime["game:${it.id}"]?.totalMinutes ?: 0 }
-    Column(modifier.fillMaxHeight()) {
-        Text("PLAYLISTS · ISSUE ${issueNumber(issue, playtime)}${if (issue.auto) " · AUTO" else ""}", style = redesignMono(13f, 600, accent))
-        Spacer(Modifier.height(canvasPx(12f)))
-        Text(issue.title, style = redesignTitle(72f, 700), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(issue.subtitle, style = redesignBody(18f, 500, RedesignSecondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Spacer(Modifier.height(canvasPx(18f)))
-        RedesignHairline()
-        val lastPlayed = issue.games.maxOfOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L } ?: 0L
-        val lastLabel = if (lastPlayed <= 0L) "Never" else {
-            val days = ((System.currentTimeMillis() - lastPlayed) / 86_400_000L).toInt()
-            when {
-                days <= 0 -> "today"
-                days == 1 -> "yesterday"
-                else -> "${days}d ago"
+    val month = LocalDate.now().month.getDisplayName(TextStyle.FULL, Locale.US).uppercase(Locale.US)
+    Column(modifier.padding(top = canvasPx(6f))) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(14f))) {
+            Text("PLAYLISTS", style = redesignMono(15f))
+            Box(Modifier.size(canvasPx(4f)).background(RedesignMuted, RoundedCornerShape(99.dp)))
+            Text("ISSUE ${issue.number}", style = redesignMono(15f, 600, accent))
+            if (issue.auto) {
+                Box(Modifier.size(canvasPx(4f)).background(RedesignMuted, RoundedCornerShape(99.dp)))
+                Text("AUTO", style = redesignMono(15f))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(12f)), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
-            Column { Text("${issue.games.size}", style = redesignTitle(28f, 700, accent)); Text("Games", style = redesignBody(14f, 500, RedesignMuted)) }
-            Column { Text(formatPlaytime(minutes), style = redesignTitle(28f, 700, accent)); Text("Total time", style = redesignBody(14f, 500, RedesignMuted)) }
-            Column { Text(lastLabel, style = redesignTitle(28f, 700, accent)); Text("Last played", style = redesignBody(14f, 500, RedesignMuted)) }
+        Spacer(Modifier.height(canvasPx(22f)))
+        Text(issue.title, style = redesignTitle(104f, 700), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(canvasPx(18f)))
+        Text(issue.subtitle, style = redesignBody(24f, 500, RedesignSecondary), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(canvasPx(40f)))
+        RedesignHairline()
+        Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(22f)), horizontalArrangement = Arrangement.spacedBy(canvasPx(64f))) {
+            StatBlock("GAMES", "${issue.games.size}")
+            StatBlock("TOTAL TIME", formatPlaytime(minutes))
+            StatBlock("LAST PLAYED", lastPlayedLabel(issue.games, playtime))
         }
         RedesignHairline()
-        Spacer(Modifier.height(canvasPx(12f)))
+        Spacer(Modifier.height(canvasPx(30f)))
         Text("CONTENTS", style = redesignMono(13f))
-        issue.games.take(6).forEachIndexed { index, game ->
-            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(6f)), verticalAlignment = Alignment.CenterVertically) {
-                Text("%02d".format(index + 1), style = redesignMono(13f, 600, accent))
-                Spacer(Modifier.width(canvasPx(10f)))
-                Text(game.title, style = redesignBody(16f, 500), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Box(Modifier.weight(1f).padding(horizontal = canvasPx(8f)).height(1.dp).background(RedesignLine))
-                Text("p.${index + 2}", style = redesignMono(12f, 500, RedesignMuted))
+        Spacer(Modifier.height(canvasPx(10f)))
+        issue.games.take(4).forEachIndexed { index, game ->
+            Row(Modifier.fillMaxWidth().padding(vertical = canvasPx(11f)), verticalAlignment = Alignment.CenterVertically) {
+                Text("%02d".format(index + 1), style = redesignMono(15f, 600, accent), modifier = Modifier.width(canvasPx(26f)))
+                Spacer(Modifier.width(canvasPx(18f)))
+                Text(game.title, style = redesignBody(21f, 500, RedesignSecondary), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Canvas(Modifier.weight(1f).padding(horizontal = canvasPx(12f)).height(canvasPx(8f))) {
+                    val y = size.height * 0.7f
+                    var x = 0f
+                    while (x < size.width) {
+                        drawCircle(Color.White.copy(alpha = 0.18f), radius = 1.4f, center = Offset(x, y))
+                        x += 8f
+                    }
+                }
+                Text("p.${(index + 1) * 2}", style = redesignMono(15f, 500, RedesignMuted))
             }
         }
         Spacer(Modifier.weight(1f))
-        Text("P. ${issueNumber(issue, playtime)}", style = redesignMono(12f, 600, RedesignMuted))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(canvasPx(14f))) {
+            Text("P. ${issue.number}", style = redesignMono(13f, 600, RedesignMuted))
+            Box(Modifier.size(canvasPx(4f)).background(RedesignMuted, RoundedCornerShape(99.dp)))
+            Text("$month ${LocalDate.now().year}", style = redesignMono(13f, 600, RedesignMuted))
+        }
+    }
+}
+
+@Composable
+private fun StatBlock(label: String, value: String) {
+    val accent = LocalAccentColor.current
+    Column {
+        Text(label, style = redesignMono(13f))
+        Spacer(Modifier.height(canvasPx(8f)))
+        Text(value, style = redesignTitle(34f, 600, accent))
     }
 }
 
 @Composable
 private fun IssueCover(
     issue: RackIssue,
+    coverGame: GameEntry?,
     artPath: String?,
+    thumbs: List<String>,
+    userName: String,
+    surprise: Boolean,
+    roll: Int,
     focusRequester: FocusRequester,
     onOpen: () -> Unit,
-    turn: Float = 0f,
-    returning: Boolean = false,
+    turn: Float,
+    returning: Boolean,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
-    val art = rememberArtworkBitmap(context, artPath, 640)
+    val art = rememberArtworkBitmap(context, artPath, 720)
+    val thumbArts = thumbs.map { rememberArtworkBitmap(context, it, 96) }
     var focused by remember { mutableStateOf(false) }
-    val density = androidx.compose.ui.platform.LocalDensity.current.density
-    Box(modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+    val accent = LocalAccentColor.current
+    val density = LocalDensity.current.density
+    val month = LocalDate.now().month.getDisplayName(TextStyle.FULL, Locale.US).uppercase(Locale.US)
+    val extra = (issue.games.size - 3).coerceAtLeast(0)
+    Box(modifier, contentAlignment = Alignment.Center) {
         Box(
             Modifier
-                .width(canvasPx(340f))
-                .height(canvasPx(480f))
+                .width(canvasPx(530f))
+                .height(canvasPx(724f))
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused }
                 .redesignFocusLift(focused, 8f, 1.025f)
@@ -297,15 +366,151 @@ private fun IssueCover(
                     cameraDistance = 12f * density
                     alpha = pose.alpha
                 }
-                .clip(RoundedCornerShape(canvasPx(8f)))
+                .shadow(canvasPx(24f), RoundedCornerShape(canvasPx(6f)))
+                .clip(RoundedCornerShape(canvasPx(6f)))
+                .border(if (focused) canvasPx(3f) else 1.dp, if (focused) accent else Color.White.copy(alpha = 0.06f), RoundedCornerShape(canvasPx(6f)))
                 .background(Color(0xFF1C1B21))
                 .clickable(onClick = onOpen),
         ) {
             if (art != null) Image(art, issue.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            Column(Modifier.align(Alignment.BottomStart).padding(canvasPx(16f))) {
-                Text("RIFT", style = redesignMono(12f, 700, Color.White))
-                Text(issue.title, style = redesignTitle(28f, 700, Color.White), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+            Column(Modifier.fillMaxSize().padding(canvasPx(22f))) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column {
+                        Text("RIFT", style = redesignTitle(28f, 700, Color.White))
+                        Text("MONTHLY", style = redesignMono(12f, 700, Color.White))
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("ISSUE ${issue.number}", style = redesignMono(12f, 700, Color.White))
+                        Text("$month ${LocalDate.now().year}", style = redesignMono(11f, 600, Color.White))
+                        Text("FREE WITH RIFT", style = redesignMono(10f, 600, Color.White.copy(alpha = 0.8f)))
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text(issue.title.uppercase(Locale.US), style = redesignTitle(64f, 700, Color.White), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (surprise) Text(coverGame?.title ?: "Shuffle", style = redesignBody(16f, 600, Color.White), maxLines = 1)
+                Spacer(Modifier.height(canvasPx(10f)))
+                Text("INSIDE", style = redesignMono(12f, 700, accent))
+                issue.games.take(3).forEach { game ->
+                    Text(game.title, style = redesignBody(16f, 600, Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.height(canvasPx(12f)))
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(canvasPx(8f))) {
+                    thumbArts.forEach { thumb ->
+                        Box(Modifier.size(canvasPx(54f), canvasPx(72f)).clip(RoundedCornerShape(canvasPx(3f))).background(Color(0xFF121116))) {
+                            if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                    }
+                    Column(Modifier.weight(1f).background(Color.White.copy(alpha = 0.88f), RoundedCornerShape(canvasPx(4f))).padding(canvasPx(8f))) {
+                        Text("SUBSCRIBER", style = redesignMono(10f, 700, Color(0xFF121116)))
+                        Text(userName.ifBlank { "Rift" }, style = redesignTitle(14f, 700, Color(0xFF121116)), maxLines = 1)
+                        Text("${issue.games.size} GAMES", style = redesignMono(10f, 600, Color(0xFF121116)))
+                    }
+                    Barcode(issue.games.size)
+                }
             }
+            if (extra > 0) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(top = canvasPx(150f), end = canvasPx(18f)).size(canvasPx(92f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val path = Path()
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val spikes = 12
+                        for (i in 0 until spikes * 2) {
+                            val r = if (i % 2 == 0) size.minDimension / 2f else size.minDimension / 3.1f
+                            val a = Math.toRadians((-90.0 + i * 180.0 / spikes))
+                            val x = cx + (r * kotlin.math.cos(a)).toFloat()
+                            val y = cy + (r * kotlin.math.sin(a)).toFloat()
+                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                        }
+                        path.close()
+                        drawPath(path, Color(0xFFF2D24A))
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("PLUS!", style = redesignTitle(14f, 800, Color(0xFF121116)))
+                        Text("$extra MORE", style = redesignMono(10f, 700, Color(0xFF121116)))
+                        Text("INSIDE", style = redesignMono(10f, 700, Color(0xFF121116)))
+                    }
+                }
+            }
+            if (surprise) {
+                Text("SHUFFLE", style = redesignMono(12f, 700, Color.White), modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(99.dp)).padding(horizontal = canvasPx(12f), vertical = canvasPx(6f)))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Barcode(count: Int) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.width(canvasPx(72f)).height(canvasPx(36f)).background(Color.White)) {
+            var x = 2f
+            var n = count + 3
+            while (x < size.width - 2f) {
+                val w = if (n % 3 == 0) 3f else 1.4f
+                drawRect(Color.Black, topLeft = Offset(x, 2f), size = androidx.compose.ui.geometry.Size(w, size.height - 4f))
+                x += w + 1.6f
+                n++
+            }
+        }
+        Text("$count GAMES", style = redesignMono(9f, 700, Color.White))
+    }
+}
+
+@Composable
+private fun IssueIndex(
+    issues: List<RackIssue>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    onOpen: (Int) -> Unit,
+    onSurpriseFocus: () -> Unit,
+    onNewPlaylist: () -> Unit,
+    modifier: Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    Column(modifier.padding(top = canvasPx(6f))) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("PICK A TAB", style = redesignMono(13f))
+            Text("ISSUES", style = redesignMono(13f))
+        }
+        Spacer(Modifier.height(canvasPx(8f)))
+        issues.forEachIndexed { index, row ->
+            var focused by remember { mutableStateOf(false) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged {
+                        val gained = it.isFocused && !focused
+                        focused = it.isFocused
+                        if (it.isFocused) onSelect(index)
+                        if (gained && row.key == "surprise") onSurpriseFocus()
+                    }
+                    .graphicsLayer { translationX = if (focused && !reduce) 6f else 0f }
+                    .background(if (focused) accent.copy(alpha = 0.12f) else Color.Transparent)
+                    .clickable { onOpen(index) }
+                    .padding(horizontal = canvasPx(18f), vertical = canvasPx(24f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (index == selected) Box(Modifier.width(canvasPx(3f)).height(canvasPx(36f)).background(accent))
+                else Spacer(Modifier.width(canvasPx(3f)))
+                Spacer(Modifier.width(canvasPx(16f)))
+                Text(row.number, style = redesignMono(16f, 600, if (index == selected) accent else RedesignMuted), modifier = Modifier.width(canvasPx(52f)))
+                Text(row.title, style = redesignTitle(32f, 600, if (index == selected || focused) RedesignText else RedesignSecondary), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${row.games.size} GAMES · ${if (row.auto) "AUTO" else "PLAYLIST"}", style = redesignMono(14f))
+            }
+            RedesignHairline()
+        }
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onNewPlaylist).padding(horizontal = canvasPx(18f), vertical = canvasPx(18f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("+", style = redesignTitle(34f, 400, accent), modifier = Modifier.width(canvasPx(52f)))
+            Text("New playlist", style = redesignTitle(26f, 600, RedesignMuted), modifier = Modifier.weight(1f))
+            Text("TAP TO CREATE", style = redesignMono(13f))
         }
     }
 }
@@ -317,72 +522,163 @@ private fun IssueContents(
     selected: Int,
     playtime: Map<String, PlaytimeEntry>,
     gameArtwork: Map<String, String>,
+    gameMetadata: Map<String, GameMetadata>,
     onSelect: (Int) -> Unit,
     onOpenGame: (GameEntry) -> Unit,
     onLaunch: () -> Unit,
-    onOptions: () -> Unit,
+    onSurprise: () -> Unit,
 ) {
     val accent = LocalAccentColor.current
     val first = remember { FocusRequester() }
-    Row(Modifier.fillMaxSize()) {
-        Column(Modifier.width(canvasPx(280f)).fillMaxHeight()) {
-            issues.forEachIndexed { index, row ->
-                Text(
-                    row.title,
-                    style = redesignTitle(18f, 600, if (index == selected) RedesignText else RedesignMuted),
-                    modifier = Modifier.fillMaxWidth().clickable { onSelect(index) }.padding(vertical = canvasPx(10f)),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+    var focusedGame by remember { mutableStateOf(issue.games.firstOrNull()) }
+    val minutes = issue.games.sumOf { playtime["game:${it.id}"]?.totalMinutes ?: 0 }
+    Box(Modifier.fillMaxSize().padding(start = canvasPx(64f), end = canvasPx(64f), bottom = canvasPx(96f))) {
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.width(canvasPx(350f)).fillMaxHeight().padding(end = canvasPx(36f))) {
+                Text("PLAYLISTS", style = redesignMono(13f))
+                Spacer(Modifier.height(canvasPx(14f)))
+                issues.forEachIndexed { index, row ->
+                    var focused by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                if (it.isFocused) onSelect(index)
+                            }
+                            .clickable { onSelect(index) }
+                            .padding(vertical = canvasPx(16f), horizontal = canvasPx(8f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (index == selected) Box(Modifier.width(canvasPx(3f)).height(canvasPx(48f)).background(accent))
+                        Spacer(Modifier.width(canvasPx(12f)))
+                        Text(row.number, style = redesignMono(15f, 600, if (index == selected) accent else RedesignMuted), modifier = Modifier.width(canvasPx(40f)))
+                        val art = rememberArtworkBitmap(LocalContext.current, row.games.firstOrNull()?.let { gameArtwork[it.id] }, 96)
+                        Box(Modifier.size(canvasPx(54f), canvasPx(76f)).clip(RoundedCornerShape(canvasPx(3f))).background(Color(0xFF1C1B21))) {
+                            if (art != null) Image(art, row.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        }
+                        Spacer(Modifier.width(canvasPx(14f)))
+                        Column {
+                            Text(row.title, style = redesignTitle(24f, 600, if (index == selected || focused) RedesignText else RedesignMuted), maxLines = 1)
+                            Text("${row.games.size} GAMES", style = redesignMono(13f))
+                        }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                Text("Focus a tab to switch.", style = redesignBody(12f, 500, RedesignMuted))
+                Text("No backing out.", style = redesignBody(12f, 500, RedesignMuted))
             }
-        }
-        Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
-        Column(Modifier.weight(1f).padding(start = canvasPx(24f))) {
-            Text("CONTENTS · ISSUE ${issueNumber(issue, playtime)}", style = redesignMono(13f, 600, accent))
-            Text(issue.title, style = redesignTitle(40f, 700))
-            Text(issue.subtitle, style = redesignBody(16f, 500, RedesignMuted))
-            Spacer(Modifier.height(canvasPx(12f)))
-            if (issue.games.isEmpty()) {
-                Text("This issue has no games yet.", style = redesignBody(18f, 500, RedesignMuted))
-            } else {
-                LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(canvasPx(16f)), verticalArrangement = Arrangement.spacedBy(canvasPx(16f)), modifier = Modifier.weight(1f)) {
+            Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
+            Column(Modifier.weight(1f).padding(start = canvasPx(56f))) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        Text("CONTENTS · ISSUE ${issue.number}", style = redesignMono(13f, 600, accent))
+                        Spacer(Modifier.height(canvasPx(12f)))
+                        Text(issue.title, style = redesignTitle(68f, 700))
+                        Spacer(Modifier.height(canvasPx(12f)))
+                        Text(issue.subtitle, style = redesignBody(20f, 500, RedesignSecondary))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(48f))) {
+                        StatBlock("GAMES", "${issue.games.size}")
+                        StatBlock("LOGGED", formatPlaytime(minutes))
+                        StatBlock("LAST PLAYED", lastPlayedLabel(issue.games, playtime))
+                    }
+                }
+                Spacer(Modifier.height(canvasPx(22f)))
+                RedesignHairline()
+                Spacer(Modifier.height(canvasPx(26f)))
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(40f)),
+                    verticalArrangement = Arrangement.spacedBy(canvasPx(22f)),
+                    modifier = Modifier.weight(1f),
+                ) {
                     itemsIndexed(issue.games, key = { _, game -> game.id }) { index, game ->
-                        val context = LocalContext.current
-                        val art = rememberArtworkBitmap(context, gameArtwork[game.id], 256)
+                        val art = rememberArtworkBitmap(LocalContext.current, gameArtwork[game.id], 256)
                         var focused by remember { mutableStateOf(false) }
+                        val year = gameMetadata[game.id]?.releaseYear
+                        val entry = playtime["game:${game.id}"]
                         Row(
                             Modifier
                                 .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                                .onFocusChanged { focused = it.isFocused }
-                                .redesignFocusLift(focused, 5f, 1.035f)
-                                .clickable { onOpenGame(game) },
-                            verticalAlignment = Alignment.CenterVertically,
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (it.isFocused) focusedGame = game
+                                }
+                                .clickable { onOpenGame(game) }
+                                .padding(bottom = canvasPx(18f)),
                         ) {
-                            Text("%02d".format(index + 1), style = redesignMono(13f, 700, accent))
-                            Spacer(Modifier.width(canvasPx(8f)))
-                            Box(Modifier.width(canvasPx(54f)).height(canvasPx(72f)).clip(RoundedCornerShape(canvasPx(4f))).background(Color(0xFF1C1B21))) {
+                            Box(
+                                Modifier
+                                    .size(canvasPx(104f), canvasPx(144f))
+                                    .redesignFocusLift(focused, 5f, 1.035f)
+                                    .clip(RoundedCornerShape(canvasPx(4f)))
+                                    .border(if (focused) canvasPx(3f) else 0.dp, if (focused) accent else Color.Transparent, RoundedCornerShape(canvasPx(4f)))
+                                    .background(Color(0xFF1C1B21)),
+                            ) {
                                 if (art != null) Image(art, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             }
-                            Spacer(Modifier.width(canvasPx(8f)))
+                            Spacer(Modifier.width(canvasPx(20f)))
                             Column {
-                                Text(game.title, style = redesignTitle(16f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(game.system.label, style = redesignBody(13f, 500, RedesignMuted), maxLines = 1)
+                                Text("%02d".format(index + 1), style = redesignMono(15f, 600, accent))
+                                Spacer(Modifier.height(canvasPx(8f)))
+                                Text(game.title, style = redesignTitle(25f, 600), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Spacer(Modifier.height(canvasPx(10f)))
+                                Text(listOfNotNull(game.system.label, year?.toString()).joinToString(" · "), style = redesignBody(17f, 500, RedesignSecondary), maxLines = 1)
+                                Text(playLine(entry), style = redesignMono(14f))
                             }
                         }
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(24f))) {
-                Text(if (issue.key == "surprise") "Surprise me" else "Play", style = redesignTitle(18f, 700, accent), modifier = Modifier.clickable(onClick = onLaunch))
-                if (issue.playlist != null) Text("Options", style = redesignTitle(18f, 600), modifier = Modifier.clickable(onClick = onOptions))
-            }
         }
+        Row(
+            Modifier.align(Alignment.BottomEnd).padding(bottom = canvasPx(8f)),
+            horizontalArrangement = Arrangement.spacedBy(canvasPx(44f)),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            focusedGame?.let {
+                Text("FOCUSED: ${it.title.uppercase(Locale.US)} · ${it.system.label.uppercase(Locale.US)}", style = redesignMono(14f))
+            }
+            Text("Mark as beaten", style = redesignTitle(24f, 600, RedesignSecondary))
+            Text(
+                if (issue.key == "surprise") "Surprise me" else "Play",
+                style = redesignTitle(24f, 600, RedesignText),
+                modifier = Modifier.clickable { if (issue.key == "surprise") onSurprise() else onLaunch() },
+            )
+        }
+        ModalHints(
+            listOf(
+                ControllerHint("D-pad", "Navigate"),
+                ControllerHint("A", "Details"),
+                ControllerHint("Y", "Options"),
+                ControllerHint("B", "Back to rack"),
+            ),
+            Modifier.align(Alignment.BottomStart),
+        )
     }
 }
 
-private fun issueNumber(issue: RackIssue, playtime: Map<String, PlaytimeEntry>): String {
-    val sessions = issue.games.sumOf { playtime["game:${it.id}"]?.sessions ?: 0 }.coerceAtLeast(1)
-    return "%03d".format(sessions)
+private fun lastPlayedLabel(games: List<GameEntry>, playtime: Map<String, PlaytimeEntry>): String {
+    val last = games.maxOfOrNull { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L } ?: 0L
+    if (last <= 0L) return "Never"
+    val days = ((System.currentTimeMillis() - last) / 86_400_000L).toInt()
+    return when {
+        days <= 0 -> "today"
+        days == 1 -> "yesterday"
+        else -> "${days}d ago"
+    }
+}
+
+private fun playLine(entry: PlaytimeEntry?): String {
+    if (entry == null || entry.sessions <= 0) return "Not played yet"
+    val days = ((System.currentTimeMillis() - entry.lastPlayedEpochMs) / 86_400_000L).toInt()
+    val whenLabel = when {
+        days <= 0 -> "today"
+        days == 1 -> "yesterday"
+        else -> "${days}d ago"
+    }
+    return "${entry.sessions} played · $whenLabel"
 }
 
 private data class CoverTurnPose(val x: Float, val y: Float, val scale: Float, val rotation: Float, val alpha: Float)
@@ -403,7 +699,7 @@ private fun coverTurnPose(turn: Float, returning: Boolean): CoverTurnPose {
             CoverTurnPose(20f + 130f * u, -22f + 12f * u, 1.06f + 0.22f * u, -10f - 58f * u, 1f - u)
         } else {
             val u = t / 0.68f
-            CoverTurnPose(20f * u, -22f * u, 1f + 0.06f * u, -10f * u, u.coerceAtLeast(0.001f).let { if (t == 0f) 1f else it })
+            CoverTurnPose(20f * u, -22f * u, 1f + 0.06f * u, -10f * u, if (t == 0f) 1f else u.coerceAtLeast(0.001f))
         }
     }
 }

@@ -1726,6 +1726,8 @@ fun HomeBackgroundLayer(
     readabilityVeil: Boolean = true,
     /** False pauses the GIF while another opaque page covers this layer. */
     playing: Boolean = true,
+    /** The missing-download line belongs only on Settings, Home background. */
+    showMissingPrompt: Boolean = false,
 ) {
     val context = LocalContext.current
     val customBitmap = background.customImageUri?.let { rememberPhotoBitmap(context, it) }
@@ -1758,7 +1760,7 @@ fun HomeBackgroundLayer(
             // deleted): its bundled still preview, with a small prompt.
             StockWallpaperStill(stockId, Modifier.fillMaxSize())
             if (readabilityVeil) Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
-            Text(
+            if (showMissingPrompt) Text(
                 "Live wallpaper not downloaded. Download it in Settings, Home background.",
                 style = com.overclocked.launcher.controlcenter.mono(10f, 500, Color.White.copy(alpha = 0.7f)),
                 modifier = Modifier

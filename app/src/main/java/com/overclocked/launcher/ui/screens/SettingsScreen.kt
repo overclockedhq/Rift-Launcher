@@ -407,7 +407,6 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("rom_folders", SettingsPage.LIBRARY, "Folders", name = "ROM folders", description = "Link your ROM folder once, detect consoles", keywords = "folder linked systems"),
     SettingEntry("droiddeck_folder", SettingsPage.LIBRARY, "Folders", name = "DroidDeck games folder", description = "Import DroidDeck's .steam files into Steam / PC", keywords = "steam folder"),
     SettingEntry("platforms", SettingsPage.LIBRARY, "Platforms & launching", name = "Platforms", description = "Manage linked platforms", keywords = "manage consoles"),
-    SettingEntry("per_console", SettingsPage.LIBRARY, "Platforms & launching", name = "Per-console settings", description = "Default emulator, drive mode & artwork", keywords = "by console emulator drive"),
     SettingEntry("games_apps", SettingsPage.LIBRARY, "Platforms & launching", name = "Games & apps", description = "Playtime only counts games. Review and toggle each app", keywords = "review apps playtime"),
     SettingEntry("artwork", SettingsPage.LIBRARY, "Artwork & metadata", name = "Artwork", description = "View & scrape game art", keywords = "open scrape"),
     SettingEntry("scrape_all", SettingsPage.LIBRARY, "Artwork & metadata", name = "Scrape all metadata", description = "Descriptions, facts and videos for every game", keywords = "run fetch"),
@@ -5493,14 +5492,19 @@ if (profileDialogOpen) {
                     it.stockUri == StockWallpapers.normalize(homeBackground.gifUri)
                 } ?: stockWallpapers.firstOrNull())
                 onApplyTargetChange(BackgroundTarget.BOTH)
-                firstWallpaperFocus.requestFocus()
+                // Glass redesign attaches its own first tile. The legacy
+                // requester is only on the old dialog, so requesting it
+                // here crashed every Glass open with "not initialized".
+                if (!com.overclocked.launcher.ui.theme.isGlassTheme()) {
+                    runCatching { firstWallpaperFocus.requestFocus() }
+                }
             }
         }
         HouseDialog(
             onDismissRequest = { onBackgroundDialogOpenChange( false) },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            if (com.overclocked.launcher.ui.theme.isGlassTheme()) HomeBackgroundRedesign(
+            if (com.overclocked.launcher.ui.theme.isGlassTheme()) Box(Modifier.fillMaxSize()) { HomeBackgroundRedesign(
                 homeBackground = homeBackground,
                 lockBackground = lockBackground,
                 wallpapers = stockWallpapers,
@@ -5532,7 +5536,7 @@ if (profileDialogOpen) {
                 onPickGif = onPickBackgroundGif,
                 onRemoveGif = onRemoveBackgroundGif,
                 onDelete = { wallpaperDeleteTarget = it },
-            )
+            ) }
             if (!com.overclocked.launcher.ui.theme.isGlassTheme()) Box(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
@@ -7248,7 +7252,7 @@ private fun HomePreviewCard(background: HomeBackground) {
             .height(150.dp)
             .clip(RoundedCornerShape(16.dp))
     ) {
-        HomeBackgroundLayer(background = background, modifier = Modifier.fillMaxSize())
+        HomeBackgroundLayer(background = background, modifier = Modifier.fillMaxSize(), showMissingPrompt = true)
         Column(modifier = Modifier.fillMaxSize().padding(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

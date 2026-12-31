@@ -614,6 +614,9 @@ fun LibraryScreen(
             libraryFocusManager.clearFocus()
             libFocusLog("shelf open: body focus cleared for detail claim")
             shelfProgress.animateTo(1f, tween(600, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
+            // The enter must finish fully opaque. A cancelled
+            // tween used to leave the page ghosted over the wallpaper.
+            if (detailGame != null) shelfProgress.snapTo(1f)
         }
     }
     // B / third Y / backdrop tap: reverse the shift, then clear.
@@ -892,7 +895,7 @@ fun LibraryScreen(
                 )
             }
     ) {
-        val canvasScale = min(maxWidth.value / 1920f, maxHeight.value / 1080f)
+        val canvasScale = com.overclocked.launcher.ui.components.rememberFit()
         CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides canvasScale) {
         // Note 9: the topmost layer owns focus. While a
         // console, collection, game detail or menu sits
@@ -913,19 +916,20 @@ fun LibraryScreen(
                 .focusGroup()
         ) {
         val glassLibrary = isGlassTheme(LocalRiftTheme.current)
-        val hazeOn = glassLibrary && overlaySystem == null && !coverDetailOpen && (
+        val hazeOn = glassLibrary && overlaySystem == null && !coverDetailOpen && !shelfOpen && fullDetailGame == null && (
             allGamesActive || listActive || playlistsActive || coverFlowActive ||
                 subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS
             )
         if (hazeOn) {
+            val haze = if (coverFlowActive) {
+                listOf(Color(0x66121116), Color(0x73121116), Color(0x8C121116))
+            } else {
+                listOf(Color(0xD6121116), Color(0xE8121116), Color(0xF2121116))
+            }
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            listOf(Color(0xD6121116), Color(0xE8121116), Color(0xF2121116)),
-                        )
-                    )
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(haze))
             )
         }
         if (coverFlowActive) {
@@ -991,8 +995,8 @@ fun LibraryScreen(
                 columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 20.dp, top = com.overclocked.launcher.ui.components.canvasPx(174f), bottom = bottomClearance),
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    .padding(start = com.overclocked.launcher.ui.components.canvasPx(64f), end = com.overclocked.launcher.ui.components.canvasPx(64f), top = com.overclocked.launcher.ui.components.canvasPx(196f)),
+                horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(56f)),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 items(listGames.size) { index ->
@@ -1005,23 +1009,37 @@ fun LibraryScreen(
                             .onFocusChanged { focused = it.isFocused }
                             .background(if (focused) LocalAccentColor.current.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable { detailGame = game }
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(16f))
+                            .height(com.overclocked.launcher.ui.components.canvasPx(118f)),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (focused) Box(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(3f)).height(com.overclocked.launcher.ui.components.canvasPx(72f)).background(LocalAccentColor.current))
                         Text("%02d".format(index + 1), style = com.overclocked.launcher.controlcenter.mono(13f, 700, LocalAccentColor.current))
                         Spacer(Modifier.width(12.dp))
                         val art = com.overclocked.launcher.ui.components.rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameArtwork[game.id], 128)
-                        Box(Modifier.size(42.dp, 56.dp).background(Color(0xFF1C1B21))) {
+                        Box(Modifier.size(com.overclocked.launcher.ui.components.canvasPx(60f), com.overclocked.launcher.ui.components.canvasPx(84f)).background(Color(0xFF1C1B21))) {
                             if (art != null) androidx.compose.foundation.Image(art, game.title, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
                         }
                         Spacer(Modifier.width(12.dp))
                         Column {
-                            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(18f, 700, Color(0xFFF2F0F5)), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${game.system.label}  ${played}m", style = com.overclocked.launcher.controlcenter.sans(13f, 500, LocalAccentColor.current), maxLines = 1)
+                            Text(game.title, style = com.overclocked.launcher.ui.components.redesignTitle(28f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(game.system.label, style = com.overclocked.launcher.ui.components.redesignBody(16f, 500, LocalAccentColor.current), maxLines = 1)
+                            Text("${played}m", style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, Color(0xFF9A98A6)), maxLines = 1)
                         }
                     }
                 }
             }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(72.dp)
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color.Transparent, Color(0xFF121116)),
+                        ),
+                    ),
+            )
             LaunchedEffect(listActive) { runCatching { listFocus.requestFocus() } }
         } else if (listActive) {
             val listGames = remember(games) { games.sortedBy { it.title.lowercase() } }
@@ -1103,8 +1121,8 @@ fun LibraryScreen(
                 hiddenGames = hiddenGames,
                 onUnhideGame = onUnhideGame,
                 pickerSession = pickerSession,
-                topPadding = if (isGlassTheme(LocalRiftTheme.current)) com.overclocked.launcher.ui.components.canvasPx(174f) else 96.dp,
-                bottomClearance = bottomClearance + if (isGlassTheme(LocalRiftTheme.current)) 36.dp else 0.dp,
+                topPadding = if (isGlassTheme(LocalRiftTheme.current)) com.overclocked.launcher.ui.components.canvasPx(196f) else 96.dp,
+                bottomClearance = if (isGlassTheme(LocalRiftTheme.current)) 8.dp else bottomClearance,
                 onTileBounds = { system, rect ->
                     tileBounds = tileBounds + (system.name to rect)
                 },
@@ -1145,6 +1163,7 @@ fun LibraryScreen(
                 onBack = { playlistsView = false },
                 installedApps = installedApps,
                 onLaunchGame = onLaunchGame,
+                onOpenGame = { detailGame = it },
                 onOpenCollection = { openCollection = it },
                 onCloseCollection = { openCollection = null },
                 onCreatePlaylist = onCreatePlaylist,
@@ -1154,8 +1173,49 @@ fun LibraryScreen(
                 onRegisterEntryClaim = { subViewEntryClaim = it },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 20.dp, top = if (isGlassTheme(LocalRiftTheme.current)) com.overclocked.launcher.ui.components.canvasPx(174f) else 96.dp, bottom = bottomClearance)
+                    .padding(top = if (isGlassTheme(LocalRiftTheme.current)) com.overclocked.launcher.ui.components.canvasPx(196f) else 96.dp)
             )
+        } else if (isGlassTheme(LocalRiftTheme.current) && (subTab == LibrarySubTab.MILESTONES || subTab == LibrarySubTab.ACHIEVEMENTS)) {
+            // These pages own a weighted card grid. Nesting that grid in a
+            // LazyVerticalGrid item gives it unbounded height, so the cards
+            // measure to zero while the stats above them still draw.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = com.overclocked.launcher.ui.components.canvasPx(196f)),
+            ) {
+                if (subTab == LibrarySubTab.MILESTONES) {
+                    com.overclocked.launcher.ui.components.MilestonesTab(
+                        playtime = playtime,
+                        games = games,
+                        beatenGameIds = beatenGameIds,
+                        gameArtwork = gameArtwork,
+                        gameHeroArtwork = gameHeroArtwork,
+                        gameLogoArtwork = gameLogoArtwork,
+                        milestoneStates = milestoneStates,
+                        capturesCount = milestoneCapturesCount,
+                        comebackGameIds = milestoneComebackGames,
+                        gameFirstSeen = gameFirstSeen,
+                        trackingStartMs = milestoneTrackingStartMs,
+                        onRequestCapturesAccess = onRequestCapturesAccess,
+                        onRegisterEntryClaim = { subViewEntryClaim = it },
+                        onOpenAccounts = onOpenAccounts,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    com.overclocked.launcher.ui.components.AchievementsTab(
+                        games = games,
+                        gameArtwork = gameArtwork,
+                        gameHeroArtwork = gameHeroArtwork,
+                        gameLogoArtwork = gameLogoArtwork,
+                        playtime = playtime,
+                        focusGameId = achievementsFocusGameId,
+                        onFocusConsumed = onAchievementsFocusConsumed,
+                        onRegisterEntryClaim = { subViewEntryClaim = it },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         } else {
         LazyVerticalGrid(
             state = libraryGridState,
@@ -1281,7 +1341,7 @@ fun LibraryScreen(
                                 if (romStorageWaiting) {
                                     "Your ROM folder is linked, but its storage isn't ready yet " +
                                         "(the SD card can take a bit to mount after a restart). " +
-                                        "Your library is kept as-is and will refresh on its own — " +
+                                        "Your library is kept as-is and will refresh on its own. " +
                                         "no need to relink anything."
                                 } else {
                                     "Link one parent ROM folder above and its subfolders are matched " +
@@ -1318,7 +1378,7 @@ fun LibraryScreen(
                                 if (romStorageWaiting) {
                                     "Your ROM folder is linked, but its storage isn't ready yet " +
                                         "(the SD card can take a bit to mount after a restart). " +
-                                        "The library will refresh on its own — no need to relink anything."
+                                        "The library will refresh on its own. No need to relink anything."
                                 } else {
                                     "Your linked folders contain no game files the launcher recognises. " +
                                         "Check the folder contents, or tap Rescan above."
@@ -1634,11 +1694,30 @@ fun LibraryScreen(
         }
         val useCombinedTabs = isGlassTheme(LocalRiftTheme.current)
         if (!coverDetailOpen && !shelfOpen && overlaySystem == null && useCombinedTabs) {
+            val headerTitle = when {
+                subTab == LibrarySubTab.MILESTONES -> "Milestones"
+                subTab == LibrarySubTab.ACHIEVEMENTS -> "Achievements"
+                playlistsView -> "Playlists"
+                libraryViewMode == GamesViewMode.LIST -> "List"
+                libraryViewMode == GamesViewMode.COVER_FLOW -> "Cover Flow"
+                else -> "Games"
+            }
+            val headerSubtitle = when {
+                subTab == LibrarySubTab.MILESTONES -> "Your history, one milestone at a time"
+                subTab == LibrarySubTab.ACHIEVEMENTS -> "RetroAchievements"
+                playlistsView -> "Every playlist is an issue"
+                libraryViewMode == GamesViewMode.LIST -> "Every game, A to Z"
+                libraryViewMode == GamesViewMode.COVER_FLOW -> "Box art, one cover at a time"
+                else -> "Consoles in your library"
+            }
             com.overclocked.launcher.ui.components.GamesTopBar(
                 section = gamesSection,
                 view = gamesView,
                 viewsDimmed = subTab != LibrarySubTab.GAMES,
                 focusRequester = gamesPillFocus,
+                title = headerTitle,
+                subtitle = headerSubtitle,
+                onDown = { claimEntry() },
                 onSection = { index ->
                     subTab = when (index) {
                         1 -> LibrarySubTab.MILESTONES
@@ -2040,11 +2119,11 @@ fun LibraryScreen(
                 gameMetadata = gameMetadata,
                 beatenGameIds = beatenGameIds,
                 emptyText = if (userPlaylist != null)
-                    "Nothing here yet. Add games from a game's detail menu (${controllerKeyName("Y", LocalControllerType.current)}) — \"Add to playlist\"."
+                    "Nothing here yet. Add games from a game's detail menu (${controllerKeyName("Y", LocalControllerType.current)}), Add to playlist."
                 else if (collection.key == "favorites")
-                    "Nothing here yet — press ${controllerKeyName("Y", LocalControllerType.current)} on a game or app to favorite it."
+                    "Nothing here yet. Press ${controllerKeyName("Y", LocalControllerType.current)} on a game or app to favorite it."
                 else
-                    "Nothing here yet — play a game and it'll show up.",
+                    "Nothing here yet. Play a game and it will show up.",
                 suspended = shelfOpen || fullDetailGame != null || menuGame != null,
                 onSelectCollection = { openCollection = it },
                 onOpenGame = { game ->
@@ -2489,8 +2568,8 @@ internal fun RecommendedDriverChips(
                         dlLog("consumed ${task.status} ${task.id} finishedAt=${task.finishedAtMs}; toast fired")
                         Toast.makeText(
                             menuContext,
-                            if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift — import it in $consoleDefaultEmulator's driver manager"
-                            else "Download failed — check the connection and try again",
+                            if (task.status == DownloadManager.Status.DONE) "Saved ${asset.name} to Downloads/Rift. Import it in $consoleDefaultEmulator's driver manager"
+                            else "Download failed. Check the connection and try again",
                             Toast.LENGTH_LONG
                         ).show()
                     } else {

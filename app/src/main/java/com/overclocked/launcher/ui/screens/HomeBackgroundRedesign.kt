@@ -93,6 +93,7 @@ internal fun HomeBackgroundRedesign(
     }
     val preview = previewWallpaper
     Column(Modifier.fillMaxSize().background(Color(0xFF121116)).padding(canvasPx(48f))) {
+        // Dialog must give this page a bounded height or the wallpaper grid crashes.
         RedesignUnderlineTabs(listOf("Stock live wallpapers", "Colors & custom"), section, { section = it }, modifier = Modifier.align(Alignment.CenterHorizontally))
         Spacer(Modifier.height(canvasPx(16f)))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(24f))) {

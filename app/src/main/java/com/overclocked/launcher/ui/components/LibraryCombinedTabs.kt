@@ -75,12 +75,22 @@ private val TabInactive = Color(0xFFA9A7B5)
  */
 val LocalCanvasScale = compositionLocalOf<Float?> { null }
 
+/**
+ * Screen fit for the 1920x1080 mockup canvas. Sally's PNGs and the
+ * prototype are that size, so an element that is X% of the mockup
+ * stays X% of the screen. UI size already multiplies [LocalDensity],
+ * so this scale is the screen proportion and the density is the
+ * UI-size multiplier.
+ */
 @Composable
-fun canvasScale(): Float {
+fun rememberFit(): Float {
     LocalCanvasScale.current?.let { return it }
     val config = LocalConfiguration.current
     return min(config.screenWidthDp / CanvasWidthPx, config.screenHeightDp / CanvasHeightPx)
 }
+
+@Composable
+fun canvasScale(): Float = rememberFit()
 
 /**
  * Two columns on any landscape handheld, including every 16:9

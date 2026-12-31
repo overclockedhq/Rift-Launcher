@@ -755,7 +755,8 @@ fun ShelfShiftDetail(
         Box(
             Modifier
                 .fillMaxSize()
-                .graphicsLayer { alpha = p }
+                .background(Color(0xFF121116))
+                .graphicsLayer { alpha = if (p >= 0.999f) 1f else p }
                 .pointerInput(Unit) { detectTapGestures { requestClose() } }
         ) {
             if (boxArt != null) {
@@ -766,7 +767,7 @@ fun ShelfShiftDetail(
                 )
             }
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
-            Box(Modifier.fillMaxSize().background(OverclockedColors.Background.copy(alpha = 0.35f)))
+            Box(Modifier.fillMaxSize().background(Color(0xFF121116).copy(alpha = 0.72f)))
         }
 
         // Tall box-art column: 23.5% of the frame width, full
@@ -1066,9 +1067,12 @@ fun ShelfShiftDetail(
                             .fillMaxWidth()
                             .padding(start = unit * 2.8f, end = unit * 2.6f, bottom = unit * 0.8f)
                             .clip(RoundedCornerShape(unit * 1.2f))
-                            .background(Color.Black)
+                            .background(Color(0xFF1C1B21))
                             .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(unit * 1.2f))
                     ) {
+                        if (boxArt != null) {
+                            Image(boxArt, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        }
                         GamePreviewVideo(url = video, gameId = game.id, modifier = Modifier.fillMaxSize())
                         Box(
                             Modifier.fillMaxSize().background(
@@ -1742,7 +1746,7 @@ private fun ShelfMilestoneRow(
             when {
                 done -> "✓"
                 inProgress -> "${(state.progressFraction * 100).roundToInt()}%"
-                else -> "—"
+                else -> "Locked"
             },
             style = sans(
                 u * 1.22f, 800,
@@ -1907,16 +1911,10 @@ private fun ShelfOptions(
             .verticalScroll(scrollState)
             .padding(top = unit * 5.9f, end = unit * 1.4f, bottom = unit * 1.2f)
     ) {
-        Text(
-            "OPTIONS  ·  ${game.system.label.uppercase()}",
-            style = mono(u * 1.05f, 800, coral2, spacingEm = 0.26f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(unit * 0.5f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 game.title,
-                style = riftTitle(u * 2.5f, 800, OverclockedColors.TextPrimary, lineHeight = 1.05f),
+                style = riftTitle(u * 3.4f, 700, OverclockedColors.TextPrimary, lineHeight = 1.05f),
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
             )
@@ -2085,15 +2083,17 @@ internal fun <T> ShelfChipRow(
     val accent = LocalAccentColor.current
     val coral2 = androidx.compose.ui.graphics.lerp(accent, Color.White, 0.72f)
     val u = unit.value
-    val driveChips = label.contains("Drive", ignoreCase = true) || label.contains("profile", ignoreCase = true)
-    val chipShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneChipShape else RoundedCornerShape(999.dp)
-    val rowShape = if (driveChips) com.overclocked.launcher.ui.theme.ClusterTuneCardShape else RoundedCornerShape(unit * 1.2f)
+    var rowFocused by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Color(0xFF1A1A22).copy(alpha = 0.70f), rowShape)
-            .border(1.dp, Color.White.copy(alpha = 0.11f), rowShape)
-            .padding(horizontal = unit * 1.3f, vertical = unit * 0.9f),
+            .onFocusChanged { rowFocused = it.hasFocus }
+            .background(if (rowFocused) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .drawBehind {
+                if (rowFocused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
+            }
+            .padding(horizontal = unit * 1.3f, vertical = unit * 1.1f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column {
@@ -2109,35 +2109,25 @@ internal fun <T> ShelfChipRow(
             options.forEachIndexed { index, (text, value) ->
                 val isSelected = value == selected
                 var focused by remember { mutableStateOf(false) }
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.overclocked.launcher.ui.theme.LocalFocusOutlineStyle provides com.overclocked.launcher.data.FocusOutlineStyle.CORNERS
+                ) {
                 Box(
                     Modifier
                         .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
-                        .graphicsLayer {
-                            val s = if (focused) 1.06f else 1f
-                            scaleX = s; scaleY = s
-                        }
-                        .then(
-                            if (isSelected) Modifier.glow(accent.copy(alpha = 0.35f), unit * 1f, chipShape)
-                            else Modifier
-                        )
-                        .background(
-                            if (isSelected) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f),
-                            chipShape
-                        )
-                        .border(
-                            1.dp,
-                            when {
-                                focused -> Color.White
-                                isSelected -> accent
-                                else -> Color.White.copy(alpha = 0.16f)
-                            },
-                            chipShape
-                        )
-                        .clip(chipShape)
                         .onFocusChanged { focused = it.isFocused }
-                        .focusOutline()
+                        .focusOutline(cornerRadius = 4.dp, outset = 3.dp)
                         .clickable { onSelect(value) }
                         .padding(horizontal = unit * 1.2f, vertical = unit * 0.6f)
+                        .drawBehind {
+                            if (isSelected) {
+                                drawRect(
+                                    accent,
+                                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 2.dp.toPx()),
+                                    size = androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx()),
+                                )
+                            }
+                        }
                 ) {
                     Text(
                         text,
@@ -2147,6 +2137,7 @@ internal fun <T> ShelfChipRow(
                         ),
                         maxLines = 1
                     )
+                }
                 }
             }
         }
@@ -2175,23 +2166,19 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
     val highlighted = focused || data.active
     Row(
         modifier
-            .background(if (highlighted) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .background(if (highlighted) accent.copy(alpha = 0.14f) else Color.Transparent)
             .drawBehind {
                 if (focused) {
-                    // Keep the accent bar inside the corner-bracket focus mark.
-                    val inset = 5.dp.toPx()
                     drawRect(
                         accent,
-                        topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
-                        size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height - inset * 2f),
+                        size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height),
                     )
                 }
                 drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
             }
             .onFocusChanged { focused = it.isFocused }
-            .focusOutline()
             .clickable(onClick = data.onClick)
-            .padding(horizontal = unit * 1.3f, vertical = unit * 1.1f),
+            .padding(horizontal = unit * 1.3f, vertical = unit * 1.35f),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -2202,7 +2189,7 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
         Spacer(Modifier.width(unit * 0.9f))
         Text(
             data.label,
-            style = sans(u * 1.35f, 700, if (data.danger) coral2 else OverclockedColors.TextPrimary),
+            style = sans(u * 1.35f, 500, if (data.danger) Color(0xFFE07A72) else OverclockedColors.TextPrimary),
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (data.value != null) {
