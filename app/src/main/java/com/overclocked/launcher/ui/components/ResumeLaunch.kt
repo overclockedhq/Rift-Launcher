@@ -10,11 +10,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.overclocked.launcher.data.ResumeMath
@@ -247,9 +250,7 @@ internal object ResumeLaunch {
         val s0 = if (geo.w > 0f) start.width / geo.w else 1f
         val radius = SplitEdgeFracture.lerp(geo.radius * s0, 0f, ex)
 
-        home?.let {
-            drawImage(it, dstSize = IntSize(screen.width.roundToInt(), screen.height.roundToInt()))
-        }
+        home?.let { drawFrozenHome(it, screen, homeT, unit) }
         drawRect(Color(0xFF0C0A10), alpha = 0.64f * homeT)
 
         val card = Path().apply {
@@ -293,18 +294,27 @@ internal object ResumeLaunch {
             if (cover != null && contentAlpha < 1f) {
                 drawRect(Color(0xFF17151C).copy(alpha = 1f - contentAlpha), topLeft = Offset(x, y), size = Size(w, h))
             }
-            val edgeAlpha = (0.25f + 0.55f * split) * flare * (1f - flood * 0.35f)
-            if (edgeAlpha > 0.01f) {
-                drawRoundRect(
-                    color = colors.Energy.copy(alpha = 0.35f * edgeAlpha),
-                    topLeft = Offset(x, y),
-                    size = Size(w, h),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius),
-                    style = Stroke(width = SplitEdgeFracture.lerp(35f, 150f, ex) * unit * 0.35f),
+            if (contentAlpha > 0.001f) {
+                val seepGeo = SplitEdgeFracture.Geometry(
+                    geo.lines, geo.shards, geo.perimeter, geo.tier, w, h, radius, unit,
+                )
+                with(SplitEdgeFracture) {
+                    drawSeep(seepGeo, colors.Energy, contentAlpha, 0.55f, focus0, x, y)
+                }
+            }
+            val edgeOpacity = flare * (1f - flood * 0.35f)
+            if (edgeOpacity > 0.01f) {
+                drawInsetEdge(
+                    x, y, w, h, radius,
+                    colors.Energy,
+                    blurPx = SplitEdgeFracture.lerp(35f, 150f, ex) * unit,
+                    spreadPx = SplitEdgeFracture.lerp(2f, 100f, flood) * unit,
+                    mix = 0.25f + 0.55f * split,
+                    opacity = edgeOpacity,
                 )
             }
             if (flood > 0f) {
-                drawRect(veilBrush(colors.Energy, w, h), topLeft = Offset(x, y), size = Size(w, h), alpha = flood)
+                drawFlood(colors.Energy, x, y, w, h, flood)
             }
         }
 
@@ -344,6 +354,8 @@ internal object ResumeLaunch {
             val edge = Path()
             val wide = Path()
             val core = Path()
+            val outerLip = Path()
+            val innerLip = Path()
             fun addLine(line: SplitEdgeFracture.Line, anchors: List<Anchor>, f: Float, bridge: Boolean) {
                 if (f <= 0.001f) return
                 val m = mappedLine(line, anchors, f)
@@ -355,6 +367,32 @@ internal object ResumeLaunch {
                 wide.addPath(SplitEdgeFracture.ribbon(m, if (main) 1.65f * (1f + 0.9f * split) else 1.65f * (1f + 0.3f * split), 1f))
                 edge.addPath(SplitEdgeFracture.ribbon(m, if (main) 0.38f else 0.3f, 1f))
                 core.addPath(SplitEdgeFracture.ribbon(m, if (main) 0.52f * (1f + split) else 0.34f, 1f))
+                if (main && split > 0.001f) {
+                    val part = SplitEdgeFracture.partial(m, f)
+                    val left = ArrayList<SplitEdgeFracture.Pt>(part.points.size)
+                    val right = ArrayList<SplitEdgeFracture.Pt>(part.points.size)
+                    for (j in part.points.indices) {
+                        val p = part.points[j]
+                        val a = part.points[max(0, j - 1)]
+                        val b = part.points[min(part.points.lastIndex, j + 1)]
+                        val dx = b.x - a.x
+                        val dy = b.y - a.y
+                        val n = hypot(dx, dy).let { if (it == 0f) 1f else it }
+                        val off = part.widths[j] * (0.8f + 1.35f * split)
+                        left += SplitEdgeFracture.Pt(p.x - dy / n * off, p.y + dx / n * off)
+                        right += SplitEdgeFracture.Pt(p.x + dy / n * off, p.y - dx / n * off)
+                    }
+                    fun lipLine(pts: List<SplitEdgeFracture.Pt>, scale: Float): SplitEdgeFracture.Line {
+                        val dist = FloatArray(pts.size)
+                        for (i in 1 until pts.size) {
+                            dist[i] = dist[i - 1] + hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+                        }
+                        val widths = FloatArray(part.widths.size) { i -> part.widths[i] * scale }
+                        return SplitEdgeFracture.Line(pts, widths, dist, dist.lastOrNull()?.coerceAtLeast(0.0001f) ?: 1f, 0f, 1f, "lip", scale)
+                    }
+                    outerLip.addPath(SplitEdgeFracture.ribbon(lipLine(left, 0.17f), 1f))
+                    innerLip.addPath(SplitEdgeFracture.ribbon(lipLine(right, 0.12f), 1f))
+                }
             }
             geo.lines.forEachIndexed { i, line ->
                 addLine(line, prepared.anchors[i], SplitEdgeFracture.lineProgress(line, 1f), false)
@@ -370,6 +408,10 @@ internal object ResumeLaunch {
             drawPath(edge, colors.Edge.copy(alpha = 0.8f * crackAlpha))
             drawPath(wide, colors.Energy.copy(alpha = SplitEdgeFracture.lerp(focus0, 1f, flare) * crackAlpha))
             drawPath(core, colors.Hot.copy(alpha = SplitEdgeFracture.lerp(focus0, 1f, flare) * crackAlpha))
+            if (split > 0.001f) {
+                drawPath(outerLip, colors.Edge.copy(alpha = 0.65f * split * crackAlpha))
+                drawPath(innerLip, colors.Edge.copy(alpha = 0.45f * split * crackAlpha))
+            }
 
             val ru = SplitEdgeFracture.clamp(ms / 250f)
             val ra = sin(PI.toFloat() * ru) * crackAlpha
@@ -416,11 +458,103 @@ internal object ResumeLaunch {
         }
         val reveal = phase(ms, 650f, 880f, Reveal)
         if (reveal > 0f) {
-            drawRect(Color(0xFF121116), alpha = reveal)
             drawRect(
                 veilBrush(colors.Energy, screen.width, screen.height),
                 alpha = (1f - reveal) * veilIn.coerceAtLeast(if (ms >= 620f) 1f else veilIn),
             )
+        }
+    }
+
+    private fun DrawScope.drawFrozenHome(home: ImageBitmap, screen: Size, homeT: Float, unit: Float) {
+        val scale = 1f - 0.035f * homeT
+        val dw = (screen.width * scale).roundToInt().coerceAtLeast(1)
+        val dh = (screen.height * scale).roundToInt().coerceAtLeast(1)
+        val dx = ((screen.width - dw) / 2f).roundToInt()
+        val dy = ((screen.height - dh) / 2f).roundToInt()
+        val blur = 2f * homeT * unit
+        if (blur > 0.05f) {
+            val drawn = runCatching {
+                drawIntoCanvas { canvas ->
+                    val node = android.graphics.RenderNode("diveHome")
+                    node.setPosition(dx, dy, dx + dw, dy + dh)
+                    node.setRenderEffect(
+                        android.graphics.RenderEffect.createBlurEffect(
+                            blur, blur, android.graphics.Shader.TileMode.CLAMP,
+                        ),
+                    )
+                    val recording = node.beginRecording(dw, dh)
+                    recording.drawBitmap(
+                        home.asAndroidBitmap(),
+                        null,
+                        android.graphics.Rect(0, 0, dw, dh),
+                        android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG),
+                    )
+                    node.endRecording()
+                    canvas.nativeCanvas.drawRenderNode(node)
+                }
+            }.isSuccess
+            if (drawn) return
+        }
+        drawImage(
+            home,
+            dstOffset = IntOffset(dx, dy),
+            dstSize = IntSize(dw, dh),
+        )
+    }
+
+    private fun DrawScope.drawInsetEdge(
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        radius: Float,
+        accent: Color,
+        blurPx: Float,
+        spreadPx: Float,
+        mix: Float,
+        opacity: Float,
+    ) {
+        val inset = Path().apply {
+            addRoundRect(
+                androidx.compose.ui.geometry.RoundRect(
+                    x, y, x + w, y + h,
+                    androidx.compose.ui.geometry.CornerRadius(radius, radius),
+                ),
+            )
+        }
+        // CSS box-shadow blur radius is twice the Gaussian sigma.
+        val sigma = (blurPx / 2f).coerceAtLeast(0.4f)
+        with(SplitEdgeFracture) {
+            drawGlowStroke(inset, accent, max(1f, spreadPx * 2f), mix * opacity, sigma)
+        }
+    }
+
+    private fun DrawScope.drawFlood(accent: Color, x: Float, y: Float, w: Float, h: Float, flood: Float) {
+        val inner = 0.45f * (1f - flood)
+        drawIntoCanvas { canvas ->
+            val checkpoint = canvas.nativeCanvas.saveLayer(x, y, x + w, y + h, null)
+            drawRect(
+                veilBrush(accent, w, h),
+                topLeft = Offset(x, y),
+                size = Size(w, h),
+                alpha = flood,
+            )
+            val mask = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                shader = android.graphics.RadialGradient(
+                    x + w * 0.5f,
+                    y + h * 0.5f,
+                    max(w, h) * 0.5f,
+                    intArrayOf(
+                        android.graphics.Color.argb((flood * 255f).roundToInt().coerceIn(0, 255), 0, 0, 0),
+                        android.graphics.Color.BLACK,
+                    ),
+                    floatArrayOf(inner, 1f),
+                    android.graphics.Shader.TileMode.CLAMP,
+                )
+                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN)
+            }
+            canvas.nativeCanvas.drawRect(x, y, x + w, y + h, mask)
+            canvas.nativeCanvas.restoreToCount(checkpoint)
         }
     }
 }

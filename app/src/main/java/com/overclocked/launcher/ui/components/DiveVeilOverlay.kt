@@ -170,7 +170,7 @@ private class VeilHost(context: Context, accentArgb: Int) :
             Canvas(Modifier.fillMaxSize()) {
                 if (live == null) return@Canvas
                 live.diveElapsedMs = ms
-                val unit = size.width / 1920f
+                val unit = if (live.diveUnit > 0.01f) live.diveUnit else size.width / 1920f
                 drawLaunchScene(live, riftResumePalette(androidx.compose.ui.graphics.Color(accentArgb)), unit)
             }
         }

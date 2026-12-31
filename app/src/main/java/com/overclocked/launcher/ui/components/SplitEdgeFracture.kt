@@ -573,7 +573,7 @@ internal object SplitEdgeFracture {
         }
     }
 
-    private fun DrawScope.drawSeep(
+    fun DrawScope.drawSeep(
         geo: Geometry,
         accent: Color,
         appear: Float,
@@ -628,6 +628,15 @@ internal object SplitEdgeFracture {
         }
     }
 
+    /**
+     * SVG feGaussianBlur stdDeviation is a Gaussian sigma. Android's
+     * BlurMaskFilter takes a radius, and Skia converts that radius with
+     * sigma = 0.57735 * radius + 0.5. Pass the prototype sigma through
+     * this so the crack glow matches the filter.
+     */
+    fun maskRadius(sigma: Float): Float =
+        ((sigma - 0.5f) / 0.57735f).coerceAtLeast(0.35f)
+
     fun DrawScope.drawGlow(path: Path, color: Color, alpha: Float, blur: Float) {
         if (alpha <= 0.001f) return
         if (blur > 0.4f && Build.VERSION.SDK_INT >= 31) {
@@ -635,7 +644,7 @@ internal object SplitEdgeFracture {
                 val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                     this.color = color.copy(alpha = alpha).toArgb()
                     style = android.graphics.Paint.Style.FILL
-                    maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+                    maskFilter = BlurMaskFilter(maskRadius(blur), BlurMaskFilter.Blur.NORMAL)
                 }
                 canvas.nativeCanvas.drawPath(path.asAndroidPath(), paint)
             }
@@ -655,7 +664,7 @@ internal object SplitEdgeFracture {
                     strokeWidth = width
                     strokeCap = android.graphics.Paint.Cap.ROUND
                     strokeJoin = android.graphics.Paint.Join.ROUND
-                    maskFilter = BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL)
+                    maskFilter = BlurMaskFilter(maskRadius(blur), BlurMaskFilter.Blur.NORMAL)
                 }
                 canvas.nativeCanvas.drawPath(path.asAndroidPath(), paint)
             }

@@ -218,6 +218,7 @@ class ResumeUiState {
     var diveRadiusPx by mutableStateOf(12f)
     var diveUnit by mutableStateOf(1f)
     var diveFocus0 by mutableStateOf(1f)
+    var diveCapturing by mutableStateOf(false)
     var diveHome by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     var diveArt by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
     var diveOverlayLive by mutableStateOf(false)
@@ -474,6 +475,12 @@ fun RunningIndicator(
     val resumeState = LocalResumeUi.current
     var visible by remember { mutableStateOf(true) }
     val closing = resumeState?.indicatorClosing(targetKey, packageName) == true
+    val diveSource = resumeState != null &&
+        (resumeState.diveCapturing || resumeState.diveActive) &&
+        (
+            (targetKey != null && targetKey == resumeState.diveTargetKey) ||
+                (targetKey == null && seed.isNotBlank() && seed == resumeState.diveSeed)
+            )
     val density = androidx.compose.ui.platform.LocalDensity.current
     val unit = canvasScale() * density.density
     ResumeFrameClock.ensure()
@@ -590,6 +597,7 @@ fun RunningIndicator(
                     with(density) { (h + pad * 2f).toDp() },
                 ),
         ) {
+            if (diveSource && preview == null) return@Canvas
             if (!visible && preview == null) return@Canvas
             val geo = SplitEdgeFracture.geometry(w, h, radius, tier, itemSeed, unit)
             SplitEdgeFracture.drawIdle(
@@ -703,7 +711,7 @@ fun ResumeDiveOverlay(state: ResumeUiState) {
     if (state.diveOverlayLive) return
     val colors = rememberRiftResumeColors()
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val unit = canvasScale() * density.density
+    val unit = if (state.diveUnit > 0.01f) state.diveUnit else canvasScale() * density.density
     Box(
         modifier = Modifier
             .fillMaxSize()

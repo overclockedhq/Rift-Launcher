@@ -1096,9 +1096,10 @@ fun LauncherApp(
 
     /** Abort a dive that has not fired yet (Home / Back mid-dive). */
     fun cancelDive() {
-        if (!resumeUi.diveActive || resumeUi.diveFired) return
+        if ((!resumeUi.diveActive && !resumeUi.diveCapturing) || resumeUi.diveFired) return
         com.overclocked.launcher.ui.components.DiveVeilOverlay.hide()
         resumeUi.diveActive = false
+        resumeUi.diveCapturing = false
         resumeUi.diveHolding = false
         resumeUi.diveTargetKey = null
         resumeUi.diveBounds = null
@@ -4722,7 +4723,7 @@ fun LauncherApp(
     }
 
     fun startResumeDive(targetKey: String, pkg: String, game: GameEntry?) {
-        if (resumeUi.diveActive) return
+        if (resumeUi.diveActive || resumeUi.diveCapturing) return
         val session = resumeUi.session ?: return
         ResumeDiagnostics.record(
             "dive-start",
@@ -4739,7 +4740,8 @@ fun LauncherApp(
                 ?: resumeUi.tileBounds["app:$pkg"],
         )
         resumeUi.diveFired = false
-        resumeUi.diveActive = true
+        resumeUi.diveSeed = targetKey
+        resumeUi.diveCapturing = true
         // Leaving Rift into the tracked game: the seal on the
         // next return arms from this even if the session flow
         // has not re-emitted by ON_PAUSE.
@@ -4754,8 +4756,9 @@ fun LauncherApp(
             resumeUi.diveFocus0 = 1f
             resumeUi.diveElapsedMs = 0f
             val bounds = resumeUi.diveBounds
+            val unitGuess = (resumeUi.rootSize.width.takeIf { it > 0 } ?: 1920) / 1920f
+            resumeUi.diveUnit = unitGuess
             if (bounds != null) {
-                val unitGuess = (resumeUi.rootSize.width.takeIf { it > 0 } ?: 1920) / 1920f
                 resumeUi.diveVariant = when {
                     bounds.width > bounds.height * 2.2f -> com.overclocked.launcher.ui.components.IndicatorVariant.BANNER
                     minOf(bounds.width, bounds.height) < 140f * unitGuess -> com.overclocked.launcher.ui.components.IndicatorVariant.ICON
@@ -4763,7 +4766,16 @@ fun LauncherApp(
                 }
                 resumeUi.diveRadiusPx = 12f * unitGuess
             }
+            // Hide the source cracks, then freeze Home before the dive clock starts.
+            kotlinx.coroutines.delay(32)
             captureDiveFrame(resumeUi)
+            if (!resumeUi.diveCapturing) {
+                resumeUi.diveHome = null
+                resumeUi.diveArt = null
+                return@launch
+            }
+            resumeUi.diveCapturing = false
+            resumeUi.diveActive = true
             resumeUi.diveProgress.snapTo(0f)
             resumeUi.diveFade.snapTo(1f)
             resumeUi.diveHolding = false
@@ -5893,7 +5905,7 @@ fun LauncherApp(
             // Rift Resume: Back during the dive cancels it (before
             // the intent fires); after firing, Back is swallowed
             // until the game takes over.
-            BackHandler(enabled = resumeUi.diveActive) { cancelDive() }
+            BackHandler(enabled = resumeUi.diveActive || resumeUi.diveCapturing) { cancelDive() }
             // Back closes the quick-settings panel first (v0.1.5, item 22).
             BackHandler(enabled = quickSettingsOpen) { quickSettingsOpen = false }
 
