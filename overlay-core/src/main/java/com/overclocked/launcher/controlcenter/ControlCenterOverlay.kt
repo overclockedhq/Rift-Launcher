@@ -173,7 +173,7 @@ object ControlCenterOverlay {
         private val mockScale: Float
             get() {
                 val dm = ctx.resources.displayMetrics
-                return maxOf(dm.widthPixels, dm.heightPixels) / 1920f * ControlCenterActivity.CC_SCALE
+                return ccMockScale(dm)
             }
 
         fun attach(): Boolean = try {
@@ -274,7 +274,7 @@ object ControlCenterOverlay {
             val slide = remember { Animatable(1f) }
             val ui = controller.ui
             val right = ui.config.panelSide == PanelSide.RIGHT
-            LaunchedEffect(Unit) { slide.animateTo(0f, tween(220)) }
+            LaunchedEffect(Unit) { slide.animateTo(0f, tween(if (CcRefreshFlags.reduceMotion) 0 else if (CcRefreshFlags.glass) 420 else 220, easing = if (CcRefreshFlags.glass) CcEase else androidx.compose.animation.core.LinearEasing)) }
             // First frames composed and the panel is still alive: the crash sentinel can go.
             LaunchedEffect(Unit) { delay(1500); clearPending(ctx) }
             LaunchedEffect(closing) {
@@ -287,7 +287,7 @@ object ControlCenterOverlay {
                             WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         wm.updateViewLayout(hv, l)
                     }
-                    slide.animateTo(1f, tween(220)); detach()
+                    slide.animateTo(1f, tween(if (CcRefreshFlags.reduceMotion) 0 else if (CcRefreshFlags.glass) 280 else 220, easing = if (CcRefreshFlags.glass) CcCloseEase else androidx.compose.animation.core.LinearEasing)); detach()
                 }
             }
             // Put the focus ring on the control center's own controls when it opens.
@@ -339,7 +339,7 @@ object ControlCenterOverlay {
             ) {
                 Box(
                     Modifier.fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.5f * (1f - slide.value)))
+                        .background(Color(0xFF050408).copy(alpha = (if (CcRefreshFlags.glass) 0.57f else 0.5f) * (1f - slide.value)))
                         .pointerInput(Unit) { detectTapGestures { requestClose() } },
                     contentAlignment = if (right) Alignment.CenterEnd else Alignment.CenterStart,
                 ) {

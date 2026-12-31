@@ -108,6 +108,8 @@ data class CcUi(
     val launcherTileOpacity: Float? = null,
     /** Dec 16: Settings Solid tiles. */
     val solidTiles: Boolean = false,
+    /** Live play-session length for the battery strip. Null keeps the untracked copy. */
+    val sessionLabel: String? = null,
 ) {
     val accent: Color get() = Color(launcherAccent ?: config.accent)
 }

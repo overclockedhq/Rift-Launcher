@@ -120,10 +120,16 @@ fun perfLabel(v: Int?) = PERF_LABELS.firstOrNull { it.first == v }?.second ?: "�
 fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifier, drawHandle: Boolean = true, handleInside: Boolean = false, showStatusPill: Boolean = true) {
     val accent = ui.accent
     val cfg = ui.config
+    val glass by OverlayRuntime.host().glassTheme.collectAsState(CcRefreshFlags.glass)
+    val reduceHost by OverlayRuntime.host().reduceEffects.collectAsState(CcRefreshFlags.reduceMotion)
+    val refresh = glass
     val right = cfg.panelSide == PanelSide.RIGHT
-    val shape = if (right) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+    val shape = if (refresh) {
+        if (right) RoundedCornerShape(topStart = 36.dp) else RoundedCornerShape(topEnd = 36.dp)
+    } else if (right) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
     else RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
     val sign = if (right) -1f else 1f
+    val panelW = if (refresh) CcRefreshWidth else cfg.panelWidth.px
 
     // Top-right overlay options dropdown: open state lives in CcPanelState so B / Back can close it.
     val menuOpen by CcPanelState.overlayMenuOpenFlow.collectAsState()
@@ -136,15 +142,23 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
     LaunchedEffect(ui.overlayOptionsOpen) { if (ui.overlayOptionsOpen) CcPanelState.overlayMenuOpen = true }
     LaunchedEffect(menuAllowed) { if (!menuAllowed) CcPanelState.overlayMenuOpen = false }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { CcPanelState.overlayMenuOpen = false } }
-    androidx.compose.runtime.CompositionLocalProvider(LocalCcAccent provides accent, LocalCcShowStatusPill provides showStatusPill, LocalCcOverlayMenuAnchor provides { r: Rect -> menuAnchor = r.translate(-panelRoot) }) {
-        Box(modifier.width(cfg.panelWidth.px.dp).fillMaxHeight().onGloballyPositioned { panelRoot = it.positionInRoot() }) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalCcAccent provides accent,
+        LocalCcShowStatusPill provides showStatusPill,
+        LocalCcRefresh provides refresh,
+        LocalCcReduceMotion provides reduceHost,
+        LocalCcOverlayMenuAnchor provides { r: Rect -> menuAnchor = r.translate(-panelRoot) },
+    ) {
+        Box(modifier.width(panelW.dp).fillMaxHeight().onGloballyPositioned { panelRoot = it.positionInRoot() }) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .glow(Color.Black.copy(alpha = 0.55f), 80.dp, shape, dx = (24 * sign).dp)
-                    .glow(accent.copy(alpha = 0.18f), 40.dp, shape, dx = (8 * sign).dp)
+                    .then(if (refresh) Modifier else Modifier.glow(Color.Black.copy(alpha = 0.55f), 80.dp, shape, dx = (24 * sign).dp).glow(accent.copy(alpha = 0.18f), 40.dp, shape, dx = (8 * sign).dp))
                     .clip(shape)
-                    .drawBehind { drawGlass(accent, if (ui.solidTiles) 0.97f else (ui.launcherTileOpacity ?: cfg.glass).coerceIn(0.2f, 1f), right) }
+                    .drawBehind {
+                        if (refresh) drawRefreshGlass(accent, right)
+                        else drawGlass(accent, if (ui.solidTiles) 0.97f else (ui.launcherTileOpacity ?: cfg.glass).coerceIn(0.2f, 1f), right)
+                    }
             )
             Box(
                 Modifier.fillMaxSize()
@@ -152,7 +166,8 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                     .focusProperties { enter = { if (showMenu) androidx.compose.ui.focus.FocusRequester.Cancel else androidx.compose.ui.focus.FocusRequester.Default } }
                     .focusGroup()
             ) {
-                val bodyPad = Modifier
+                val bodyPad = if (refresh) Modifier.fillMaxSize()
+                else Modifier
                     .fillMaxSize()
                     .padding(start = if (right) 26.dp else 24.dp, end = if (right) 24.dp else 26.dp, top = 22.dp, bottom = 14.dp)
                 androidx.compose.animation.Crossfade(
@@ -169,12 +184,15 @@ fun ControlCenterPanel(ui: CcUi, actions: CcActions, modifier: Modifier = Modifi
                     }
                 }
             }
-            if (showMenu) OverlayOptionsDropdown(ui, actions, if (cfg.hidden(CcSection.HEADER)) null else menuAnchor)
+            if (showMenu) {
+                if (refresh) RefreshOverlayPopover(ui, actions, accent)
+                else OverlayOptionsDropdown(ui, actions, if (cfg.hidden(CcSection.HEADER)) null else menuAnchor)
+            }
             // If the header module was removed in edit mode, keep the options reachable at the top right.
             if (cfg.hidden(CcSection.HEADER) && !showMenu && menuAllowed) {
                 Box(Modifier.align(Alignment.TopEnd).padding(top = 14.dp, end = 18.dp)) { OverlayOptionsMenuButton(accent) }
             }
-            if (drawHandle) {
+            if (drawHandle && !refresh) {
                 Box(
                     Modifier
                         .align(if (right) Alignment.CenterStart else Alignment.CenterEnd)
@@ -201,25 +219,43 @@ private val BladeToastClearance = 56.dp
 @Composable
 private fun ScrollingPanelBody(ui: CcUi, actions: CcActions, modifier: Modifier) {
     androidx.compose.runtime.key(ui.view) {
+        val refresh = LocalCcRefresh.current
         Column(modifier) {
             val scroll = androidx.compose.foundation.rememberScrollState(ui.previewScroll)
             CcScrollFollow.scroll = scroll
             CcScrollFollow.editHighlight = if (ui.view == CcView.EDIT) ui.editHighlight else null
-            Column(
-                Modifier.weight(1f).then(
-                    if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll)
-                )
-            ) {
-                when (ui.view) {
-                    CcView.OPEN -> if (ui.stickDetail) StickLightView(ui, actions) else if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
-                    CcView.EDIT -> EditView(ui, actions)
-                    CcView.CURVE -> CurveView(ui, actions)
+            if (refresh && ui.view != CcView.CURVE && !ui.stickDetail && !ui.wifiDetail && !ui.config.hidden(CcSection.HEADER)) {
+                RefreshHeader(ui, ui.view == CcView.EDIT, ui.accent) { actions.tile(TileId.FPS) }
+            }
+            val scrollMod = Modifier.then(
+                if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll)
+            ).then(if (refresh) Modifier.padding(horizontal = 36.dp) else Modifier)
+            if (refresh) {
+                Box(Modifier.weight(1f)) {
+                    RefreshScrollFade {
+                        Column(scrollMod.fillMaxSize()) {
+                            when (ui.view) {
+                                CcView.OPEN -> if (ui.stickDetail) StickLightView(ui, actions) else if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
+                                CcView.EDIT -> EditView(ui, actions)
+                                CcView.CURVE -> CurveView(ui, actions)
+                            }
+                        }
+                    }
+                    RefreshScrollBar(scroll)
+                }
+            } else {
+                Column(Modifier.weight(1f).then(if (ui.view == CcView.CURVE) Modifier else Modifier.verticalScroll(scroll))) {
+                    when (ui.view) {
+                        CcView.OPEN -> if (ui.stickDetail) StickLightView(ui, actions) else if (ui.wifiDetail) WifiDetailView(ui, actions) else OpenView(ui, actions)
+                        CcView.EDIT -> EditView(ui, actions)
+                        CcView.CURVE -> CurveView(ui, actions)
+                    }
                 }
             }
-            Spacer(Modifier.height(8.dp))
+            if (!refresh) Spacer(Modifier.height(8.dp))
             when (ui.view) {
-                CcView.OPEN -> OpenFooter(actions)
-                CcView.EDIT -> EditFooter(actions)
+                CcView.OPEN -> if (refresh) Box(Modifier.padding(horizontal = 36.dp)) { RefreshFooter(actions, false) } else OpenFooter(actions)
+                CcView.EDIT -> if (refresh) Box(Modifier.padding(horizontal = 36.dp)) { RefreshFooter(actions, true) } else EditFooter(actions)
                 CcView.CURVE -> CurveFooter(actions)
             }
         }
@@ -252,6 +288,23 @@ private fun DrawScope.drawGlass(accent: Color, glass: Float, right: Boolean) {
     val left = if (right) sw / 2 else w - 2 * r + sw / 2
     drawArc(c, if (right) 180f else 270f, 90f, false, Offset(left, sw / 2), Size(2 * r - sw, 2 * r - sw), style = Stroke(sw))
     drawArc(c, if (right) 90f else 0f, 90f, false, Offset(left, h - 2 * r + sw / 2), Size(2 * r - sw, 2 * r - sw), style = Stroke(sw))
+}
+
+private fun DrawScope.drawRefreshGlass(accent: Color, right: Boolean) {
+    drawRect(Color(0xFF121116))
+    val cx = if (right) 0f else size.width
+    drawRect(
+        Brush.radialGradient(
+            0f to accent.copy(alpha = 0.10f),
+            0.75f to Color.Transparent,
+            center = Offset(cx, 0f),
+            radius = 650.dp.toPx(),
+        ),
+    )
+    val sw = 1.dp.toPx()
+    val x = if (right) sw / 2 else size.width - sw / 2
+    drawLine(CcHairline, Offset(x, 36.dp.toPx()), Offset(x, size.height), sw)
+    drawLine(CcHairline, Offset(if (right) 36.dp.toPx() else 0f, sw / 2), Offset(if (right) size.width else size.width - 36.dp.toPx(), sw / 2), sw)
 }
 
 // ---------------------------------------------------------------- headers
@@ -306,8 +359,8 @@ private fun Clock(clock: String, accent: Color) {
 private fun androidx.compose.foundation.layout.ColumnScope.OpenView(ui: CcUi, a: CcActions) {
     val accent = ui.accent
     val cfg = ui.config
-    if (cfg.hidden(CcSection.HEADER)) {
-        OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = 14.dp), compact = false)
+    if (cfg.hidden(CcSection.HEADER) || LocalCcRefresh.current) {
+        OverlayRuntime.host().GamerCardStrip(accent, Modifier.padding(bottom = if (LocalCcRefresh.current) 12.dp else 14.dp).refreshEnter(0), compact = false)
     }
     // Dec 16: every control is a movable module in the saved order.
     FreeLayout(ui, a, edit = false)
@@ -997,6 +1050,62 @@ private fun FanSection(ui: CcUi, a: CcActions, edit: Boolean) {
     }
 }
 
+@Composable
+private fun RefreshPerf(ui: CcUi, a: CcActions) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 20.dp).drawBehind { drawLine(CcHairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }) {
+        RefreshSectionHead("Performance mode", "Governor and power budget", CcIcons.Bolt, ui.accent, if (ui.perfFailed) "Didn't stick" else null)
+        RefreshUnderlineSeg(PERF_LABELS, ui.perf, ui.perfFailed, ui.accent) { a.perf(it) }
+    }
+}
+
+@Composable
+private fun RefreshFan(ui: CcUi, a: CcActions) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 20.dp).drawBehind { drawLine(CcHairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }) {
+        Text("FAN", style = mono(13f, 500, CcMutedRefresh, 0.09f))
+        RefreshUnderlineSeg(FAN_LABELS, ui.fan, ui.fanFailed, ui.accent, if (ui.perf == PERF_HIGH) HIGH_PERF_DISABLED_FANS else emptySet()) { a.fan(it) }
+        RefreshLink("Custom curve", ui.accent) { a.openCurve() }
+    }
+}
+
+@Composable
+private fun RefreshCluster(ui: CcUi, a: CcActions) {
+    val c = ui.cluster
+    val note = when (c.phase) {
+        ClusterPhase.READY -> c.mode?.let { CLUSTER_NOTES.getOrNull(it) } ?: "Custom limits"
+        ClusterPhase.CHECKING -> "Checking"
+        ClusterPhase.NOT_INSTALLED -> "Device not supported"
+        ClusterPhase.PENDING -> "Waiting for approval"
+        ClusterPhase.DENIED -> "Access denied"
+        ClusterPhase.UNAVAILABLE -> "Unavailable"
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 20.dp).drawBehind { drawLine(CcHairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }) {
+        RefreshSectionHead("ClusterTune", "Per-cluster caps", CcIcons.Bolt, ui.accent, if (c.failed) "Didn't stick" else note)
+        when (c.phase) {
+            ClusterPhase.READY -> {
+                RefreshUnderlineSeg(CLUSTER_LABELS, c.mode, c.failed, ui.accent) { a.clusterMode(it) }
+                RefreshLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+            }
+            ClusterPhase.CHECKING -> Text("Reading ClusterTune.", style = sans(15f, 500, CcMutedRefresh), modifier = Modifier.padding(top = 10.dp))
+            ClusterPhase.NOT_INSTALLED -> {
+                Text("Device not supported. ClusterTune is not installed.", style = sans(15f, 500, CcMutedRefresh), modifier = Modifier.padding(top = 10.dp))
+                RefreshLink("Get ClusterTune", ui.accent) { a.getClusterTune() }
+            }
+            ClusterPhase.PENDING -> {
+                Text("Approve Rift in ClusterTune, then reopen this panel.", style = sans(15f, 500, CcMutedRefresh), modifier = Modifier.padding(top = 10.dp))
+                RefreshLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+            }
+            ClusterPhase.DENIED -> {
+                Text("Allow Rift in ClusterTune, Settings, App access.", style = sans(15f, 500, CcMutedRefresh), modifier = Modifier.padding(top = 10.dp))
+                RefreshLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+            }
+            ClusterPhase.UNAVAILABLE -> {
+                Text(c.detail?.let { "ClusterTune cannot tune right now: $it" } ?: "ClusterTune cannot tune right now. It needs version 1.5 or newer.", style = sans(15f, 500, CcMutedRefresh), modifier = Modifier.padding(top = 10.dp), maxLines = 3)
+                RefreshLink("Open ClusterTune", ui.accent) { a.openClusterTune() }
+            }
+        }
+    }
+}
+
 internal val CLUSTER_LABELS = listOf(0 to "Chill", 1 to "Balanced", 2 to "Sport", 3 to "Beast")
 internal val CLUSTER_NOTES = listOf("Lowest power, coolest", "Everyday gaming", "One step below full", "Full stock clocks")
 
@@ -1127,7 +1236,7 @@ private fun RadioVisualizer(accent: Color, playing: Boolean) {
 
 /** Touch long press that opens a tile's panel; a normal tap still clicks, D-pad A still clicks (focusable). */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun Modifier.ccLongClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
+internal fun Modifier.ccLongClick(onClick: () -> Unit, onLongClick: () -> Unit): Modifier = composed {
     if (LocalCcEditLock.current) return@composed this
     val focusHook = LocalCcFocusHook.current
     this.ccFocus(18.dp)
@@ -1466,6 +1575,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.EditView(ui: CcUi, a:
         style = sans(12f, 700, Cc.Muted),
         modifier = Modifier.padding(bottom = 12.dp),
     )
+    if (LocalCcRefresh.current) {
+        OverlayRuntime.host().GamerCardStrip(ui.accent, Modifier.padding(bottom = 12.dp), compact = false)
+    }
     FreeLayout(ui, a, edit = true)
     // .add-tray
     Column(
@@ -1539,6 +1651,7 @@ fun freeLayoutItems(ui: CcUi): List<String> {
             k == CcSection.TOGGLES.name || k == CcSection.SLIDERS.name -> false
             k.startsWith("TILE_") -> k.removePrefix("TILE_") in tileNames
             k == CcSection.VOLUME.name || k == CcSection.OVERLAY_TOGGLE.name -> false
+            k == CcSection.HEADER.name && CcRefreshFlags.glass -> false
             // Overlay options moved to the top-right dropdown beside OVL in the header.
             k == CcSection.METRICS.name -> false
             k in METER_KEYS -> !cfg.meterHiddenKey(k)
@@ -1553,9 +1666,9 @@ fun freeLayoutItems(ui: CcUi): List<String> {
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun FreeLayout(ui: CcUi, a: CcActions, edit: Boolean) {
-    val items = freeLayoutItems(ui)
+    val items = freeLayoutItems(ui).let { if (LocalCcRefresh.current) it.filter { k -> k != CcSection.HEADER.name } else it }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val gap = 6.dp
+        val gap = if (LocalCcRefresh.current) 12.dp else 6.dp
         val bounds = remember { mutableStateMapOf<String, Rect>() }
         var dragKey by remember { mutableStateOf<String?>(null) }
         var dragOffset by remember { mutableStateOf(Offset.Zero) }
@@ -1647,7 +1760,13 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
     if (key in METER_KEYS) {
         val st = ui.stats
         Box(Modifier.fillMaxWidth()) {
-            when (key) {
+            if (LocalCcRefresh.current) {
+                when (key) {
+                    "METER_CPU" -> RefreshStatTile("CPU", st.cpuTemp?.toFloat(), "°C", st.cpuLoad?.let { "$it% load" } ?: "load", (st.cpuLoad ?: 0) / 100f, entrance = true)
+                    "METER_GPU" -> RefreshStatTile("GPU", st.gpuTemp?.toFloat(), "°C", st.gpuLoad?.let { "$it% load" } ?: "load", (st.gpuLoad ?: 0) / 100f, entrance = true)
+                    else -> RefreshStatTile("FPS", st.fps?.toFloat(), "", when (st.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, ((st.fps ?: 0).toFloat() / st.displayRefreshHz.coerceAtLeast(1)).coerceIn(0f, 1f), entrance = true)
+                }
+            } else when (key) {
                 "METER_CPU" -> SquareMeter("CPU", st.cpuTemp?.let { "$it°C" } ?: "–", st.cpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth(), fill = tempRing(st.cpuTemp).first, ringColor = tempRing(st.cpuTemp).second)
                 "METER_GPU" -> SquareMeter("GPU", st.gpuTemp?.let { "$it°C" } ?: "–", st.gpuLoad?.let { "$it%" } ?: "–", "load", accent, Modifier.fillMaxWidth(), fill = tempRing(st.gpuTemp).first, ringColor = tempRing(st.gpuTemp).second)
                 else -> SquareMeter("FPS", st.fps?.toString() ?: "–", when (st.fpsSource) { FpsSource.GAME_FRAMES -> "game"; FpsSource.LAUNCHER_UI -> "launcher UI"; null -> "panel" }, null, Cc.Ok, Modifier.fillMaxWidth(), fill = fpsRing(st.fps).first, ringColor = fpsRing(st.fps).second)
@@ -1678,7 +1797,8 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
         ) {
             val trackFocus: (Boolean) -> Unit = { f -> if (f) CcOpenFocus.tile = t.id else if (CcOpenFocus.tile == t.id) CcOpenFocus.tile = null }
             androidx.compose.runtime.CompositionLocalProvider(LocalCcFocusHook provides (if (edit) null else trackFocus)) {
-                Tog(t, accent, edit, ssid = ui.wifiSsid, lit = edit && ui.editHighlight == key, onLongClick = if (t.id == TileId.STICK) ({ a.openStickDetail() }) else null) { if (edit) a.pickLayout(if (picked) null else key) else a.tile(t.id) }
+                if (LocalCcRefresh.current) RefreshTile(t, accent, edit, ui.wifiSsid, edit && ui.editHighlight == key, {}, if (t.id == TileId.STICK) ({ a.openStickDetail() }) else null) { if (edit) a.pickLayout(if (picked) null else key) else a.tile(t.id) }
+                else Tog(t, accent, edit, ssid = ui.wifiSsid, lit = edit && ui.editHighlight == key, onLongClick = if (t.id == TileId.STICK) ({ a.openStickDetail() }) else null) { if (edit) a.pickLayout(if (picked) null else key) else a.tile(t.id) }
             }
             if (edit) Tools(true, { a.removeTile(t.id) }, Modifier.align(Alignment.TopCenter))
         }
@@ -1725,7 +1845,8 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
             CcSection.PRESETS -> Presets(ui, a)
             CcSection.STATS -> StatsSection(ui, a, edit)
             CcSection.RAM -> Box(Modifier.fillMaxWidth()) {
-              SquareMeter(
+              if (LocalCcRefresh.current) RefreshStatTile("RAM", s.ramUsedGb, "GB", "of %.0f GB".format(s.ramTotalGb), if (s.ramTotalGb > 0f) s.ramUsedGb / s.ramTotalGb else 0f, decimals = 1, entrance = true)
+              else SquareMeter(
                 "RAM",
                 "%.1f GB".format(s.ramUsedGb),
                 "of %.0f GB".format(s.ramTotalGb), null, accent, Modifier.fillMaxWidth(),
@@ -1733,14 +1854,14 @@ private fun FreeItem(key: String, ui: CcUi, a: CcActions, edit: Boolean) {
               )
               if (!edit) Box(Modifier.matchParentSize().focusable())
             }
-            CcSection.BATTERY -> BatteryReadouts(s, accent)
-            CcSection.PERF -> PerfSection(ui, a, false)
-            CcSection.FAN -> FanSection(ui, a, false)
-            CcSection.CLUSTER -> ClusterSection(ui, a, false)
+            CcSection.BATTERY -> if (LocalCcRefresh.current) RefreshBattery(s, ui.sessionLabel) else BatteryReadouts(s, accent)
+            CcSection.PERF -> if (LocalCcRefresh.current) RefreshPerf(ui, a) else PerfSection(ui, a, false)
+            CcSection.FAN -> if (LocalCcRefresh.current) RefreshFan(ui, a) else FanSection(ui, a, false)
+            CcSection.CLUSTER -> if (LocalCcRefresh.current) RefreshCluster(ui, a) else ClusterSection(ui, a, false)
             CcSection.METRICS -> {}
-            CcSection.BRIGHTNESS -> SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
-            CcSection.RADIO -> RadioRow(ui, a)
-            CcSection.ACTIONS -> Actions(ui, a)
+            CcSection.BRIGHTNESS -> if (LocalCcRefresh.current) RefreshBrightness(ui.brightness, accent) { a.brightness(it) } else SliderRow(CcIcons.Sun, "Bright", ui.brightness, accent, labelWidth = 58) { a.brightness(it) }
+            CcSection.RADIO -> if (LocalCcRefresh.current) RefreshRadio(ui, a, accent) else RadioRow(ui, a)
+            CcSection.ACTIONS -> if (LocalCcRefresh.current) RefreshActions(ui, a, accent) else Actions(ui, a)
             CcSection.BLADE_SPACE -> if (edit) Box(
                 Modifier.fillMaxWidth().height(BladeToastClearance).dashedOutline(accent.copy(alpha = 0.5f), 12.dp),
                 contentAlignment = Alignment.Center,

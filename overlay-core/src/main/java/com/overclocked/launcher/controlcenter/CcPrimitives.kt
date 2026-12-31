@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.min
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -115,23 +117,55 @@ val LocalCcEditLock = androidx.compose.runtime.staticCompositionLocalOf { false 
 /** Controller focus ring: white 2px ring 3px outside the element. */
 fun Modifier.ccFocus(radius: Dp = 999.dp): Modifier = composed {
     if (LocalCcEditLock.current) return@composed this
+    val refresh = LocalCcRefresh.current
+    val accent = LocalCcAccent.current
     var focused by remember { mutableStateOf(false) }
     this
         .onFocusChanged { focused = it.isFocused }
         .drawWithContent {
             drawContent()
             if (focused) {
-                val o = 3.dp.toPx() + 1.dp.toPx()
-                val r = minOf(radius.toPx(), size.minDimension / 2) + o
-                drawRoundRect(
-                    Color.White,
-                    topLeft = Offset(-o, -o),
-                    size = Size(size.width + 2 * o, size.height + 2 * o),
-                    cornerRadius = CornerRadius(r),
-                    style = Stroke(2.dp.toPx()),
-                )
+                if (refresh) {
+                    drawCcCornerFocus(accent)
+                } else {
+                    val o = 3.dp.toPx() + 1.dp.toPx()
+                    val r = minOf(radius.toPx(), size.minDimension / 2) + o
+                    drawRoundRect(
+                        Color.White,
+                        topLeft = Offset(-o, -o),
+                        size = Size(size.width + 2 * o, size.height + 2 * o),
+                        cornerRadius = CornerRadius(r),
+                        style = Stroke(2.dp.toPx()),
+                    )
+                }
             }
         }
+}
+
+/** Settings four-corner outline with the left accent bar inside it. */
+fun DrawScope.drawCcCornerFocus(color: Color) {
+    val stroke = 3.dp.toPx()
+    val inset = stroke / 2f
+    val arm = min(28.dp.toPx(), size.minDimension * 0.3f)
+    val left = inset
+    val top = inset
+    val right = size.width - inset
+    val bottom = size.height - inset
+    val barW = 3.dp.toPx()
+    val barH = size.height * 0.46f
+    drawRect(
+        color = color,
+        topLeft = Offset(left + 5.dp.toPx(), (size.height - barH) / 2f),
+        size = Size(barW, barH),
+    )
+    drawLine(color, Offset(left, top + arm), Offset(left, top), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(left, top), Offset(left + arm, top), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(right - arm, top), Offset(right, top), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(right, top), Offset(right, top + arm), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(left, bottom - arm), Offset(left, bottom), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(left, bottom), Offset(left + arm, bottom), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(right - arm, bottom), Offset(right, bottom), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    drawLine(color, Offset(right, bottom), Offset(right, bottom - arm), strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round)
 }
 
 /** Clickable without ripple, with the controller focus ring. */

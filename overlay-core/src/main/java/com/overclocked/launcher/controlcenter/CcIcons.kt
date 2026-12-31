@@ -60,6 +60,10 @@ object CcIcons {
     val Sun = icon("sun", listOf(circle(12f, 12f, 3.5f), "M12 2.5v2.5M12 19v2.5M2.5 12h2.5M19 12h2.5M5.2 5.2l1.8 1.8M17 17l1.8 1.8M18.8 5.2 17 7M7 17l-1.8 1.8"))
     val Vol = icon("vol", listOf("M4 10v4h4l5 4V6l-5 4H4z", "M16.5 8.5a5 5 0 0 1 0 7"))
     val Play = icon("play", emptyList(), listOf("M9 6.5v11l9-5.5-9-5.5z"))
+    val Pause = icon("pause", emptyList(), listOf(rect(6f, 5f, 4f, 14f, 1f), rect(14f, 5f, 4f, 14f, 1f)))
+    val Prev = icon("prev", emptyList(), listOf(rect(6f, 5f, 2f, 14f, 0.5f), "M18 5v14L9 12z"))
+    val Next = icon("next", emptyList(), listOf(rect(16f, 5f, 2f, 14f, 0.5f), "M6 5v14l9-7z"))
+    val CloseX = icon("close", listOf("M6 6l12 12M18 6 6 18"), width = 2f)
     // 0.5.6 library polish: playlist card icons (mockup B).
     val Star = icon("star", emptyList(), listOf("M12 2.6l2.8 6 6.6.8-4.9 4.5 1.3 6.5L12 17.2l-5.8 3.2 1.3-6.5L2.6 9.4l6.6-.8z"))
     val Shuffle = icon("shuffle", listOf("M4 6h3.5L16 18h4", "M4 18h3.5l2.6-3.6", "M13.9 9.6L16 6h4", "M17.2 3.2L20 6l-2.8 2.8", "M17.2 15.2L20 18l-2.8 2.8"))
