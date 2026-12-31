@@ -212,12 +212,29 @@ fun MilestonesTab(
     trackingStartMs: Long = 0L,
     onRequestCapturesAccess: () -> Unit = {},
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit = {},
+    onOpenAccounts: () -> Unit = {},
     /**
      * Dual screen, Swap screens: true when this is the Milestones list mirrored onto
      * the bottom display. The mirror never publishes scenes or inputs.
      */
     dualMirror: Boolean = false,
 ) {
+    if (!dualMirror && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        MilestonesRedesign(
+            playtime = playtime,
+            games = games,
+            beatenGameIds = beatenGameIds,
+            gameArtwork = gameArtwork,
+            milestoneStates = milestoneStates,
+            comebackGameIds = comebackGameIds,
+            gameFirstSeen = gameFirstSeen,
+            trackingStartMs = trackingStartMs,
+            onRegisterEntryClaim = onRegisterEntryClaim,
+            onOpenAccounts = onOpenAccounts,
+            modifier = modifier,
+        )
+        return
+    }
     val context = LocalContext.current
     val accent = LocalAccentColor.current
     val username by RetroAchievements.username.collectAsState()

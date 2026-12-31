@@ -1732,7 +1732,7 @@ internal fun ConsoleShelfDetail(
                             item(key = "options-header") {
                                     Column {
                                         Text(
-                                            "CONSOLE OPTIONS · $short",
+                                            "OPTIONS · $short",
                                             style = mono(uSp * 1.05f, 700, accent, 0.16f),
                                             maxLines = 1
                                         )
@@ -1743,37 +1743,29 @@ internal fun ConsoleShelfDetail(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(Modifier.height(unit * 0.25f))
-                                        Text(
-                                            "Setup lives here. The detail stays clean.",
-                                            style = sans(uSp * 1.25f, 500, OverclockedColors.TextMuted),
-                                            maxLines = 1
-                                        )
                                     }
                             }
+                            item(key = "options-defaults") {
+                                Text("DEFAULTS", style = mono(uSp * 1.05f, 700, OverclockedColors.TextMuted, 0.2f))
+                            }
                             item(key = "options-profile") {
-                                ShelfChipRow(
-                                    label = "$profileLabel profile",
-                                    sub = driveMode?.description
-                                        ?: "Default follows the global drive mode",
-                                    options = listOf<Pair<String, ClusterTune.DriveMode?>>("Default" to null) +
-                                        ClusterTune.DriveMode.entries.map { it.label to it },
-                                    selected = driveMode,
+                                ConsoleUnderlineChoice(
+                                    label = "Performance profile",
+                                    options = listOf("Default") + ClusterTune.DriveMode.entries.map { it.label },
+                                    selected = driveMode?.label ?: "Default",
                                     firstFocus = firstChipFocus,
-                                    unit = unit,
-                                    onSelect = onDriveModeSelected
+                                    onSelect = { label ->
+                                        onDriveModeSelected(ClusterTune.DriveMode.entries.firstOrNull { it.label == label })
+                                    },
                                 )
                             }
                             item(key = "options-emulator") {
-                                ShelfChipRow(
+                                ConsoleUnderlineChoice(
                                     label = "Default emulator",
-                                    sub = "Launches every $short game",
-                                    options = (listOf(system.defaultEmulator) + system.alternates)
-                                        .distinct().map { it to it },
+                                    options = (listOf(system.defaultEmulator) + system.alternates).distinct(),
                                     selected = emulatorLabel,
                                     firstFocus = null,
-                                    unit = unit,
-                                    onSelect = { picked -> picked?.let(onEmulatorSelected) }
+                                    onSelect = onEmulatorSelected,
                                 )
                             }
                             item(key = "options-manage-label") {
@@ -1863,14 +1855,12 @@ internal fun ConsoleShelfDetail(
                                 }
                             }
                             item(key = "options-tile") {
-                                ShelfChipRow(
+                                ConsoleUnderlineChoice(
                                     label = "Tile width",
-                                    sub = "Grid density in this console",
-                                    options = listOf<Pair<String, Int?>>("1×" to 1, "2×" to 2, "3×" to 3),
-                                    selected = tileSpan,
+                                    options = listOf("1x", "2x", "3x"),
+                                    selected = "${tileSpan}x",
                                     firstFocus = null,
-                                    unit = unit,
-                                    onSelect = { picked -> picked?.let(onTileSpanSelected) }
+                                    onSelect = { label -> onTileSpanSelected(label.removeSuffix("x").toInt()) },
                                 )
                             }
                         }
@@ -2094,5 +2084,42 @@ private fun DualConsoleDetailScene(
     }
     androidx.compose.runtime.DisposableEffect(owner) {
         onDispose { com.overclocked.launcher.data.DualScreenBus.release(owner) }
+    }
+}
+
+@Composable
+private fun ConsoleUnderlineChoice(
+    label: String,
+    options: List<String>,
+    selected: String,
+    firstFocus: androidx.compose.ui.focus.FocusRequester?,
+    onSelect: (String) -> Unit,
+) {
+    val accent = LocalAccentColor.current
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Text(label, style = sans(14f, 700, OverclockedColors.TextPrimary))
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            options.forEachIndexed { index, option ->
+                val on = option == selected
+                Text(
+                    option,
+                    style = sans(15f, 700, if (on) accent else OverclockedColors.TextMuted),
+                    modifier = Modifier
+                        .then(if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                        .clickable { onSelect(option) }
+                        .padding(bottom = 6.dp)
+                        .then(
+                            if (on) Modifier.drawBehind {
+                                drawRect(
+                                    accent,
+                                    topLeft = androidx.compose.ui.geometry.Offset(0f, size.height - 3.dp.toPx()),
+                                    size = androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()),
+                                )
+                            } else Modifier
+                        ),
+                )
+            }
+        }
     }
 }

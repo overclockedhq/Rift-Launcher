@@ -6630,6 +6630,10 @@ fun LauncherApp(
                                 )
                             },
                             onOpenSettings = { screen = Screen.SETTINGS },
+                            onOpenAccounts = {
+                                settingsInitialPage = "ACCOUNTS"
+                                screen = Screen.SETTINGS
+                            },
                             gameArtwork = gameArtwork,
                             gameHeroArtwork = gameHeroArtwork,
                             gameLogoArtwork = gameLogoArtwork,
@@ -7164,7 +7168,15 @@ fun LauncherApp(
                             consoleArtwork = consoleArtwork,
                             onScrapeConsole = ::scrapeConsole,
                             onRescan = ::doRescan,
-                            scanning = scanning
+                            scanning = scanning,
+                            consoleDefaultEmulators = consoleDefaultEmulators,
+                            consoleDriveModes = consoleDriveModes,
+                            onConsoleDefaultEmulatorSelected = { system, emulator ->
+                                scope.launch { repository.setConsoleDefaultEmulator(system, emulator) }
+                            },
+                            onConsoleDriveModeSelected = { system, mode ->
+                                scope.launch { repository.setConsoleDriveMode(system, mode) }
+                            },
                         )
                     }
                     }

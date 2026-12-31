@@ -50,7 +50,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -365,6 +367,7 @@ fun LibraryScreen(
     onOpenFileLocation: (GameEntry) -> Unit,
     onReportCompat: (GameEntry) -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenAccounts: () -> Unit = {},
     gameArtwork: Map<String, String> = emptyMap(),
     gameHeroArtwork: Map<String, String> = emptyMap(),
     gameLogoArtwork: Map<String, String> = emptyMap(),
@@ -538,6 +541,7 @@ fun LibraryScreen(
     // v0.4.5 (wave 1): the All Games tab has two pages inside it —
     // Games and Milestones — switched by the top bar or a swipe.
     var subTab by remember { mutableStateOf(LibrarySubTab.GAMES) }
+    var gamesTopTab by remember { mutableStateOf(0) }
     // 0.5.6 library polish (option B): Playlists is a third Games
     // view next to Console / Cover Flow. It is a local view flag,
     // not a persisted GamesViewMode — Console/Cover Flow keep
@@ -745,7 +749,10 @@ fun LibraryScreen(
     // Console Shelf picker replaces the console tile grid whenever
     // consoles have games; every other state keeps the grid.
     val pickerActive = subTab == LibrarySubTab.GAMES && !playlistsView &&
-        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty()
+        libraryViewMode == GamesViewMode.GRID && systemsWithGames.isNotEmpty() &&
+        (isGlassTheme(LocalRiftTheme.current) || gamesTopTab == 3)
+    val allGamesActive = !isGlassTheme(LocalRiftTheme.current) && subTab == LibrarySubTab.GAMES &&
+        !playlistsView && libraryViewMode == GamesViewMode.GRID && gamesTopTab == 0 && games.isNotEmpty()
     // Playlist V3: the rack gets the full height like Cover
     // Flow (hoisted out of the grid); the SegPill header is
     // an overlay sibling and survives untouched.
@@ -756,7 +763,7 @@ fun LibraryScreen(
     val claimEntry: () -> Boolean = {
         if (overlaySystem != null || openCollection != null || detailGame != null || fullDetailGame != null || menuGame != null) {
             false
-        } else if (coverFlowActive || pickerActive || playlistsActive || listActive) {
+        } else if (coverFlowActive || pickerActive || playlistsActive || listActive || allGamesActive) {
             subViewEntryClaim?.invoke() == true
         } else if (libraryGridState.firstVisibleItemIndex > 0 || libraryGridState.firstVisibleItemScrollOffset > 0) {
             libraryScope.launch { runCatching { libraryGridState.scrollToItem(0) } }
@@ -868,8 +875,10 @@ fun LibraryScreen(
                         val idx = order.indexOf(subTab)
                         if (totalDx > 120f && idx < order.lastIndex) {
                             subTab = order[idx + 1]
+                            gamesTopTab = if (subTab == LibrarySubTab.MILESTONES) 1 else 2
                         } else if (totalDx < -120f && idx > 0) {
                             subTab = order[idx - 1]
+                            gamesTopTab = if (subTab == LibrarySubTab.MILESTONES) 1 else 0
                         }
                         totalDx = 0f
                     }
@@ -882,7 +891,8 @@ fun LibraryScreen(
         // console, collection, game detail or menu sits
         // above, the library beneath (tabs, picker, grids)
         // cannot take focus; closing the layer restores it.
-        val libraryUnderlayBlocked = overlaySystem != null || openCollection != null ||
+        val libraryUnderlayBlocked = overlaySystem != null ||
+            (openCollection != null && com.overclocked.launcher.ui.theme.isGlassTheme(com.overclocked.launcher.ui.theme.LocalRiftTheme.current)) ||
             detailGame != null || fullDetailGame != null || menuGame != null
         Box(
             modifier = Modifier
@@ -951,12 +961,51 @@ fun LibraryScreen(
                         bottom = if (coverDetailOpen) 12.dp else (bottomClearance - 20.dp).coerceAtLeast(8.dp)
                     )
             )
+        } else if (listActive && !isGlassTheme(LocalRiftTheme.current)) {
+            val listGames = remember(games) { games.sortedBy { it.title.lowercase() } }
+            val listFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 20.dp, end = 20.dp, top = com.overclocked.launcher.ui.components.canvasPx(174f), bottom = bottomClearance),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                items(listGames.size) { index ->
+                    val game = listGames[index]
+                    val played = playtime["game:${game.id}"]?.totalMinutes ?: 0
+                    var focused by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier
+                            .then(if (index == 0) Modifier.focusRequester(listFocus) else Modifier)
+                            .onFocusChanged { focused = it.isFocused }
+                            .background(if (focused) LocalAccentColor.current.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable { detailGame = game }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("%02d".format(index + 1), style = com.overclocked.launcher.controlcenter.mono(13f, 700, LocalAccentColor.current))
+                        Spacer(Modifier.width(12.dp))
+                        val art = com.overclocked.launcher.ui.components.rememberArtworkBitmap(androidx.compose.ui.platform.LocalContext.current, gameArtwork[game.id], 128)
+                        Box(Modifier.size(42.dp, 56.dp).background(Color(0xFF1C1B21))) {
+                            if (art != null) androidx.compose.foundation.Image(art, game.title, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(game.title, style = com.overclocked.launcher.controlcenter.sans(18f, 700, Color(0xFFF2F0F5)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${game.system.label}  ${played}m", style = com.overclocked.launcher.controlcenter.sans(13f, 500, LocalAccentColor.current), maxLines = 1)
+                        }
+                    }
+                }
+            }
+            LaunchedEffect(listActive) { runCatching { listFocus.requestFocus() } }
         } else if (listActive) {
             val listGames = remember(games) { games.sortedBy { it.title.lowercase() } }
             androidx.compose.foundation.lazy.LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance),
+                    .padding(start = 20.dp, end = 20.dp, top = if (isGlassTheme(LocalRiftTheme.current)) 96.dp else com.overclocked.launcher.ui.components.canvasPx(174f), bottom = bottomClearance),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(listGames, key = { it.id }) { game ->
@@ -974,6 +1023,42 @@ fun LibraryScreen(
                         },
                     )
                 }
+            }
+        } else if (allGamesActive) {
+            val allFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = androidx.compose.foundation.lazy.grid.GridCells.Fixed(5),
+                modifier = Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, top = com.overclocked.launcher.ui.components.canvasPx(174f), bottom = bottomClearance),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                items(games.size) { index ->
+                    val game = games[index]
+                    Box(
+                        Modifier.onPreviewKeyEvent { event ->
+                            if (event.key == androidx.compose.ui.input.key.Key.ButtonY &&
+                                event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                event.nativeKeyEvent.repeatCount == 0
+                            ) {
+                                menuGame = game
+                                true
+                            } else false
+                        }
+                    ) {
+                        com.overclocked.launcher.ui.components.GameProgressCard(
+                            title = game.title,
+                            subtitle = game.system.label,
+                            artPath = gameArtwork[game.id],
+                            percent = 0,
+                            focusRequester = if (index == 0) allFocus else null,
+                            onClick = { detailGame = game },
+                        )
+                    }
+                }
+            }
+            LaunchedEffect(allGamesActive) {
+                subViewEntryClaim = { runCatching { allFocus.requestFocus(); true }.getOrDefault(false) }
+                runCatching { allFocus.requestFocus() }
             }
         } else if (pickerActive) {
             // Console Shelf picker (0.5.9): art column + console
@@ -995,8 +1080,8 @@ fun LibraryScreen(
                 hiddenGames = hiddenGames,
                 onUnhideGame = onUnhideGame,
                 pickerSession = pickerSession,
-                topPadding = 96.dp,
-                bottomClearance = bottomClearance,
+                topPadding = if (isGlassTheme(LocalRiftTheme.current)) 96.dp else com.overclocked.launcher.ui.components.canvasPx(174f),
+                bottomClearance = bottomClearance + if (isGlassTheme(LocalRiftTheme.current)) 0.dp else 36.dp,
                 onTileBounds = { system, rect ->
                     tileBounds = tileBounds + (system.name to rect)
                 },
@@ -1038,6 +1123,7 @@ fun LibraryScreen(
                 installedApps = installedApps,
                 onLaunchGame = onLaunchGame,
                 onOpenCollection = { openCollection = it },
+                onCloseCollection = { openCollection = null },
                 onCreatePlaylist = onCreatePlaylist,
                 onRenamePlaylist = onRenamePlaylist,
                 onDeletePlaylist = onDeletePlaylist,
@@ -1045,7 +1131,7 @@ fun LibraryScreen(
                 onRegisterEntryClaim = { subViewEntryClaim = it },
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = bottomClearance)
+                    .padding(start = 20.dp, end = 20.dp, top = if (isGlassTheme(LocalRiftTheme.current)) 96.dp else com.overclocked.launcher.ui.components.canvasPx(174f), bottom = bottomClearance)
             )
         } else {
         LazyVerticalGrid(
@@ -1059,7 +1145,7 @@ fun LibraryScreen(
             // pill (Milestones / Achievements / empty library).
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 20.dp, end = 20.dp, top = 96.dp, bottom = 20.dp)
+                .padding(start = 20.dp, end = 20.dp, top = if (isGlassTheme(LocalRiftTheme.current)) 96.dp else com.overclocked.launcher.ui.components.canvasPx(174f), bottom = 20.dp)
         ) {
             // v0.4.5 (wave 1): the Milestones page — the second tab
             // inside this page. The Games page below stays untouched.
@@ -1078,7 +1164,8 @@ fun LibraryScreen(
                         gameFirstSeen = gameFirstSeen,
                         trackingStartMs = milestoneTrackingStartMs,
                         onRequestCapturesAccess = onRequestCapturesAccess,
-                        onRegisterEntryClaim = { subViewEntryClaim = it }
+                        onRegisterEntryClaim = { subViewEntryClaim = it },
+                        onOpenAccounts = onOpenAccounts,
                     )
                 }
             } else if (subTab == LibrarySubTab.ACHIEVEMENTS) {
@@ -1523,6 +1610,25 @@ fun LibraryScreen(
             )
         }
         val useCombinedTabs = isGlassTheme(LocalRiftTheme.current)
+        if (!coverDetailOpen && !shelfOpen && overlaySystem == null && !useCombinedTabs) {
+            com.overclocked.launcher.ui.components.GamesTopBar(
+                selected = gamesTopTab,
+                focusRequester = gamesPillFocus,
+                onSelect = { index ->
+                    gamesTopTab = index
+                    when (index) {
+                        0 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        3 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.GRID) }
+                        1 -> subTab = LibrarySubTab.MILESTONES
+                        2 -> subTab = LibrarySubTab.ACHIEVEMENTS
+                        4 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.LIST) }
+                        5 -> { subTab = LibrarySubTab.GAMES; playlistsView = false; onLibraryViewModeSelected(GamesViewMode.COVER_FLOW) }
+                        else -> { subTab = LibrarySubTab.GAMES; playlistsView = true }
+                    }
+                },
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
         if (!coverDetailOpen && !shelfOpen && overlaySystem == null && useCombinedTabs) {
             val switcherVisible = subTab == LibrarySubTab.GAMES && games.isNotEmpty()
             val pickerTargetName = (lastOpenedSystem?.takeIf { it in systemsWithGames }
@@ -1595,7 +1701,7 @@ fun LibraryScreen(
                     )
             )
         }
-        if (!coverDetailOpen && !shelfOpen && overlaySystem == null && !useCombinedTabs) {
+        if (!coverDetailOpen && !shelfOpen && overlaySystem == null && !useCombinedTabs && false) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -1894,7 +2000,7 @@ fun LibraryScreen(
         // long-press opens the game options menu; user
         // playlists keep Remove via that menu. B returns to
         // the rack (BackHandler above).
-        openCollection?.let { collection ->
+        openCollection?.takeIf { com.overclocked.launcher.ui.theme.isGlassTheme(com.overclocked.launcher.ui.theme.LocalRiftTheme.current) }?.let { collection ->
             val userPlaylist = (collection as? PlaylistCollection.User)?.playlist
             com.overclocked.launcher.ui.components.PlaylistBinder(
                 collections = playlistCollections.ifEmpty { listOf(collection) },

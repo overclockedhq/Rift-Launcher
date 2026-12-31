@@ -83,6 +83,7 @@ fun PlaylistsSection(
     onDeletePlaylist: (Playlist) -> Unit,
     /** Opens a collection in the shared console games menu. */
     onOpenCollection: (PlaylistCollection) -> Unit,
+    onCloseCollection: () -> Unit = {},
     /** 0.5.9 Playlist V3: render the magazine rack as the full
      *  Playlists view instead of the header card row. Same
      *  collections, same actions (open / surprise / create /
@@ -181,7 +182,29 @@ fun PlaylistsSection(
         add(CardSpec("new-playlist", "+ New playlist", "A group across systems", "Tap to create", { newPlaylistOpen = true }))
     }
     Column(modifier = modifier) {
-        if (fullPage) {
+        if (fullPage && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+            PlaylistsRedesign(
+                favorites = favorites,
+                collections = collections,
+                allGames = games,
+                playtime = playtime,
+                gameArtwork = gameArtwork,
+                onOpenCollection = onOpenCollection,
+                onSurprise = {
+                    val pick = games.randomOrNull()
+                    if (pick != null) onLaunchGame(pick)
+                },
+                onNewPlaylist = { newPlaylistOpen = true },
+                onPlaylistOptions = { playlist -> playlistMenuTarget = playlist },
+                onBack = onBack,
+                onRegisterEntryClaim = onRegisterEntryClaim,
+                openCollection = (listOf(favorites) + collections).firstOrNull { it.key == selectedCollectionKey },
+                onCloseIssue = onCloseCollection,
+                onOpenGame = onLaunchGame,
+                onLaunchGame = onLaunchGame,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (fullPage) {
             // Playlist V3 magazine rack (PlaylistV3.kt). The
             // dialogs below (create / rename / delete) and the
             // collection computation above are unchanged.

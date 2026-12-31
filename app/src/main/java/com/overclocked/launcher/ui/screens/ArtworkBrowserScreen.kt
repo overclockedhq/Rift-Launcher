@@ -1,6 +1,16 @@
 package com.overclocked.launcher.ui.screens
 
 import androidx.compose.ui.draw.alpha
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.focusable
 import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
@@ -271,6 +281,7 @@ fun ArtworkBrowserScreen(
     // Full-size viewer (v0.2.2, bug 32): the selected grid URL, or
     // "current" for the artwork already set on the target.
     var viewingFull by remember { mutableStateOf<String?>(null) }
+    var applyPulse by remember { mutableStateOf(0) }
 
     fun runSearch(term: String) {
         if (!configured(source) || searching) return
@@ -313,10 +324,13 @@ fun ArtworkBrowserScreen(
             downloadingUrl = null
             if (path == null) {
                 downloadError = "Couldn't download that image. Try another."
-            } else if (onArtworkChosenForSlot != null) {
-                onArtworkChosenForSlot(slot, path)
-            } else if (slot == ArtworkSlot.ICON || slot == ArtworkSlot.BOX) {
-                onArtworkChosen(path)
+            } else {
+                applyPulse += 1
+                if (onArtworkChosenForSlot != null) {
+                    onArtworkChosenForSlot(slot, path)
+                } else if (slot == ArtworkSlot.ICON || slot == ArtworkSlot.BOX) {
+                    onArtworkChosen(path)
+                }
             }
         }
     }
@@ -330,7 +344,9 @@ fun ArtworkBrowserScreen(
             runSearch(query.ifBlank { initialQuery })
         }
     }
-    BackHandler(enabled = true) { onClose() }
+    BackHandler(enabled = true) {
+        if (viewingFull != null) viewingFull = null else onClose()
+    }
 
     val found = result as? SteamGridDb.GridSearchResult.Found
     val allImages = found?.images.orEmpty()
@@ -361,143 +377,133 @@ fun ArtworkBrowserScreen(
             kotlinx.coroutines.delay(60L)
         }
     }
-    // Mockup sub-screen padding: 14dp top, 16dp sides, 12dp bottom.
+    val tabLabels = artTypes.map { if (it == ArtType.BOX) "Boxart" else it.label } +
+        if (isGame && onFetchMetadata != null) listOf("Metadata") else emptyList()
+    val tabIndex = if (showMetadata) tabLabels.lastIndex else artTypes.indexOf(artType).coerceAtLeast(0)
+    val columns = if (artType == ArtType.HERO || artType == ArtType.LOGO) 2 else 4
+    val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
+    val shimmerTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "art-shimmer")
+    val shimmer by shimmerTransition.animateFloat(
+        initialValue = 0.15f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1350),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "art-shimmer-value",
+    )
+    val scan by shimmerTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.CubicBezierEasing(0.42f, 0f, 0.58f, 1f)),
+            androidx.compose.animation.core.RepeatMode.Restart,
+        ),
+        label = "art-scan",
+    )
+    val applyScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (applyPulse > 0 && !reduce) 1.04f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(if (reduce) 0 else 600, easing = com.overclocked.launcher.ui.components.RedesignEase),
+        label = "apply-pop",
+    )
+    androidx.compose.runtime.LaunchedEffect(applyPulse) {
+        if (applyPulse > 0) {
+            kotlinx.coroutines.delay(600)
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
             .modalOverlay(enterTarget = firstSourceFocus)
             .onFocusChanged { browserHasFocus = it.hasFocus }
-            .background(OverclockedColors.Background)
-            // v0.3.0: the redesign's soft accent wash, still opaque.
-            .background(
-                androidx.compose.ui.graphics.Brush.radialGradient(
-                    listOf(com.overclocked.launcher.ui.theme.LocalAccentColor.current.copy(alpha = 0.10f), androidx.compose.ui.graphics.Color.Transparent),
-                    center = androidx.compose.ui.geometry.Offset(0f, 0f),
-                    radius = 1400f
-                )
-            )
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp)
-    ) {
-        // ---- Top bar: back, title, art-type tabs, confirm. ----
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "‹ Back",
-                style = OverclockedTypography.titleMedium,
-                color = accent,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .focusOutline()
-                    .clickable(onClick = onClose)
-                    .padding(4.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Artwork: $title",
-                style = OverclockedTypography.titleLarge.copy(
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.ExtraBold
-                ),
-                color = OverclockedColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (source.searchable) {
-                Spacer(modifier = Modifier.width(12.dp))
-                BrowserSegmentedPill(
-                    options = artTypes.map { it.label } +
-                        if (isGame && onFetchMetadata != null) listOf("Metadata") else emptyList(),
-                    selected = if (showMetadata) "Metadata" else artType.label,
-                    onSelect = { label ->
-                        if (label == "Metadata") {
-                            showMetadata = true
-                        } else {
+            .background(Color(0xFF121116))
+            .onPreviewKeyEvent { event ->
+                val down = event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0
+                if (!down) return@onPreviewKeyEvent false
+                when (event.key) {
+                    androidx.compose.ui.input.key.Key.ButtonL1 -> {
+                        val next = (tabIndex - 1).coerceAtLeast(0)
+                        val label = tabLabels.getOrNull(next)
+                        if (label == "Metadata") showMetadata = true else {
                             showMetadata = false
-                            artTypes.firstOrNull { it.label == label }?.let { artType = it }
+                            artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
                         }
+                        true
                     }
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = ::applySelection,
-                    enabled = selectedUrl != null && downloadingUrl == null,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = accent,
-                        disabledContainerColor = OverclockedColors.CardElevated
-                    ),
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                    modifier = Modifier.focusOutline()
-                ) {
-                    Text(
-                        "✓ Apply",
-                        style = OverclockedTypography.bodyMedium.copy(
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = if (selectedUrl != null) accent.readableOn()
-                        else OverclockedColors.TextMuted
-                    )
+                    androidx.compose.ui.input.key.Key.ButtonR1 -> {
+                        val next = (tabIndex + 1).coerceAtMost(tabLabels.lastIndex)
+                        val label = tabLabels.getOrNull(next)
+                        if (label == "Metadata") showMetadata = true else {
+                            showMetadata = false
+                            artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
+                        }
+                        true
+                    }
+                    androidx.compose.ui.input.key.Key.ButtonX -> { applySelection(); true }
+                    androidx.compose.ui.input.key.Key.ButtonY -> { showPreview = !showPreview; true }
+                    else -> false
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // ---- Two panes: sources rail + browser. ----
-        Row(modifier = Modifier.weight(1f)) {
-            // Left rail: art sources. SteamGridDB is the default and
-            // glows with the accent when selected; Upload fires the
-            // file picker (it is an action, not a pane).
-            Column(
-                modifier = Modifier
-                    .width(260.dp)
-                    .fillMaxSize()
-                    .padding(end = 12.dp)
-            ) {
-                ArtSource.entries.forEach { entry ->
-                    val selected = source == entry
-                    val isUpload = entry == ArtSource.UPLOAD
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                if (selected) accent.copy(alpha = 0.12f) else Color.Transparent
-                            )
-                            .then(
-                                if (selected) Modifier.border(
-                                    1.5.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(14.dp)
-                                ) else Modifier
-                            )
-                            .then(
-                                if (selected) Modifier.focusRequester(firstSourceFocus) else Modifier
-                            )
-                            .focusOutline()
-                            .clickable {
-                                if (isUpload) onUploadImage?.invoke()
-                                else source = entry
-                            }
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            entry.icon,
-                            contentDescription = null,
-                            tint = if (selected) accent else OverclockedColors.TextMuted,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                entry.label,
-                                style = OverclockedTypography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                                color = if (selected) accent else OverclockedColors.TextPrimary
-                            )
-                        }
+            .padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(64f), vertical = com.overclocked.launcher.ui.components.canvasPx(28f))
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("< Back", style = com.overclocked.launcher.ui.components.redesignTitle(16f, 600, accent), modifier = Modifier.clickable(onClick = onClose))
+            Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(16f)))
+            Text("Artwork: $title", style = com.overclocked.launcher.ui.components.redesignTitle(22f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("LB", style = com.overclocked.launcher.ui.components.redesignMono(12f))
+            Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
+            com.overclocked.launcher.ui.components.RedesignUnderlineTabs(
+                labels = tabLabels,
+                selected = tabIndex,
+                onSelect = { index ->
+                    val label = tabLabels[index]
+                    if (label == "Metadata") showMetadata = true else {
+                        showMetadata = false
+                        artTypes.firstOrNull { (if (it == ArtType.BOX) "Boxart" else it.label) == label }?.let { artType = it }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                },
+                fontPx = 16f,
+            )
+            Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
+            Text("RB", style = com.overclocked.launcher.ui.components.redesignMono(12f))
+            Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(18f)))
+            Text(
+                "Apply",
+                style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, if (selectedUrl != null) accent else Color(0xFF9A98A6)),
+                modifier = Modifier.clickable { if (selectedUrl != null && downloadingUrl == null) applySelection() },
+            )
+        }
+        Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(8f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+        Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
+        Row(Modifier.weight(1f)) {
+            Column(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(328f)).fillMaxHeight()) {
+                ArtSource.entries.forEachIndexed { index, entry ->
+                    val selected = source == entry
+                    var focused by remember { mutableStateOf(false) }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (entry == ArtSource.STEAMGRIDDB) Modifier.focusRequester(firstSourceFocus) else Modifier)
+                            .onFocusChanged { focused = it.isFocused }
+                            .background(if (focused) accent.copy(alpha = 0.12f) else Color.Transparent)
+                            .clickable {
+                                if (entry == ArtSource.UPLOAD) onUploadImage?.invoke() else source = entry
+                            }
+                            .padding(vertical = com.overclocked.launcher.ui.components.canvasPx(12f)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (selected) Box(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(3f)).height(com.overclocked.launcher.ui.components.canvasPx(22f)).background(accent))
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
+                        Text("%02d".format(index + 1), style = com.overclocked.launcher.ui.components.redesignMono(12f, 700, accent))
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(10f)))
+                        Text(
+                            if (entry == ArtSource.UPLOAD) "+ Upload icon" else entry.label,
+                            style = com.overclocked.launcher.ui.components.redesignTitle(16f, 600, if (selected) Color(0xFFF2F0F5) else Color(0xFF9A98A6)),
+                        )
+                    }
                 }
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
                 Text(
                     when (source) {
                         ArtSource.BUILT_IN -> "The launcher bundles no built-in art. The image above is the one currently set."
@@ -507,469 +513,172 @@ fun ArtworkBrowserScreen(
                         ArtSource.IGDB -> "Covers and artwork from IGDB."
                         ArtSource.UPLOAD -> "Pick any image file on the device."
                     },
-                    style = OverclockedTypography.bodyMedium,
-                    color = OverclockedColors.TextMuted
+                    style = com.overclocked.launcher.ui.components.redesignBody(13f, 500, Color(0xFF9A98A6)),
+                )
+                val count = shownImages.size
+                Text(
+                    if (count == 1) "1 image found" else "$count images found",
+                    style = com.overclocked.launcher.ui.components.redesignMono(12f),
                 )
             }
-
-            // Right pane.
-            Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+            Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.08f)))
+            Column(Modifier.weight(1f).padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(20f))) {
                 if (showMetadata) {
-                    // Big PR: Metadata category — the stored record
-                    // (ScreenScraper-primary aggregator) plus a
-                    // fetch/refresh action. Fetching also lands the
-                    // spine file via setGameMetadata.
+                    Text("Metadata", style = com.overclocked.launcher.ui.components.redesignTitle(22f, 700))
                     val md = currentMetadata
-                    Column(
-                        modifier = Modifier.fillMaxSize()
-                            .background(OverclockedColors.Card, RoundedCornerShape(14.dp))
-                            .border(1.dp, OverclockedColors.CardElevated, RoundedCornerShape(14.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text("Metadata", style = OverclockedTypography.titleMedium, color = OverclockedColors.TextPrimary)
-                        Text(
-                            "Game info from ScreenScraper first; other sources only fill gaps it leaves.",
-                            style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted,
-                        )
-                        if (md == null) {
-                            Text("No metadata fetched for this game yet.", style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted)
-                        } else {
-                            md.description?.let { Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextPrimary, maxLines = 4, overflow = TextOverflow.Ellipsis) }
-                            val facts = listOfNotNull(
-                                md.releaseDate?.let { "Released $it" } ?: md.releaseYear?.let { "Released $it" },
-                                md.developer?.let { "Developer $it" },
-                                md.publisher?.let { "Publisher $it" },
-                                (md.genres.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: md.genre)?.let { "Genres $it" },
-                                md.players?.let { "Players $it" },
-                                md.rating?.let { "Rating ${"%.1f".format(it)}${md.ratingSource?.let { src -> " ($src)" } ?: ""}" },
-                                if (md.spineUrl != null) "Spine: ScreenScraper box-2D-side" else "Spine: none from ScreenScraper yet (drawn from box art edge)",
-                            )
-                            facts.forEach { Text(it, style = OverclockedTypography.bodyMedium, color = OverclockedColors.TextMuted) }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { onFetchMetadata?.invoke() },
-                            colors = ButtonDefaults.buttonColors(containerColor = accent),
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier.focusOutline(),
-                        ) { Text(if (md == null) "Fetch metadata" else "Refresh metadata") }
+                    if (md == null) Text("No metadata fetched for this game yet.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                    else {
+                        md.description?.let { Text(it, style = com.overclocked.launcher.ui.components.redesignBody(15f, 500), maxLines = 6, overflow = TextOverflow.Ellipsis) }
                     }
-                } else if (source == ArtSource.BUILT_IN) {
-                    ArtPreviewCard(
-                        bitmap = currentBitmap,
-                        tintArgb = previewTint,
-                        onTintSelected = { previewTint = it },
-                        expandEnabled = currentBitmap != null,
-                        onExpand = { viewingFull = "current" },
-                        deleteEnabled = removeActive != null && currentBitmap != null,
-                        onDelete = { removeActive?.invoke() }
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        if (currentBitmap != null) {
-                            "This is the artwork currently set for “$title”. Pick from SteamGridDB or upload your own to change it."
-                        } else {
-                            "No artwork set for “$title” yet. Pick from SteamGridDB or upload your own."
-                        },
-                        style = OverclockedTypography.bodyMedium,
-                        color = OverclockedColors.TextMuted
-                    )
+                    Text(if (md == null) "Fetch metadata" else "Refresh metadata", style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, accent), modifier = Modifier.clickable { onFetchMetadata?.invoke() })
                 } else {
-                    // Search row (mockup .art-search): card input
-                    // with 11dp corners, 13sp semibold text, and a
-                    // pill Search button.
-                    // v0.3.1: the whole right pane is ONE scrolling grid now
-                    // (search, preview and results), so the artwork can be
-                    // scrolled into view with touch, the D-pad, the sticks.
-                    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState(initialFirstVisibleItemIndex = previewFirstIndex)
-                    val wide = artType.cardAspect > 1.3f
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(if (wide) 2 else if (artType.cardAspect < 0.4f) 5 else 3),
-                        state = gridState,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 16.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                    @Suppress("LocalVariableName")
-                    fun fullSpan(content: @Composable () -> Unit) =
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { content() }
-                    fullSpan { Column {
+                    Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
+                        androidx.compose.foundation.text.BasicTextField(
                             value = query,
                             onValueChange = { query = it },
-                            textStyle = OverclockedTypography.bodyMedium, // v0.2.3, bug 42
-                            placeholder = {
-                                Text(
-                                    "Search ${source.label}",
-                                    style = OverclockedTypography.bodyMedium.copy(
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = OverclockedColors.TextMuted
-                                )
-                            },
                             singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { runSearch(query) }),
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusOutline(),
-                            shape = RoundedCornerShape(11.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = OverclockedColors.TextPrimary,
-                                unfocusedTextColor = OverclockedColors.TextPrimary,
-                                focusedContainerColor = OverclockedColors.Card,
-                                unfocusedContainerColor = OverclockedColors.Card,
-                                focusedBorderColor = accent,
-                                unfocusedBorderColor = Color.White.copy(alpha = 0.08f),
-                                cursorColor = accent
-                            )
+                            textStyle = com.overclocked.launcher.ui.components.redesignBody(16f, 500),
+                            modifier = Modifier.weight(1f).padding(bottom = 6.dp).drawBehind {
+                                drawLine(Color.White.copy(alpha = 0.18f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 2f)
+                            },
                         )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Button(
-                            onClick = { runSearch(query) },
-                            enabled = query.isNotBlank() && !searching,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = OverclockedColors.CardElevated,
-                                contentColor = OverclockedColors.TextPrimary,
-                                disabledContainerColor = OverclockedColors.CardElevated,
-                                disabledContentColor = OverclockedColors.TextMuted
-                            ),
-                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.08f)),
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
-                            modifier = Modifier.focusOutline()
-                        ) {
-                            Text(
-                                if (searching) "Searching…" else "Search",
-                                style = OverclockedTypography.bodyMedium.copy(
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                        Text(if (searching) "Searching…" else "Search", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 700, accent), modifier = Modifier.clickable { runSearch(query) })
+                        Spacer(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                        Text(if (showPreview) "Hide preview" else "Show preview", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600), modifier = Modifier.clickable { showPreview = !showPreview })
+                    }
+                    if (searching && !reduce) {
+                        val scanDensity = androidx.compose.ui.platform.LocalDensity.current
+                        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().height(2.dp).clipToBounds()) {
+                            val bar = maxWidth * 0.35f
+                            val travel = with(scanDensity) { (maxWidth * (-0.35f + scan * 1.40f)).toPx() }
+                            Box(
+                                Modifier
+                                    .width(bar)
+                                    .height(2.dp)
+                                    .graphicsLayer { translationX = travel }
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                            listOf(Color.Transparent, accent, Color.Transparent),
+                                        ),
+                                    ),
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Big preview of the selected image (or the
-                    // current artwork until one is picked), with the
-                    // tint swatches underneath and expand / delete
-                    // beside it.
-                    // v0.2.3, bug 40: the preview can be hidden so the
-                    // image grid gets the whole right pane.
-                    androidx.compose.material3.TextButton(
-                        onClick = { showPreview = !showPreview },
-                        modifier = Modifier.focusOutline()
-                    ) {
-                        Text(
-                            if (showPreview) "Hide preview" else "Show preview",
-                            style = OverclockedTypography.labelMedium,
-                            color = OverclockedColors.TextMuted
-                        )
                     }
-                    if (showPreview) {
-                        ArtPreviewCard(
-                            bitmap = previewBitmap,
-                            tintArgb = previewTint,
-                            onTintSelected = { previewTint = it },
-                            expandEnabled = previewBitmap != null,
-                            onExpand = { viewingFull = selectedUrl ?: "current" },
-                            deleteEnabled = selectedUrl != null ||
-                                (removeActive != null && currentBitmap != null),
-                            onDelete = {
-                                if (selectedUrl != null) selectedUrl = null
-                                else removeActive?.invoke()
-                            }
-                        )
-                        // v0.2.3, bug 41: which slots are set.
-                        if (slotMode) {
-                            Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(12f)))
+                    when {
+                        !configured(source) && source.searchable -> {
                             Text(
-                                artTypes.map { it.slot }.joinToString("  ·  ") { slot ->
-                                    slot.label + if (currentSlotArtworkPaths[slot] != null) " ✓ set" else ". Not set"
+                                when (source) {
+                                    ArtSource.STEAMGRIDDB -> "Add your SteamGridDB API key first. Browsing needs it, just like scraping."
+                                    ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. This build has no shared credentials, add your own dev ID and password in Settings, Artwork, ScreenScraper."
+                                    ArtSource.THEGAMESDB -> "TheGamesDB is not set up yet. Add its API key in Settings, Artwork, TheGamesDB API key."
+                                    else -> "IGDB is not set up yet. Add the Twitch client ID and secret in Settings, Artwork, IGDB."
                                 },
-                                style = OverclockedTypography.labelSmall,
-                                color = OverclockedColors.TextMuted
+                                style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)),
                             )
+                            Text("Open Settings", style = com.overclocked.launcher.ui.components.redesignTitle(16f, 700, accent), modifier = Modifier.clickable(onClick = onOpenSettings))
                         }
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    } }
-                    // Results area — fills the space above the footer.
-                    run {
-                        if (!configured(source)) {
-                            fullSpan {
-Column {
-                                Text(
-                                    when (source) {
-                                        ArtSource.STEAMGRIDDB -> "Add your SteamGridDB API key first. Browsing needs it, just like scraping."
-                                        ArtSource.SCREENSCRAPER -> "ScreenScraper is not set up yet. This build has no shared credentials, add your own dev ID and password in Settings, Artwork, ScreenScraper."
-                                        ArtSource.THEGAMESDB -> "TheGamesDB is not set up yet. Add its API key in Settings, Artwork, TheGamesDB API key."
-                                        else -> "IGDB is not set up yet. Add the Twitch client ID and secret in Settings, Artwork, IGDB."
-                                    },
-                                    style = OverclockedTypography.bodyMedium,
-                                    color = OverclockedColors.TextMuted
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Button(
-                                    onClick = onOpenSettings,
-                                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                                    modifier = Modifier.focusOutline()
-                                ) {
-                                    Text("Open Settings", color = accent.readableOn(), style = OverclockedTypography.labelLarge)
+                        searching -> {
+                            Text("Searching ${source.label}…", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                            LazyVerticalGrid(columns = GridCells.Fixed(columns), horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(24f)), verticalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(16f)), modifier = Modifier.weight(1f)) {
+                                items(8) {
+                                    Box(Modifier.fillMaxWidth().aspectRatio(artType.cardAspect).background(Color.White.copy(alpha = 0.06f + 0.08f * shimmer)))
                                 }
                             }
-}
-                        } else if (searching) {
-                            fullSpan {
-Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(color = accent, modifier = Modifier.size(24.dp))
-                                Spacer(modifier = Modifier.size(12.dp))
-                                Text(
-                                    "Searching ${source.label}…",
-                                    style = OverclockedTypography.bodyMedium,
-                                    color = OverclockedColors.TextMuted
-                                )
-                            }
-}
-                        } else {
-                            when (val r = result) {
-                                is SteamGridDb.GridSearchResult.Found -> {
-                                    if (shownImages.isEmpty()) {
-                                        fullSpan {
-Text(
-                                            "No ${artType.label.lowercase()} art in these results. Try another tab.",
-                                            style = OverclockedTypography.bodyMedium,
-                                            color = OverclockedColors.TextMuted
-                                        )
-}
-                                    } else {
-                                        
-                                            items(shownImages, key = { it.url }) { image ->
-                                                val thumb = rememberRemoteBitmap(image.thumbUrl ?: image.url)
-                                                // Measure the shape for the
-                                                // Icon / Hero / Logo filter.
-                                                LaunchedEffect(thumb) {
-                                                    if (thumb != null) {
-                                                        aspects[image.url] =
-                                                            thumb.width.toFloat() / thumb.height.toFloat()
-                                                    }
-                                                }
-                                                val isSelected = selectedUrl == image.url
-                                                val downloading = downloadingUrl == image.url
-                                                Card(
-                                                    onClick = { selectedUrl = image.url },
-                                                    modifier = Modifier.focusOutline(),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    colors = CardDefaults.cardColors(
-                                                        containerColor = OverclockedColors.Card
-                                                    ),
-                                                    border = BorderStroke(
-                                                        1.5.dp,
-                                                        if (isSelected || downloading) accent
-                                                        else Color.White.copy(alpha = 0.08f)
-                                                    )
-                                                ) {
-                                                    Column {
-                                                        // Artwork (grid-image
-                                                        // shape, 460×215) with
-                                                        // a spinner overlay
-                                                        // while it downloads.
-                                                        // Crisp, no matte
-                                                        // overlay — the art
-                                                        // shines (v0.2.2,
-                                                        // bug 32).
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .aspectRatio(artType.cardAspect) // v0.2.3, bug 41
-                                                                .background(OverclockedColors.CardElevated),
-                                                            contentAlignment = Alignment.Center
-                                                        ) {
-                                                            if (thumb != null) {
-                                                                Image(
-                                                                    bitmap = thumb,
-                                                                    contentDescription = null,
-                                                                    contentScale = ContentScale.Crop,
-                                                                    modifier = Modifier.fillMaxSize()
-                                                                )
-                                                            }
-                                                            if (downloading) {
-                                                                Box(
-                                                                    modifier = Modifier
-                                                                        .fillMaxSize()
-                                                                        .background(
-                                                                            Color.Black.copy(alpha = 0.5f)
-                                                                        ),
-                                                                    contentAlignment = Alignment.Center
-                                                                ) {
-                                                                    CircularProgressIndicator(
-                                                                        color = Color.White,
-                                                                        modifier = Modifier.size(28.dp)
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                        // Mockup .ap-meta:
-                                                        // name in extrabold
-                                                        // 11.5sp, kind in
-                                                        // muted semibold 10sp.
-                                                        Column(
-                                                            modifier = Modifier.padding(
-                                                                horizontal = 8.dp,
-                                                                vertical = 6.dp
-                                                            )
-                                                        ) {
-                                                            Text(
-                                                                text = r.gameName,
-                                                                style = OverclockedTypography.bodyMedium.copy(
-                                                                    fontSize = 11.5.sp,
-                                                                    fontWeight = FontWeight.ExtraBold
-                                                                ),
-                                                                color = OverclockedColors.TextPrimary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = if (image.language.isNotBlank()) {
-                                                                    "${source.label} · ${image.language.uppercase()}"
-                                                                } else {
-                                                                    source.label
-                                                                },
-                                                                style = OverclockedTypography.bodyMedium.copy(
-                                                                    fontSize = 10.sp,
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                ),
-                                                                color = if (isSelected) accent
-                                                                else OverclockedColors.TextMuted,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                    }
-                                                }
+                        }
+                        source == ArtSource.BUILT_IN -> {
+                            Text(
+                                if (currentBitmap != null) "This is the artwork currently set for “$title”." else "No artwork set for “$title” yet.",
+                                style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)),
+                            )
+                        }
+                        else -> when (val r = result) {
+                            is SteamGridDb.GridSearchResult.Found -> {
+                                if (shownImages.isEmpty()) Text("No ${artType.label.lowercase()} art in these results. Try another tab.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                                else LazyVerticalGrid(columns = GridCells.Fixed(columns), horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(24f)), verticalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(16f)), modifier = Modifier.weight(1f)) {
+                                    items(shownImages, key = { it.url }) { image ->
+                                        val thumb = rememberRemoteBitmap(image.thumbUrl ?: image.url)
+                                        var focused by remember { mutableStateOf(false) }
+                                        val lift by androidx.compose.animation.core.animateFloatAsState(if (focused && !reduce) 7f else 0f, androidx.compose.animation.core.tween(if (reduce) 0 else 280), label = "art-lift")
+                                        Column(
+                                            Modifier
+                                                .onFocusChanged { focused = it.isFocused }
+                                                .graphicsLayer { translationY = -lift; scaleX = if (focused && !reduce) 1.035f else 1f; scaleY = scaleX }
+                                                .clickable { selectedUrl = image.url },
+                                        ) {
+                                            Box(Modifier.fillMaxWidth().aspectRatio(artType.cardAspect).background(Color(0xFF1C1B21)).then(if (selectedUrl == image.url || focused) Modifier.border(com.overclocked.launcher.ui.components.canvasPx(2f), accent) else Modifier)) {
+                                                if (thumb != null) Image(thumb, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                                             }
-                                        
+                                            Text(r.gameName, style = com.overclocked.launcher.ui.components.redesignBody(12f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
-                                SteamGridDb.GridSearchResult.NoMatch ->
-                                    fullSpan {
-Text(
-                                        "No match on SteamGridDB for “$query”. Try a different name.",
-                                        style = OverclockedTypography.bodyMedium,
-                                        color = OverclockedColors.TextMuted
-                                    )
-}
-                                SteamGridDb.GridSearchResult.NoImage ->
-                                    fullSpan {
-Text(
-                                        "SteamGridDB knows this game but has no grid images for it.",
-                                        style = OverclockedTypography.bodyMedium,
-                                        color = OverclockedColors.TextMuted
-                                    )
-}
-                                SteamGridDb.GridSearchResult.AuthFailed ->
-                                    fullSpan {
-Text(
-                                        "The API key was rejected. Check the key in Settings.",
-                                        style = OverclockedTypography.bodyMedium,
-                                        color = OverclockedColors.TextMuted
-                                    )
-}
-                                SteamGridDb.GridSearchResult.NetworkError ->
-                                    fullSpan {
-Text(
-                                        "Couldn't reach SteamGridDB. Check the connection and try again.",
-                                        style = OverclockedTypography.bodyMedium,
-                                        color = OverclockedColors.TextMuted
-                                    )
-}
-                                is SteamGridDb.GridSearchResult.HttpError ->
-                                    fullSpan {
-Text(
-                                        "SteamGridDB error ${r.code}.",
-                                        style = OverclockedTypography.bodyMedium,
-                                        color = OverclockedColors.TextMuted
-                                    )
-}
-                                null -> Unit
                             }
+                            SteamGridDb.GridSearchResult.NoMatch -> Text("No match on SteamGridDB for “$query”. Try a different name.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                            SteamGridDb.GridSearchResult.NoImage -> Text("SteamGridDB knows this game but has no grid images for it.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                            SteamGridDb.GridSearchResult.AuthFailed -> Text("The API key was rejected. Check the key in Settings.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                            SteamGridDb.GridSearchResult.NetworkError -> Text("Couldn't reach SteamGridDB. Check the connection and try again.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                            is SteamGridDb.GridSearchResult.HttpError -> Text("SteamGridDB error ${r.code}.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
+                            null -> Text("Search to load artwork.", style = com.overclocked.launcher.ui.components.redesignBody(15f, 500, Color(0xFF9A98A6)))
                         }
                     }
-
-                    fullSpan {
-downloadError?.let { error ->
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(error, style = OverclockedTypography.bodyMedium, color = OverclockedColors.Bad)
+                    downloadError?.let { Text(it, style = com.overclocked.launcher.ui.components.redesignBody(14f, 500, Color(0xFFE05C5C))) }
+                }
+            }
+            if (showPreview) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.08f)))
+                Column(Modifier.width(com.overclocked.launcher.ui.components.canvasPx(420f)).padding(start = com.overclocked.launcher.ui.components.canvasPx(16f))) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(if (artType == ArtType.ICON) 1f else artType.cardAspect)
+                            .graphicsLayer { scaleX = applyScale; scaleY = applyScale }
+                            .background(previewTint?.let { Color(it) } ?: Color(0xFF1C1B21)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (previewBitmap != null) Image(previewBitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     }
-}
-                    } // end grid
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(10f)))
+                    Row(horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(6f))) {
+                        PREVIEW_TINTS.forEach { (_, argb) ->
+                            Box(
+                                Modifier
+                                    .size(com.overclocked.launcher.ui.components.canvasPx(23f))
+                                    .clip(CircleShape)
+                                    .background(argb?.let { Color(it) } ?: Color(0xFF1C1B21))
+                                    .clickable { previewTint = argb },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(10f)))
+                    Row(horizontalArrangement = Arrangement.spacedBy(com.overclocked.launcher.ui.components.canvasPx(16f))) {
+                        Text("Expand", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600, accent), modifier = Modifier.clickable { if (previewBitmap != null) viewingFull = selectedUrl ?: "current" })
+                        Text("Delete", style = com.overclocked.launcher.ui.components.redesignTitle(15f, 600), modifier = Modifier.clickable {
+                            if (selectedUrl != null) selectedUrl = null else removeActive?.invoke()
+                        })
+                    }
                 }
             }
         }
-
-        // Footer (mockup .art-browser-foot): the count line on the
-        // left, pill buttons on the right. Upload lives in the rail
-        // now; Scrape / Close stay here.
-        Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (source.searchable && found != null) {
-                Text(
-                    if (shownImages.size < allImages.size) {
-                        "${shownImages.size} of ${allImages.size} images found"
-                    } else {
-                        "${allImages.size} images found"
-                    },
-                    style = OverclockedTypography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = OverclockedColors.TextMuted,
-                    modifier = Modifier.weight(1f)
-                )
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
+        Spacer(Modifier.height(com.overclocked.launcher.ui.components.canvasPx(8f)))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+        Row(Modifier.fillMaxWidth().padding(top = com.overclocked.launcher.ui.components.canvasPx(10f)), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                artTypes.joinToString("  ·  ") { type ->
+                    val name = if (type == ArtType.BOX) "Box art" else type.label
+                    name + if ((if (slotMode) currentSlotArtworkPaths[type.slot] else if (type == artType) currentArtworkPath else null) != null) " ✓ set" else " Not set"
+                },
+                style = com.overclocked.launcher.ui.components.redesignMono(12f),
+                modifier = Modifier.weight(1f),
+            )
             if (onScrapeArtwork != null) {
-                Button(
-                    onClick = onScrapeArtwork,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent),
-                    shape = RoundedCornerShape(999.dp),
-                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
-                    modifier = Modifier.focusOutline()
-                ) {
-                    Text(
-                        "Scrape artwork",
-                        style = OverclockedTypography.bodyMedium.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = accent.readableOn()
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-            Button(
-                onClick = onClose,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = OverclockedColors.CardElevated,
-                    contentColor = OverclockedColors.TextPrimary
-                ),
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.08f)),
-                shape = RoundedCornerShape(999.dp),
-                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
-                modifier = Modifier.focusOutline()
-            ) {
                 Text(
-                    "Close",
-                    style = OverclockedTypography.bodyMedium.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                    "Scrape artwork",
+                    style = com.overclocked.launcher.ui.components.redesignTitle(15f, 700, Color.White),
+                    modifier = Modifier.background(accent, RoundedCornerShape(com.overclocked.launcher.ui.components.canvasPx(8f))).clickable(onClick = onScrapeArtwork).padding(horizontal = com.overclocked.launcher.ui.components.canvasPx(14f), vertical = com.overclocked.launcher.ui.components.canvasPx(8f)),
                 )
             }
         }

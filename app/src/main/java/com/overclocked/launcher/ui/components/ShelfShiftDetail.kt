@@ -63,6 +63,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -2174,17 +2175,11 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
     val highlighted = focused || data.active
     Row(
         modifier
-            .graphicsLayer { translationX = if (focused) (unit * 0.5f).toPx() else 0f }
-            .background(
-                if (highlighted) accent.copy(alpha = 0.13f) else Color(0xFF1A1A22).copy(alpha = 0.70f),
-                RoundedCornerShape(unit * 1.2f)
-            )
-            .border(
-                1.dp,
-                if (highlighted) accent.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.11f),
-                RoundedCornerShape(unit * 1.2f)
-            )
-            .clip(RoundedCornerShape(unit * 1.2f))
+            .background(if (highlighted) accent.copy(alpha = 0.12f) else Color.Transparent)
+            .drawBehind {
+                if (focused) drawRect(accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height))
+                drawLine(Color.White.copy(alpha = 0.08f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height))
+            }
             .onFocusChanged { focused = it.isFocused }
             .focusOutline()
             .clickable(onClick = data.onClick)
@@ -2203,18 +2198,11 @@ internal fun ShelfManageRow(data: ShelfManageData, modifier: Modifier = Modifier
             modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
         )
         if (data.value != null) {
-            Box(
-                Modifier
-                    .background(accent.copy(alpha = 0.16f), RoundedCornerShape(999.dp))
-                    .border(1.dp, accent.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = unit * 0.9f, vertical = unit * 0.3f)
-            ) {
-                Text(
-                    data.value,
-                    style = sans(u * 1.1f, 700, coral2),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                data.value,
+                style = sans(u * 1.2f, 700, accent),
+                maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
         } else {
             Icon(
                 CcIcons.ChevRight, contentDescription = null,

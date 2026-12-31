@@ -1,0 +1,227 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.controlcenter.RiftBodyFont
+import com.overclocked.launcher.controlcenter.RiftMonoFont
+import com.overclocked.launcher.controlcenter.RiftTitleFont
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.LocalReduceEffects
+import com.overclocked.launcher.ui.theme.clickable
+
+internal val RedesignEase = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
+internal val RedesignBg = Color(0xFF121116)
+internal val RedesignText = Color(0xFFF2F0F5)
+internal val RedesignSecondary = Color(0xFFC9C6D2)
+internal val RedesignMuted = Color(0xFF9A98A6)
+internal val RedesignTabIdle = Color(0xFF8F8D99)
+internal val RedesignLine = Color.White.copy(alpha = 0.08f)
+internal val RedesignOk = Color(0xFF57C785)
+
+@Composable
+internal fun redesignMotionMs(ms: Int): Int =
+    if (LocalReduceEffects.current) 0 else ms
+
+@Composable
+internal fun redesignTitle(px: Float, weight: Int = 600, color: Color = RedesignText): TextStyle =
+    TextStyle(
+        fontFamily = RiftTitleFont,
+        fontSize = with(LocalDensity.current) { canvasPx(px).toSp() },
+        fontWeight = FontWeight(weight),
+        color = color,
+    )
+
+@Composable
+internal fun redesignBody(px: Float, weight: Int = 500, color: Color = RedesignText): TextStyle =
+    TextStyle(
+        fontFamily = RiftBodyFont,
+        fontSize = with(LocalDensity.current) { canvasPx(px).toSp() },
+        fontWeight = FontWeight(weight),
+        color = color,
+    )
+
+@Composable
+internal fun redesignMono(px: Float, weight: Int = 600, color: Color = RedesignMuted): TextStyle =
+    TextStyle(
+        fontFamily = RiftMonoFont,
+        fontSize = with(LocalDensity.current) { canvasPx(px).toSp() },
+        fontWeight = FontWeight(weight),
+        color = color,
+        letterSpacing = androidx.compose.ui.unit.TextUnit(canvasPx(1.4f).value, androidx.compose.ui.unit.TextUnitType.Sp),
+    )
+
+internal val GamesTopTabs = listOf("Games", "Milestones", "Achievements", "Console", "List", "Cover Flow", "Playlists")
+
+@Composable
+internal fun GamesTopBar(
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val target = positions[selected]
+    val underlineX by animateDpAsState(
+        targetValue = target?.first?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 0.dp,
+        animationSpec = tween(if (reduce) 0 else 300, easing = RedesignEase),
+        label = "games-tab-x",
+    )
+    val underlineW by animateDpAsState(
+        targetValue = target?.second?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 0.dp,
+        animationSpec = tween(if (reduce) 0 else 300, easing = RedesignEase),
+        label = "games-tab-w",
+    )
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(top = canvasPx(78f))
+            .height(canvasPx(76f)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box {
+                Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(38f)), verticalAlignment = Alignment.CenterVertically) {
+                    GamesTopTabs.forEachIndexed { index, label ->
+                        val on = index == selected
+                        val color by animateFloatAsState(if (on) 1f else 0f, tween(if (reduce) 0 else 180), label = "tab-color")
+                        Text(
+                            label,
+                            style = redesignTitle(27f, 600, androidx.compose.ui.graphics.lerp(RedesignTabIdle, RedesignText, color)),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .then(if (index == selected && focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                                .onGloballyPositioned { coords ->
+                                    positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .clickable { onSelect(index) }
+                                .padding(bottom = canvasPx(8f)),
+                        )
+                    }
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = underlineX)
+                        .width(underlineW)
+                        .height(canvasPx(3f))
+                        .background(accent, RoundedCornerShape(canvasPx(3f))),
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
+    }
+}
+
+@Composable
+internal fun RedesignUnderlineTabs(
+    labels: List<String>,
+    selected: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    fontPx: Float = 22f,
+) {
+    val accent = LocalAccentColor.current
+    val reduce = LocalReduceEffects.current
+    val positions = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val target = positions[selected]
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val underlineX by animateDpAsState(
+        targetValue = target?.first?.let { with(density) { it.toDp() } } ?: 0.dp,
+        animationSpec = tween(if (reduce) 0 else 280, easing = RedesignEase),
+        label = "uline-x",
+    )
+    val underlineW by animateDpAsState(
+        targetValue = target?.second?.let { with(density) { it.toDp() } } ?: 0.dp,
+        animationSpec = tween(if (reduce) 0 else 280, easing = RedesignEase),
+        label = "uline-w",
+    )
+    Box(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
+            labels.forEachIndexed { index, label ->
+                Text(
+                    label,
+                    style = redesignTitle(fontPx, 600, if (index == selected) RedesignText else RedesignTabIdle),
+                    modifier = Modifier
+                        .onGloballyPositioned { coords ->
+                            positions[index] = coords.positionInParent().x to coords.size.width.toFloat()
+                        }
+                        .clickable { onSelect(index) }
+                        .padding(bottom = canvasPx(10f)),
+                )
+            }
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .offset(x = underlineX)
+                .width(underlineW)
+                .height(canvasPx(3f))
+                .background(accent, RoundedCornerShape(canvasPx(3f))),
+        )
+    }
+}
+
+@Composable
+internal fun Modifier.redesignFocusLift(focused: Boolean, liftPx: Float = 3f, scale: Float = 1.025f): Modifier {
+    val reduce = LocalReduceEffects.current
+    val lift by animateFloatAsState(if (focused && !reduce) liftPx else 0f, tween(if (reduce) 0 else 200, easing = RedesignEase), label = "lift")
+    val zoom by animateFloatAsState(if (focused && !reduce) scale else 1f, tween(if (reduce) 0 else 200, easing = RedesignEase), label = "zoom")
+    return this.graphicsLayer {
+        translationY = -lift
+        scaleX = zoom
+        scaleY = zoom
+    }
+}
+
+@Composable
+internal fun RedesignHairline(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(RedesignLine))
+}
+
+@Composable
+internal fun redesignEnter(index: Int, shown: Boolean): Modifier {
+    val reduce = LocalReduceEffects.current
+    val delay = if (reduce) 0 else (index * 22).coerceAtMost(220)
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(if (reduce) 0 else 320, delayMillis = delay, easing = RedesignEase), label = "enter-a")
+    val rise by animateFloatAsState(if (shown || reduce) 0f else 12f, tween(if (reduce) 0 else 320, delayMillis = delay, easing = RedesignEase), label = "enter-y")
+    return Modifier.graphicsLayer {
+        this.alpha = alpha
+        translationY = rise
+    }
+}

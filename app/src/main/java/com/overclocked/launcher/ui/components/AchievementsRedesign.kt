@@ -1,0 +1,260 @@
+package com.overclocked.launcher.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.overclocked.launcher.data.GameEntry
+import com.overclocked.launcher.data.PlaytimeEntry
+import com.overclocked.launcher.data.RemoteImageCache
+import com.overclocked.launcher.data.RetroAchievements
+import com.overclocked.launcher.data.RiftPoints
+import com.overclocked.launcher.ui.theme.LocalAccentColor
+import com.overclocked.launcher.ui.theme.clickable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private enum class AchSortMode(val label: String) { RECENT("Recently played"), CLOSE("Closest to 100%"), AZ("A to Z") }
+
+@Composable
+internal fun AchievementsRedesign(
+    games: List<GameEntry>,
+    gameArtwork: Map<String, String>,
+    playtime: Map<String, PlaytimeEntry>,
+    focusGameId: String?,
+    onFocusConsumed: () -> Unit,
+    onRegisterEntryClaim: ((() -> Boolean)?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val accent = LocalAccentColor.current
+    val username by RetroAchievements.username.collectAsState()
+    val raPoints by RiftPoints.raPoints.collectAsState()
+    var states by remember { mutableStateOf<Map<String, RetroAchievements.ResolveResult>>(emptyMap()) }
+    var sort by remember { mutableStateOf(AchSortMode.RECENT) }
+    var detailId by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableIntStateOf(0) }
+    var focusedAch by remember { mutableStateOf<RetroAchievements.RaAchievement?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val firstFocus = remember { FocusRequester() }
+    val raGames = remember(games) {
+        games.filter { RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null }
+    }
+
+    LaunchedEffect(username, games) {
+        if (username == null) {
+            states = emptyMap()
+            return@LaunchedEffect
+        }
+        raGames.forEach { game ->
+            states = states + (game.id to RetroAchievements.ResolveResult.Loading)
+            states = states + (game.id to RetroAchievements.resolveGame(context, game))
+        }
+    }
+    LaunchedEffect(focusGameId, states) {
+        if (focusGameId != null && states[focusGameId] is RetroAchievements.ResolveResult.Ok) {
+            detailId = focusGameId
+            onFocusConsumed()
+        }
+    }
+    LaunchedEffect(Unit) {
+        onRegisterEntryClaim { runCatching { firstFocus.requestFocus(); true }.getOrDefault(false) }
+    }
+    BackHandler(enabled = detailId != null) { detailId = null }
+
+    val ok = states.mapNotNull { (id, result) -> (result as? RetroAchievements.ResolveResult.Ok)?.let { id to it.progress } }.toMap()
+    val unlocked = ok.values.sumOf { it.unlockedCount }
+    val total = ok.values.sumOf { it.achievements.size }
+    val earnedPts = ok.values.sumOf { it.earnedPoints }
+    val allPts = ok.values.sumOf { it.totalPoints }
+    val mastered = ok.values.count { it.achievements.isNotEmpty() && it.unlockedCount == it.achievements.size }
+    val sorted = remember(raGames, ok, sort, playtime) {
+        when (sort) {
+            AchSortMode.RECENT -> raGames.sortedByDescending { playtime["game:${it.id}"]?.lastPlayedEpochMs ?: 0L }
+            AchSortMode.CLOSE -> raGames.sortedByDescending { game ->
+                val progress = ok[game.id]
+                if (progress == null || progress.achievements.isEmpty()) 0f
+                else progress.unlockedCount.toFloat() / progress.achievements.size
+            }
+            AchSortMode.AZ -> raGames.sortedBy { it.title.lowercase() }
+        }
+    }
+    val detailGame = raGames.firstOrNull { it.id == detailId }
+    val detailProgress = detailId?.let { ok[it] }
+
+    Column(modifier.fillMaxSize().padding(horizontal = canvasPx(64f))) {
+        if (detailGame == null || detailProgress == null) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Text("Achievements", style = redesignTitle(42f, 700))
+                    Text("RetroAchievements", style = redesignBody(16f, 500, RedesignMuted))
+                }
+                Text(
+                    if (refreshing) "Refreshing..." else "Refresh",
+                    style = redesignTitle(16f, 600, accent),
+                    modifier = Modifier.clickable {
+                        if (refreshing || username == null) return@clickable
+                        refreshing = true
+                        scope.launch {
+                            raGames.forEach { game ->
+                                val result = RetroAchievements.refreshProgress(context, game, force = true)
+                                val progress = result?.progress
+                                if (progress != null) states = states + (game.id to RetroAchievements.ResolveResult.Ok(progress))
+                            }
+                            refreshing = false
+                        }
+                    }.padding(canvasPx(8f)),
+                )
+            }
+            Spacer(Modifier.height(canvasPx(16f)))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(canvasPx(28f))) {
+                ProgressRing(if (total == 0) 0 else unlocked * 100 / total)
+                Column {
+                    Text("$unlocked / $total", style = redesignTitle(28f, 700))
+                    Text("achievements unlocked", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Column {
+                    Text("$earnedPts / $allPts", style = redesignTitle(28f, 700))
+                    Text("RetroAchievements points", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Column {
+                    Text("$mastered", style = redesignTitle(28f, 700))
+                    Text("Games mastered", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Column {
+                    Text("${ok.size}", style = redesignTitle(28f, 700))
+                    Text("Games tracked", style = redesignBody(14f, 500, RedesignMuted))
+                }
+                Text("$raPoints Rift points", style = redesignTitle(16f, 700, accent), modifier = Modifier.align(Alignment.CenterVertically))
+            }
+            Spacer(Modifier.height(canvasPx(14f)))
+            RedesignUnderlineTabs(AchSortMode.entries.map { it.label }, sort.ordinal, { sort = AchSortMode.entries[it] }, fontPx = 16f)
+            Spacer(Modifier.height(canvasPx(12f)))
+            when {
+                username == null -> Text("Sign in to RetroAchievements in Settings, Accounts.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
+                sorted.isEmpty() -> Text("No RetroAchievements games in this library.", style = redesignBody(18f, 500, RedesignMuted), modifier = Modifier.focusRequester(firstFocus).clickable { })
+                else -> LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                    verticalArrangement = Arrangement.spacedBy(canvasPx(18f)),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    itemsIndexed(sorted, key = { _, game -> game.id }) { index, game ->
+                        val progress = ok[game.id]
+                        val percent = if (progress == null || progress.achievements.isEmpty()) 0 else progress.unlockedCount * 100 / progress.achievements.size
+                        GameProgressCard(
+                            title = game.title,
+                            subtitle = game.system.label,
+                            artPath = gameArtwork[game.id],
+                            percent = percent,
+                            focusRequester = if (index == 0) firstFocus else null,
+                            onClick = { if (progress != null) detailId = game.id },
+                        )
+                    }
+                }
+            }
+        } else {
+            val achievements = detailProgress.achievements
+            val shown = when (filter) {
+                1 -> achievements.filter { it.unlocked }
+                2 -> achievements.filter { !it.unlocked }
+                else -> achievements
+            }
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f)) {
+                    Text(detailGame.title, style = redesignTitle(32f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${detailProgress.unlockedCount} of ${achievements.size}", style = redesignBody(16f, 500, RedesignMuted))
+                    Spacer(Modifier.height(canvasPx(12f)))
+                    RedesignUnderlineTabs(
+                        listOf("All ${achievements.size}", "Earned ${achievements.count { it.unlocked }}", "Locked ${achievements.count { !it.unlocked }}"),
+                        filter,
+                        { filter = it },
+                        fontPx = 16f,
+                    )
+                    Spacer(Modifier.height(canvasPx(12f)))
+                    if (shown.isEmpty()) {
+                        Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
+                    } else {
+                        LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)), verticalArrangement = Arrangement.spacedBy(canvasPx(12f)), modifier = Modifier.weight(1f)) {
+                            itemsIndexed(shown, key = { _, item -> item.id }) { index, item ->
+                                AchievementCell(item, if (index == 0) firstFocus else null) { focusedAch = item }
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(RedesignLine))
+                Column(Modifier.width(canvasPx(360f)).padding(start = canvasPx(20f))) {
+                    val item = focusedAch ?: shown.firstOrNull()
+                    if (item == null) Text("Select an achievement.", style = redesignBody(16f, 500, RedesignMuted))
+                    else {
+                        Text(item.title, style = redesignTitle(24f, 700))
+                        Spacer(Modifier.height(canvasPx(8f)))
+                        Text(item.description, style = redesignBody(16f, 500, RedesignSecondary))
+                        Spacer(Modifier.height(canvasPx(8f)))
+                        Text(if (item.unlocked) "Earned" else "Locked", style = redesignBody(16f, 600, if (item.unlocked) RedesignOk else RedesignMuted))
+                        Text("${item.points} pts", style = redesignTitle(18f, 700, accent))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AchievementCell(item: RetroAchievements.RaAchievement, focus: FocusRequester?, onFocus: () -> Unit) {
+    val context = LocalContext.current
+    var badge by remember(item.badgeName, item.unlocked) { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(item.badgeName, item.unlocked) {
+        val url = RetroAchievements.badgeUrl(item.badgeName, item.unlocked)
+        badge = if (url == null) null else withContext(Dispatchers.IO) { RemoteImageCache.bitmap(context, url, 128)?.asImageBitmap() }
+    }
+    Column(
+        Modifier
+            .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+            .clickable { onFocus() }
+            .padding(canvasPx(6f)),
+    ) {
+        Box(Modifier.size(canvasPx(72f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
+            if (badge != null) Image(badge!!, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        }
+        Text(item.title, style = redesignTitle(14f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
