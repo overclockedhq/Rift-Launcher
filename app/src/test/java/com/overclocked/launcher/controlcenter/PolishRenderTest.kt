@@ -42,6 +42,7 @@ class PolishRenderTest {
                     preview = emptyList(),
                     previewGranted = true,
                     previewProgress = 1f,
+                    previewInline = true,
                 )
             }
         }
@@ -68,9 +69,15 @@ class PolishRenderTest {
     @Test
     fun controlCenterTop() {
         CcRefreshFlags.glass = true
+        com.overclocked.launcher.data.RiftThemeLive.pack = com.overclocked.launcher.data.BuiltInThemes.glass
         paparazzi.snapshot("control-center-832") {
-            Box(Modifier.fillMaxSize().background(Color(0xFF121116))) {
-                ControlCenterPanel(CcMockData.ui(CcView.OPEN), CcActions(), Modifier.align(Alignment.CenterEnd))
+            val scale = 832f / 1920f
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(scale, 1f),
+            ) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF121116))) {
+                    ControlCenterPanel(CcMockData.ui(CcView.OPEN), CcActions(), Modifier.align(Alignment.CenterEnd))
+                }
             }
         }
     }
