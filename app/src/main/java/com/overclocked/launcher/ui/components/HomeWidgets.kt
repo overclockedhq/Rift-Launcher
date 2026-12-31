@@ -3045,60 +3045,80 @@ private fun HomeWidgetCard(
     // rail cells), so the tile still lifts as one piece.
     var innerHasFocus by remember { mutableStateOf(false) }
     val lifted = (focused || innerHasFocus) && !editing && clickable
-    val ringOn = (focused || innerHasFocus) && clickable && !editing
+    // Same focus state as the lift. The ring is an overlay on this
+    // unclipped wrapper so it does not inset the card (the #238
+    // 5.dp pad shrank every tile) and so the lift layer's shadow
+    // cannot clip the outset stroke.
+    val ringOn = lifted
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(heightDp.dp)
-            .padding(5.dp)
-            // Draw the Home ring on the padded box so the stroke stays inside the cell.
-            .then(if (clickable && !editing) Modifier.focusOutline(20.dp, focused = ringOn, outset = 2.dp) else Modifier)
-            .graphicsLayer {
-                translationY = if (lifted) -liftPx else 0f
-                shadowElevation = if (lifted) shadowPx else 0f
-                shape = HomeWidgetShape
-                clip = false
-            }
+            .graphicsLayer { clip = false }
     ) {
-        Card(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(preClickable)
-                .then(
-                    if (clickable) Modifier
-                        .focusProperties { canFocus = containerFocusable && !editing }
-                        .then(
-                            if (containerFocusable && primaryFocusRequester != null) {
-                                Modifier.focusRequester(primaryFocusRequester)
-                            } else Modifier
-                        )
-                        .clip(HomeWidgetShape)
-                        .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
-                        // After the clickable, so this node sees the target that actually holds focus.
-                        .onFocusChanged {
-                            focused = it.isFocused
-                            innerHasFocus = it.hasFocus
-                            val lit = it.isFocused || it.hasFocus
-                            onFocusState(lit)
-                            if (containerFocusable) primaryFocusReporter(lit)
-                            if (editing) {
-                                RiftEditFocus.log("card focus focused=${it.isFocused} hasFocus=${it.hasFocus} (edit mode)")
-                            }
-                            if (lit) onFocused()
-                        }
-                    else Modifier.clip(HomeWidgetShape)
-                ),
-            shape = HomeWidgetShape,
-            colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-            border = if (themeBaseId() == "glass") HomeGlassBorder
-            else BorderStroke(themeBorderWidth(), themeBorderColor()),
+                .graphicsLayer {
+                    translationY = if (lifted) -liftPx else 0f
+                    shadowElevation = if (lifted) shadowPx else 0f
+                    shape = HomeWidgetShape
+                    clip = false
+                }
         ) {
-            Box(Modifier.fillMaxSize().homeGlassBackground()) {
-                content()
-                if (artVariant && themeBaseId() == "glass") {
-                    Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
+            Card(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(preClickable)
+                    .then(
+                        if (clickable) Modifier
+                            .focusProperties { canFocus = containerFocusable && !editing }
+                            .then(
+                                if (containerFocusable && primaryFocusRequester != null) {
+                                    Modifier.focusRequester(primaryFocusRequester)
+                                } else Modifier
+                            )
+                            // Observer BEFORE combinedClickable so this node
+                            // sees the card's own focus target. Placing it
+                            // after the clickable left focused/innerHasFocus
+                            // false, which killed both the lift and the ring.
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                innerHasFocus = it.hasFocus
+                                onFocusState(it.isFocused)
+                                if (containerFocusable) primaryFocusReporter(it.isFocused)
+                                if (editing) {
+                                    RiftEditFocus.log("card focus focused=${it.isFocused} hasFocus=${it.hasFocus} (edit mode)")
+                                }
+                                if (it.isFocused) onFocused()
+                            }
+                            .clip(HomeWidgetShape)
+                            .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
+                        else Modifier.clip(HomeWidgetShape)
+                    ),
+                shape = HomeWidgetShape,
+                colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                border = if (themeBaseId() == "glass") HomeGlassBorder
+                else BorderStroke(themeBorderWidth(), themeBorderColor()),
+            ) {
+                Box(Modifier.fillMaxSize().homeGlassBackground()) {
+                    content()
+                    if (artVariant && themeBaseId() == "glass") {
+                        Box(Modifier.fillMaxSize().homeGlassBorderOverlay())
+                    }
                 }
             }
+        }
+        if (clickable && !editing) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = if (lifted) -liftPx else 0f
+                        clip = false
+                    }
+                    .focusOutline(20.dp, focused = ringOn)
+            )
         }
     }
 }
