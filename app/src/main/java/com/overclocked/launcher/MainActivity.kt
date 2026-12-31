@@ -343,7 +343,13 @@ class MainActivity : ComponentActivity() {
     @Volatile private var notificationsPanelOpen = false
 
     // 0.6.0 dual screen: hold Select + R1 moves controller focus to the other screen.
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        com.overclocked.launcher.volume.VolumeKeys.handleTouch(this, ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (com.overclocked.launcher.volume.VolumeKeys.handle(this, event)) return true
         // While the control center overlay is up, keys go to it (even with Accessibility off)
         // and never reach the launcher behind it.
         if (com.overclocked.launcher.controlcenter.ControlCenterOverlay.isOpen) {
@@ -575,15 +581,18 @@ class MainActivity : ComponentActivity() {
         }
         com.overclocked.launcher.perf.RefreshRate.requestHighest(this)
         setContent {
-            LauncherApp(
-                homeResetRequests, yPressRequests, nextTabRequests, prevTabRequests,
-                quickSettingsRequests, socialPanelRequests, pendingLockGameId, xPressRequests,
-                openUpdatesRequests = openUpdatesRequests,
-                autoDownloadUpdateRequests = autoDownloadUpdateRequests,
-                openAccountsRequests = openAccountsRequests,
-                previewNexusInviteRequests = previewNexusInviteRequests,
-                onNotificationsOpenChanged = { notificationsPanelOpen = it },
-            )
+            Box(Modifier.fillMaxSize()) {
+                LauncherApp(
+                    homeResetRequests, yPressRequests, nextTabRequests, prevTabRequests,
+                    quickSettingsRequests, socialPanelRequests, pendingLockGameId, xPressRequests,
+                    openUpdatesRequests = openUpdatesRequests,
+                    autoDownloadUpdateRequests = autoDownloadUpdateRequests,
+                    openAccountsRequests = openAccountsRequests,
+                    previewNexusInviteRequests = previewNexusInviteRequests,
+                    onNotificationsOpenChanged = { notificationsPanelOpen = it },
+                )
+                com.overclocked.launcher.volume.VolumeOverlayHost()
+            }
         }
     }
 

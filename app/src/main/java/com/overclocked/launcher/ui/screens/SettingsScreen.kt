@@ -428,6 +428,7 @@ private val SETTING_ENTRIES: List<SettingEntry> = listOf(
     SettingEntry("toast_sound", SettingsPage.OVERLAYS, "Sounds", name = "Toast sound", description = "A soft blade shink when a Rift toast pops up", keywords = "sound shink blade toast audio"),
     SettingEntry("toast_volume", SettingsPage.OVERLAYS, "Sounds", name = "Toast volume", description = "How loud the toast shink is", keywords = "sound volume loud"),
     SettingEntry("toast_sound_preview", SettingsPage.OVERLAYS, "Sounds", name = "Preview toast sound", description = "Hear the shink at the current volume", keywords = "sound preview play test"),
+    SettingEntry("volume_overlay", SettingsPage.OVERLAYS, "Volume", name = "Volume overlay", description = "Rift volume controls instead of the Android panel", keywords = "volume overlay accessibility rocker mute"),
     SettingEntry("cc_in_games", SettingsPage.OVERLAYS, "Control center", name = "Control center in games", description = "Hold Select, press R3 in any game or emulator", keywords = "panel select r3"),
     SettingEntry("cc_edge_handle", SettingsPage.OVERLAYS, "Control center", name = "Control center edge handle", description = "Swipe in or tap the screen edge over any app", keywords = "panel edge swipe"),
     SettingEntry("panel_appearance", SettingsPage.OVERLAYS, "Control center", name = "Panel appearance", description = "Visibility, side, width & the AYN side bar", keywords = "control center panel"),
@@ -4447,6 +4448,17 @@ private fun SettingsEntryContent(
         "toasts_over_apps" -> row { SettingsToggle(toastOverlayEnabled, onToastOverlayChanged) }
         "toast_sound" -> row { ToastSoundEnabledTrailing(context) }
         "toast_volume" -> row(enabled = toastSoundEnabledForRows) { RadioDimmed(toastSoundEnabledForRows) { ToastSoundVolumeTrailing(context) } }
+        "volume_overlay" -> {
+            val volumeOverlayOn by com.overclocked.launcher.volume.VolumePrefs.enabledFlow(context).collectAsState()
+            row {
+                SettingsToggle(volumeOverlayOn) { on ->
+                    com.overclocked.launcher.volume.VolumePrefs.setEnabled(context, on)
+                    if (on && !com.overclocked.launcher.volume.VolumeAccessibilityService.isEnabled(context)) {
+                        com.overclocked.launcher.volume.VolumePrefs.requestPrompt(context)
+                    }
+                }
+            }
+        }
         "toast_sound_preview" -> {
             row(
                 onClick = { com.overclocked.launcher.data.ToastSound.preview(context) },

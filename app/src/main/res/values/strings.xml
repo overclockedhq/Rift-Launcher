@@ -5,4 +5,6 @@
     <string name="notification_listener_label">Rift notifications</string>
     <string name="lock_screen_accessibility_label">Rift lock screen</string>
     <string name="lock_screen_accessibility_desc">Draws the Rift lock screen over the system lock screen in a way that keeps fingerprint unlock working while it is showing. It only draws the lock screen and reads nothing on screen.</string>
+    <string name="volume_accessibility_label">Rift volume controls</string>
+    <string name="volume_accessibility_desc">Lets Rift respond to the volume buttons and show its volume overlay over games and other apps. It only watches Volume up and Volume down, and reads nothing on screen.</string>
 </resources>

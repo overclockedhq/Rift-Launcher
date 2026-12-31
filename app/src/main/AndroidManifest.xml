@@ -260,6 +260,23 @@
                 android:resource="@xml/lock_screen_accessibility_service" />
         </service>
 
+        <!-- Volume overlay: optional accessibility service that intercepts
+             Volume up and Volume down and draws Rift's overlay over games.
+             Reads nothing on screen. Without it, Rift still shows the
+             overlay inside its own activity. -->
+        <service
+            android:name=".volume.VolumeAccessibilityService"
+            android:label="@string/volume_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/volume_accessibility_service" />
+        </service>
+
         <!-- Restart the lock-screen service after a reboot when the
              lock screen is enabled (best effort — the launcher also
              syncs it the first time home opens). -->
