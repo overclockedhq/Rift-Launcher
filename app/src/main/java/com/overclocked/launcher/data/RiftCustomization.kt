@@ -443,6 +443,17 @@ object RiftCustomizationStore {
         GameSystem.C64 -> "C64"
         GameSystem.MSX -> "MSX"
         GameSystem.PC -> "STEAM"
+        GameSystem.PS4 -> "PS4"
+        GameSystem.PS5 -> "PS5"
+        GameSystem.ATARI7800 -> "7800"
+        GameSystem.ATARI_LYNX -> "LYNX"
+        GameSystem.ATARI_JAGUAR -> "JAGUAR"
+        GameSystem.VIRTUAL_BOY -> "VB"
+        GameSystem.POKEMON_MINI -> "MINI"
+        GameSystem.THREEDO -> "3DO"
+        GameSystem.NEOGEO_CD -> "NEO CD"
+        GameSystem.DOS -> "DOS"
+        GameSystem.MAC -> "MAC"
     }
 
     private fun matchKeys(system: GameSystem): List<String> {
@@ -460,6 +471,17 @@ object RiftCustomizationStore {
             GameSystem.SEGA32X -> listOf("32x", "sega32x")
             GameSystem.SEGACD -> listOf("segacd", "sega cd", "megacd")
             GameSystem.ATARI2600 -> listOf("2600", "atari2600", "atari")
+            GameSystem.ATARI7800 -> listOf("7800", "atari7800")
+            GameSystem.ATARI_LYNX -> listOf("lynx", "atarilynx")
+            GameSystem.ATARI_JAGUAR -> listOf("jaguar", "atarijaguar")
+            GameSystem.VIRTUAL_BOY -> listOf("vb", "virtualboy", "virtual boy")
+            GameSystem.POKEMON_MINI -> listOf("mini", "pokemini", "pokemon mini")
+            GameSystem.THREEDO -> listOf("3do")
+            GameSystem.NEOGEO_CD -> listOf("neocd", "neo geo cd", "neogeocd")
+            GameSystem.DOS -> listOf("dos", "msdos", "ms dos")
+            GameSystem.MAC -> listOf("mac", "macos")
+            GameSystem.PS4 -> listOf("ps4", "playstation 4")
+            GameSystem.PS5 -> listOf("ps5", "playstation 5")
             else -> emptyList()
         }
         return (listOf(short, normalizeName(system.name), normalizeName(system.label)) + extras.map(::normalizeName)).distinct()

@@ -543,6 +543,17 @@ object MetadataAggregator {
             GameSystem.MSX -> 113
             GameSystem.NEOGEO -> 142
             GameSystem.SWITCH -> 225
+            GameSystem.PS4 -> 60
+            GameSystem.PS5 -> 284
+            GameSystem.ATARI7800 -> 41
+            GameSystem.ATARI_LYNX -> 28
+            GameSystem.ATARI_JAGUAR -> 27
+            GameSystem.VIRTUAL_BOY -> 11
+            GameSystem.POKEMON_MINI -> 211
+            GameSystem.THREEDO -> 29
+            GameSystem.NEOGEO_CD -> 70
+            GameSystem.DOS -> 135
+            GameSystem.MAC -> 146
             else -> null
         }
 

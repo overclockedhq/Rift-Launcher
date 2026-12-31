@@ -47,7 +47,9 @@ object EmulatorPackages {
         ),
         "gamenative" to listOf("app.gamenative"),
         "hakux" to listOf("com.rfandango.haku_x", "com.rfandango.haku_x.debug"),
-        "bachata" to listOf("com.bachatas4.android"),
+        "bachata" to listOf("com.bachatas4.android", "com.bachatas4.android.github"),
+        "magic-dosbox" to listOf("bruenor.magicbox"),
+        "magic-dosbox-lite" to listOf("bruenor.magicbox.free"),
         "lemon" to listOf(
             "dev.lemon.lemon_emulator",
             "dev.lemon.lemon_emulator.nightly",

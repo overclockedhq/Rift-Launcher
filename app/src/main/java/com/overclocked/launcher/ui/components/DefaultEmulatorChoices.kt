@@ -169,7 +169,7 @@ fun DefaultEmulatorChoiceList(
                             Text(choice.name, style = sans(14f, 700, if (on) accent else OverclockedColors.TextPrimary))
                             if (!choice.opensGame) {
                                 Text(
-                                    "Opens the emulator only",
+                                    "Opens the emulator only. The game does not start.",
                                     style = sans(11f, 500, OverclockedColors.TextMuted),
                                 )
                             }

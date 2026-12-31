@@ -126,6 +126,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aure.clustertune.api.contract.ClusterTuneApi
 import com.overclocked.launcher.clustertune.ClusterTune
 import com.overclocked.launcher.data.EmulatorLaunch
+import com.overclocked.launcher.data.RomScanner
 import com.overclocked.launcher.data.DefaultEmulators
 import com.overclocked.launcher.data.EmulatorCatalog
 import com.overclocked.launcher.data.buildHubLaunchSpecs
@@ -3547,6 +3548,30 @@ fun LauncherApp(
         } else Toast.makeText(context, "DroidDeck is not installed", Toast.LENGTH_SHORT).show()
     }
 
+    fun openMachlator() {
+        val pkg = listOf("com.K1rAQu.Machlator").firstOrNull { id ->
+            installedApps.any { it.packageName == id }
+        }
+        Toast.makeText(
+            context,
+            "Opens Machlator only. The game does not start.",
+            Toast.LENGTH_LONG,
+        ).show()
+        if (pkg != null) {
+            if (!repository.launchApp(pkg)) {
+                Toast.makeText(context, "Could not launch Machlator", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "Machlator is not installed", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun opensEmulatorOnly(emulatorName: String): Boolean {
+        val n = emulatorName.lowercase().replace(" ", "").replace("-", "")
+        if (EmulatorLaunch.PARKED.any { n.startsWith(it) }) return true
+        return n == "bachatas4" || n == "bachata" || n == "lemuroid" || n == "mgba"
+    }
+
     // SteamGridDB scraping (v0.1.5, item 19; v0.1.6 diagnostics).
     // With no API key set the scrape prompts for the key
     // (needsApiKeyPrompt dialog) instead of failing silently. Every
@@ -4226,11 +4251,16 @@ fun LauncherApp(
         val variants = EmulatorLaunch.variantsFor(emulatorName) ?: return@runCatching false
         val variant = variants.firstOrNull { pkg in it.packages } ?: variants.first()
         // ARMSX3 .ps3 / Vita3K .psvita marker files hold the installed game's title id.
-        val marker = if ((variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
-            (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true))
-            runCatching {
-                context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
-            }.getOrNull() else null
+        val marker = when {
+            variant.kind == EmulatorLaunch.Kind.BACHATA ->
+                RomScanner.playstationTitleId(context, game)
+            (variant.kind == EmulatorLaunch.Kind.ARMSX3 && game.fileUri?.endsWith(".ps3", true) == true) ||
+                (variant.kind == EmulatorLaunch.Kind.VITA3K && game.fileUri?.endsWith(".psvita", true) == true) ->
+                runCatching {
+                    context.contentResolver.openInputStream(Uri.parse(game.fileUri))?.use { String(it.readBytes().take(64).toByteArray()) }
+                }.getOrNull()
+            else -> null
+        }
         val specs = EmulatorLaunch.build(variant, pkg, game.fileUri, game.system, game.title, marker).map { spec ->
             if (spec.action.endsWith(".LAUNCH_ROM")) spec.copy(action = "$pkg.LAUNCH_ROM") else spec
         }
@@ -4448,12 +4478,22 @@ fun LauncherApp(
     fun launchGameCold(game: GameEntry) {
         // v0.3.4: Steam / PC folder games launch through their front-end.
         if (game.system == GameSystem.PC) { launchPcGame(game); return }
+        if (game.system == GameSystem.MAC) { openMachlator(); return }
         // v0.3.4: Android game apps surfaced by Jump back in.
         if (game.id.startsWith("app:")) { launchPackageCold(game.id.removePrefix("app:")); return }
         // Playtime is tracked against the GAME, not the emulator.
         val emulator = emulatorForGame(game)
         val pkg = emulatorPackage(emulator)
         if (pkg != null && launchRomDirect(pkg, emulator, game)) return
+        if (pkg != null && opensEmulatorOnly(emulator)) {
+            Toast.makeText(
+                context,
+                "Opens $emulator only. The game does not start.",
+                Toast.LENGTH_LONG,
+            ).show()
+            launchPackageCold(pkg, trackAs = "game:${game.id}")
+            return
+        }
         Toast.makeText(
             context,
             "Could not start this game in $emulator.",
@@ -6819,6 +6859,7 @@ fun LauncherApp(
                             droidDeckPackage = droidDeckPackage,
                             onOpenDroidDeck = ::openDroidDeck,
                             onAddPcGame = { addPcGameOpen = true },
+                            onOpenMachlator = ::openMachlator,
                             droidDeckFolderLinked = droidDeckFolder != null,
                             onPickDroidDeckFolder = { droidDeckFolderPicker.launch(null) },
                             onRemovePcGame = { game -> scope.launch { repository.removeManualPcGame(game.id) } },
@@ -7398,6 +7439,7 @@ fun LauncherApp(
                                 }
                             },
                             onOpenDroidDeck = ::openDroidDeck,
+                            onOpenMachlator = ::openMachlator,
                             onBack = { screen = platformsReturnTo },
                             bottomClearance = dockClearance,
                             gameArtwork = gameArtwork,

@@ -81,18 +81,20 @@ import kotlinx.coroutines.withContext
 
 internal enum class DownloadsHubTab { EMULATORS, DRIVERS, UPDATES }
 
-internal val SYSTEM_TYPE_FILTERS = listOf("All", "Nintendo", "Sony", "Sega", "Arcade", "PC", "Xbox", "Multi-system")
+internal val SYSTEM_TYPE_FILTERS = listOf("All", "Nintendo", "Sony", "Sega", "Atari", "Arcade", "PC", "Xbox", "Multi-system")
 
 internal fun emulatorSystemType(entry: EmulatorEntry): String {
     val systems = entry.systems.lowercase()
     return when {
         "multi-system" in systems -> "Multi-system"
         "xbox" in systems -> "Xbox"
-        entry.pcOnly || "steam" in systems || "pc" in systems && "ps3" !in systems -> "PC"
+        entry.pcOnly || "steam" in systems || "dos" in systems || "pc" in systems && "ps3" !in systems && "ps4" !in systems && "ps5" !in systems -> "PC"
+        "atari" in systems || "7800" in systems || "lynx" in systems || "jaguar" in systems -> "Atari"
         "arcade" in systems || "neo geo" in systems -> "Arcade"
         "sega" in systems || "genesis" in systems || "dreamcast" in systems || "saturn" in systems || "master system" in systems -> "Sega"
         "nintendo" in systems || "3ds" in systems || "switch" in systems || "wii" in systems ||
             "n64" in systems || "snes" in systems || "gba" in systems || "gamecube" in systems ||
+            "virtual boy" in systems || "pokemon mini" in systems || "pokémon mini" in systems ||
             systems == "nintendo ds" || " ds" in systems -> "Nintendo"
         "mac" in systems -> "PC"
         "ps" in systems || "psp" in systems || "vita" in systems || "playstation" in systems -> "Sony"

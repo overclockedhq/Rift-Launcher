@@ -35,6 +35,8 @@ object EmulatorLaunch {
         VITA3K,
         /** X360 Mobile: 0.6+ deep link vs legacy launch activity. */
         X360MOBILE,
+        /** Bachata S4: DirectLaunchActivity starts a library game by title id. */
+        BACHATA,
     }
 
     data class Variant(
@@ -294,8 +296,28 @@ object EmulatorLaunch {
 
     /** Emulators that only ever open the app (parked for direct launch).
      *  Winlator mainline has no frontend launch interface (its game
-     *  activity is not exported; verified Dec 11, 2026). */
-    val PARKED = setOf("mame4droid", "mame", "winlator")
+     *  activity is not exported; verified Dec 11, 2026).
+     *  CapyPS5 GameActivity is not exported. Machlator and Magic DOSBox
+     *  start only items already in their own libraries. */
+    val PARKED = setOf(
+        "mame4droid", "mame", "winlator",
+        "capyps5", "machlator", "magicdosbox", "magicdosboxlite",
+    )
+
+    /**
+     * Bachata S4 (official 0.2.8 APK, package com.bachatas4.android.github;
+     * Play / F-Droid package com.bachatas4.android). Exported
+     * DirectLaunchActivity starts a game already in its library when
+     * game_id matches AAAA00000 (CUSA or PPSA). A ROM path alone is not
+     * a confirmed launch extra.
+     */
+    private val BACHATA = listOf(
+        Variant(
+            listOf("com.bachatas4.android", "com.bachatas4.android.github"),
+            listOf("com.bachatas4.android.DirectLaunchActivity"), MAIN,
+            kind = Kind.BACHATA,
+        )
+    )
 
     /** Variants for an emulator display name, or null = open the app only. */
     fun variantsFor(emulatorName: String): List<Variant>? {
@@ -330,6 +352,7 @@ object EmulatorLaunch {
             n == "banananative" -> BANANA
             n == "asterwake" -> ASTERWAKE
             n == "peanutsnative" -> PEANUTS
+            n == "bachatas4" || n == "bachata" -> BACHATA
             else -> null
         }
     }
@@ -361,7 +384,59 @@ object EmulatorLaunch {
         GameSystem.NEOGEO, GameSystem.ARCADE -> "fbneo"
         GameSystem.C64 -> "vice_x64"
         GameSystem.MSX -> "bluemsx"
+        GameSystem.ATARI7800 -> "prosystem"
+        GameSystem.ATARI_LYNX -> "handy"
+        GameSystem.ATARI_JAGUAR -> "virtualjaguar"
+        GameSystem.VIRTUAL_BOY -> "mednafen_vb"
+        GameSystem.POKEMON_MINI -> "pokemini"
+        GameSystem.THREEDO -> "opera"
+        GameSystem.NEOGEO_CD -> "neocd"
+        GameSystem.DOS -> "dosbox_pure"
         else -> null
+    }
+
+    /** PS4 / PS5 title id ("CUSA03173", "PPSA01341") from a name, when present. */
+    fun playstationTitleId(name: String): String? =
+        Regex("\\b([A-Z]{4}[0-9]{5})\\b").find(name.uppercase())?.groupValues?.get(1)
+
+    /** TITLE_ID from a PARAM.SFO blob, when the key is present. */
+    fun titleIdFromSfo(bytes: ByteArray): String? {
+        if (bytes.size < 20) return null
+        if (bytes[0] != 0.toByte() || bytes[1] != 'P'.code.toByte() || bytes[2] != 'S'.code.toByte() || bytes[3] != 'F'.code.toByte()) return null
+        fun u32(at: Int): Int {
+            if (at + 4 > bytes.size) return -1
+            return (bytes[at].toInt() and 0xff) or
+                ((bytes[at + 1].toInt() and 0xff) shl 8) or
+                ((bytes[at + 2].toInt() and 0xff) shl 16) or
+                ((bytes[at + 3].toInt() and 0xff) shl 24)
+        }
+        fun u16(at: Int): Int {
+            if (at + 2 > bytes.size) return -1
+            return (bytes[at].toInt() and 0xff) or ((bytes[at + 1].toInt() and 0xff) shl 8)
+        }
+        val keyTable = u32(8)
+        val dataTable = u32(12)
+        val entries = u32(16)
+        if (keyTable < 0 || dataTable < 0 || entries <= 0 || entries > 256) return null
+        for (i in 0 until entries) {
+            val entry = 20 + i * 16
+            val keyOff = u16(entry)
+            val dataOff = u32(entry + 12)
+            val dataLen = u32(entry + 4)
+            if (keyOff < 0 || dataOff < 0 || dataLen <= 0) continue
+            val keyStart = keyTable + keyOff
+            if (keyStart >= bytes.size) continue
+            var keyEnd = keyStart
+            while (keyEnd < bytes.size && bytes[keyEnd] != 0.toByte()) keyEnd++
+            val key = String(bytes, keyStart, keyEnd - keyStart, Charsets.US_ASCII)
+            if (key != "TITLE_ID") continue
+            val start = dataTable + dataOff
+            if (start < 0 || start >= bytes.size) return null
+            val end = (start + dataLen).coerceAtMost(bytes.size)
+            val raw = String(bytes, start, end - start, Charsets.US_ASCII).trim { it <= ' ' || it == '\u0000' }
+            return playstationTitleId(raw)
+        }
+        return null
     }
 
     /** PS Vita title id ("PCSE00546") from stub contents or a name, when present. */
@@ -435,6 +510,19 @@ object EmulatorLaunch {
                         pkg, cls, variant.action,
                         extras = mapOf("AppStartParameters" to listOf("-r", titleId)),
                         clearTask = variant.clearTask, clearTop = variant.clearTop,
+                    )
+                }
+            }
+            Kind.BACHATA -> {
+                val titleId = playstationTitleId(markerContent.orEmpty())
+                    ?: playstationTitleId(romName)
+                    ?: playstationTitleId(path ?: "")
+                    ?: return emptyList()
+                variant.activities.map { cls ->
+                    LaunchSpec(
+                        pkg, cls, variant.action,
+                        extras = mapOf("game_id" to titleId),
+                        clearTask = true,
                     )
                 }
             }

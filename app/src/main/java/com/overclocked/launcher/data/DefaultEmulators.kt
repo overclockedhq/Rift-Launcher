@@ -19,6 +19,8 @@ object DefaultEmulators {
         GameSystem.PS1 -> listOf("PS1")
         GameSystem.PS2 -> listOf("PS2")
         GameSystem.PS3 -> listOf("PS3")
+        GameSystem.PS4 -> listOf("PS4")
+        GameSystem.PS5 -> listOf("PS5")
         GameSystem.PSP -> listOf("PSP")
         GameSystem.PSVITA -> listOf("PS Vita")
         GameSystem.GAMECUBE -> listOf("GameCube")
@@ -32,7 +34,16 @@ object DefaultEmulators {
         GameSystem.DREAMCAST -> listOf("Dreamcast")
         GameSystem.XBOX360 -> listOf("Xbox 360")
         GameSystem.XBOX -> listOf("Xbox")
-        GameSystem.PC -> listOf("PC/x86", "macOS")
+        GameSystem.PC -> listOf("PC/x86")
+        GameSystem.MAC -> listOf("macOS", "Mac games", "Mac")
+        GameSystem.ATARI7800 -> listOf("Atari 7800")
+        GameSystem.ATARI_LYNX -> listOf("Atari Lynx")
+        GameSystem.ATARI_JAGUAR -> listOf("Atari Jaguar")
+        GameSystem.VIRTUAL_BOY -> listOf("Virtual Boy")
+        GameSystem.POKEMON_MINI -> listOf("Pokemon Mini", "Pokémon Mini")
+        GameSystem.THREEDO -> listOf("3DO")
+        GameSystem.NEOGEO_CD -> listOf("Neo Geo CD")
+        GameSystem.DOS -> listOf("DOS", "MS-DOS")
         else -> emptyList()
     }
 
@@ -230,7 +241,9 @@ object DefaultEmulators {
             GameSystem.SNES -> listOf("snes")
             GameSystem.NES -> listOf("nes")
             GameSystem.ARCADE -> listOf("arcade")
-            GameSystem.PC -> listOf("steam", "pc", "mac")
+            GameSystem.PC -> listOf("steam", "pc")
+            GameSystem.MAC -> listOf("mac", "macos")
+            GameSystem.DOS -> listOf("dos", "ms-dos")
             GameSystem.SWITCH -> listOf("switch")
             else -> listOf(system.label.lowercase())
         }
@@ -255,6 +268,6 @@ object DefaultEmulators {
         GameSystem.SEGACD, GameSystem.PS1, GameSystem.PSP, GameSystem.DS, GameSystem.N3DS,
         GameSystem.GAMECUBE, GameSystem.WII, GameSystem.ARCADE, GameSystem.NEOGEO,
         GameSystem.PCENGINE, GameSystem.NGPC, GameSystem.WONDERSWAN, GameSystem.ATARI2600,
-        GameSystem.PS2,
+        GameSystem.PS2, GameSystem.ATARI7800, GameSystem.ATARI_LYNX,
     )
 }

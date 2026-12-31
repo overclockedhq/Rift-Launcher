@@ -70,6 +70,25 @@ object RomScanner {
                         val name = it.getString(nameIdx) ?: continue
                         val mime = it.getString(mimeIdx) ?: ""
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (system == GameSystem.PS4 || system == GameSystem.PS5) {
+                                if (folderContainsEboot(resolver, treeUri, docId)) {
+                                    val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                    candidates.add(
+                                        Candidate(
+                                            entry = GameEntry(
+                                                id = "${system.name}:$docId",
+                                                title = cleanRomTitle(name),
+                                                system = system,
+                                                emulatorOptions = listOf(system.defaultEmulator) + system.alternates,
+                                                fileUri = docUri.toString(),
+                                            ),
+                                            stem = name.lowercase(),
+                                            ext = "folder",
+                                        )
+                                    )
+                                    continue
+                                }
+                            }
                             if (depth < MAX_DEPTH) stack.add(docId to depth + 1)
                             continue
                         }
@@ -111,7 +130,10 @@ object RomScanner {
         val playable = candidates
             .filterNot { c ->
                 c.ext == "bin" &&
-                    c.entry.system in setOf(GameSystem.PS1, GameSystem.SATURN, GameSystem.PS2, GameSystem.SEGACD) &&
+                    c.entry.system in setOf(
+                        GameSystem.PS1, GameSystem.SATURN, GameSystem.PS2, GameSystem.SEGACD,
+                        GameSystem.THREEDO, GameSystem.NEOGEO_CD, GameSystem.DOS,
+                    ) &&
                     c.stem in cueStems
             }
         // R2 Bug 17 (Dec 20, 2026): Switch DLC/update
@@ -277,6 +299,8 @@ object RomScanner {
         GameSystem.WIIU to listOf("wii u", "wiiu"),
         GameSystem.GBC to listOf("game boy color", "gameboy color", "gbc"),
         GameSystem.GB to listOf("game boy", "gameboy", "gb"),
+        GameSystem.PS5 to listOf("playstation 5", "ps5"),
+        GameSystem.PS4 to listOf("playstation 4", "ps4"),
         GameSystem.PS3 to listOf("playstation 3", "ps3"),
         GameSystem.XBOX360 to listOf("xbox 360", "xbox360", "x360"),
         GameSystem.PSVITA to listOf("ps vita", "playstation vita", "vita", "psvita"),
@@ -296,8 +320,16 @@ object RomScanner {
         GameSystem.GENESIS to listOf("mega drive", "genesis", "md"),
         GameSystem.MASTER_SYSTEM to listOf("master system", "mastersystem", "sms"),
         GameSystem.GAME_GEAR to listOf("game gear", "gamegear", "gg"),
+        GameSystem.ATARI7800 to listOf("atari 7800", "atari7800", "7800"),
+        GameSystem.ATARI_LYNX to listOf("atari lynx", "atarilynx", "lynx"),
+        GameSystem.ATARI_JAGUAR to listOf("atari jaguar", "atarijaguar", "jaguar"),
         GameSystem.ATARI2600 to listOf("atari 2600", "2600", "atari"),
+        GameSystem.VIRTUAL_BOY to listOf("virtual boy", "virtualboy", "vb"),
+        GameSystem.POKEMON_MINI to listOf("pokemon mini", "pokemonmini", "pokemini"),
+        GameSystem.THREEDO to listOf("3do", "panasonic 3do"),
+        GameSystem.NEOGEO_CD to listOf("neo geo cd", "neogeocd", "neocd"),
         GameSystem.NEOGEO to listOf("neo geo", "neogeo"),
+        GameSystem.DOS to listOf("ms dos", "msdos", "dos"),
         GameSystem.ARCADE to listOf("arcade", "mame", "fba"),
         GameSystem.PCENGINE to listOf("pc engine", "turbografx", "turbografx 16", "pce"),
         GameSystem.SEGACD to listOf("sega cd", "segacd", "mega cd"),
@@ -429,6 +461,81 @@ object RomScanner {
             }
         }
         return out
+    }
+
+    /** True when a PS4/PS5 dump folder contains eboot.bin. */
+    private fun folderContainsEboot(
+        resolver: android.content.ContentResolver,
+        treeUri: Uri,
+        folderId: String,
+    ): Boolean {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, folderId)
+        val cursor = resolver.query(
+            childrenUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null,
+        ) ?: return false
+        cursor.use {
+            val nameIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (it.moveToNext()) {
+                val child = it.getString(nameIdx) ?: continue
+                if (child.equals("eboot.bin", ignoreCase = true)) return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Title id for a scanned PS4/PS5 game: PARAM.SFO TITLE_ID when the
+     * dump folder has one, otherwise a CUSA/PPSA id in the name or URI.
+     */
+    fun playstationTitleId(context: Context, game: GameEntry): String? {
+        val uriString = game.fileUri ?: return EmulatorLaunch.playstationTitleId(game.title)
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull()
+        if (uri != null) {
+            readSfoTitleId(context, uri)?.let { return it }
+        }
+        return EmulatorLaunch.playstationTitleId(game.title)
+            ?: EmulatorLaunch.playstationTitleId(uriString)
+    }
+
+    private fun readSfoTitleId(context: Context, folderOrFile: Uri): String? {
+        val direct = runCatching {
+            context.contentResolver.openInputStream(folderOrFile)?.use { it.readBytes() }
+        }.getOrNull()
+        if (direct != null && direct.size >= 20 && direct[1] == 'P'.code.toByte()) {
+            EmulatorLaunch.titleIdFromSfo(direct)?.let { return it }
+        }
+        val tree = folderOrFile
+        val folderId = runCatching { DocumentsContract.getDocumentId(folderOrFile) }.getOrNull() ?: return null
+        val sce = childIdNamed(context, tree, folderId, "sce_sys") ?: return null
+        val sfo = childIdNamed(context, tree, sce, "param.sfo") ?: return null
+        val sfoUri = DocumentsContract.buildDocumentUriUsingTree(tree, sfo)
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(sfoUri)?.use { it.readBytes() }
+        }.getOrNull() ?: return null
+        return EmulatorLaunch.titleIdFromSfo(bytes)
+    }
+
+    private fun childIdNamed(context: Context, treeUri: Uri, parentId: String, want: String): String? {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)
+        val cursor = context.contentResolver.query(
+            childrenUri,
+            arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            ),
+            null, null, null,
+        ) ?: return null
+        cursor.use {
+            val idIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val nameIdx = it.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+            while (it.moveToNext()) {
+                val name = it.getString(nameIdx) ?: continue
+                if (name.equals(want, ignoreCase = true)) return it.getString(idIdx)
+            }
+        }
+        return null
     }
 
     /** Short display name for a linked tree URI, e.g. `ROMs/Switch`. */
