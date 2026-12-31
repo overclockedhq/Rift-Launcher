@@ -122,7 +122,8 @@ internal fun HomeBackgroundRedesign(
     }
     val config = LocalConfiguration.current
     val pageScale = min(config.screenWidthDp / 1024f, config.screenHeightDp / 576f)
-    val preview = previewWallpaper
+    val hovered = focusedWallpaper
+    val preview = previewWallpaper ?: hovered
     val homeShowsCandidate = applyTarget != BackgroundTarget.LOCK_ONLY
     val lockShowsCandidate = applyTarget != BackgroundTarget.HOME_ONLY
     CompositionLocalProvider(LocalCanvasScale provides pageScale) {
@@ -249,7 +250,12 @@ internal fun HomeBackgroundRedesign(
                     style = redesignBody(12f, 500, Color(0xFF8F8D99)),
                     modifier = Modifier.weight(1f),
                 )
-                Text(activeNotes(homeBackground, lockBackground, catalog), style = redesignBody(11f, 500, Color(0xFFB9B6C2)), maxLines = 2)
+                Text(
+                    if (section == 0) "Live wallpapers by Simon Vu" else "",
+                    style = redesignBody(11f, 500, Color(0xFFB9B6C2)),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             if (section == 0) {
                 if (catalog.isEmpty()) {
@@ -261,6 +267,7 @@ internal fun HomeBackgroundRedesign(
                             horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)),
                             verticalArrangement = Arrangement.spacedBy(canvasPx(10f)),
                             modifier = Modifier.fillMaxSize(),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(top = canvasPx(8f), bottom = canvasPx(36f)),
                         ) {
                             itemsIndexed(catalog, key = { _, item -> item.id }) { index, item ->
                                 WallpaperTile(
@@ -343,14 +350,21 @@ internal fun HomeBackgroundRedesign(
                     Text("Colors apply immediately to both the home screen and lock screen.", style = redesignBody(13f, 500, Color(0xFF8F8D99)), modifier = Modifier.padding(top = canvasPx(10f)))
                 }
             }
-            ModalHints(
+            Row(
+                Modifier.fillMaxWidth().padding(top = canvasPx(6f)),
+                horizontalArrangement = Arrangement.spacedBy(canvasPx(16f)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 listOf(
-                    ControllerHint("A", if (section == 0) "Download" else "Select"),
-                    ControllerHint("B", "Back to settings"),
-                    ControllerHint("LB RB", "Switch section"),
-                    ControllerHint("X", "Use this wallpaper"),
-                ),
-            )
+                    "A" to if (section == 0) "Download" else "Select",
+                    "B" to "Back to settings",
+                    "LB RB" to "Switch section",
+                    "X" to "Use this wallpaper",
+                ).forEach { (key, label) ->
+                    Text(key, style = redesignMono(9f, 600, Color(0xFF8F8D99)))
+                    Text(label, style = redesignMono(9f, 500, Color(0xFF8F8D99)))
+                }
+            }
         }
     }
 }
@@ -369,21 +383,32 @@ private fun WallpaperTile(
     val context = LocalContext.current
     val still = rememberArtworkBitmap(context, "asset://${item.previewAsset}", 320)
     var focused by remember { mutableStateOf(false) }
-    val lift by animateFloatAsState(if (focused && !LocalReduceEffects.current) 5f else 0f, tween(if (LocalReduceEffects.current) 0 else 260, easing = RedesignEase), label = "tile-lift")
+    val reduce = LocalReduceEffects.current
+    val lift by animateFloatAsState(if (focused && !reduce) 5f else 0f, tween(if (reduce) 0 else 260, easing = RedesignEase), label = "tile-lift")
+    val artScale by animateFloatAsState(if (focused && !reduce) 1.04f else 1f, tween(if (reduce) 0 else 260, easing = RedesignEase), label = "tile-art")
+    var entered by remember { mutableStateOf(reduce) }
+    LaunchedEffect(Unit) {
+        if (!reduce) delay(index * 40L)
+        entered = true
+    }
+    val enter by animateFloatAsState(if (entered) 1f else 0f, tween(if (reduce) 0 else 460, easing = RedesignEase), label = "tile-enter")
     Column(
         Modifier
             .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-            .graphicsLayer { translationY = -lift }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onFocus()
+            .graphicsLayer {
+                translationY = -lift + (1f - enter) * 18f
+                alpha = enter
             }
             .focusOutline(focused = focused)
             .clickable(onClick = onActivate)
+            .onFocusChanged {
+                focused = it.isFocused || it.hasFocus
+                if (focused) onFocus()
+            }
             .padding(canvasPx(4f)),
     ) {
         Box(Modifier.fillMaxWidth().height(canvasPx(68f)).clip(RoundedCornerShape(canvasPx(6f))).background(Color(0xFF1C1B21))) {
-            if (still != null) Image(still, item.label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (still != null) Image(still, item.label, Modifier.fillMaxSize().graphicsLayer { scaleX = artScale; scaleY = artScale }, contentScale = ContentScale.Crop)
             if (downloaded) Text("✓", style = redesignTitle(13f, 700, Color.White), modifier = Modifier.align(Alignment.TopStart).padding(canvasPx(4f)))
             if (progress != null) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress.coerceIn(0f, 1f)).height(canvasPx(3f)).background(LocalAccentColor.current))
@@ -435,7 +460,19 @@ private fun ScreenPreview(
     val fill = candidateColor?.argb ?: fallback.builtIn.argb
     val active = backgroundName(fallback, wallpapers)
     val reduce = LocalReduceEffects.current
-    val settle by animateFloatAsState(1f, tween(if (reduce) 0 else 480, easing = RedesignEase), label = "preview-settle")
+    val previewKey = candidate?.id ?: candidateColor?.name ?: fallback.builtIn.name
+    var shownKey by remember { mutableStateOf(previewKey) }
+    val settle by animateFloatAsState(
+        targetValue = if (shownKey == previewKey || reduce) 1f else 1.045f,
+        animationSpec = tween(if (reduce) 0 else 480, easing = RedesignEase),
+        label = "preview-settle",
+    )
+    val fade by animateFloatAsState(
+        targetValue = if (shownKey == previewKey) 1f else 0.35f,
+        animationSpec = tween(if (reduce) 0 else 480, easing = RedesignEase),
+        label = "preview-fade",
+    )
+    LaunchedEffect(previewKey) { shownKey = previewKey }
     val pulse by animateFloatAsState(if (confirmed && !reduce) 1.018f else 1f, tween(if (reduce) 0 else 280, easing = RedesignEase), label = "preview-pulse")
     val now = remember { Date() }
     val time = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) }
@@ -449,8 +486,8 @@ private fun ScreenPreview(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = redesignTitle(16f, 600))
             Row {
-                Text("Previewing · Active: ", style = redesignBody(11f, 500, Color(0xFF8F8D99)))
-                Text(active, style = redesignBody(11f, 600, LocalAccentColor.current), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Previewing · ", style = redesignBody(11f, 500, Color(0xFF8F8D99)))
+                Text(candidate?.label ?: candidateColor?.label ?: active, style = redesignBody(11f, 600, LocalAccentColor.current), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         Spacer(Modifier.height(canvasPx(6f)))
@@ -458,7 +495,7 @@ private fun ScreenPreview(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .graphicsLayer { scaleX = pulse * settle; scaleY = pulse * settle }
+                .graphicsLayer { scaleX = pulse * settle; scaleY = pulse * settle; alpha = fade }
                 .clip(RoundedCornerShape(canvasPx(10f)))
                 .border(canvasPx(if (confirmed) 2f else 1f), if (confirmed) LocalAccentColor.current else Color.White.copy(alpha = 0.08f), RoundedCornerShape(canvasPx(10f)))
                 .background(Color(fill)),

@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -268,7 +269,7 @@ internal fun AchievementsRedesign(
                     if (shown.isEmpty()) {
                         Text("Nothing in this filter.", style = redesignBody(18f, 500, RedesignMuted))
                     } else {
-                        LazyVerticalGrid(columns = GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(canvasPx(18f)), verticalArrangement = Arrangement.spacedBy(canvasPx(18f)), modifier = Modifier.weight(1f)) {
+                        LazyVerticalGrid(columns = GridCells.Fixed(4), horizontalArrangement = Arrangement.spacedBy(canvasPx(12f)), verticalArrangement = Arrangement.spacedBy(canvasPx(12f)), modifier = Modifier.weight(1f)) {
                             itemsIndexed(shown, key = { _, item -> item.id }) { index, item ->
                                 AchievementCell(item, if (index == 0) firstFocus else null) { focusedAch = item }
                             }
@@ -310,10 +311,9 @@ private fun AchievementCell(item: RetroAchievements.RaAchievement, focus: FocusR
             .clickable { onFocus() }
             .padding(canvasPx(8f)),
     ) {
-        Box(Modifier.size(canvasPx(144f)).clip(RoundedCornerShape(canvasPx(10f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
-            if (badge != null) Image(badge!!, item.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.size(canvasPx(66f)).clip(RoundedCornerShape(canvasPx(8f))).background(Color(0xFF1C1B21)), contentAlignment = Alignment.Center) {
+            if (badge != null) Image(badge!!, item.title, Modifier.fillMaxSize().graphicsLayer { alpha = if (item.unlocked) 1f else 0.65f }, contentScale = ContentScale.Crop)
         }
-        Text(item.title, style = redesignTitle(22f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Text(item.description, style = redesignBody(16f, 500, RedesignMuted), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = redesignTitle(13f, 600, if (item.unlocked) RedesignOk else RedesignText), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

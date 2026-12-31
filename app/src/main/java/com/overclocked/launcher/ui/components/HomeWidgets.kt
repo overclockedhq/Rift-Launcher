@@ -3045,20 +3045,20 @@ private fun HomeWidgetCard(
     // rail cells), so the tile still lifts as one piece.
     var innerHasFocus by remember { mutableStateOf(false) }
     val lifted = (focused || innerHasFocus) && !editing && clickable
+    val ringOn = (focused || innerHasFocus) && clickable && !editing
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(heightDp.dp)
+            .padding(5.dp)
+            // Draw the Home ring on the padded box so the stroke stays inside the cell.
+            .then(if (clickable && !editing) Modifier.focusOutline(20.dp, focused = ringOn, outset = 2.dp) else Modifier)
             .graphicsLayer {
                 translationY = if (lifted) -liftPx else 0f
                 shadowElevation = if (lifted) shadowPx else 0f
                 shape = HomeWidgetShape
                 clip = false
             }
-            // Ring draws on this outer box, above the Card and outside its clip.
-            // Material Card clips to its shape, which hid the ring on filled
-            // widgets and hero cards while empty slots (no Card) still showed it.
-            .then(if (clickable && !editing) Modifier.focusOutline(20.dp, focused = focused || innerHasFocus) else Modifier)
     ) {
         Card(
             modifier = Modifier
@@ -3072,20 +3072,20 @@ private fun HomeWidgetCard(
                                 Modifier.focusRequester(primaryFocusRequester)
                             } else Modifier
                         )
-                        // Observer BEFORE combinedClickable so focus
-                        // changes on this Card itself always fire.
+                        .clip(HomeWidgetShape)
+                        .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
+                        // After the clickable, so this node sees the target that actually holds focus.
                         .onFocusChanged {
                             focused = it.isFocused
                             innerHasFocus = it.hasFocus
-                            onFocusState(it.isFocused)
-                            if (containerFocusable) primaryFocusReporter(it.isFocused)
+                            val lit = it.isFocused || it.hasFocus
+                            onFocusState(lit)
+                            if (containerFocusable) primaryFocusReporter(lit)
                             if (editing) {
                                 RiftEditFocus.log("card focus focused=${it.isFocused} hasFocus=${it.hasFocus} (edit mode)")
                             }
-                            if (it.isFocused) onFocused()
+                            if (lit) onFocused()
                         }
-                        .clip(HomeWidgetShape)
-                        .foundationCombinedClickable(onClick = onClick, onLongClick = onLongClick)
                     else Modifier.clip(HomeWidgetShape)
                 ),
             shape = HomeWidgetShape,
