@@ -9,6 +9,7 @@ import java.io.File
 object Fake {
     private fun res(n: String) = File("src/test/resources/preview/$n").absolutePath
     val keyart = res("keyart.png")
+    val icon = res("icon.png")
     val games = listOf(
         GameEntry("g1", "Astro Chain", GameSystem.SWITCH, listOf("Eden"), lastPlayedMinutes = 760),
         GameEntry("g2", "Evil West", GameSystem.SWITCH, listOf("Eden"), lastPlayedMinutes = 120),

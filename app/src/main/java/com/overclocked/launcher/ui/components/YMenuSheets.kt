@@ -83,6 +83,10 @@ data class CtxRow(
     /** Fix round: chosen-value row (Source picks) + identity tint. */
     val selected: Boolean = false,
     val tint: Color? = null,
+    /** Stable action id for the wide Game / Home panels. */
+    val id: String = "",
+    /** Slot in the wide two-column layout. Unknown rows stay reachable in a fallback list. */
+    val slot: String = "",
     val onClick: () -> Unit
 )
 
@@ -135,8 +139,86 @@ fun HomeMenuSheet(
     wallpaperLabel: String? = null,
     onWallpaper: (() -> Unit)? = null,
     tileTransparencyIndex: Int = 1,
-    onTileTransparency: ((Int) -> Unit)? = null
+    onTileTransparency: ((Int) -> Unit)? = null,
+    wideLayout: Boolean = false,
+    look: com.overclocked.launcher.data.GameHomeLook? = null,
+    onLook: ((com.overclocked.launcher.data.GameHomeLook) -> Unit)? = null,
+    coverPath: String? = null,
+    heroPath: String? = null,
+    logoPath: String? = null,
+    homeBackground: com.overclocked.launcher.data.HomeBackground? = null,
+    previewWallpaperPath: String? = null,
+    previewSettled: Boolean = false,
+    previewFocus: String? = null,
+    jumpTitle: String = "Need for Speed Underground 2",
+    jumpArtPath: String? = null,
+    neighborArt: List<Pair<String, String?>> = emptyList(),
+    homeGridPreview: (@Composable (Int, com.overclocked.launcher.data.HomeLayoutMode, Int) -> Unit)? = null,
 ) {
+    if (wideLayout) {
+        val lookLabel = look?.label
+        val sizeLabelText = sizeOptions?.getOrNull(sizeSelectedIndex)
+        XyWideMenuHost(
+            homeMode = showHomeSections,
+            widgetMode = !showHomeSections && look == null && pinStyleSection == null,
+            title = headerTitle ?: contextualTitle ?: "Home",
+            subtitle = headerSub ?: buildString {
+                if (!showHomeSections) {
+                    // Game / app subtitle is supplied by the caller.
+                }
+                append(headerSub ?: "Page ${currentPage + 1} of ${pages.size.coerceAtLeast(1)} · ${tileCounts.getOrElse(currentPage) { 0 }} tiles")
+            }.let { headerSub ?: it },
+            headerThumb = headerThumb ?: {
+                androidx.compose.material3.Icon(
+                    CcIcons.Pad,
+                    contentDescription = null,
+                    tint = LocalAccentColor.current,
+                    modifier = Modifier.size(26.dp),
+                )
+            },
+            contextualRows = contextualRows,
+            arrangeRows = arrangeRows,
+            addRows = addRows,
+            pages = pages,
+            currentPage = currentPage,
+            tileCounts = tileCounts,
+            layoutMode = layoutMode,
+            sizeLabel = sizeLabel,
+            sizeOptions = sizeOptions,
+            sizeSelectedIndex = sizeSelectedIndex,
+            onSizeSelected = onSizeSelected,
+            look = look,
+            onLook = onLook,
+            moveToPageCurrent = moveToPageCurrent,
+            onMoveToPage = onMoveToPage,
+            wallpaperLabel = wallpaperLabel,
+            onWallpaper = onWallpaper,
+            tileTransparencyIndex = tileTransparencyIndex,
+            onTileTransparency = onTileTransparency,
+            onLayoutModeSelected = onLayoutModeSelected,
+            onSelectPage = onSelectPage,
+            onDeletePage = onDeletePage,
+            onAddPage = onAddPage,
+            onPagesOverview = onPagesOverview,
+            onAddWidget = onAddWidget,
+            onEditHome = onEditHome,
+            preview = XyPreviewArt(
+                coverPath = coverPath,
+                heroPath = heroPath,
+                logoPath = logoPath,
+                wallpaperPath = previewWallpaperPath,
+                homeBackground = homeBackground,
+                neighborArt = neighborArt,
+                jumpTitle = jumpTitle,
+                jumpArtPath = jumpArtPath,
+            ),
+            previewSettled = previewSettled,
+            previewFocus = previewFocus,
+            homeGridPreview = homeGridPreview,
+            onDismiss = onDismiss,
+        )
+        return
+    }
     val accent = LocalAccentColor.current
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -742,7 +824,7 @@ fun HomePinStyleSection(
                             com.overclocked.launcher.data.GameHomeLook.AUTO -> "Auto"
                             com.overclocked.launcher.data.GameHomeLook.COVER -> "Box art"
                             com.overclocked.launcher.data.GameHomeLook.HERO -> "Hero"
-                            com.overclocked.launcher.data.GameHomeLook.LOGO -> "Logo"
+                            com.overclocked.launcher.data.GameHomeLook.LOGO -> "Hero + Logo"
                         },
                         style = sans(12.5f, 800, MenuSheetColors.Text),
                         maxLines = 1
