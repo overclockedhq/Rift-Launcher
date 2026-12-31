@@ -219,7 +219,7 @@ fun MilestonesTab(
      */
     dualMirror: Boolean = false,
 ) {
-    if (!dualMirror && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+    if (!dualMirror && com.overclocked.launcher.ui.theme.isGlassTheme()) {
         MilestonesRedesign(
             playtime = playtime,
             games = games,

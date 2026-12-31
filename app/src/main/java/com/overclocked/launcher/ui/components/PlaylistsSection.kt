@@ -182,7 +182,7 @@ fun PlaylistsSection(
         add(CardSpec("new-playlist", "+ New playlist", "A group across systems", "Tap to create", { newPlaylistOpen = true }))
     }
     Column(modifier = modifier) {
-        if (fullPage && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+        if (fullPage && com.overclocked.launcher.ui.theme.isGlassTheme()) {
             PlaylistsRedesign(
                 favorites = favorites,
                 collections = collections,

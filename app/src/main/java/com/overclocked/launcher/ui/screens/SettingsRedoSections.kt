@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -574,7 +575,12 @@ private fun GamesAppsRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        GameAppToggle(isGame, onSet)
+        if (hostedSettingsSkin() == HostedSettingsSkin.None) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Game", style = sans(15f, 700, if (isGame) accent else OverclockedColors.TextMuted), modifier = Modifier.clickable { onSet(true) }.focusOutline().padding(bottom = 4.dp))
+                Text("App", style = sans(15f, 700, if (!isGame) accent else OverclockedColors.TextMuted), modifier = Modifier.clickable { onSet(false) }.focusOutline().padding(bottom = 4.dp))
+            }
+        } else GameAppToggle(isGame, onSet)
     }
 }
 
@@ -591,13 +597,18 @@ private fun GamesAppsCard(
     footer: (@Composable () -> Unit)? = null
 ) {
     val accent = LocalAccentColor.current
+    val redesignCard = hostedSettingsSkin() == HostedSettingsSkin.None
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(OverclockedColors.Card, RoundedCornerShape(16.dp))
-            .border(1.dp, SettingsHairline, RoundedCornerShape(16.dp))
-            .padding(14.dp)
+            .then(
+                if (redesignCard) Modifier
+                else Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(OverclockedColors.Card, RoundedCornerShape(16.dp))
+                    .border(1.dp, SettingsHairline, RoundedCornerShape(16.dp))
+            )
+            .padding(if (redesignCard) 0.dp else 14.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -606,8 +617,12 @@ private fun GamesAppsCard(
             }
             Row(
                 Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (badgeAccent) accent.copy(alpha = 0.16f) else SettingsElevated2, RoundedCornerShape(999.dp))
+                    .then(
+                        if (redesignCard) Modifier
+                        else Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (badgeAccent) accent.copy(alpha = 0.16f) else SettingsElevated2, RoundedCornerShape(999.dp))
+                    )
                     .padding(horizontal = 10.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -687,7 +702,13 @@ internal fun GamesAppsSettingsPage(
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(12.dp))
-            PillButton(
+            if (hostedSettingsSkin() == HostedSettingsSkin.None) {
+                Text("Reset to auto", style = sans(15f, 700, if (overrides.isNotEmpty()) accent else OverclockedColors.TextMuted), modifier = Modifier.clickable(enabled = overrides.isNotEmpty()) {
+                    overrides.keys.toList().forEach { onSet(it, null) }
+                    homeKinds.clear()
+                    apps.forEach { homeKinds[it.packageName] = it.autoGame }
+                })
+            } else PillButton(
                 text = "Reset to auto",
                 onClick = {
                     overrides.keys.toList().forEach { onSet(it, null) }
@@ -700,35 +721,63 @@ internal fun GamesAppsSettingsPage(
         }
     }
 
-    Text("Games & apps", style = sans(19f, 800, OverclockedColors.TextPrimary))
+    val redesign = hostedSettingsSkin() == HostedSettingsSkin.None
+    Text("Games & apps", style = if (redesign) sans(28f, 700, OverclockedColors.TextPrimary) else sans(19f, 800, OverclockedColors.TextPrimary))
     Text(
         "Playtime only counts games. ROM entries are always games, switch on the installed apps that are games.",
-        style = sans(12f, 600, SettingsFaint),
+        style = sans(if (redesign) 15f else 12f, 600, SettingsFaint),
         modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
     )
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        GamesAppsFilterPill("All", null, filter == GamesAppsFilter.ALL) { filterName = GamesAppsFilter.ALL.name }
-        Spacer(Modifier.width(8.dp))
-        GamesAppsFilterPill("Games", gameCount, filter == GamesAppsFilter.GAMES) { filterName = GamesAppsFilter.GAMES.name }
-        Spacer(Modifier.width(8.dp))
-        GamesAppsFilterPill("Apps", appCount, filter == GamesAppsFilter.APPS) { filterName = GamesAppsFilter.APPS.name }
+        if (redesign) {
+            com.overclocked.launcher.ui.components.RedesignUnderlineTabs(
+                labels = listOf("All", "Games $gameCount", "Apps $appCount"),
+                selected = when (filter) { GamesAppsFilter.GAMES -> 1; GamesAppsFilter.APPS -> 2; else -> 0 },
+                onSelect = { index ->
+                    filterName = when (index) { 1 -> GamesAppsFilter.GAMES.name; 2 -> GamesAppsFilter.APPS.name; else -> GamesAppsFilter.ALL.name }
+                },
+                fontPx = 18f,
+            )
+        } else {
+            GamesAppsFilterPill("All", null, filter == GamesAppsFilter.ALL) { filterName = GamesAppsFilter.ALL.name }
+            Spacer(Modifier.width(8.dp))
+            GamesAppsFilterPill("Games", gameCount, filter == GamesAppsFilter.GAMES) { filterName = GamesAppsFilter.GAMES.name }
+            Spacer(Modifier.width(8.dp))
+            GamesAppsFilterPill("Apps", appCount, filter == GamesAppsFilter.APPS) { filterName = GamesAppsFilter.APPS.name }
+        }
         Spacer(Modifier.weight(1f))
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            placeholder = { Text("Search installed apps…", style = sans(13f, 500, SettingsFaint)) },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(18.dp)) },
-            textStyle = sans(13.5f, 500, OverclockedColors.TextPrimary),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = OverclockedColors.Card,
-                unfocusedContainerColor = OverclockedColors.Card,
-                focusedBorderColor = accent,
-                unfocusedBorderColor = Color.White.copy(alpha = 0.13f),
-                cursorColor = accent
-            ),
-            modifier = Modifier.width(260.dp).focusOutline()
-        )
+        if (redesign) {
+            androidx.compose.foundation.text.BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                textStyle = sans(16f, 500, OverclockedColors.TextPrimary),
+                modifier = Modifier.width(280.dp).padding(bottom = 6.dp).drawBehind {
+                    drawLine(Color.White.copy(alpha = 0.18f), androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 2f)
+                },
+                decorationBox = { inner ->
+                    if (query.isEmpty()) Text("Search installed apps…", style = sans(16f, 500, SettingsFaint))
+                    inner()
+                },
+            )
+        } else {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = { Text("Search installed apps…", style = sans(13f, 500, SettingsFaint)) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = OverclockedColors.TextMuted, modifier = Modifier.size(18.dp)) },
+                textStyle = sans(13.5f, 500, OverclockedColors.TextPrimary),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = OverclockedColors.Card,
+                    unfocusedContainerColor = OverclockedColors.Card,
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.13f),
+                    cursorColor = accent
+                ),
+                modifier = Modifier.width(260.dp).focusOutline()
+            )
+        }
     }
     Spacer(Modifier.height(12.dp))
     if (visible.isEmpty()) {

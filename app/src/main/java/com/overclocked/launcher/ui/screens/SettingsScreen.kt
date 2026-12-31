@@ -5500,7 +5500,7 @@ if (profileDialogOpen) {
             onDismissRequest = { onBackgroundDialogOpenChange( false) },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            HomeBackgroundRedesign(
+            if (com.overclocked.launcher.ui.theme.isGlassTheme()) HomeBackgroundRedesign(
                 homeBackground = homeBackground,
                 lockBackground = lockBackground,
                 wallpapers = stockWallpapers,
@@ -5533,7 +5533,7 @@ if (profileDialogOpen) {
                 onRemoveGif = onRemoveBackgroundGif,
                 onDelete = { wallpaperDeleteTarget = it },
             )
-            if (false) Box(
+            if (!com.overclocked.launcher.ui.theme.isGlassTheme()) Box(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
                     .fillMaxHeight(0.95f)

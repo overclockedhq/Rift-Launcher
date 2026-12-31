@@ -178,7 +178,7 @@ fun AchievementsTab(
      */
     dualMirror: Boolean = false,
 ) {
-    if (!dualMirror && !com.overclocked.launcher.ui.theme.isGlassTheme()) {
+    if (!dualMirror && com.overclocked.launcher.ui.theme.isGlassTheme()) {
         AchievementsRedesign(
             games = games,
             gameArtwork = gameArtwork,

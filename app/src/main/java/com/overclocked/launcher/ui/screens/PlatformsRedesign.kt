@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -95,20 +96,22 @@ internal fun PlatformsRedesign(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF121116)).padding(horizontal = canvasPx(80f), vertical = canvasPx(36f))) {
-        Text("Back", style = redesignTitle(16f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
-        Text(if (tab == 0) "Platforms" else "Per-console settings", style = redesignTitle(40f, 700))
+    val platformScale = maxOf(com.overclocked.launcher.ui.components.canvasScale(), 0.78f)
+    androidx.compose.runtime.CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides platformScale) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF121116)).padding(start = canvasPx(64f), end = canvasPx(64f), top = canvasPx(78f), bottom = canvasPx(28f))) {
+        Text("Back", style = redesignTitle(18f, 600, accent), modifier = Modifier.clickable(onClick = onBack))
+        Text(if (tab == 0) "Platforms" else "Per-console settings", style = redesignTitle(42f, 700))
         Text(
             if (tab == 0) "Every linked platform, its folders, and its games. ${shown.count { it != GameSystem.PC }} linked."
             else "Default emulator, drive mode, and artwork for each console's games.",
-            style = redesignBody(16f, 500, Color(0xFF9A98A6)),
+            style = redesignBody(18f, 500, Color(0xFF9A98A6)),
         )
-        Spacer(Modifier.height(canvasPx(12f)))
+        Spacer(Modifier.height(canvasPx(14f)))
         RedesignUnderlineTabs(listOf("Platforms", "Per-console settings"), tab, { tab = it })
-        Spacer(Modifier.height(canvasPx(12f)))
+        Spacer(Modifier.height(canvasPx(14f)))
         if (parentRomFolder != null) {
-            Text("ROMs · parent folder matched", style = redesignBody(15f, 500, Color(0xFFC9C6D2)))
-            Spacer(Modifier.height(canvasPx(8f)))
+            Text("ROMs · parent folder matched", style = redesignBody(16f, 500, Color(0xFFC9C6D2)), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(canvasPx(10f)))
         }
         val open = detail
         val reduce = com.overclocked.launcher.ui.theme.LocalReduceEffects.current
@@ -126,7 +129,7 @@ internal fun PlatformsRedesign(
                     )
             },
             label = "platform-open",
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().clip(androidx.compose.ui.graphics.RectangleShape),
         ) { shownDetail ->
         val open = shownDetail
         if (open == null) {
@@ -145,15 +148,15 @@ internal fun PlatformsRedesign(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .height(canvasPx(80f))
+                                .height(canvasPx(96f))
                                 .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
                                 .clickable { detail = system },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 Modifier
-                                    .width(canvasPx(56f))
-                                    .height(canvasPx(56f))
+                                    .width(canvasPx(72f))
+                                    .height(canvasPx(72f))
                                     .background(Color(0xFF1C1B21))
                                     .then(
                                         with(this@SharedTransitionLayout) {
@@ -168,8 +171,8 @@ internal fun PlatformsRedesign(
                             }
                             Spacer(Modifier.width(canvasPx(12f)))
                             Column(Modifier.weight(1f)) {
-                                Text(system.label, style = redesignTitle(20f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("$count games", style = redesignBody(14f, 500, Color(0xFF9A98A6)))
+                                Text(system.label, style = redesignTitle(24f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("$count games", style = redesignBody(16f, 500, Color(0xFF9A98A6)))
                             }
                         }
                         RedesignHairline()
@@ -263,5 +266,6 @@ internal fun PlatformsRedesign(
         }
         }
         Spacer(Modifier.height(bottomClearance))
+    }
     }
 }

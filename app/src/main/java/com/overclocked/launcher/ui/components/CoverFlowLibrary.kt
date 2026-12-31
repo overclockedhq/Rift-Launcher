@@ -228,11 +228,12 @@ fun CoverDetailBackdropHost(state: CoverDetailBackdropState) {
         val hostW = with(density) { maxWidth.toPx() }
         val hostH = with(density) { maxHeight.toPx() }
         val p = frame.progress
+        val glass = com.overclocked.launcher.ui.theme.isGlassTheme()
         val scale = min(hostW / 1920f, hostH / 1080f)
-        val endLeft = 64f * scale
-        val endTop = 112f * scale
-        val endW = 590f * scale
-        val endH = 826f * scale
+        val endLeft = if (glass) 64f * scale else 0f
+        val endTop = if (glass) 112f * scale else 0f
+        val endW = if (glass) 590f * scale else hostW * 0.41f
+        val endH = if (glass) 826f * scale else hostH
         val left = frame.startLeftPx + (endLeft - frame.startLeftPx) * p
         val top = frame.startTopPx + (endTop - frame.startTopPx) * p
         val w = frame.startWidthPx + (endW - frame.startWidthPx) * p
@@ -813,11 +814,12 @@ fun CoverFlowLibrary(
                 (rootHeightPx - contentBounds!!.bottom).coerceAtLeast(0f)
             else with(density) { 12.dp.toPx() }
             val screenH = hPx + topInsetPx + bottomInsetPx
+            val glassDetail = com.overclocked.launcher.ui.theme.isGlassTheme()
             val detailScale = min(wPx / 1920f, screenH / 1080f)
-            val endW = 590f * detailScale
-            val endH = 826f * detailScale
-            val endTop = 112f * detailScale - topInsetPx
-            val endLeft = 64f * detailScale - (contentBounds?.left ?: 0f)
+            val endW = if (glassDetail) 590f * detailScale else wPx * 0.41f
+            val endH = if (glassDetail) 826f * detailScale else screenH
+            val endTop = if (glassDetail) 112f * detailScale - topInsetPx else -topInsetPx
+            val endLeft = if (glassDetail) 64f * detailScale - (contentBounds?.left ?: 0f) else 0f
             // The detail art starts exactly where the frozen
             // carousel cover sits and grows to the live end size.
             // 0.5.9 jump fix: the start rect comes from the
