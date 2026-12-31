@@ -60,6 +60,7 @@ import com.overclocked.launcher.ui.components.RedesignEase
 import com.overclocked.launcher.ui.components.RedesignHairline
 import com.overclocked.launcher.ui.components.RedesignUnderlineTabs
 import com.overclocked.launcher.ui.components.canvasPx
+import com.overclocked.launcher.ui.components.canvasScale
 import com.overclocked.launcher.ui.components.formatWallpaperSize
 import com.overclocked.launcher.ui.components.redesignBody
 import com.overclocked.launcher.ui.components.redesignMono
@@ -121,7 +122,7 @@ internal fun HomeBackgroundRedesign(
         runCatching { first.requestFocus() }
     }
     val config = LocalConfiguration.current
-    val pageScale = min(config.screenWidthDp / 1024f, config.screenHeightDp / 576f)
+    val pageScale = min(config.screenWidthDp / 1920f, config.screenHeightDp / 1080f)
     val hovered = focusedWallpaper
     val preview = previewWallpaper ?: hovered
     val homeShowsCandidate = applyTarget != BackgroundTarget.LOCK_ONLY
@@ -384,6 +385,7 @@ private fun WallpaperTile(
     val still = rememberArtworkBitmap(context, "asset://${item.previewAsset}", 320)
     var focused by remember { mutableStateOf(false) }
     val reduce = LocalReduceEffects.current
+    val fit = canvasScale()
     val lift by animateFloatAsState(if (focused && !reduce) 5f else 0f, tween(if (reduce) 0 else 260, easing = RedesignEase), label = "tile-lift")
     val artScale by animateFloatAsState(if (focused && !reduce) 1.04f else 1f, tween(if (reduce) 0 else 260, easing = RedesignEase), label = "tile-art")
     var entered by remember { mutableStateOf(reduce) }
@@ -396,7 +398,7 @@ private fun WallpaperTile(
         Modifier
             .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
             .graphicsLayer {
-                translationY = -lift + (1f - enter) * 18f
+                translationY = (-lift + (1f - enter) * 18f) * fit
                 alpha = enter
             }
             .focusOutline(focused = focused)
@@ -462,17 +464,34 @@ private fun ScreenPreview(
     val reduce = LocalReduceEffects.current
     val previewKey = candidate?.id ?: candidateColor?.name ?: fallback.builtIn.name
     var shownKey by remember { mutableStateOf(previewKey) }
+    var outgoingArt by remember { mutableStateOf(art) }
+    var outgoingFill by remember { mutableStateOf(fill) }
     val settle by animateFloatAsState(
-        targetValue = if (shownKey == previewKey || reduce) 1f else 1.045f,
+        targetValue = 1f,
         animationSpec = tween(if (reduce) 0 else 480, easing = RedesignEase),
         label = "preview-settle",
     )
     val fade by animateFloatAsState(
-        targetValue = if (shownKey == previewKey) 1f else 0.35f,
+        targetValue = if (shownKey == previewKey) 1f else 0f,
         animationSpec = tween(if (reduce) 0 else 480, easing = RedesignEase),
         label = "preview-fade",
     )
-    LaunchedEffect(previewKey) { shownKey = previewKey }
+    val incomingScale by animateFloatAsState(
+        targetValue = if (shownKey == previewKey || reduce) 1f else 1.045f,
+        animationSpec = tween(if (reduce) 0 else 480, easing = RedesignEase),
+        label = "preview-scale",
+    )
+    LaunchedEffect(previewKey) {
+        if (previewKey != shownKey) {
+            shownKey = previewKey
+        }
+    }
+    LaunchedEffect(previewKey, art, fill, fade) {
+        if (fade >= 0.999f) {
+            outgoingArt = art
+            outgoingFill = fill
+        }
+    }
     val pulse by animateFloatAsState(if (confirmed && !reduce) 1.018f else 1f, tween(if (reduce) 0 else 280, easing = RedesignEase), label = "preview-pulse")
     val now = remember { Date() }
     val time = remember(now) { SimpleDateFormat("HH:mm", Locale.getDefault()).format(now) }
@@ -495,12 +514,17 @@ private fun ScreenPreview(
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .graphicsLayer { scaleX = pulse * settle; scaleY = pulse * settle; alpha = fade }
-                .clip(RoundedCornerShape(canvasPx(10f)))
-                .border(canvasPx(if (confirmed) 2f else 1f), if (confirmed) LocalAccentColor.current else Color.White.copy(alpha = 0.08f), RoundedCornerShape(canvasPx(10f)))
+                .graphicsLayer { scaleX = pulse; scaleY = pulse }
+                .clip(RoundedCornerShape(canvasPx(14f)))
+                .border(canvasPx(if (confirmed) 2f else 1f), if (confirmed) LocalAccentColor.current else Color.White.copy(alpha = 0.08f), RoundedCornerShape(canvasPx(14f)))
                 .background(Color(fill)),
         ) {
-            if (art != null) Image(art, label, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            if (outgoingArt != null && fade < 0.999f) {
+                Image(outgoingArt!!, label, Modifier.fillMaxSize().graphicsLayer { alpha = 1f - fade }, contentScale = ContentScale.Crop)
+            } else if (art == null) {
+                Box(Modifier.fillMaxSize().background(Color(outgoingFill)))
+            }
+            if (art != null) Image(art, label, Modifier.fillMaxSize().graphicsLayer { alpha = fade; scaleX = incomingScale; scaleY = incomingScale }, contentScale = ContentScale.Crop)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x590C0A10), Color(0x1F0C0A10), Color(0xAD0C0A10)))))
             if (lock) {
                 Column(Modifier.fillMaxSize().padding(canvasPx(12f))) {

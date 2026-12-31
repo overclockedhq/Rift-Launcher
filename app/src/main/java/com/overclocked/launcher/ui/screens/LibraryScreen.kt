@@ -1193,12 +1193,12 @@ fun LibraryScreen(
             // LazyVerticalGrid item gives it unbounded height, so the cards
             // measure to zero while the stats above them still draw.
             val config = androidx.compose.ui.platform.LocalConfiguration.current
-            val pageScale = min(config.screenWidthDp / 1024f, config.screenHeightDp / 576f)
+            val pageScale = min(config.screenWidthDp / 1920f, config.screenHeightDp / 1080f)
             CompositionLocalProvider(com.overclocked.launcher.ui.components.LocalCanvasScale provides pageScale) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(top = com.overclocked.launcher.ui.components.canvasPx(104f)),
+                    .padding(top = com.overclocked.launcher.ui.components.canvasPx(174f)),
             ) {
                 if (subTab == LibrarySubTab.MILESTONES) {
                     com.overclocked.launcher.ui.components.MilestonesTab(

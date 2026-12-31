@@ -66,10 +66,13 @@ internal fun AchievementsRedesign(
     onFocusConsumed: () -> Unit,
     onRegisterEntryClaim: ((() -> Boolean)?) -> Unit,
     modifier: Modifier = Modifier,
+    previewProgress: Map<String, RetroAchievements.RaGameProgress>? = null,
+    previewDetailId: String? = null,
 ) {
     val context = LocalContext.current
     val accent = LocalAccentColor.current
-    val username by RetroAchievements.username.collectAsState()
+    val liveUsername by RetroAchievements.username.collectAsState()
+    val username = if (previewProgress != null) "preview" else liveUsername
     val raPoints by RiftPoints.raPoints.collectAsState()
     val milestonePoints = remember(playtime, games) {
         com.overclocked.launcher.data.Milestones.totalPoints(
@@ -88,7 +91,12 @@ internal fun AchievementsRedesign(
         games.filter { RetroAchievements.RA_CONSOLE_IDS.containsKey(it.system) && it.fileUri != null }
     }
 
-    LaunchedEffect(username, games) {
+    LaunchedEffect(username, games, previewProgress) {
+        if (previewProgress != null) {
+            states = previewProgress.mapValues { RetroAchievements.ResolveResult.Ok(it.value) }
+            if (previewDetailId != null) detailId = previewDetailId
+            return@LaunchedEffect
+        }
         if (username == null) {
             states = emptyMap()
             return@LaunchedEffect
@@ -254,10 +262,26 @@ internal fun AchievementsRedesign(
                 2 -> achievements.filter { !it.unlocked }
                 else -> achievements
             }
-            Row(Modifier.fillMaxSize().background(Color(0xF2121116))) {
+            val detailArt = rememberArtworkBitmap(context, gameArtwork[detailGame.id], 512)
+            Column(Modifier.fillMaxSize().background(Color(0xF2121116))) {
+            Row(Modifier.fillMaxWidth().height(canvasPx(200f)), verticalAlignment = Alignment.CenterVertically) {
+                if (detailArt != null) Image(detailArt, detailGame.title, Modifier.size(canvasPx(330f), canvasPx(180f)).clip(RoundedCornerShape(canvasPx(16f))), contentScale = ContentScale.Crop)
+                Spacer(Modifier.width(canvasPx(34f)))
+                Column(Modifier.weight(1f)) {
+                    Text("All achievements", style = redesignBody(17f, 600, RedesignMuted))
+                    Text(detailGame.title, style = redesignTitle(44f, 600), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(canvasPx(16f)))
+                    Text("${detailGame.system.label}   ${detailProgress.earnedPoints} / ${detailProgress.totalPoints} pts   ${detailProgress.unlockedCount} / ${achievements.size}", style = redesignBody(18f, 500, RedesignMuted))
+                }
+                ProgressRing(if (achievements.isEmpty()) 0 else detailProgress.unlockedCount * 100 / achievements.size, sizePx = 116f)
+                Spacer(Modifier.width(canvasPx(18f)))
+                Column {
+                    Text("${detailProgress.unlockedCount} / ${achievements.size}", style = redesignTitle(44f, 600))
+                    Text("RetroAchievements", style = redesignBody(18f, 500, RedesignMuted))
+                }
+            }
+            Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Text(detailGame.title, style = redesignTitle(40f, 700), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${detailProgress.unlockedCount} of ${achievements.size}", style = redesignBody(20f, 500, RedesignMuted))
                     Spacer(Modifier.height(canvasPx(12f)))
                     RedesignUnderlineTabs(
                         listOf("All ${achievements.size}", "Earned ${achievements.count { it.unlocked }}", "Locked ${achievements.count { !it.unlocked }}"),
@@ -289,6 +313,7 @@ internal fun AchievementsRedesign(
                         Text("${item.points} pts", style = redesignTitle(24f, 700, accent))
                     }
                 }
+            }
             }
         }
     }
