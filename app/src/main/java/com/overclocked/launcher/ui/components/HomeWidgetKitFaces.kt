@@ -390,36 +390,36 @@ fun KitTempsFace(
 @Composable
 fun KitBatteryFace(cols: Int, rows: Int, percent: Int, timeLeft: String, charging: Boolean) {
     val step = kitStepFor("battery", cols, rows)
-    val accent = LocalAccentColor.current
+    val levelColor = batteryWidgetColor(percent, charging)
     Column(Modifier.fillMaxSize().then(kitPad(cols, rows))) {
         when {
             cols == 1 && rows == 1 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                KitNum("$percent%", 40f)
+                KitNum("$percent%", 40f, levelColor)
             }
             step == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
-                KitNum("$percent%", 64f, accent)
+                KitNum("$percent%", 64f, levelColor)
             }
             step == 1 && rows == 1 -> Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                KitNum("$percent%", 56f, accent)
+                KitNum("$percent%", 56f, levelColor)
                 Text(timeLeft, style = kitSans(16f, 400, HomeKit.Muted))
             }
             step == 1 -> {
                 KitHead("Battery")
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        KitNum("$percent", 88f, accent)
-                        Text("%", style = kitTitle(44f, 500, accent))
+                        KitNum("$percent", 88f, levelColor)
+                        Text("%", style = kitTitle(44f, 500, levelColor))
                     }
                     Text(timeLeft, style = kitSans(18f, 400, Color(0xFFD1CFD7)))
                 }
-                KitBar(percent / 100f, accent)
+                KitBar(percent / 100f, levelColor)
             }
             else -> {
                 KitHead("Battery forecast", if (charging) "Charging" else "Discharging")
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
                     Row(verticalAlignment = Alignment.Bottom) {
-                        KitNum("$percent", 104f, accent)
-                        Text("%", style = kitTitle(48f, 500, accent))
+                        KitNum("$percent", 104f, levelColor)
+                        Text("%", style = kitTitle(48f, 500, levelColor))
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text(timeLeft, style = kitTitle(26f))
@@ -427,7 +427,7 @@ fun KitBatteryFace(cols: Int, rows: Int, percent: Int, timeLeft: String, chargin
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                KitBar(percent / 100f, accent)
+                KitBar(percent / 100f, levelColor)
             }
         }
     }

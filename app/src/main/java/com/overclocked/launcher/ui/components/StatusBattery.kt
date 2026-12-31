@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +43,7 @@ import com.overclocked.launcher.ui.theme.LocalReduceEffects
 import kotlin.math.abs
 
 /** Status bar battery fill: green from 70%, yellow from 30%, red below that. */
+/** Status bar battery fill: green from 70%, yellow from 30%, red below that. Values from 9394a2d. */
 internal val BatteryLevelGreen = Color(0xFF57C785)
 internal val BatteryLevelYellow = Color(0xFFF2C14E)
 internal val BatteryLevelRed = Color(0xFFEF5A5A)
@@ -66,6 +66,9 @@ internal fun batteryLevelColor(percent: Int): Color = when {
     percent >= 30 -> BatteryLevelYellow
     else -> BatteryLevelRed
 }
+
+internal fun batteryWidgetColor(percent: Int, charging: Boolean): Color =
+    if (charging) Color(0xFF5FD08A) else batteryLevelColor(percent)
 
 /**
  * Fast vs slow charging from the sticky battery intent plus BatteryManager.
@@ -286,34 +289,49 @@ internal data class WhisperBatteryPaint(
 internal fun rememberWhisperBatteryPaint(percent: Int): WhisperBatteryPaint {
     val context = LocalContext.current
     LaunchedEffect(context) { StatusBarChrome.init(context) }
-    val levelColors by StatusBarChrome.levelColors.collectAsState()
     val charge = rememberBatteryChargeState()
+    return rememberWhisperBatteryPaint(percent, charge)
+}
+
+@Composable
+internal fun rememberWhisperBatteryPaint(percent: Int, charge: BatteryChargeState): WhisperBatteryPaint {
+    val context = LocalContext.current
+    LaunchedEffect(context) { StatusBarChrome.init(context) }
     val level = percent.coerceIn(0, 100)
-    val low = level < WHISPER_LOW_PERCENT
-    return when {
-        charge.charging -> WhisperBatteryPaint(
+    // Level colors are always on, in every theme. Charging keeps its green look.
+    // The beside-icon percentage stays light; the inside number uses contrast ink.
+    return if (charge.charging) {
+        WhisperBatteryPaint(
             fill = WhisperChargeFill,
             edge = WhisperChargeEdge,
             percent = WhisperChargeEdge,
             charging = true,
         )
-        low -> WhisperBatteryPaint(
-            fill = WhisperLowFill,
-            edge = WhisperLowEdge,
-            percent = WhisperLowEdge,
-            charging = false,
-        )
-        levelColors -> {
-            val c = batteryLevelColor(level)
-            WhisperBatteryPaint(fill = c, edge = c, percent = c, charging = false)
-        }
-        else -> WhisperBatteryPaint(
-            fill = Color.White.copy(alpha = 0.38f),
-            edge = Color.White.copy(alpha = 0.90f),
-            percent = WhisperInk,
-            charging = false,
-        )
+    } else {
+        val c = batteryLevelColor(level)
+        WhisperBatteryPaint(fill = c, edge = c, percent = WhisperInk, charging = false)
     }
+}
+
+/** Dark ink on green and yellow, white on red, each at least 4.5:1 against the fill. */
+internal fun batteryInkOn(fill: Color): Color {
+    val dark = Color(0xFF111111)
+    val light = Color.White
+    return if (contrastRatio(dark, fill) >= contrastRatio(light, fill)) dark else light
+}
+
+internal fun contrastRatio(a: Color, b: Color): Float {
+    fun channel(c: Float): Double {
+        val v = c.toDouble().coerceIn(0.0, 1.0)
+        return if (v <= 0.04045) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    fun lum(c: Color): Double =
+        0.2126 * channel(c.red) + 0.7152 * channel(c.green) + 0.0722 * channel(c.blue)
+    val l1 = lum(a)
+    val l2 = lum(b)
+    val lighter = maxOf(l1, l2)
+    val darker = minOf(l1, l2)
+    return ((lighter + 0.05) / (darker + 0.05)).toFloat()
 }
 
 /**
@@ -326,10 +344,13 @@ fun StatusBatteryGlyph(
     modifier: Modifier = Modifier,
     insideNumber: Boolean = false,
     controlCenter: Boolean = false,
+    chargingOverride: Boolean? = null,
 ) {
-    val charge = rememberBatteryChargeState()
+    val charge = rememberBatteryChargeState().let { live ->
+        if (chargingOverride == null) live else live.copy(charging = chargingOverride, fast = false)
+    }
     val reduceEffects = LocalReduceEffects.current
-    val paint = rememberWhisperBatteryPaint(percent)
+    val paint = rememberWhisperBatteryPaint(percent, charge)
     val level = percent.coerceIn(0, 100)
     val animate = charge.charging && level < 100 && !reduceEffects
     val startFill = (level / 100f).coerceIn(0f, 1f)
@@ -412,6 +433,9 @@ fun StatusBatteryGlyph(
             contentAlignment = Alignment.Center,
         ) {
             if (insideNumber) {
+                // Below about half, the centered number sits on the dark
+                // track. At higher levels it sits on the fill.
+                val ink = if (level < 50) Color.White else batteryInkOn(paint.fill)
                 Text(
                     text = level.toString(),
                     style = TextStyle(
@@ -419,8 +443,12 @@ fun StatusBatteryGlyph(
                         fontWeight = FontWeight.W800,
                         textAlign = TextAlign.Center,
                         letterSpacing = (-0.2).sp,
+                        shadow = androidx.compose.ui.graphics.Shadow(
+                            color = if (ink == Color.White) Color(0xCC000000) else Color(0x66FFFFFF),
+                            blurRadius = 2.2f,
+                        ),
                     ),
-                    color = Color.White,
+                    color = ink,
                     maxLines = 1,
                     softWrap = false,
                 )

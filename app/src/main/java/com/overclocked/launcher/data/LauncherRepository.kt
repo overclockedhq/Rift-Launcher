@@ -4412,7 +4412,21 @@ class LauncherRepository(private val context: Context) {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return false
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+        return runCatching {
+            val activity = context as? android.app.Activity
+            if (activity != null) {
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    activity.overrideActivityTransition(android.app.Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+                }
+                val opts = android.app.ActivityOptions.makeCustomAnimation(activity, 0, 0)
+                activity.startActivity(intent, opts.toBundle())
+                @Suppress("DEPRECATION")
+                activity.overridePendingTransition(0, 0)
+            } else {
+                context.startActivity(intent)
+            }
+            true
+        }.getOrDefault(false)
     }
 
     /** Rough category guess from package/label keywords. User can re-filter; refine later. */

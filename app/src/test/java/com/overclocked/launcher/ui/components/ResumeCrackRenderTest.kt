@@ -104,6 +104,26 @@ class ResumeCrackRenderTest {
     @Test fun launchFlood() = launchShot("launch-flood-832", 520f)
     @Test fun launchHandoff() = launchShot("launch-handoff-832", 760f)
 
+    @Test fun crackPulseFrameA() = pulseShot("crack-pulse-a-832", 0.4f)
+    @Test fun crackPulseFrameB() = pulseShot("crack-pulse-b-832", 1.1f)
+
+    @Test fun jumpBackInCracks() = shoot("jump-cracks-aligned-832") {
+        LaunchHomeBackdrop()
+    }
+
+    private fun pulseShot(name: String, timeSec: Float) {
+        paparazzi.snapshot(name) {
+            CompositionLocalProvider(
+                LocalAccentColor provides Color(0xFFE05C5C),
+                LocalResumePreview provides ResumePreview(timeSec = timeSec, focus = 1f, progress = 1f, reduced = false),
+            ) {
+                MaterialTheme(colorScheme = overclockedColorScheme(Color(0xFFE05C5C)), typography = OverclockedTypography) {
+                    Box(Modifier.fillMaxSize().background(Color(0xFF121116))) { LaunchHomeBackdrop() }
+                }
+            }
+        }
+    }
+
     private fun launchShot(name: String, ms: Float) {
         paparazzi.snapshot(name) {
             CompositionLocalProvider(

@@ -3420,6 +3420,7 @@ private fun JumpBackInHeroCard(
         onLongClick = onPickUp,
         onFocused = { onFocusedItem(FocusedHomeItem(widgetId = widget.id, gameId = game?.id)) },
         onFocusState = { resumeFocused = it },
+        preClickable = if (resumeKey != null) Modifier.registerResumeTile(resumeKey) else Modifier,
         overlay = {
             if (resumeIndicator && resumeUi != null) {
                 RunningIndicator(
@@ -3435,7 +3436,7 @@ private fun JumpBackInHeroCard(
     ) {
         if (isGlassTheme() && game != null) {
             val cols = size.spanCols()
-            val rows = size.gridRows()
+            val rows = size.cellRows(LocalHomeCellDp.current)
             val recentGames = alsoRecent
                 .filter { it.id != game.id }
                 .distinctBy { it.title.lowercase() }
@@ -6476,12 +6477,7 @@ private fun BatteryForecastWidgetCard(
     // and below), the mockup's green while charging —
     // layered over the glass with alpha so the tile
     // transparency setting still reads through it.
-    val accent = LocalAccentColor.current
-    val fillColor = when {
-        charging -> WidgetGreen
-        level <= 20 -> WidgetRed
-        else -> accent
-    }
+    val fillColor = batteryWidgetColor(level, charging)
     val fillFraction = (level / 100f).coerceIn(0f, 1f)
     val small = size.cellRows(LocalHomeCellDp.current) <= 2
     // Randomized bubble particles: the frame clock is read
@@ -6623,7 +6619,7 @@ private fun BatteryForecastWidgetCard(
                         "$level%",
                         style = com.overclocked.launcher.controlcenter.riftTitle(
                             (batteryHeight * 0.34f).coerceIn(24f, 34f), 800,
-                            OverclockedColors.TextPrimary
+                            fillColor
                         ),
                         maxLines = 1
                     )
@@ -6673,7 +6669,7 @@ private fun BatteryForecastWidgetCard(
                     "$level%",
                     style = com.overclocked.launcher.controlcenter.riftTitle(
                         (size.heightDp * 0.24f).coerceIn(26f, 42f), 800,
-                        OverclockedColors.TextPrimary
+                        fillColor
                     ),
                     maxLines = 1
                 )
