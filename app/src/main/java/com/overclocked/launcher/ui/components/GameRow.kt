@@ -120,10 +120,10 @@ fun GameRowCard(
                     )
                     if (resumeIndicator && resumeUi != null) {
                         RunningIndicator(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(8.dp)),
+                            modifier = Modifier.fillMaxSize(),
                             sealStartMs = resumeUi.sealStartFor(resumeKey, null),
+                            seed = resumeKey,
+                            targetKey = resumeKey,
                         )
                     }
                     if (isFavorite) {

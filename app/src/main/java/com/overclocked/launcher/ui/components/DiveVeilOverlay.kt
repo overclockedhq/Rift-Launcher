@@ -4,8 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -13,40 +14,15 @@ import android.view.View
 import android.view.WindowManager
 import com.overclocked.launcher.data.ResumeMath
 import kotlin.coroutines.resume
-import kotlin.math.cos
-import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Dive veil as a system overlay window (Chris's design,
- * Dec 15): the veil lives in a TYPE_APPLICATION_OVERLAY
- * window above the app window layer, so Android's
- * task-switch slide plays UNDERNEATH it during a Rift
- * Resume bring-forward. The in-window dive veil cannot do
- * that — Rift's own window is the outgoing side of the
- * slide, so the incoming game composites over it and the
- * slide appears after the veil.
- *
- * Sequence (driven by MainActivity.startResumeDive): the
- * dive completes, [show] puts this veil up at full opacity
- * (the dive's dark end-state, crack motif held), the
- * bring-forward fires, the veil holds through the slide
- * plus a settle window, then [fadeOutAndRemove] fades it
- * out over the already-settled game.
- *
- * Permission: the same "Display over other apps" grant the
- * 0.5.7 toasts-over-apps and the Control Center overlay
- * already use ([Settings.canDrawOverlays]). Without it —
- * or if addView fails for any reason — [show] returns
- * false and the caller falls back to the in-window veil.
- *
- * Safety: every window operation is runCatching-guarded,
- * [hide] is idempotent, and the caller removes the veil on
- * every dive-clear path (hold release, cancel, regain
- * reset, activity destroy) with a hard hold cap besides,
- * so the veil can never stick over the game.
+ * System overlay that carries the split-edge launch once the
+ * task switch starts. Attached transparent at 0 ms, then given
+ * the live scene at 260 ms so the app can come forward at 320 ms
+ * underneath a continuous frame.
  */
 object DiveVeilOverlay {
     private const val TAG = "DiveVeilOverlay"
@@ -56,27 +32,21 @@ object DiveVeilOverlay {
 
     val isShowing: Boolean get() = view != null
 
-    /**
-     * Add the veil window at full opacity. Main thread
-     * only (WindowManager requirement). Returns false when
-     * the overlay cannot be shown (no permission, addView
-     * failure) so the caller can use the in-window veil.
-     */
-    fun show(context: Context, accentArgb: Int = 0xFFA855F7.toInt()): Boolean {
-        if (view != null) return true
+    fun show(context: Context, accentArgb: Int = 0xFFE05C5C.toInt(), transparent: Boolean = false): Boolean {
+        if (view != null) {
+            view?.accentArgb = accentArgb
+            if (!transparent) view?.alpha = 1f
+            return true
+        }
         if (!Settings.canDrawOverlays(context)) {
             Log.d(TAG, "show skipped: overlay permission not granted")
             return false
         }
         return runCatching {
             val appContext = context.applicationContext
-            val wm = appContext.getSystemService(WindowManager::class.java)
-                ?: return false
+            val wm = appContext.getSystemService(WindowManager::class.java) ?: return false
             val veil = DiveVeilView(appContext, accentArgb)
-            // Full-screen, display-only: not focusable and
-            // not touchable, so it never steals input from
-            // the game coming forward underneath it — the
-            // same flags the toast overlay window uses.
+            veil.alpha = if (transparent) 0f else 1f
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -94,7 +64,7 @@ object DiveVeilOverlay {
             wm.addView(veil, params)
             windowManager = wm
             view = veil
-            Log.d(TAG, "show veil=overlay")
+            Log.d(TAG, "show veil=overlay transparent=$transparent")
             true
         }.getOrElse {
             Log.w(TAG, "show failed, caller falls back to in-window veil: ${it.message}")
@@ -104,11 +74,16 @@ object DiveVeilOverlay {
         }
     }
 
-    /**
-     * Suspend until the veil has had a chance to present
-     * (posted frame + one frame interval), bounded so a
-     * wedged window can never stall the bring-forward.
-     */
+    fun presentLaunch(state: ResumeUiState, accentArgb: Int) {
+        val veil = view ?: return
+        veil.accentArgb = accentArgb
+        veil.state = state
+        veil.startedAt = SystemClock.uptimeMillis() - state.diveElapsedMs.toLong()
+        veil.alpha = 1f
+        veil.invalidate()
+        veil.postInvalidateOnAnimation()
+    }
+
     suspend fun awaitPresented() {
         val veil = view ?: return
         withTimeoutOrNull(120) {
@@ -119,105 +94,77 @@ object DiveVeilOverlay {
         delay(16)
     }
 
-    /** Fade the veil out over the settled game, then remove the window. */
-    suspend fun fadeOutAndRemove(durationMs: Long = 180L) {
+    suspend fun fadeOutAndRemove(durationMs: Long = 230L) {
         val veil = view ?: return
-        val steps = 12
-        val stepMs = (durationMs / steps).coerceAtLeast(1L)
-        for (i in steps downTo 0) {
-            veil.alpha = i.toFloat() / steps
-            if (i > 0) delay(stepMs)
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            val t = ((SystemClock.uptimeMillis() - start).toFloat() / durationMs).coerceIn(0f, 1f)
+            val eased = ResumeLaunch.Reveal.transform(t)
+            veil.alpha = 1f - eased
+            veil.invalidate()
+            if (t >= 1f) break
+            delay(8)
         }
+        veil.alpha = 0f
         hide()
     }
 
-    /** Remove the veil window now. Idempotent; safe from any dive-clear path. */
     fun hide() {
         val veil = view ?: return
         view = null
+        veil.alpha = 0f
         runCatching { windowManager?.removeView(veil) }
         windowManager = null
         Log.d(TAG, "hide veil removed")
     }
 }
 
-/**
- * The veil's drawing: opaque black (the dive's dark
- * end-state) with the tear's jagged ring and corner cracks
- * held at low energy, so the handoff reads as the dive
- * finishing rather than a blank black frame. Geometry
- * reuses [ResumeMath] (ring factors, crack lines) so the
- * motif matches the in-window dive.
- */
 private class DiveVeilView(context: Context, accentArgb: Int) : View(context) {
-    // The veil follows the accent like every other Resume
-    // surface (see riftResumePalette): Energy paints the ring
-    // and cracks, VoidFill the tear's fill.
-    private val palette = riftResumePalette(androidx.compose.ui.graphics.Color(accentArgb))
-    private val fillPaint = Paint().apply {
-        color = Color.BLACK
-        style = Paint.Style.FILL
-    }
-    private val voidPaint = Paint().apply {
-        color = androidx.compose.ui.graphics.Color(
-            palette.VoidFill.red, palette.VoidFill.green, palette.VoidFill.blue, 1f,
-        ).let { Color.rgb((it.red * 255).toInt(), (it.green * 255).toInt(), (it.blue * 255).toInt()) }
-        style = Paint.Style.FILL
-    }
-    private val ringPaint = Paint().apply {
-        color = Color.rgb(
-            (palette.Energy.red * 255).toInt(),
-            (palette.Energy.green * 255).toInt(),
-            (palette.Energy.blue * 255).toInt(),
-        )
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f
-        alpha = 110
-        isAntiAlias = true
-    }
-    private val crackPaint = Paint().apply {
-        color = ringPaint.color
-        style = Paint.Style.STROKE
-        strokeWidth = 1.8f
-        alpha = 80
-        isAntiAlias = true
-    }
+    var accentArgb: Int = accentArgb
+    var state: ResumeUiState? = null
+    var startedAt: Long = 0L
+    private val fill = Paint().apply { color = Color.BLACK }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
-        // Opaque end-state: the slide underneath must not
-        // show through at all while the veil holds.
-        canvas.drawRect(0f, 0f, w, h, fillPaint)
-
-        val cx = w / 2f
-        val cy = h / 2f
-        val rx = w * 0.34f
-        val ry = h * 0.34f
-        val ring = Path()
-        ResumeMath.DIVE_RING.forEachIndexed { i, (deg, factor) ->
-            val rad = Math.toRadians(deg.toDouble())
-            val x = cx + (cos(rad) * rx * factor).toFloat()
-            val y = cy + (sin(rad) * ry * factor).toFloat()
-            if (i == 0) ring.moveTo(x, y) else ring.lineTo(x, y)
+        val live = state
+        if (live == null) {
+            canvas.drawRect(0f, 0f, w, h, fill)
+            return
         }
-        ring.close()
-        canvas.drawPath(ring, voidPaint)
-        canvas.drawPath(ring, ringPaint)
-
-        // Corner cracks held from the dive (100-unit tile
-        // geometry mapped onto the full frame).
-        for (line in ResumeMath.CRACK_MAIN + ResumeMath.CRACK_BRANCH) {
-            val path = Path()
-            line.forEachIndexed { i, (ux, uy) ->
-                val x = ux / 100f * w
-                val y = uy / 100f * h
-                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        val ms = if (startedAt > 0L) (SystemClock.uptimeMillis() - startedAt).toFloat() else live.diveElapsedMs
+        live.diveElapsedMs = ms
+        val palette = riftResumePalette(androidx.compose.ui.graphics.Color(accentArgb))
+        val accent = palette.Energy
+        val veil = veilColor(accent, 0.5f, 0.46f)
+        fill.color = veil
+        canvas.drawRect(0f, 0f, w, h, fill)
+        if (ms < 620f) {
+            val bounds = live.diveBounds
+            if (bounds != null) {
+                val ex = ResumeLaunch.phase(ms, 210f, 580f, ResumeLaunch.Expand)
+                val left = bounds.left + (0f - bounds.left) * ex
+                val top = bounds.top + (0f - bounds.top) * ex
+                val right = bounds.right + (w - bounds.right) * ex
+                val bottom = bounds.bottom + (h - bounds.bottom) * ex
+                val art = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(180, 23, 21, 28)
+                }
+                canvas.drawRoundRect(RectF(left, top, right, bottom), 12f * (1f - ex), 12f * (1f - ex), art)
             }
-            canvas.drawPath(path, crackPaint)
+        }
+        if (ms >= 560f) {
+            postInvalidateOnAnimation()
+        } else {
+            postInvalidateOnAnimation()
         }
     }
 
+    private fun veilColor(accent: androidx.compose.ui.graphics.Color, x: Float, y: Float): Int {
+        val mix = androidx.compose.ui.graphics.lerp(androidx.compose.ui.graphics.Color(0xFF151119), accent, 0.20f)
+        return android.graphics.Color.argb(255, (mix.red * 255).toInt(), (mix.green * 255).toInt(), (mix.blue * 255).toInt())
+    }
 }

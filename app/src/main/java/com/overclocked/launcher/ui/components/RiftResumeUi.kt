@@ -211,6 +211,22 @@ class ResumeUiState {
     var diveHoldStartMs by mutableStateOf(0L)
     val diveFade = Animatable(1f)
 
+    /** Elapsed launch time in ms, driven by the dive clock. */
+    var diveElapsedMs by mutableStateOf(0f)
+    var diveSeed by mutableStateOf("")
+    var diveVariant by mutableStateOf(IndicatorVariant.FULL)
+    var diveRadiusPx by mutableStateOf(12f)
+    var diveUnit by mutableStateOf(1f)
+    var diveFocus0 by mutableStateOf(1f)
+    var diveHome by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    var diveArt by mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    var diveOverlayLive by mutableStateOf(false)
+    var diveReduced by mutableStateOf(false)
+    var diveHasOverlay by mutableStateOf(false)
+
+    private val exitStartedMs = androidx.compose.runtime.mutableStateMapOf<String, Long>()
+    private val lastPainted = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+
     /**
      * True when [targetKey] is the tracked still-running
      * session. Requires positive liveness (ALIVE): the cracks
@@ -241,9 +257,30 @@ class ResumeUiState {
      * The Resume chip stays ALIVE-gated via [isRunning] —
      * the chip promises a resume; the seal does not.
      */
-    fun indicatorVisible(targetKey: String?, pkg: String?): Boolean =
-        isRunning(targetKey) || isRunningPackage(pkg) || sealStartFor(targetKey, pkg) > 0L ||
+    fun indicatorVisible(targetKey: String?, pkg: String?): Boolean {
+        val painted = isRunning(targetKey) || isRunningPackage(pkg) || sealStartFor(targetKey, pkg) > 0L ||
             cracksPainted(targetKey, pkg)
+        val key = targetKey ?: pkg?.let { "app:$it" } ?: return painted
+        val now = android.os.SystemClock.uptimeMillis()
+        if (painted) {
+            lastPainted[key] = true
+            exitStartedMs.remove(key)
+            return true
+        }
+        if (lastPainted[key] == true && exitStartedMs[key] == null) {
+            exitStartedMs[key] = now
+        }
+        val started = exitStartedMs[key] ?: return false
+        if (now - started < 450L) return true
+        lastPainted[key] = false
+        exitStartedMs.remove(key)
+        return false
+    }
+
+    fun indicatorClosing(targetKey: String?, pkg: String?): Boolean {
+        val key = targetKey ?: pkg?.let { "app:$it" } ?: return false
+        return exitStartedMs[key] != null
+    }
 
     /**
      * Cracks stay painted while the session's death is
@@ -347,8 +384,37 @@ private fun polylinePathAnchored(
     }
 }
 
-/** Indicator density: full mockup on tiles, lighter on the wide banner. */
-enum class IndicatorVariant { FULL, BANNER }
+/** Indicator density: full mockup on tiles, hero on the wide banner, icons on apps. */
+enum class IndicatorVariant { FULL, BANNER, ICON }
+
+/** Frozen presentation for Paparazzi and reduced-motion stills. */
+data class ResumePreview(
+    val timeSec: Float? = null,
+    val focus: Float? = null,
+    val progress: Float? = null,
+    val reduced: Boolean = false,
+    val launchMs: Float? = null,
+)
+
+val LocalResumePreview = staticCompositionLocalOf<ResumePreview?> { null }
+
+internal object ResumeFrameClock {
+    val timeSec = androidx.compose.runtime.mutableFloatStateOf(0f)
+    @Volatile private var started = false
+    fun ensure() {
+        if (started) return
+        started = true
+        val choreographer = android.view.Choreographer.getInstance()
+        val start = android.os.SystemClock.uptimeMillis()
+        val cb = object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                timeSec.floatValue = (android.os.SystemClock.uptimeMillis() - start) / 1000f
+                choreographer.postFrameCallback(this)
+            }
+        }
+        choreographer.postFrameCallback(cb)
+    }
+}
 
 private fun DrawScope.strokePath(path: Path, color: Color, width: Float, alpha: Float = 1f) {
     if (alpha <= 0f || width <= 0f) return
@@ -396,11 +462,21 @@ fun RunningIndicator(
     modifier: Modifier = Modifier,
     sealStartMs: Long = 0L,
     variant: IndicatorVariant = IndicatorVariant.FULL,
+    focused: Boolean = false,
+    seed: String = "",
+    cornerRadiusPx: Float = 0f,
+    targetKey: String? = null,
+    packageName: String? = null,
 ) {
     val context = LocalContext.current
-    val reduced = rememberResumeMotionReduced()
+    val preview = LocalResumePreview.current
+    val reduced = preview?.reduced == true || rememberResumeMotionReduced()
     val resumeState = LocalResumeUi.current
     var visible by remember { mutableStateOf(true) }
+    val closing = resumeState?.indicatorClosing(targetKey, packageName) == true
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val unit = canvasScale() * density.density
+    ResumeFrameClock.ensure()
 
     // Fix #4 seal visibility gate: the seal clock starts at
     // the first frame this tile is actually composed on
@@ -437,49 +513,53 @@ fun RunningIndicator(
             }
         }
     }
-    val sealProgress = when {
+    val entrance = when {
+        preview?.progress != null -> preview.progress
         sealStartMs <= 0L || reduced -> 1f
         sealVisibleStartMs == 0L -> 0f
         else -> ((sealNowMs - sealVisibleStartMs).toFloat() / ResumeMath.SEAL_MS).coerceIn(0f, 1f)
     }
-
-    val transition = rememberInfiniteTransition(label = "rift-resume-indicator")
-    val pulsePhase by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(ResumeMath.PULSE_MS, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "crack-pulse",
-    )
-    val glintPhase by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(9_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "crack-glint",
-    )
-    val breathe by transition.animateFloat(
-        initialValue = 0.9f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4_500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "glow-breathe",
-    )
-    val hazePhase by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(5_500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "haze-drift",
-    )
-    val animated = !reduced && visible
+    var exitProgress by remember(closing) { mutableStateOf(if (closing) 1f else 1f) }
+    androidx.compose.runtime.LaunchedEffect(closing, reduced) {
+        if (!closing) {
+            exitProgress = 1f
+            return@LaunchedEffect
+        }
+        if (reduced) {
+            exitProgress = 0f
+            return@LaunchedEffect
+        }
+        val start = android.os.SystemClock.uptimeMillis()
+        while (true) {
+            val t = ((android.os.SystemClock.uptimeMillis() - start) / 450f).coerceIn(0f, 1f)
+            exitProgress = 1f - t
+            if (t >= 1f) break
+            androidx.compose.runtime.withFrameMillis { }
+        }
+    }
+    var focusAnim by remember { mutableStateOf(if (focused) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(focused, reduced, preview?.focus) {
+        val target = preview?.focus ?: if (focused) 1f else 0f
+        if (reduced || preview?.focus != null) {
+            focusAnim = target
+            return@LaunchedEffect
+        }
+        val from = focusAnim
+        val start = android.os.SystemClock.uptimeMillis()
+        while (true) {
+            val u = ((android.os.SystemClock.uptimeMillis() - start) / 240f).coerceIn(0f, 1f)
+            focusAnim = from + (target - from) * SplitEdgeFracture.inOut(u)
+            if (u >= 1f) break
+            androidx.compose.runtime.withFrameMillis { }
+        }
+    }
     val colors = rememberRiftResumeColors()
+    val phase = remember(seed, targetKey, packageName) {
+        val key = seed.ifBlank { targetKey ?: packageName ?: variant.name }
+        ((key.hashCode() and 0x7fffffff) % 600) / 1000f + 0.7f
+    }
 
-    Canvas(
+    androidx.compose.foundation.layout.BoxWithConstraints(
         modifier = modifier.onGloballyPositioned { coords ->
             val metrics = context.resources.displayMetrics
             val b = coords.boundsInWindow()
@@ -487,194 +567,46 @@ fun RunningIndicator(
                 b.left < metrics.widthPixels && b.top < metrics.heightPixels
         },
     ) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-        SplitEdgeFracture.draw(
-            scope = this,
-            colors = colors,
-            variant = variant,
-            seed = variant.name + w.toInt() + "x" + h.toInt(),
-            progress = sealProgress,
-            focus = 0f,
-            pulse = if (animated) pulsePhase else 0.5f,
-        )
-        return@Canvas
-        val sx = w / 100f
-        val sy = h / 100f
-        // Banner: uniform corner-anchored geometry and a
-        // height-based stroke unit, so the wide surface keeps
-        // the mockup's proportions at a lighter weight. Tiles
-        // (FULL) keep the mockup mapping exactly.
-        val banner = variant == IndicatorVariant.BANNER
-        val u = if (banner) minOf(w, h) / 100f else sx
-        fun crackPath(points: List<Pair<Float, Float>>): Path =
-            if (banner) polylinePathAnchored(points, w, h) else polylinePath(points, sx, sy)
-        val seal = sealProgress.coerceIn(0f, 1f)
-        val breatheAlpha = if (animated) breathe else 1f
-
-        // Corner light: radial leaks strongest at the four corners.
-        val cornerRadius = maxOf(w, h) * 0.46f
-        val cornerAlpha = 0.42f * (0.4f + 0.6f * seal)
-        listOf(Offset(0f, 0f), Offset(w, 0f), Offset(0f, h), Offset(w, h)).forEach { corner ->
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to colors.Energy.copy(alpha = cornerAlpha),
-                        0.72f to Color.Transparent,
-                    ),
-                    center = corner,
-                    radius = cornerRadius,
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        if (w <= 1f || h <= 1f) return@BoxWithConstraints
+        val tier = SplitEdgeFracture.tierFor(variant, minOf(w, h), unit)
+        val radius = if (cornerRadiusPx > 0f) cornerRadiusPx else when (tier.name) {
+            SplitEdgeFracture.TierName.ICON -> 24f * unit
+            SplitEdgeFracture.TierName.MINI -> 16f * unit
+            else -> 12f * unit
+        }
+        val pad = tier.pad
+        val progress = (preview?.progress ?: if (closing) exitProgress else entrance).coerceIn(0f, 1f)
+        val focus = (preview?.focus ?: focusAnim).coerceIn(0f, 1f)
+        val timeSec = preview?.timeSec ?: ResumeFrameClock.timeSec.floatValue
+        val pulseOn = variant == IndicatorVariant.BANNER || focused
+        val itemSeed = seed.ifBlank { targetKey ?: packageName ?: "rift" }
+        Canvas(
+            Modifier
+                .align(Alignment.Center)
+                .size(
+                    with(density) { (w + pad * 2f).toDp() },
+                    with(density) { (h + pad * 2f).toDp() },
                 ),
-                radius = cornerRadius,
-                center = corner,
-                blendMode = BlendMode.Screen,
+        ) {
+            if (!visible && preview == null) return@Canvas
+            val geo = SplitEdgeFracture.geometry(w, h, radius, tier, itemSeed, unit)
+            SplitEdgeFracture.drawIdle(
+                scope = this,
+                geo = geo,
+                colors = colors,
+                progress = progress,
+                focus = focus,
+                timeSec = timeSec,
+                phase = phase,
+                reduced = reduced || preview?.timeSec != null,
+                pulseEnabled = pulseOn && preview?.timeSec == null,
+                originX = pad,
+                originY = pad,
+                closing = closing,
             )
         }
-
-        // Haze: deep wash from the bottom + a drifting diagonal band.
-        drawRect(
-            brush = Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0f to Color.Transparent,
-                    0.58f to Color.Transparent,
-                    1f to colors.Deep.copy(alpha = 0.15f),
-                ),
-            ),
-        )
-        val bandShift = if (animated) hazePhase else 0.5f
-        drawRect(
-            brush = Brush.linearGradient(
-                colorStops = arrayOf(
-                    0f to Color.Transparent,
-                    0.42f to colors.Energy.copy(alpha = 0.13f),
-                    0.55f to colors.Hot.copy(alpha = 0.07f),
-                    0.78f to Color.Transparent,
-                ),
-                start = Offset(w * (0.72f - 0.4f * bandShift), 0f),
-                end = Offset(w * (0.32f + 0.4f * bandShift), h),
-            ),
-        )
-
-        // Rift heart: faint center glow as the pulses arrive (seal flashes it too).
-        val heartAlpha = maxOf(
-            if (animated) ResumeMath.heartAlpha(pulsePhase) else 0f,
-            (1f - seal) * 0.5f,
-        )
-        if (heartAlpha > 0f) {
-            val heartScale = if (animated) ResumeMath.heartScale(pulsePhase) else 1f
-            val radius = w * 0.26f * heartScale
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to colors.Hot.copy(alpha = 0.34f),
-                        0.38f to colors.Energy.copy(alpha = 0.20f),
-                        0.70f to Color.Transparent,
-                    ),
-                    center = center,
-                    radius = radius,
-                ),
-                radius = radius,
-                center = center,
-                alpha = heartAlpha,
-                blendMode = BlendMode.Screen,
-            )
-        }
-
-        withTransform({
-            val s = 1f + 0.03f * (1f - seal)
-            scale(s, s, pivot = center)
-        }) {
-            // Fractured frame (mockup EDGE layers).
-            val edge = polylinePath(ResumeMath.EDGE, sx, sy, close = true)
-            strokePath(edge, colors.Energy, 2.4f * u, 0.42f * breatheAlpha)
-            strokePath(edge, colors.Edge, 1f * u, breatheAlpha)
-            strokePath(edge, colors.Core, 0.42f * u, 0.9f * breatheAlpha)
-            if (animated) {
-                // Glint: 9-unit dashes on a 40-unit cycle (pathLength 280), 9 s travel.
-                val cycle = 40f / 280f
-                val segLen = 9f / 280f
-                var start = (glintPhase * cycle) % cycle
-                while (start < 1f) {
-                    strokeSegment(edge, start, start + segLen, colors.Hot, 0.85f * u, breatheAlpha)
-                    start += cycle
-                }
-            }
-
-            // Hairlines, then branches (mockup layer order + alphas).
-            // Banner density: no hairlines, one branch per corner —
-            // the wide surface reads calmer and the title zone
-            // stays clear (Chris, Dec 14: banner cracks covered
-            // the game name; tiles stay full-density).
-            if (!banner) {
-                val hairPaths = ResumeMath.CRACK_HAIR.map { crackPath(it) }
-                hairPaths.forEach { p ->
-                    strokePath(p, colors.Energy, 1f * u, 0.3f * seal * breatheAlpha)
-                    strokePath(p, colors.Edge, 0.4f * u, 0.72f * seal * breatheAlpha)
-                }
-            }
-            val branches = if (banner) {
-                ResumeMath.CRACK_BRANCH.filterIndexed { i, _ -> i % 2 == 0 }
-            } else ResumeMath.CRACK_BRANCH
-            val branchPaths = branches.map { crackPath(it) }
-            branchPaths.forEach { p ->
-                strokePath(p, colors.Energy, 1.7f * u, 0.38f * seal * breatheAlpha)
-                strokePath(p, colors.Void, 0.9f * u, 0.5f * seal * breatheAlpha)
-                strokePath(p, colors.Edge, 0.55f * u, 0.9f * seal * breatheAlpha)
-                strokePath(p, colors.Core, 0.24f * u, 0.75f * seal * breatheAlpha)
-            }
-
-            // Main cracks: during the seal they draw in from the
-            // corners and their dive extensions retract.
-            val mainPaths = ResumeMath.CRACK_MAIN.mapIndexed { i, main ->
-                crackPath(ResumeMath.growCrack(main, ResumeMath.CRACK_EXT[i], 1f - seal))
-            }
-            val rootPaths = ResumeMath.CRACK_MAIN.map { crackPath(ResumeMath.crackRoot(it)) }
-            fun strokeMain(path: Path, color: Color, width: Float, alpha: Float) {
-                if (seal >= 1f) strokePath(path, color, width, alpha)
-                else strokeSegment(path, 0f, seal, color, width, alpha)
-            }
-            mainPaths.forEach { p -> strokeMain(p, colors.Energy, 3.6f * u, 0.38f * breatheAlpha) }
-            rootPaths.forEach { p -> strokeMain(p, colors.Energy, 5.6f * u, 0.35f * breatheAlpha) }
-            mainPaths.forEach { p -> strokeMain(p, colors.Void, 2f * u, 0.72f * breatheAlpha) }
-            mainPaths.forEach { p -> strokeMain(p, colors.Energy, 1.2f * u, breatheAlpha) }
-            rootPaths.forEach { p -> strokeMain(p, colors.Energy, 1.55f * u, breatheAlpha) }
-            mainPaths.forEach { p -> strokeMain(p, colors.Core, 0.55f * u, breatheAlpha) }
-            rootPaths.forEach { p -> strokeMain(p, colors.Core, 0.72f * u, breatheAlpha) }
-
-            // Pulse: one soft packet of light per main crack, corner -> center.
-            if (animated && seal >= 1f) {
-                val alpha = ResumeMath.pulseAlpha(pulsePhase)
-                if (alpha > 0f) {
-                    val start = ResumeMath.pulseSegmentStart(pulsePhase) / 100f
-                    mainPaths.forEach { p ->
-                        strokeSegment(p, start, start + 0.20f, colors.Energy, 3.4f * u, 0.85f * alpha)
-                        strokeSegment(p, start, start + 0.20f, colors.Core, 1.15f * u, alpha)
-                    }
-                }
-            }
-        }
-
-        // Banner only: settle the cracks behind the title zone
-        // (bottom-left, where the game name sits) so the name
-        // stays legible over the energy.
-        if (banner) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.52f to Color.Transparent,
-                        0.78f to Color(0xFF121116).copy(alpha = 0.42f),
-                        1f to Color(0xFF121116).copy(alpha = 0.68f),
-                    ),
-                ),
-            )
-        }
-
-        // Inset frame line (mockup inset border + inner glow, approximated).
-        drawRect(
-            color = colors.Energy.copy(alpha = 0.8f),
-            style = Stroke(width = 1.5f),
-        )
     }
 }
 
@@ -768,13 +700,13 @@ fun ResumeChip(modifier: Modifier = Modifier, compact: Boolean = false) {
 @Composable
 fun ResumeDiveOverlay(state: ResumeUiState) {
     if (!state.diveActive) return
+    if (state.diveOverlayLive) return
     val colors = rememberRiftResumeColors()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val unit = canvasScale() * density.density
     Box(
         modifier = Modifier
             .fillMaxSize()
-            // 0.5.8: dive-hold release fades the overlay
-            // out over ~120 ms (MainActivity animates
-            // diveFade 1 -> 0, then clears the dive).
             .alpha(state.diveFade.value)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
@@ -786,14 +718,39 @@ fun ResumeDiveOverlay(state: ResumeUiState) {
             .onPreviewKeyEvent { true },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            drawDive(state, colors)
+            drawLaunchScene(state, colors, unit)
         }
     }
 }
 
+internal fun DrawScope.drawLaunchScene(state: ResumeUiState, colors: RiftResumePalette, unit: Float) {
+    val bounds = state.diveBounds ?: Rect(0f, 0f, size.width, size.height)
+    val variant = state.diveVariant
+    val tier = SplitEdgeFracture.tierFor(variant, minOf(bounds.width, bounds.height), unit)
+    val radius = if (state.diveRadiusPx > 0f) state.diveRadiusPx else 12f * unit
+    val seed = state.diveSeed.ifBlank { state.diveTargetKey ?: "rift" }
+    val geo = SplitEdgeFracture.geometry(bounds.width, bounds.height, radius, tier, seed, unit)
+    val prepared = ResumeLaunch.prepare(geo, seed)
+    val ms = state.diveElapsedMs
+    ResumeLaunch.draw(
+        scope = this,
+        ms = ms,
+        colors = colors,
+        prepared = prepared,
+        start = bounds,
+        screen = size,
+        unit = unit,
+        focus0 = state.diveFocus0,
+        home = state.diveHome,
+        art = state.diveArt,
+        reduced = state.diveReduced,
+        revealApp = ms >= ResumeMath.DIVE_MS,
+    )
+}
+
 private fun DrawScope.drawDive(state: ResumeUiState, colors: RiftResumePalette) {
     val t = state.diveProgress.value.coerceIn(0f, 1f)
-    if (t <= 0f) return
+    if (t < 0f) return
     val w = size.width
     val h = size.height
     val unit = w / 100f

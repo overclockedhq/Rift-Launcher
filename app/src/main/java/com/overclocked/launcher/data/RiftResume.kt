@@ -37,8 +37,15 @@ object ResumeMath {
 
     const val DIVE_MS = 880
     const val DIVE_FIRE_MS = 320
+    const val DIVE_FIRE_FALLBACK_MS = 580
+    const val DIVE_ATTACH_MS = 260
+    const val DIVE_REVEAL_MS = 650
+    const val REDUCED_MS = 220
     const val SEAL_MS = 600
-    const val PULSE_MS = 2_800
+    const val EXIT_MS = 450
+    const val PULSE_MS = 4_000
+
+    fun phase(ms: Float, start: Float, end: Float, eased: Float): Float = eased
 
     /** Camera scale: a slow lean-in, then real momentum through the surface. */
     fun diveScale(t: Float): Float = track(t, knots(0f to 1f, .15f to 1.14f, .35f to 1.65f, .55f to 2.35f, .75f to 3.4f, .9f to 4.6f, 1f to 5.4f))
@@ -66,8 +73,8 @@ object ResumeMath {
     fun diveBloomAlpha(t: Float): Float = track(t, knots(0f to 0f, .2f to .25f, .45f to .55f, .72f to .4f, .9f to 0f, 1f to 0f))
     fun diveBloomScale(t: Float): Float = track(t, knots(0f to .2f, .36f to .45f, .7f to 1f, 1f to 1.7f))
 
-    /** The resume intent fires once the opening sweeps past the borders. */
-    const val DIVE_FIRE_AT = 0.86f
+    /** Resume intent fires at 320 ms when the overlay can cover the task switch. */
+    const val DIVE_FIRE_AT = DIVE_FIRE_MS / DIVE_MS.toFloat()
 
     /** Jagged ring: (angle degrees, radius factor), mockup DIVE_RING. */
     val DIVE_RING: List<Pair<Float, Float>> = listOf(
